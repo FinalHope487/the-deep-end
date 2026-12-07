@@ -52,6 +52,7 @@
 | `docs/components-plan.md` | 人、agent | 選工作、排順序時 |
 | `docs/how-to-ask.md` | 人 | agent 不讀 |
 | `docs/procedures/` | agent | `AGENTS.md`〈程序〉的觸發條件成立時 |
+| `DESIGN.md` | 人、agent | 涉及 UI、UX、樣式、版面或視覺元件時先讀 |
 | `docs/handoff/` | agent | 被委派該里程碑時 |
 | `workbench/README.md` | 人、agent | 操作工作臺時 |
 | `docs/testing.md`、`docs/project-rules.md` | agent | 只在動到 `workbench/` 以外的程式時 |

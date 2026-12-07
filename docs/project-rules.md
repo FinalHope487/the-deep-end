@@ -37,3 +37,11 @@
 
 - `tools/outline.py`：在 repo 根目錄跑 `python tools/outline.py <檔> --min 20`
 - `tools/build-audio.sh <來源資料夾>`：從 CC0 原始檔重建 `audio/*.mp3`，需要 ffmpeg；來源見 `audio/CREDITS.md`
+
+## 資料格式
+
+- 工作臺的房間檔與預設檔：物件類型與參數鍵只增不改名（`STATE.md`〈生效中的契約〉）。必須改名或刪除時，在 `DECISIONS.md` 加一行並改 `STATE.md`。
+
+## 授權
+
+- push `main` 放行（user 2026-11-20：「允許直推 main」）。push `main` 會立刻發布 GitHub Pages。force push 仍要先問。
