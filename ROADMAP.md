@@ -38,7 +38,7 @@
 不管在做什麼，這些不能跨過。每條 ≤2 行，且必須寫明誰在強制它。
 
 <!-- - **<一句話規則>** **強制**：<測試名／哨兵／程序>
-     長說明放 `SOP/` 或 `DECISIONS.md`，不要寫在這裡 -->
+     長說明放 `docs/troubleshooting.md` 或 `DECISIONS.md`，不要寫在這裡 -->
 
 - **The game must build into one HTML file** **強制**：user direction 2026-11-09 (`DECISIONS.md`)
 
