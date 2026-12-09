@@ -20,6 +20,7 @@ Without `--lan` the server listens on 127.0.0.1 only.
 
 ## Room files
 One room is one JSON file: `workbench/rooms/<id>.room.json`. Scalars (`unit`, `ceiling`, `waterLevel`, `floorStep`), `grids` (`plan`, `floor`: one string per row, readable as a map) and `objects` (`sun`, `opening`, `camera`, `ramp`, `doorway`). Picture of doorways in a row: `node workbench/shots.mjs m1-pool15-doorways --stage=final --out=pool15-doorways`.
+Doorway rules: `height` is the clear height above the local floor; the top may not be above the ceiling (a parser error names the object and the cell); a ramp may stand next to a doorway but not cover its cells; the walker passes only when its eye height (the feel preset's `eyeHeight`) fits under the top.
 The list of object types is the table `OBJECTS` in `workbench/js/room.js`. A broken file fails with the room, the object index and the field in the message.
 Format and surface address: `docs/handoff/sample-room-workbench-blueprint-2026-11-11.md` section 5.
 

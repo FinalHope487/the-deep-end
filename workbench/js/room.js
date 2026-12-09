@@ -114,6 +114,8 @@ export function parseRoom(text) {
   room.d = room.plan.length;
 
   // objects
+  // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
+  const fileIndex = { doorways: [], ramps: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -132,7 +134,10 @@ export function parseRoom(text) {
     if (spec.store === 'cameras') {
       if (room.cameras[v.name]) fail(`${at} (camera): name "${v.name}" is used twice`);
       room.cameras[v.name] = spec.build(v);
-    } else room[spec.store].push(spec.build(v));
+    } else {
+      room[spec.store].push(spec.build(v));
+      if (spec.store in fileIndex) fileIndex[spec.store].push(i);
+    }
   });
 
   // doorways: carve their cells out of the wall. room.plan becomes the plan that the consumers see (carved cells are floor);
@@ -151,6 +156,8 @@ export function parseRoom(text) {
         if (!inside(x + bx, z + bz) || rows[z + bz][x + bx] !== '.') fail(`${at}: the cell on side "${dw.side}" of (${x},${z}) is not floor`);
         for (; inside(x, z) && rows[z][x] === '#'; x += px, z += pz) {
           if (room.doorHeights.has(z * w + x)) fail(`${at}: cell (${x},${z}) belongs to two doorways`);
+          const floorY = room.floor ? Number(room.floor[z][x]) * room.floorStep : 0;
+          if (floorY + dw.height > room.ceiling + 1e-6) fail(`object ${fileIndex.doorways[i]} (doorway): field "height" reaches above the ceiling at cell (${x},${z}): floor ${+floorY.toFixed(3)} + height ${dw.height} > ceiling ${room.ceiling}`);
           rows[z][x] = '.'; room.doorHeights.set(z * w + x, dw.height); run++;
         }
         if (!run) fail(`${at}: cell (${dw.cell[0] + ax * a},${dw.cell[1] + az * a}) is not a wall`);
@@ -164,7 +171,11 @@ export function parseRoom(text) {
   if (!room.cameras.main) fail('no object of type "camera" with name "main"');
   for (const [i, r] of room.ramps.entries()) {
     if (r.x0 < 0 || r.z0 < 0 || r.x1 >= w || r.z1 >= room.d) fail(`ramp object (ramp ${i}) lies outside the plan`);
-    for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) if (room.plan[z][x] !== '.') fail(`ramp ${i} covers a cell that is not floor (x=${x} z=${z})`);
+    for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) {
+      if (room.plan[z][x] !== '.') fail(`ramp ${i} covers a cell that is not floor (x=${x} z=${z})`);
+      // a doorway's top is flat (floor of the cell + height); a slope inside it is not supported
+      if (room.doorHeights.has(z * w + x)) fail(`object ${fileIndex.ramps[i]} (ramp): fields "x" and "z" cover a doorway cell (x=${x} z=${z}); a ramp may stand next to a doorway, not in it`);
+    }
   }
   if (!room.sources.length) fail('no light source (add an object of type "sun" or "opening")');
   // every "=" cell must belong to a declared opening object

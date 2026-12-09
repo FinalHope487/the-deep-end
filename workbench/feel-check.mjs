@@ -298,5 +298,51 @@ for (const [name, feel] of feels) {
     report('gallery', 'the stepped passage joins dry and wet zones in both directions', there.x >= 10.0 && near(there.y, 0.3, 5e-3) && back.x <= 6.0 && near(back.y, 0.9, 5e-3), `dry to wet: x ${there.x.toFixed(2)} y ${there.y.toFixed(2)}; back: x ${back.x.toFixed(2)} y ${back.y.toFixed(2)}`);
   }
 }
+// 16. doorway advisories (components-plan item 7): ceiling, ramp in a doorway, and a doorway top lower than the body.
+// Every fixture is an in-memory edit of a room file; nothing is written.
+{
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(here, 'rooms', f), 'utf8'));
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const rejects = (name, json, ...needles) => { const { msg } = load(json); report('door-adv', name, !!msg && needles.every((n) => msg.includes(n)), msg || 'no error'); };
+  const loads = (name, json) => { const { room: rm, msg } = load(json); report('door-adv', name, !!rm, msg || 'loads'); };
+  const edit = (f, fn) => { const j = read(f); fn(j); return j; };
+  const doors = (j) => j.objects.map((o, i) => [o, i]).filter(([o]) => o.type === 'doorway');
+  const RAMP = (x, z) => ({ type: 'ramp', x, z, dir: 'E', from: 0, to: 0.15 });
+
+  // parser
+  rejects('doorway above the ceiling is rejected (names room, object index, type and field)', edit('pool15-doorways.room.json', (j) => { doors(j)[0][0].height = 4.1; }), 'pool15-doorways', 'object 3', 'doorway', 'height', 'ceiling');
+  rejects('doorway top is measured from the local floor (floor 0.9 m + 3.7 m > 4.5 m)', edit('component-gallery.room.json', (j) => { doors(j)[0][0].height = 3.7; }), 'component-gallery', 'object 5', 'height', 'ceiling');
+  loads('doorway whose top is exactly the ceiling loads', edit('pool15-doorways.room.json', (j) => { doors(j)[0][0].height = 4.0; }));
+  rejects('ramp over a doorway cell is rejected (names room, object index, type and fields)', edit('pool15-doorways.room.json', (j) => { j.objects.push(RAMP([14, 15], [7, 7])); }), 'pool15-doorways', 'object 11', 'ramp', '"x" and "z"', 'doorway');
+  loads('ramp next to a doorway loads', edit('pool15-doorways.room.json', (j) => { j.objects.push(RAMP([12, 13], [7, 7])); }));
+  rejects('the ramp rule does not depend on the order of objects (ramp listed before the doorways)', edit('pool15-doorways.room.json', (j) => { j.objects.unshift(RAMP([14, 15], [7, 7])); }), 'object 0', 'ramp', 'doorway');
+
+  // walking: first doorway of pool15-doorways, wall x 7 to 8 m, opening z 3 to 5 m; start west of it, walk east
+  const walkEast = (json, feel) => {
+    const rm = parseRoom(JSON.stringify(json)), wd = createWorld(rm);
+    let s = initialState(wd, 5.0, 4.0, wd.groundHeight(5.0, 4.0) + feel.eyeHeight, -Math.PI / 2, 0);
+    for (let i = 0; i < 6 * 120; i++) s = step(s, FWD, feel, wd, FIXED_DT);
+    return { s, wd };
+  };
+  const zeros = (j) => j.grids.plan.map((r) => '0'.repeat(r.length));
+  const setDigit = (rows, x0, x1, z0, z1, d) => rows.map((r, z) => (z >= z0 && z <= z1 ? r.slice(0, x0) + String(d).repeat(x1 - x0 + 1) + r.slice(x1 + 1) : r));
+  const passes = (name, json, feel) => { const { s } = walkEast(json, feel); report('door-adv', name, s.x > 8.0 + feel.radius, `end x ${s.x.toFixed(2)} (wall x 7 to 8)`); };
+  const stops = (name, json, feel) => { const { s } = walkEast(json, feel); report('door-adv', name, s.x > 6.0 && s.x <= 7.0 - feel.radius + 1e-3, `end x ${s.x.toFixed(2)} (wall starts at x 7)`); };
+  const low = (h, grid) => edit('pool15-doorways.room.json', (j) => { doors(j)[0][0].height = h; if (grid) j.grids.floor = grid(j); });
+
+  passes('a 2.6 m doorway is passed by the mid body (eye height 1.6 m)', low(2.6), mid);
+  stops('a 1.4 m doorway stops the mid body at the wall', low(1.4), mid);
+  passes('the same 1.4 m doorway is passed by a body of 1.2 m', low(1.4), { ...mid, eyeHeight: 1.2 });
+  stops('a doorway on a floor raised 0.3 m (top 1.7 m above 0) stops the body', low(1.4, (j) => setDigit(zeros(j), 14, 15, 6, 9, 2)), mid);
+  stops('stepping up 0.3 m before a doorway with a 1.8 m top stops the body (feet 0.3 + 1.6 m > 1.8 m)', low(1.8, (j) => setDigit(zeros(j), 10, 13, 6, 9, 2)), mid);
+  passes('a doorway exactly as high as the body is passed', low(1.6), mid);
+  {
+    const lo = parseRoom(JSON.stringify(low(1.4))), hi = parseRoom(JSON.stringify(low(2.6)));
+    const a = createWorld(lo).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight, mid.eyeHeight), b = createWorld(hi).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight, mid.eyeHeight);
+    const c = createWorld(lo).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight);
+    report('door-adv', 'world.blocked with a body height: low doorway true, normal doorway false; without a body height the doorway top is ignored', a === true && b === false && c === false, `low ${a}, normal ${b}, no height ${c}`);
+  }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

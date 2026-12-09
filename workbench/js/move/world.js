@@ -30,10 +30,15 @@ export function createWorld(room) {
 
   const closest = (cx, cz, x, z) => [Math.max(cx * u, Math.min((cx + 1) * u, x)), Math.max(cz * u, Math.min((cz + 1) * u, z))];
   // does this cell block a circle whose feet are at feetY? (height at the cell point nearest to the circle centre)
-  function cellBlocks(cx, cz, x, z, feetY, climb) {
+  // bodyHeight (0 = ignore): a doorway cell also blocks a body that does not fit under its top. The top is the cell's floor + the
+  // doorway height; the feet count as at least the cell's floor (a body that steps up into the doorway needs that much room too).
+  function cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight) {
     if (!isFloor(cx, cz)) return true;
     const [qx, qz] = closest(cx, cz, x, z);
-    return cellHeight(cx, cz, qx, qz) > feetY + climb;
+    const floorY = cellHeight(cx, cz, qx, qz);
+    if (floorY > feetY + climb) return true;
+    const doorH = room.doorHeights.get(cz * w + cx);
+    return doorH !== undefined && bodyHeight > 0 && Math.max(feetY, floorY) + bodyHeight > floorY + doorH + 1e-6;
   }
 
   function touching(x, z, r) {
@@ -44,9 +49,9 @@ export function createWorld(room) {
     return out;
   }
 
-  function blocked(x, z, feetY, radius, climb) {
+  function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
-      if (!cellBlocks(cx, cz, x, z, feetY, climb)) continue;
+      if (!cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)) continue;
       const [qx, qz] = closest(cx, cz, x, z);
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
@@ -54,11 +59,11 @@ export function createWorld(room) {
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
-  function resolve(x, z, feetY, radius, climb) {
+  function resolve(x, z, feetY, radius, climb, bodyHeight = 0) {
     const normals = [];
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
-      const cells = touching(x, z, radius).filter(([cx, cz]) => cellBlocks(cx, cz, x, z, feetY, climb)).map(([cx, cz]) => {
+      const cells = touching(x, z, radius).filter(([cx, cz]) => cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)).map(([cx, cz]) => {
         const [qx, qz] = closest(cx, cz, x, z);
         return { cx, cz, d2: (x - qx) ** 2 + (z - qz) ** 2 };
       }).sort((a, b) => a.d2 - b.d2);

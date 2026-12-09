@@ -34,8 +34,9 @@ export function step(s, intent, feel, world, dt) {
   const dvx = wx - vx, dvz = wz - vz, dl = Math.hypot(dvx, dvz);
   const maxd = (ml > 0 ? feel.accel : feel.decel) * dt;
   if (dl <= maxd) { vx = wx; vz = wz; } else { vx += (dvx / dl) * maxd; vz += (dvz / dl) * maxd; }
-  // move, then push out of walls and too-high steps; keep the velocity part that does not go into a wall
-  const r = world.resolve(s.x + vx * dt, s.z + vz * dt, s.y, feel.radius, feel.stepHeight);
+  // move, then push out of walls, too-high steps and doorways whose top is lower than the body (nominal eyeHeight, not the bobbing camera);
+  // keep the velocity part that does not go into a wall
+  const r = world.resolve(s.x + vx * dt, s.z + vz * dt, s.y, feel.radius, feel.stepHeight, feel.eyeHeight);
   for (const [nx, nz] of r.normals) {
     const dot = vx * nx + vz * nz;
     if (dot < 0) { vx -= dot * nx; vz -= dot * nz; }
