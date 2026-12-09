@@ -10,6 +10,8 @@ import { makeArchProfile, archHeadAt, archClearSpan } from './js/door-profile.js
 import { createWorld } from './js/move/world.js';
 import { createWalker } from './js/walk.js';
 import { buildSurfaces, makeSolid, buildWaterPlan } from './js/geometry.js';
+import { computeIndirect, verticalBoundaryCrossing } from './js/kit/indirect.js';
+import { lidTriangles } from './js/kit/lid.js';
 import { step, advance, createSim, initialState, checkFeel, FIXED_DT } from './js/move/mover.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1277,7 +1279,7 @@ const rayHit = (m, o, d, tmax) => {
   // a legal drop and spacing, but too many quads (4000 rungs 8 m wide): the work limit stops it before anything is built
   bad('4000 rungs of an 8 m wide ladder (over the 100000 quad limit)', [LD({ edge: [7.5, 7], width: 8, thickness: 0.001, standOff: 0.2, rungs: 4000 })], (j) => { j.unit = 1; j.floorStep = 2; j.ceiling = 20; for (let x = 3; x <= 11; x++) setCell(j.grids.floor, x, 6, '6'); }, '@L0', '"rungs"', 'quads');
   // the gallery without its ladders is the mesh of the commit before the ladders (railings and all), five arrays hashed
-  { const gj = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); gj.objects = gj.objects.filter((o) => o.type !== 'ladder' && !(o.type === 'camera' && o.name.startsWith('ladder')));
+  { const gj = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); gj.objects = gj.objects.filter((o) => o.type !== 'ladder' && o.type !== 'surfaceOpening' && !(o.type === 'camera' && (o.name.startsWith('ladder') || o.name.startsWith('surface-opening'))));
     const gm = buildSurfaces(parseRoom(JSON.stringify(gj)), mat), hh = crypto.createHash('sha256'); for (const k2 of ['pos', 'nor', 'uv', 'col', 'idx']) hh.update(JSON.stringify(gm[k2]));
     report('ladder', 'the gallery without its ladders has exactly the mesh it had before ladders existed (hash 08308055270e43ba, 19512 vertices)', hh.digest('hex').slice(0, 16) === '08308055270e43ba' && gm.pos.length / 3 === 19512, `${gm.pos.length / 3} vertices`); }
 
@@ -1326,6 +1328,138 @@ const rayHit = (m, o, d, tmax) => {
       gp.ladders.length === 2 && gp.ladders.every((r) => r.uprights.length === 2 && r.steps.length === 3 && r.brackets.length === 2) && near(d.lowY, 0.6, 1e-6) && near(d.highY, 1.42, 1e-9) && near(d.topY, 1.92, 1e-9) && near(w.lowY, 0, 1e-9) && near(w.highY, 0.82, 1e-9) && near(w.topY, 1.32, 1e-9)
       && [0.805, 1.01, 1.215].every((y, k) => near(rungMid(d)[k], y, 1e-6)) && [0.205, 0.41, 0.615].every((y, k) => near(rungMid(w)[k], y, 1e-6)) && w.steps[2].y0 < 0.6 && w.steps[2].y1 > 0.6
       && gs(5.58, 1.0, 2.2) && gs(6.0, 0.805, 2.21) && !gs(6.0, 0.9, 2.21) && gs(13.58, 0.5, 2.2) && gs(14.0, 0.205, 2.21) && !gs(14.0, 0.3, 2.21) && gp.cameras['ladder-dry'] && gp.cameras['ladder-wet'], `${gp.ladders.length} ladders`); }
+}
+// 24. ceiling and floor openings (components-plan item 17): parser, mesh, solid, walking, water, light and the shadow lid
+{
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const N = 15, setCell = (rows, x, z, ch) => { rows[z] = rows[z].slice(0, x) + ch + rows[z].slice(x + 1); };
+  const SO = (surface, x, z) => ({ type: 'surfaceOpening', surface, x, z });
+  const CEIL = SO('ceiling', [5, 8], [5, 8]), FLOOR = SO('floor', [5, 8], [5, 8]); // both cover x 2.5-4.5, z 2.5-4.5 (4 m2)
+  const mk = (objs, tweak, sun = true, digit = '2') => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push(digit.repeat(N)); }
+    const j = { id: 'hole-test', unit: 0.5, ceiling: 4, waterLevel: 0.6, grids: { plan, floor }, objects: [...(sun ? [{ type: 'sun', dir: [0.5, -1, 0.3] }] : []), { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const idxOf = (objs, k, sun = true) => objs.findIndex((o, n) => n === k) + (sun ? 2 : 1); // file index of objs[k]: the sun and the main camera come first
+  const bad = (name, objs, which, tweak, ...needles) => {
+    const { msg } = load(mk(objs, tweak)), at = `object ${idxOf(objs, which)} (surfaceOpening)`, res = needles.map((n) => n.replace('@', at));
+    report('hole', `${name} is rejected, naming ${res.join(' and ')}`, !!msg && msg.includes('room "hole-test"') && res.every((n) => msg.includes(n)), msg || 'LOADED');
+  };
+  const ok = (name, objs, tweak, check = () => true, sun = true) => { const { room: rm, msg } = load(mk(objs, tweak, sun)); report('hole', `${name} loads`, !!rm && check(rm), msg || 'loads'); };
+  const hh = (rm) => `${rm.ceilingOpeningCells.size}/${rm.floorOpeningCells.size}`;
+
+  // parser
+  ok('a ceiling hole', [CEIL], null, (r) => hh(r) === '16/0');
+  ok('a floor hole', [FLOOR], null, (r) => hh(r) === '0/16' && near(r.surfaceOpenings[0].floorY, 0.3, 1e-6));
+  ok('both holes in the same place', [CEIL, FLOOR], null, (r) => hh(r) === '16/16');
+  ok('both holes with the objects in the other order give the same masks', [FLOOR, CEIL], null, (r) => hh(r) === '16/16' && near(r.surfaceOpenings[0].floorY, 0.3, 1e-6));
+  ok('a room lit only by a ceiling hole (no sun, no wall opening)', [CEIL], null, (r) => r.ceilingOpeningCells.size === 16, false);
+  { const { msg } = load(mk([FLOOR], null, false)); report('hole', 'a room with only a floor hole and no other light is rejected: no light source', !!msg && msg.includes('no light source'), msg || 'LOADED'); }
+  ok('a floor hole at floor height 0 (floor digit 0)', [FLOOR], (j) => { j.grids.floor = j.grids.floor.map((r) => '0'.repeat(r.length)); }, (r) => r.surfaceOpenings[0].floorY === 0);
+  ok('two holes in the same surface with one cell between', [CEIL, SO('ceiling', [10, 11], [5, 8])]);
+  ok('a ceiling hole over a ramp and over a platform', [SO('ceiling', [5, 8], [5, 8]), { type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.6 }]);
+  ok('a ceiling hole against a wall (cell 1)', [SO('ceiling', [1, 3], [5, 6])]);
+  bad('a hole with an unknown surface', [SO('wall', [5, 8], [5, 8])], 0, null, '@', '"surface"');
+  for (const [name, x] of [['reversed', [8, 5]], ['not whole', [5.5, 8]], ['to 1e20', [5, 1e20]], ['negative', [-1, 3]]]) bad(`a hole with x ${name}`, [SO('ceiling', x, [5, 8])], 0, null, '@', '"x"');
+  bad('a hole on the outermost cells (x from 0)', [SO('ceiling', [0, 3], [5, 8])], 0, null, '@', 'outermost');
+  bad('a hole beyond the plan (z to 14)', [SO('ceiling', [5, 8], [5, 15])], 0, null, '@', 'outside the plan');
+  bad('two ceiling holes that overlap', [CEIL, SO('ceiling', [7, 9], [5, 8])], 1, null, '@', 'overlap or touch', 'object 2');
+  bad('two ceiling holes that touch along an edge', [CEIL, SO('ceiling', [9, 10], [5, 8])], 1, null, '@', 'overlap or touch');
+  bad('two floor holes that touch at a corner', [FLOOR, SO('floor', [9, 10], [9, 10])], 1, null, '@', 'overlap or touch');
+  bad('a hole under 0.001 m across (cell 0.0001 m)', [CEIL], 0, (j) => { j.unit = 1e-4; }, '@', 'under 0.001 m');
+  bad('a hole of unbounded size (cell 1e308)', [CEIL], 0, (j) => { j.unit = 1e308; }, '@', 'under 0.001 m');
+  bad('a hole over a wall cell', [CEIL], 0, (j) => setCell(j.grids.plan, 6, 6, '#'), '@', 'not floor');
+  bad('a hole over a doorway', [CEIL, { type: 'doorway', cell: [7, 7], side: 'N', width: 0.5, height: 2 }], 0, (j) => setCell(j.grids.plan, 7, 7, '#'), '@', 'doorway');
+  bad('a floor hole over a ramp', [FLOOR, { type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.6 }], 0, null, '@', 'ramp cell');
+  bad('a floor hole whose rim touches a ramp', [FLOOR, { type: 'ramp', x: [9, 10], z: [5, 8], dir: 'S', from: 0.3, to: 0.6 }], 0, null, '@', 'touch a ramp cell');
+  bad('a floor hole over a platform', [FLOOR, { type: 'platform', x: [6, 7], z: [6, 7], top: 0.9 }], 0, null, '@', 'platform or stairs');
+  bad('a floor hole whose rim touches stairs', [FLOOR, { type: 'stairs', x: [9, 12], z: [5, 8], dir: 'E', from: 0.3, to: 0.9, steps: 4 }], 0, (j) => { for (let z = 5; z <= 8; z++) setCell(j.grids.floor, 13, z, '6'); }, '@', 'platform or stairs');
+  bad('a floor hole whose rim has another height', [FLOOR], 0, (j) => setCell(j.grids.floor, 9, 6, '3'), '@', 'two heights');
+  bad('a floor hole whose rim is not complete (hole next to the wall)', [SO('floor', [1, 3], [5, 6])], 0, null, '@', 'not floor');
+  bad('a ceiling hole that meets a column', [CEIL, { type: 'column', center: [3.5, 3.5], shape: 'square', baseSize: 0.4, topSize: 0.4, height: 2 }], 0, null, '@', 'meet column object 3');
+  bad('a floor hole that meets a column', [FLOOR, { type: 'column', center: [3.5, 3.5], shape: 'square', baseSize: 0.4, topSize: 0.4, height: 2 }], 0, null, '@', 'meet column object 3');
+  bad('a floor hole that meets a railing', [FLOOR, { type: 'railing', from: [3, 3.5], to: [4, 3.5], height: 1, thickness: 0.1, postSpacing: 1 }], 0, null, '@', 'meet railing object 3');
+  ok('a ceiling hole over a railing', [CEIL, { type: 'railing', from: [3, 3.5], to: [4, 3.5], height: 1, thickness: 0.1, postSpacing: 1 }]);
+
+  // meshes: probes worked out from the fixture (floor 0.3, ceiling 4, holes x 2.5-4.5, z 2.5-4.5)
+  const room = (objs, digit = '2') => parseRoom(JSON.stringify(mk(objs, null, true, digit)));
+  const V = { none: room([]), ceil: room([CEIL]), floor: room([FLOOR]), both: room([CEIL, FLOOR]), floor0: room([FLOOR], '0'), none0: room([], '0') };
+  const M = Object.fromEntries(Object.entries(V).map(([k, rm]) => [k, buildSurfaces(rm, mat)]));
+  const area = (m) => { let a = 0; const P = (k) => m.pos.slice(3 * k, 3 * k + 3); for (let t = 0; t < m.idx.length; t += 3) { const p = P(m.idx[t]), q = P(m.idx[t + 1]), s = P(m.idx[t + 2]), e1 = q.map((v, i) => v - p[i]), e2 = s.map((v, i) => v - p[i]); a += Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]) / 2; } return a; };
+  const up = (k, x, z) => rayHit(M[k], [x, 1.0, z], [0, 1, 0], 6), down = (k, x, z) => rayHit(M[k], [x, 2.0, z], [0, -1, 0], 6);
+  report('hole', 'mesh: looking up from the middle of the hole hits no ceiling when there is a ceiling hole and does hit it (3.0 m up) without one; beside the hole it always hits at 3.0',
+    up('ceil', 3.5, 3.5) === null && up('both', 3.5, 3.5) === null && near(up('none', 3.5, 3.5), 3.0, 1e-3) && near(up('floor', 3.5, 3.5), 3.0, 1e-3) && ['none', 'ceil', 'floor', 'both'].every((k) => near(up(k, 2.0, 3.5), 3.0, 1e-3)), 'up');
+  report('hole', 'mesh: looking down from the middle of the hole hits no floor with a floor hole and does hit it (1.7 m down) without one; beside the hole it always hits at 1.7',
+    down('floor', 3.5, 3.5) === null && down('both', 3.5, 3.5) === null && near(down('none', 3.5, 3.5), 1.7, 1e-3) && near(down('ceil', 3.5, 3.5), 1.7, 1e-3) && ['none', 'ceil', 'floor', 'both'].every((k) => near(down(k, 2.0, 3.5), 1.7, 1e-3)), 'down');
+  const A = Object.fromEntries(Object.entries(M).map(([k, m]) => [k, area(m)]));
+  report('hole', 'mesh area: a ceiling hole removes 4 m2; a floor hole removes 4 m2 and adds the 8 x 0.3 = 2.4 m2 edge (net 1.6); both remove 5.6 m2; at floor height 0 the edge is absent (a floor hole removes exactly 4 m2)',
+    near(A.none - A.ceil, 4, 1e-6) && near(A.none - A.floor, 1.6, 1e-6) && near(A.none - A.both, 5.6, 1e-6) && near(A.none0 - A.floor0, 4, 1e-6), `${(A.none - A.ceil).toFixed(6)} ${(A.none - A.floor).toFixed(6)} ${(A.none - A.both).toFixed(6)} ${(A.none0 - A.floor0).toFixed(6)}`);
+  { const m = M.floor, tris = []; for (let t = 0; t < m.idx.length; t += 3) tris.push([0, 1, 2].map((q) => m.idx[t + q]));
+    const onPlane = (axis, v) => tris.filter((tr) => tr.every((i) => near(m.pos[3 * i + axis], v, 1e-9)) && tr.every((i) => m.pos[3 * i + 1] <= 0.3 + 1e-6));
+    const east = onPlane(0, 4.5), west = onPlane(0, 2.5), north = onPlane(2, 2.5), south = onPlane(2, 4.5), seam = onPlane(0, 3.0).concat(onPlane(2, 3.5));
+    const facing = (list, nx, nz) => list.length > 0 && list.every((tr) => tr.every((i) => near(m.nor[3 * i], nx, 1e-9) && near(m.nor[3 * i + 2], nz, 1e-9)));
+    report('hole', 'mesh: the edge of a floor hole has walls on all four sides that look into the hole (east wall faces -x ...), none on the seams inside it, all finite with valid indices',
+      facing(east.filter((tr) => tr.some((i) => m.pos[3 * i + 1] > 0.2)), -1, 0) && facing(west.filter((tr) => tr.some((i) => m.pos[3 * i + 1] > 0.2)), 1, 0) && facing(north.filter((tr) => tr.some((i) => m.pos[3 * i + 1] > 0.2)), 0, 1) && facing(south.filter((tr) => tr.some((i) => m.pos[3 * i + 1] > 0.2)), 0, -1)
+      && seam.filter((tr) => tr.some((i) => m.pos[3 * i + 1] > 0.1 && m.pos[3 * i + 1] < 0.29)).length === 0 && [m.pos, m.nor, m.uv, m.col].every((a) => a.every(Number.isFinite)) && m.idx.every((v) => v >= 0 && v < m.pos.length / 3), `${east.length} east, ${seam.length} on seams`); }
+  report('hole', 'mesh: the walls of a floor hole look into it (a ray from the middle of the hole at height 0.15 going +x hits at 1.0 m)', near(rayHit(M.floor, [3.5, 0.15, 3.5], [1, 0, 0], 3), 1.0, 1e-3) && near(rayHit(M.floor, [3.5, 0.15, 3.5], [0, 0, -1], 3), 1.0, 1e-3), 'x / z');
+
+  // solid: half-open on the hole, just as for every cell
+  { const S = Object.fromEntries(Object.entries(V).map(([k, rm]) => [k, makeSolid(rm)]));
+    report('hole', 'solid: above the ceiling it is open over a ceiling hole (and only there), below y 0 it is open under a floor hole (and only there); inside a floor hole the floor is not solid',
+      !S.ceil(3.5, 4.1, 3.5) && S.ceil(2.0, 4.1, 3.5) && S.none(3.5, 4.1, 3.5) && S.floor(3.5, 4.1, 3.5) && !S.floor(3.5, -0.1, 3.5) && S.floor(2.0, -0.1, 3.5) && S.ceil(3.5, -0.1, 3.5) && !S.floor(3.5, 0.1, 3.5) && S.floor(2.0, 0.1, 3.5) && S.ceil(3.5, 0.1, 3.5), 'probes');
+    report('hole', 'solid: the hole is half-open at its edges (x 2.5 is in, 2.4999 out, 4.4999 in, 4.5 out; z likewise)', !S.both(2.5, 4.1, 3.5) && S.both(2.4999, 4.1, 3.5) && !S.both(4.4999, 4.1, 3.5) && S.both(4.5, 4.1, 3.5) && !S.both(3.5, 4.1, 2.5) && S.both(3.5, 4.1, 4.5) && !S.both(2.5, -0.1, 3.5) && S.both(4.5, -0.1, 3.5), 'edges'); }
+
+  // walking: the whole rectangle blocks, at any height of the body
+  const walk = (rr, x, z0, yaw, secs, intent = FWD) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true, touch = null, log = []; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); log.push([s.x, s.y, s.z]); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; const dd = Math.hypot(s.x - Math.max(2.5, Math.min(4.5, s.x)), s.z - Math.max(2.5, Math.min(4.5, s.z))); if (dd < R - 1e-3) indep++; if (!touch && dd <= R + 0.02) touch = { x: s.x, z: s.z }; } return { s, overlap, indep, finite, touch, log, ww }; };
+  for (const [name, x, z, yaw, axis, want] of [['north', 3.5, 6.5, 0, 'z', 4.75], ['south', 3.5, 1.0, SOUTH, 'z', 2.25], ['west', 6.5, 3.5, WEST, 'x', 4.75], ['east', 1.0, 3.5, EAST, 'x', 2.25]]) {
+    for (const [label, level] of [['dry', 0], ['wet', 0.6]]) { const rr = room([FLOOR]); rr.waterLevel = level; const a = walk(rr, x, z, yaw, 6);
+      report('hole', `walking at a floor hole from the ${name} (${label}): stops ${R} m from its edge (${axis} ${want}), feet stay at floor height 0.3, never inside, water depth ${level ? 0.3 : 0}`,
+        a.finite && a.overlap === 0 && a.indep === 0 && near(a.s[axis], want, 0.02) && near(a.s.y, 0.3, 1e-5) && near(a.s.waterDepth, level ? 0.3 : 0, 1e-6), `${axis} ${a.s[axis].toFixed(3)} y ${a.s.y} depth ${a.s.waterDepth}`); } }
+  { const a = walk(room([FLOOR]), 5.0, 6.2, 0.6, 3);
+    report('hole', 'walking at a slant first reaches the hole edge, then moves more than 0.2 m along it, never inside', a.finite && a.overlap === 0 && a.indep === 0 && !!a.touch && Math.abs(a.s.x - a.touch.x) > 0.2, `touched at ${a.touch ? a.touch.x.toFixed(3) + ',' + a.touch.z.toFixed(3) : 'never'}`); }
+  { const a = walk(room([FLOOR]), 3.5, 6.5, 0, 3), c = walk(room([FLOOR]), a.s.x, a.s.z, 0, 2, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 });
+    report('hole', 'walking back from the edge: first stops at z 4.75, then leaves without sticking', near(a.s.z, 4.75, 0.02) && c.finite && c.overlap === 0 && c.indep === 0 && c.s.z > a.s.z + 1.0, `${a.s.z.toFixed(3)} -> ${c.s.z.toFixed(3)}`); }
+  { const w = createWorld(room([FLOOR])), b = (x, z, y = 0.3, bh = BODY) => w.blocked(x, z, y, R, CLIMB, bh);
+    report('hole', 'blocked: the circle corner is real (0.18 m off both corners is free, 0.17 m is blocked); a body at any height (feet 5 m) and a plan query (body height 0) are blocked in the middle; the edge is exact', !b(4.5 + 0.18, 4.5 + 0.18) && b(4.5 + 0.17, 4.5 + 0.17) && b(3.5, 3.5, 5) && b(3.5, 3.5, 0.3, 0) && b(4.76, 3.5) === false && b(4.74, 3.5) === true);
+    const r = w.resolve(3.5, 3.4, 0.3, R, CLIMB, BODY);
+    report('hole', 'resolve: a circle placed inside the hole is pushed out to a point R from the rectangle, finite', Number.isFinite(r.x) && Number.isFinite(r.z) && Math.hypot(r.x - Math.max(2.5, Math.min(4.5, r.x)), r.z - Math.max(2.5, Math.min(4.5, r.z))) >= R - 1e-6, `${r.x.toFixed(3)},${r.z.toFixed(3)}`);
+    report('hole', 'ground: the middle of the hole has no ground (Infinity, as for any place with no floor), the cell still has its floor height 0.3 and the water depth query stays finite', w.groundHeight(3.5, 3.5) === Infinity && near(w.cellHeight(6, 6, 3.5, 3.5), 0.3, 1e-6) && w.groundHeight(2.0, 3.5) !== Infinity); }
+  { const a = walk(room([CEIL]), 3.5, 6.5, 0, 3), b = walk(room([]), 3.5, 6.5, 0, 3);
+    report('hole', 'a ceiling hole changes nothing for walking: the walk through its middle is the same step by step as without it, and walking at a ceiling hole is not blocked', JSON.stringify(a.log) === JSON.stringify(b.log) && a.s.z < 2.5, `z ${a.s.z.toFixed(3)}`); }
+
+  // water stays one flat plane
+  { const WP = Object.fromEntries(Object.entries(V).map(([k, rm]) => [k, JSON.stringify(buildWaterPlan(rm))]));
+    const dry = ['none', 'ceil', 'floor', 'both'].map((k) => { const rr = room(k === 'none' ? [] : k === 'ceil' ? [CEIL] : k === 'floor' ? [FLOOR] : [CEIL, FLOOR]); rr.waterLevel = 0; return buildWaterPlan(rr).pos.length; });
+    const wp = buildWaterPlan(V.floor);
+    report('hole', 'water: the water plan is the same with and without holes (13 x 13 cells = 42.25 m2, also over a floor hole); with water level 0 there is none', ['ceil', 'floor', 'both'].every((k) => WP[k] === WP.none) && wp.pos.length / 12 === 169 && dry.every((n) => n === 0), `${wp.pos.length / 12} cells`); }
+
+  // light: the crossing of the ceiling and floor planes is judged where the ray really crosses, and the real gather and lid agree
+  { const rm = V.both, X = (a, b) => verticalBoundaryCrossing(rm, a, b);
+    report('hole', 'crossing: straight up through the hole is sky; straight up into the closed ceiling is solid; slanted with the crossing inside the hole and the end outside is still sky; slanted with the crossing outside and the end inside is solid; down through a floor hole is void; into the closed floor is solid; no crossing is null',
+      X([3.5, 3.9, 3.5], [3.5, 4.2, 3.5]) === 'sky' && X([2.0, 3.9, 3.5], [2.0, 4.2, 3.5]) === 'solid' && X([4.3, 3.9, 3.5], [4.7, 4.3, 3.5]) === 'sky' && X([2.2, 3.9, 3.5], [2.6, 4.5, 3.5]) === 'solid' && X([3.5, 0.2, 3.5], [3.5, -0.2, 3.5]) === 'void' && X([2.0, 0.2, 3.5], [2.0, -0.2, 3.5]) === 'solid' && X([3.5, 1, 3.5], [3.5, 2, 3.5]) === null && X([-1, 3.9, 3.5], [-1, 4.2, 3.5]) === 'solid', 'cases'); }
+  { const light = { sunColor: [0, 0, 0], sunStrength: 0, skyTop: [1, 1, 1], skyHorizon: [1, 1, 1], skyStrength: 1, ambientFloor: 0, bounceGain: 0 };
+    const gather = (rm, nor, y) => { const g = computeIndirect(rm, makeSolid(rm), { pos: [3.5, y, 3.5], nor }, light, mat); return g[0] + g[1] + g[2]; };
+    const sky = gather(V.ceil, [0, 1, 0], 0.5), shut = gather(V.none, [0, 1, 0], 0.5), downFloor = gather(V.floor, [0, -1, 0], 1.0), downShut = gather(V.none, [0, -1, 0], 1.0), noWin = gather(V.both, [0, 1, 0], 0.5);
+    report('hole', 'indirect light: a point under a ceiling hole gets sky light, the same point under a closed ceiling gets none; looking down into a floor hole gets none (no sky below)', sky > 0.3 && shut === 0 && downFloor === 0 && downShut === 0 && noWin > 0.3, `under hole ${sky.toFixed(3)}, closed ${shut}, down ${downFloor}`); }
+  { const tris = lidTriangles(V.both), inTri = (p, q, r, x, z) => { const d = (a, b, c) => (a[0] - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (a[1] - c[1]); const s1 = d([x, z], [p[0], p[2]], [q[0], q[2]]), s2 = d([x, z], [q[0], q[2]], [r[0], r[2]]), s3 = d([x, z], [r[0], r[2]], [p[0], p[2]]); return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0)); };
+    const covered = (x, z) => { for (let t = 0; t < tris.length; t += 9) if (inTri([tris[t], tris[t + 1], tris[t + 2]], [tris[t + 3], tris[t + 4], tris[t + 5]], [tris[t + 6], tris[t + 7], tris[t + 8]], x, z)) return true; return false; };
+    let gaps = 0, intruders = 0; for (let ix = 0; ix < 150; ix++) for (let iz = 0; iz < 150; iz++) { const x = 0.025 + ix * 0.05, z = 0.025 + iz * 0.05, inHole = x > 2.5 && x < 4.5 && z > 2.5 && z < 4.5; if (inHole && covered(x, z)) intruders++; if (!inHole && !covered(x, z)) gaps++; }
+    let a = 0; for (let t = 0; t < tris.length; t += 9) a += Math.abs((tris[t + 3] - tris[t]) * (tris[t + 8] - tris[t + 2]) - (tris[t + 6] - tris[t]) * (tris[t + 5] - tris[t + 2])) / 2;
+    report('hole', 'sun lid: the shadow lid has 38 triangles at the ceiling plane, covers 7.5 x 7.5 - 4 = 52.25 m2, leaves the ceiling hole open and leaves no gap anywhere else', tris.length === 38 * 9 && near(a, 52.25, 1e-6) && tris.every((v, k) => k % 3 !== 1 || v === 4) && intruders === 0 && gaps === 0, `${tris.length / 9} triangles, area ${a}, ${intruders} inside the hole, ${gaps} gaps`);
+    report('hole', 'sun lid: without ceiling holes lidTriangles still covers the whole 7.5 x 7.5 plan', (() => { const t2 = lidTriangles(V.none); let s = 0; for (let t = 0; t < t2.length; t += 9) s += Math.abs((t2[t + 3] - t2[t]) * (t2[t + 8] - t2[t + 2]) - (t2[t + 6] - t2[t]) * (t2[t + 5] - t2[t + 2])) / 2; return near(s, 56.25, 1e-6); })()); }
+
+  // the gallery's own holes
+  { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gs = makeSolid(gp), gw = createWorld(gp);
+    const sOf = (surface) => gp.surfaceOpenings.filter((o) => o.surface === surface);
+    report('hole', 'gallery: 4 holes (2 ceiling, 2 floor), 12 ceiling cells and 8 floor cells, floor edge heights 0.9 dry and 0.3 wet, cameras surface-opening-dry/wet; the holes are open to light and walking exactly where they are and the floor beside them is still there',
+      gp.surfaceOpenings.length === 4 && sOf('ceiling').length === 2 && sOf('floor').length === 2 && gp.ceilingOpeningCells.size === 12 && gp.floorOpeningCells.size === 8 && near(sOf('floor')[0].floorY, 0.9, 1e-6) && near(sOf('floor')[1].floorY, 0.3, 1e-6)
+      && !gs(5.2, gp.ceiling + 0.1, 5.5) && gs(4.4, gp.ceiling + 0.1, 5.5) && !gs(13.2, gp.ceiling + 0.1, 5.5) && !gs(6.5, -0.1, 5.5) && gs(5.5, -0.1, 5.5) && !gs(14.5, -0.1, 5.5)
+      && gw.groundHeight(6.5, 5.5) === Infinity && gw.groundHeight(14.5, 5.5) === Infinity && gw.groundHeight(5.5, 5.5) !== Infinity && gp.cameras['surface-opening-dry'] && gp.cameras['surface-opening-wet'], `${gp.surfaceOpenings.length} holes`); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

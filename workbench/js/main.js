@@ -47,7 +47,7 @@ async function boot() {
   for (const kind of Object.keys(ids)) look[kind] = await loadPreset(kind, ids[kind]);
   const checkLight = () => {
     if (look.light.sunStrength > 0 && !room.sources.some((s) => s.type === 'sun')) throw new Error('light preset has a sun but the room declares no object of type "sun"');
-    if (look.light.skyStrength > 0 && !room.sources.some((s) => s.type === 'opening')) throw new Error('light preset has sky light but the room declares no object of type "opening"');
+    if (look.light.skyStrength > 0 && !room.sources.some((s) => s.type === 'opening') && room.ceilingOpeningCells.size === 0) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
   };
   checkLight();
 

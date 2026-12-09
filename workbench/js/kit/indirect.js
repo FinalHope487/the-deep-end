@@ -7,6 +7,19 @@ const MAX_DIST = 14;
 const STEP = 0.3;
 
 
+// A segment from `from` to `to` ([x,y,z] each) that crosses the ceiling plane (y = H, going up) or the floor plane (y = 0, going down) of a room, judged at the point where it
+// really crosses: "sky" through a ceiling opening, "void" through a floor opening, "solid" through the closed surface, null when it crosses neither.
+export function verticalBoundaryCrossing(room, from, to) {
+  const H = room.ceiling, u = room.unit;
+  let by;
+  if (from[1] <= H && to[1] > H) by = H; else if (from[1] >= 0 && to[1] < 0) by = 0; else return null;
+  const t = (by - from[1]) / (to[1] - from[1]);
+  const cx = Math.floor((from[0] + t * (to[0] - from[0])) / u), cz = Math.floor((from[2] + t * (to[2] - from[2])) / u);
+  if (cx < 0 || cz < 0 || cx >= room.w || cz >= room.d) return 'solid';
+  const k = cz * room.w + cx;
+  return by === H ? (room.ceilingOpeningCells.has(k) ? 'sky' : 'solid') : (room.floorOpeningCells.has(k) ? 'void' : 'solid');
+}
+
 export function computeIndirect(room, solid, surf, light, mat) {
   const { pos, nor } = surf;
   const n = pos.length / 3;
@@ -28,9 +41,17 @@ export function computeIndirect(room, solid, surf, light, mat) {
   }
 
   const outside = (x, z) => x < 0 || z < 0 || x > W || z > D;
+  const hasOpen = room.ceilingOpeningCells.size > 0 || room.floorOpeningCells.size > 0; // item 17: only these rooms look at the ceiling and floor planes
   function sunVisible(x, y, z) {
+    let ax = x, ay = y, az = z;
     for (let t = 0.1; t < 40; t += 0.35) {
       const px = x + L[0] * t, py = y + L[1] * t, pz = z + L[2] * t;
+      if (hasOpen) {
+        const cr = verticalBoundaryCrossing(room, [ax, ay, az], [px, py, pz]);
+        ax = px; ay = py; az = pz;
+        if (cr === 'sky') return true;
+        if (cr === 'void' || cr === 'solid') return false;
+      }
       if (solid(px, py, pz)) return false;
       if (outside(px, pz) && py > 0 && py < H) return true;
     }
@@ -56,21 +77,25 @@ export function computeIndirect(room, solid, surf, light, mat) {
       const [sa0, sb0, sc] = samples[s];
       const sa = sa0 * cr - sb0 * sr, sb = sa0 * sr + sb0 * cr;
       const dx = tx * sa + bx * sb + nx * sc, dy = ty * sa + by * sb + ny * sc, dz = tz * sa + bz * sb + nz * sc;
+      let ax = px, ay = py, az = pz; // the previous sample of this ray (its origin for the first step)
       for (let t = 0.1; t < MAX_DIST; t += STEP) {
         const qx = px + dx * t, qy = py + dy * t, qz = pz + dz * t;
-        if (outside(qx, qz) && qy > 0 && qy < H) { // escaped through an opening: sky
+        let forcedHn = null, cr = null;
+        if (hasOpen) { cr = verticalBoundaryCrossing(room, [ax, ay, az], [qx, qy, qz]); ax = qx; ay = qy; az = qz; if (cr === 'void') break; if (cr === 'solid') forcedHn = [0, dy > 0 ? -1 : 1, 0]; }
+        if (cr === 'sky' || (!forcedHn && outside(qx, qz) && qy > 0 && qy < H)) { // escaped through an opening: sky
           const k = Math.max(0, Math.min(1, dy)) ;
           r[0] += (skyHor[0] + (skyTop[0] - skyHor[0]) * k) * skyK;
           r[1] += (skyHor[1] + (skyTop[1] - skyHor[1]) * k) * skyK;
           r[2] += (skyHor[2] + (skyTop[2] - skyHor[2]) * k) * skyK;
           break;
         }
-        if (!solid(qx, qy, qz)) continue;
+        if (!forcedHn && !solid(qx, qy, qz)) continue;
         {
           // entry axis -> hit normal
           const bx2 = qx - dx * STEP, by2 = qy - dy * STEP, bz2 = qz - dz * STEP;
-          let hn;
-          if (!solid(bx2, qy, qz)) hn = [-Math.sign(dx), 0, 0];
+          let hn = forcedHn;
+          if (hn) { /* a crossing of the closed ceiling or floor plane: the normal looks into the room */ }
+          else if (!solid(bx2, qy, qz)) hn = [-Math.sign(dx), 0, 0];
           else if (!solid(qx, qy, bz2)) hn = [0, 0, -Math.sign(dz)];
           else hn = [0, -Math.sign(dy), 0];
           const a0 = albedo(hn);

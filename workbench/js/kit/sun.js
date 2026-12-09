@@ -1,5 +1,6 @@
 // K3: sun with shadows. Direction comes from the room's `source: sun` line, colour and strength from the light preset.
 import * as THREE from 'three';
+import { lidTriangles } from './lid.js';
 
 export function addSun(scene, room, preset) {
   const src = room.sources.find((s) => s.type === 'sun');
@@ -19,10 +20,18 @@ export function addSun(scene, room, preset) {
   sh.bias = -0.00015; sh.normalBias = 0.008;
   sh.radius = preset.shadowSoftness;
   // shadow-only lid just above the wall tops: stops light creeping over the top 1-2 cm of walls
-  const lid = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
-  lid.rotation.x = Math.PI / 2; lid.position.set(W / 2, room.ceiling + 0.04, D / 2);
+  // With ceiling openings (item 17) the lid is built from strips that leave the openings out, at the ceiling plane itself so that an oblique ray is not shifted past the edge.
+  const lidMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+  const lid = new THREE.Mesh(room.ceilingOpeningCells.size ? lidStrips(room, lidMat) : new THREE.PlaneGeometry(W, D), lidMat);
+  if (room.ceilingOpeningCells.size) lid.position.set(0, 0, 0); else { lid.rotation.x = Math.PI / 2; lid.position.set(W / 2, room.ceiling + 0.04, D / 2); }
   lid.castShadow = true; lid.renderOrder = -2;
   scene.add(light, light.target, lid);
   light.userData.lid = lid; // so that the caller can remove the lid together with the light
   return light;
+}
+
+function lidStrips(room) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(lidTriangles(room), 3));
+  return g;
 }

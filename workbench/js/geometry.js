@@ -25,12 +25,14 @@ export function makeSolid(room) {
   const columnsAt = new Map(); // cell index -> columns whose widest section covers that cell
   for (const c of room.columns) for (const [cx, cz] of columnFootprintCells(c, u)) { const k = cz * w + cx; (columnsAt.get(k) ?? columnsAt.set(k, []).get(k)).push(c); }
   return (x, y, z) => {
-    if (y < 0 || y > H) return true;
-    const cx = Math.floor(x / u), cz = Math.floor(z / u);
-    if (cx < 0 || cz < 0 || cx >= w || cz >= d) return false;
+    const cx = Math.floor(x / u), cz = Math.floor(z / u), inPlan = cx >= 0 && cz >= 0 && cx < w && cz < d;
+    if (y > H) return !(inPlan && room.ceilingOpeningCells.has(cz * w + cx)); // open above a skylight
+    const hole = inPlan && room.floorOpeningCells.has(cz * w + cx); // no floor there: nothing is solid below it either
+    if (y < 0) return !hole;
+    if (!inPlan) return false;
     const i = cz * w + cx, g = grid[i];
     if (g === 0) {
-      if (y < ground(x, z)) return true;
+      if (!hole && y < ground(x, z)) return true;
       const arch = room.archCells.get(i);
       if (arch) { if (y > arch.baseY + archHeadAt(arch.profile, archLateral(arch, x, z))) return true; } // the curved head, not its crown
       else if (dh.has(i) && y > ground(x, z) + dh.get(i)) return true;
@@ -129,9 +131,10 @@ export function buildSurfaces(room, mat) {
         const h = (x, z) => world.cellHeight(cx, cz, x, z);
         const y00 = h(x0, z0), y10 = h(x0 + u, z0), y01 = h(x0, z0 + u), y11 = h(x0 + u, z0 + u);
         const ay = y10 - y00, by = y01 - y00, nl = Math.hypot(ay * u, u * u, by * u);
-        quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl]);
-        const top = topAt(cx, cz), arch = room.archCells.get(cz * room.w + cx);
-        if (arch) archSoffit(arch, cx, cz); else quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0]);
+        const key = cz * room.w + cx;
+        if (!room.floorOpeningCells.has(key)) quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl]); // item 17: a floor hole has no floor
+        const top = topAt(cx, cz), arch = room.archCells.get(key);
+        if (arch) archSoffit(arch, cx, cz); else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0]); // item 17: a skylight has no ceiling
         const ramped = world.isRamp(cx, cz);
         for (const [dx, dz] of dirs) {
           const nc = cellAt(room, cx + dx, cz + dz);
@@ -141,6 +144,8 @@ export function buildSurfaces(room, mat) {
           const edge = dx === 1 ? { o: [x0 + u, eh, z0], a: [0, 0, u] } : dx === -1 ? { o: [x0, eh, z0], a: [0, 0, u] }
             : dz === 1 ? { o: [x0, eh, z0 + u], a: [u, 0, 0] } : { o: [x0, eh, z0], a: [u, 0, 0] };
           const n = [-dx, 0, -dz];
+          // item 17: the edge of a floor hole (face class `reveal` in item 5): a wall from the bottom (y 0) up to the floor beside it, looking into the hole
+          if (nc === '.' && room.floorOpeningCells.has((cz + dz) * room.w + cx + dx) && !room.floorOpeningCells.has(cz * room.w + cx) && y00 > 1e-6) { quad(dx === 1 ? [x0 + u, 0, z0] : dx === -1 ? [x0, 0, z0] : dz === 1 ? [x0, 0, z0 + u] : [x0, 0, z0], edge.a, [0, y00, 0], [dx, 0, dz]); continue; }
           const narch = nc === '.' ? room.archCells.get((cz + dz) * room.w + cx + dx) : undefined;
           if (narch) { // an arch cell next to this one: the face is cut along the curve (arch to arch: no face)
             if (!arch && (narch.axis === 'x' ? dz !== 0 : dx !== 0)) archMouth(narch, cx, cz, dx, dz, top);

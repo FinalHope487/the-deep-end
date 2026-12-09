@@ -1,6 +1,6 @@
 {
   "id": "component-gallery",
-  "note": "Evidence room for the shape components (components-plan items 6 to 15). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Arches (item 10): a wall at z 16-17 m with two round and two shallow arches per zone. Platforms (item 11): a low platform (rise 0.32 m, walkable) and a high island (rise 0.82 m, a step too tall) at z 0.5-2 m in each zone; in the wet zone the low one is under water and the island shows 0.22 m above it. Stairs (item 13): three steps at z 8-9.5 m rising 0.15 m each toward +z, dry 0.9 to 1.35 m, wet 0.3 to 0.75 m, so the wet flight climbs out of the water. Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
+  "note": "Evidence room for the shape components (components-plan items 6 to 15 and 17). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Arches (item 10): a wall at z 16-17 m with two round and two shallow arches per zone. Platforms (item 11): a low platform (rise 0.32 m, walkable) and a high island (rise 0.82 m, a step too tall) at z 0.5-2 m in each zone; in the wet zone the low one is under water and the island shows 0.22 m above it. Stairs (item 13): three steps at z 8-9.5 m rising 0.15 m each toward +z, dry 0.9 to 1.35 m, wet 0.3 to 0.75 m, so the wet flight climbs out of the water. Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
   "unit": 0.5,
   "ceiling": 4.5,
   "waterLevel": 0.6,
@@ -158,6 +158,12 @@
     {"type": "ladder", "edge": [6.0, 2.0], "side": "S", "width": 0.9, "thickness": 0.06, "standOff": 0.18, "handHeight": 0.5, "rungs": 3},
     {"type": "ladder", "edge": [14.0, 2.0], "side": "S", "width": 0.9, "thickness": 0.06, "standOff": 0.18, "handHeight": 0.5, "rungs": 3},
     {"type": "camera", "name": "ladder-dry", "pos": [4.25, 2.45, 3.9], "look": [6.0, 1.25, 2.12]},
-    {"type": "camera", "name": "ladder-wet", "pos": [12.25, 1.85, 3.9], "look": [14.0, 0.65, 2.12]}
+    {"type": "camera", "name": "ladder-wet", "pos": [12.25, 1.85, 3.9], "look": [14.0, 0.65, 2.12]},
+    {"type": "surfaceOpening", "surface": "ceiling", "x": [9, 11], "z": [10, 11]},
+    {"type": "surfaceOpening", "surface": "floor", "x": [12, 13], "z": [10, 11]},
+    {"type": "surfaceOpening", "surface": "ceiling", "x": [25, 27], "z": [10, 11]},
+    {"type": "surfaceOpening", "surface": "floor", "x": [28, 29], "z": [10, 11]},
+    {"type": "camera", "name": "surface-opening-dry", "pos": [2.25, 2.5, 4.9], "look": [6.0, 2.65, 5.5]},
+    {"type": "camera", "name": "surface-opening-wet", "pos": [10.25, 1.9, 4.9], "look": [14.0, 2.05, 5.5]}
   ]
 }

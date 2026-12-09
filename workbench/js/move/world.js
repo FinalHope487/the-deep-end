@@ -14,7 +14,7 @@ export function createWorld(room) {
     if (!DIRS.has(r.dir)) throw new Error(`ramp dir must be N, E, S or W, got "${r.dir}"`);
     for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) rampOf[z * w + x] = i;
   });
-  const isFloor = (cx, cz) => cx >= 0 && cz >= 0 && cx < w && cz < d && room.plan[cz][cx] === '.';
+  const isFloor = (cx, cz) => cx >= 0 && cz >= 0 && cx < w && cz < d && room.plan[cz][cx] === '.' && !room.floorOpeningCells.has(cz * w + cx);
 
   // height of floor cell (cx,cz) at the point (x,z) inside it
   function cellHeight(cx, cz, x, z) {
@@ -35,7 +35,9 @@ export function createWorld(room) {
   // does this cell block a circle whose feet are at feetY? (height at the cell point nearest to the circle centre)
   // bodyHeight (0 = ignore): a doorway cell also blocks a body that does not fit under its top. The top is the cell's floor + the
   // doorway height; the feet count as at least the cell's floor (a body that steps up into the doorway needs that much room too).
+  const floorHoles = room.surfaceOpenings.filter((o) => o.surface === 'floor'); // a hole blocks as one rectangle, whatever the height of the body
   function cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight) {
+    if (cx >= 0 && cz >= 0 && cx < w && cz < d && room.floorOpeningCells.has(cz * w + cx)) return false; // handled whole by holeHit
     if (!isFloor(cx, cz)) return true;
     const [qx, qz] = closest(cx, cz, x, z);
     const floorY = cellHeight(cx, cz, qx, qz);
@@ -113,6 +115,7 @@ export function createWorld(room) {
     return rectContact(x, z, radius, b.x0, b.z0, b.x1, b.z1);
   }
 
+  const holeHit = (o, x, z, radius) => rectContact(x, z, radius, o.bounds.x0, o.bounds.z0, o.bounds.x1, o.bounds.z1);
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
       if (!cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)) continue;
@@ -120,7 +123,7 @@ export function createWorld(room) {
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
     return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
-      || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null);
+      || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null);
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
@@ -156,8 +159,8 @@ export function createWorld(room) {
       }
       const hit = archContacts(x, z, feetY, radius, climb, bodyHeight)[0]; // arch heads after the columns; one push per pass, then everything is checked again
       if (hit) { x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true; normals.push([hit.nx, hit.nz]); }
-      for (const r of [...room.railings, ...room.ladders]) { // railings and ladders after the arches: the next pass checks the walls again
-        const rh = barrierHit(r, x, z, feetY, radius, climb, bodyHeight);
+      for (const r of [...room.railings, ...room.ladders, ...floorHoles]) { // railings, ladders and floor holes after the arches: the next pass checks the walls again
+        const rh = r.surface ? holeHit(r, x, z, radius) : barrierHit(r, x, z, feetY, radius, climb, bodyHeight);
         if (!rh) continue;
         x += rh.nx * rh.push; z += rh.nz * rh.push; moved = true; normals.push([rh.nx, rh.nz]);
       }
