@@ -27,7 +27,7 @@ uniform sampler2D tRefl; uniform mat4 texMat;
 uniform sampler2D tWet; uniform vec2 wetSize; uniform mat3 uvToPlane; // where the water is (1 per cell), and reflection uv -> water-plane x, z
 uniform vec3 tint, bodyLight, sunCol, sunToward;
 uniform int rStyle;
-uniform float absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, glint, glintSize, tintWeight, haze, ambientTint;
+uniform float absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
 varying vec3 vW;
 #ifdef DEEP_TINT
 uniform vec3 deepTint;
@@ -100,7 +100,10 @@ void main(){
   float F = f0 + (1.0-f0)*pow(1.0-nv, 5.0);
   F = clamp(F*reflStrength + (reflStrength-1.0)*0.0, 0.0, 1.0);
   vec4 tc = texMat * vec4(vW,1.0);
-  vec2 uv = tc.xy/tc.w + N.xz*distort;
+  // artistic, not physical: keep the offset up to 1 / distortFalloff metres from the camera, then shrink it with 1 / distance (0 = off, the old offset)
+  float uvDistort = distort;
+  if (distortFalloff > 0.0) uvDistort /= max(1.0, length(cameraPosition - vW) * distortFalloff);
+  vec2 uv = tc.xy/tc.w + N.xz*uvDistort;
   // the rippled sample reflects another point of the water plane; if that point is not over water (inside a wall), the mirror pass saw through
   // the wall cut away by the clip plane (sky, the next room): take the undistorted sample instead
   // (a rippled uv outside the reflection texture, or a plane point outside the room, also falls back)
@@ -198,7 +201,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
       absorb: { value: preset.absorption }, tintWeight: { value: preset.tintWeight }, haze: { value: preset.haze }, ambientTint: { value: preset.ambientTint }, reflStrength: { value: preset.reflection }, f0: { value: preset.f0 },
       depth: { value: room.waterLevel }, time: { value: 0 },
       rScale: { value: preset.rippleScale }, rSpeed: { value: preset.rippleSpeed }, rAmp: { value: preset.rippleAmp },
-      distort: { value: preset.distort }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
+      distort: { value: preset.distort }, distortFalloff: { value: preset.distortFalloff ?? 0 }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
       ...(localLight !== null ? { sunScatter: { value: preset.sunScatter ?? 0 }, floorPathCap: { value: preset.floorPathCap ?? 16 } } : {}),
       ...(deep ? { deepTint: { value: lin(preset.deepTint) }, deepStrength: { value: preset.deepStrength }, deepDepth: { value: preset.deepDepth } } : {}),
     },

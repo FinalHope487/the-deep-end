@@ -40,6 +40,7 @@ export const PARAMS = {
     r('f0', 'Reflection at face-on (f0)', 'reflection', 0, 1, 0.01, 0.1),
     r('reflectionScale', 'Reflection resolution', 'reflection', 0.05, 1, 0.05, 0.6, 'advanced'),
     r('distort', 'Reflection distortion', 'reflection', 0, 0.3, 0.005, 0.07, 'advanced'),
+    r('distortFalloff', 'Distortion distance falloff (1/m)', 'reflection', 0, 1, 0.01, 0, 'advanced'),
     s('rippleStyle', 'Ripple style', 'ripple shape', ['noise', 'waves', 'mixed', 'warped', 'warped-low'], 'noise'),
     r('rippleScale', 'Ripple scale', 'ripple shape', 0.5, 12, 0.1, 2.2),
     r('rippleAmp', 'Ripple height', 'ripple shape', 0, 0.4, 0.005, 0.07),
