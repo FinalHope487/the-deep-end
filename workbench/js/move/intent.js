@@ -22,6 +22,7 @@ export function createIntent(canvas) {
   };
   const pMove = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (!(e.buttons & 1)) { drag = null; return; } // the release was missed (e.g. Alt+Tab mid-drag): end the drag
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.moved += Math.abs(dx) + Math.abs(dy);
     lookX += dx * MOUSE; lookY += dy * MOUSE; drag.x = e.clientX; drag.y = e.clientY;
