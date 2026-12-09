@@ -10,3 +10,8 @@ user 答得不清楚時，刪掉原題，把未決的問題點寫成新的問題
 規則見 `docs/procedures/questions.md`。
 
 ---
+
+## Q48 · 冷審查要不要改用 ChatGPT，並把它寫進 `docs/project-rules.md` 的授權？
+
+**為什麼有這題**：user 要補做 `64802d3`（左鍵拖曳轉視角）的冷審查，並問會不會用 ChatGPT。`docs/cold-review.md` 規定審查者依序選：全新獨立子代理 → 另一個 agent 工具（只有 `docs/project-rules.md` 明列該工具與授權範圍才可用）→ 主 session 自查。`docs/project-rules.md`〈授權〉目前只有「push `main` 放行」，沒列 ChatGPT；新增授權只能來自 user 明說。
+**沒答會怎樣**：冷審查照預設用全新的獨立子代理。
