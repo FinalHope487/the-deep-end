@@ -1,13 +1,38 @@
-// Layer 3 (shell): keyboard, mouse (pointer lock) and touch become one intent {moveX, moveZ, lookDX, lookDY}.
+// Layer 3 (shell): keyboard, mouse and touch become one intent {moveX, moveZ, lookDX, lookDY}.
 // moveX +1 = right, moveZ +1 = forward; look in radians (+x = turn right, +y = look down), summed until read.
+// Mouse look has two ways: a click without a drag asks for pointer lock (then plain mouse moves look; Esc ends it),
+// and a left-button drag looks without the lock. The built-in browser of the Claude app refuses pointer lock,
+// so the drag is the way there.
 export function createIntent(canvas) {
   const keys = new Set();
   let enabled = false, lookX = 0, lookY = 0;
-  let stick = null, look = null, sx = 0, sy = 0;
+  let stick = null, look = null, sx = 0, sy = 0, drag = null;
   const STICK = 60; // px of drag for full speed
+  const MOUSE = 0.004; // radians per px of mouse drag
+  const DRAG_MIN = 4; // px: a press that moves less than this is a click (asks for pointer lock)
+  const locked = () => document.pointerLockElement === canvas;
   const kd = (e) => keys.add(e.code), ku = (e) => keys.delete(e.code);
-  const mm = (e) => { if (document.pointerLockElement === canvas) { lookX += e.movementX * 0.0022; lookY += e.movementY * 0.0022; } };
-  const click = () => canvas.requestPointerLock?.();
+  // pointer lock: plain mouse moves look while the lock holds
+  const mm = (e) => { if (locked()) { lookX += e.movementX * 0.0022; lookY += e.movementY * 0.0022; } };
+  // drag: hold the left button on the picture and drag to look (touch has its own handlers below)
+  const pDown = (e) => {
+    if (e.pointerType === 'touch' || e.button !== 0 || locked()) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+    canvas.setPointerCapture(e.pointerId); // keeps the drag when the cursor leaves the picture
+  };
+  const pMove = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.moved += Math.abs(dx) + Math.abs(dy);
+    lookX += dx * MOUSE; lookY += dy * MOUSE; drag.x = e.clientX; drag.y = e.clientY;
+  };
+  const pUp = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const click = e.type === 'pointerup' && drag.moved < DRAG_MIN;
+    drag = null;
+    if (click) { try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* refused: the drag still works */ } }
+  };
+  const MOUSE_EV = [['pointerdown', pDown], ['pointermove', pMove], ['pointerup', pUp], ['pointercancel', pUp]];
   // touch: a touch that starts on the left half is a move stick, the right half drags to look
   const tStart = (e) => {
     e.preventDefault();
@@ -36,13 +61,15 @@ export function createIntent(canvas) {
   const TOUCH = [['touchstart', tStart], ['touchmove', tMove], ['touchend', tEnd], ['touchcancel', tEnd]];
   return {
     enable() {
-      enabled = true; addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('mousemove', mm); canvas.addEventListener('click', click);
+      enabled = true; addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('mousemove', mm);
+      for (const [n, f] of MOUSE_EV) canvas.addEventListener(n, f);
       for (const [n, f] of TOUCH) canvas.addEventListener(n, f, TO);
     },
     disable() {
-      enabled = false; removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('mousemove', mm); canvas.removeEventListener('click', click);
+      enabled = false; removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('mousemove', mm);
+      for (const [n, f] of MOUSE_EV) canvas.removeEventListener(n, f);
       for (const [n, f] of TOUCH) canvas.removeEventListener(n, f, TO);
-      keys.clear(); stick = look = null; sx = sy = 0; lookX = lookY = 0;
+      keys.clear(); stick = look = drag = null; sx = sy = 0; lookX = lookY = 0;
     },
     // held movement, plus the look since the last read
     read() {

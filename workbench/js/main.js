@@ -186,7 +186,7 @@ async function boot() {
     requestAnimationFrame(loop);
     const help = document.createElement('div');
     help.style.cssText = 'position:fixed;left:8px;bottom:8px;color:#fff;background:#0008;padding:4px 8px;font:12px sans-serif';
-    help.textContent = ('ontouchstart' in window) ? 'touch: left half = walk (drag), right half = look (drag)' : 'click the picture to look around; W A S D to walk';
+    help.textContent = ('ontouchstart' in window) ? 'touch: left half = walk (drag), right half = look (drag)' : 'drag with the left button to look (or click to lock the mouse, Esc to free it); W A S D to walk';
     document.body.append(help);
     addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
   }
