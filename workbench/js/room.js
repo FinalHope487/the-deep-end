@@ -2,6 +2,8 @@
 // Format: blueprint section 5. One file `rooms/<id>.room.json`: scalars, `grids` (named arrays of row strings), `objects` (typed entries).
 // Plan symbols: # wall, . floor, = opening to outside.
 
+import { columnFootprintCells, columnsOverlap } from './column.js';
+
 const WALLS = ['N', 'E', 'S', 'W'];
 
 // Top-level scalars: key -> { kind, required, default }. A key that is not here (and is not `grids` or `objects`) is an error.
@@ -20,7 +22,7 @@ const GRIDS = { plan: { required: true }, floor: { required: false } };
 
 // Object types: ONE table. type -> { store, fields, build }.
 //   store: the list (or map, for `camera`) on the parsed room that receives the object.
-//   fields: name -> { kind, required, default }. Kinds: number, positive, vec3, int, cell (two ints), range (two ints a <= b), wall (N E S W), name.
+//   fields: name -> { kind, required, default }. Kinds: number, positive, vec2, vec3, int, cell (two ints), range (two ints a <= b), wall (N E S W), name.
 //   build(o): the stored shape (the shape the consumers read).
 // A new object type needs one new entry here plus its consumer.
 const OBJECTS = {
@@ -52,6 +54,14 @@ const OBJECTS = {
     fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
     build: (o) => ({ cell: o.cell, side: o.side, width: o.width, height: o.height }),
   },
+  // A solid upright column (pictures: round and square columns, a funnel column that widens toward the ceiling). `center` is [x, z] in
+  // metres; baseSize and topSize are full diameters (round, funnel) or side lengths (square); height is above the local floor.
+  // round and square: topSize equals baseSize. funnel: topSize is larger than baseSize. It stands on flat floor and nothing else.
+  column: {
+    store: 'columns',
+    fields: { center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
+    build: (o) => ({ center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
+  },
 };
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -62,11 +72,13 @@ const CHECK = {
   positive: (v) => isNum(v) && v > 0,
   int: (v) => Number.isInteger(v),
   cell: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger),
+  vec2: (v) => Array.isArray(v) && v.length === 2 && v.every(isNum),
   vec3: (v) => Array.isArray(v) && v.length === 3 && v.every(isNum),
+  columnShape: (v) => ['round', 'square', 'funnel'].includes(v),
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec3: 'a list of 3 numbers', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"' };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"' };
 
 export function parseRoom(text) {
   let src;
@@ -75,7 +87,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], doorways: [], doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], doorways: [], columns: [], doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -115,7 +127,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [] };
+  const fileIndex = { doorways: [], ramps: [], columns: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -177,6 +189,24 @@ export function parseRoom(text) {
       if (room.doorHeights.has(z * w + x)) fail(`object ${fileIndex.ramps[i]} (ramp): fields "x" and "z" cover a doorway cell (x=${x} z=${z}); a ramp may stand next to a doorway, not in it`);
     }
   }
+  // columns: each stands on flat floor, clear of walls, openings, doorways and ramps, below the ceiling, apart from every other column
+  room.columns.forEach((c, i) => {
+    const at = `object ${fileIndex.columns[i]} (column)`;
+    if (c.shape === 'funnel' ? !(c.topSize > c.baseSize) : c.topSize !== c.baseSize) fail(`${at}: field "topSize" must ${c.shape === 'funnel' ? 'exceed baseSize for a funnel' : `equal baseSize for a ${c.shape} column`} (baseSize ${c.baseSize}, topSize ${c.topSize})`);
+    let floorY = null;
+    for (const [x, z] of columnFootprintCells(c, room.unit)) {
+      if (x < 0 || z < 0 || x >= w || z >= room.d) fail(`${at}: field "center" with the widest size ${Math.max(c.baseSize, c.topSize)} reaches outside the plan at cell (${x},${z})`);
+      if (room.plan[z][x] !== '.') fail(`${at}: fields "center" and "baseSize"/"topSize" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
+      if (room.doorHeights.has(z * w + x)) fail(`${at}: field "center" covers a doorway cell (x=${x} z=${z}); a column may stand next to a doorway, not in it`);
+      if (room.ramps.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) fail(`${at}: field "center" covers a ramp cell (x=${x} z=${z}); a column stands on flat floor`);
+      const fy = room.floor ? Number(room.floor[z][x]) * room.floorStep : 0;
+      if (floorY !== null && Math.abs(fy - floorY) > 1e-9) fail(`${at}: field "center" covers floor of two heights (${+floorY.toFixed(3)} and ${+fy.toFixed(3)} at cell (${x},${z})); a column stands on one flat floor`);
+      floorY = fy;
+    }
+    c.baseY = floorY;
+    if (floorY + c.height > room.ceiling + 1e-6) fail(`${at}: field "height" reaches above the ceiling: floor ${+floorY.toFixed(3)} + height ${c.height} > ceiling ${room.ceiling}`);
+    for (let j = 0; j < i; j++) if (columnsOverlap(c, room.columns[j])) fail(`${at}: field "center" overlaps column object ${fileIndex.columns[j]}`);
+  });
   if (!room.sources.length) fail('no light source (add an object of type "sun" or "opening")');
   // every "=" cell must belong to a declared opening object
   room.openings = new Map();

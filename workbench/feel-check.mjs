@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseRoom } from './js/room.js';
 import { createWorld } from './js/move/world.js';
 import { createWalker } from './js/walk.js';
+import { buildSurfaces, makeSolid } from './js/geometry.js';
 import { step, advance, createSim, initialState, checkFeel, FIXED_DT } from './js/move/mover.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -354,6 +355,124 @@ for (const [name, feel] of feels) {
     const a = createWorld(lo).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight, mid.eyeHeight), b = createWorld(hi).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight, mid.eyeHeight);
     const c = createWorld(lo).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight);
     report('door-adv', 'world.blocked with a body height: low doorway true, normal doorway false; without a body height the doorway top is ignored', a === true && b === false && c === false, `low ${a}, normal ${b}, no height ${c}`);
+  }
+}
+
+// 17. columns (components-plan item 8): round, square and funnel. Parser, real walking, solid query, mesh. Fixtures are in-memory edits.
+{
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(here, 'rooms', f), 'utf8'));
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const gal = () => read('component-gallery.room.json');
+  const cols = (j) => j.objects.filter((o) => o.type === 'column');
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const gr = parseRoom(JSON.stringify(gal())), gw = createWorld(gr);
+  const hit = (wd, x, z, feetY, body = BODY) => wd.blocked(x, z, feetY, R, CLIMB, body);
+
+  report('column', 'the gallery holds six columns; the floor under each is its base', gr.columns.length === 6 && near(gr.columns[0].baseY, 0.9, 1e-6) && near(gr.columns[3].baseY, 0.3, 1e-6), gr.columns.map((c) => `${c.shape}@${c.baseY.toFixed(2)}`).join(' '));
+  const broken = [];
+  for (const f of fs.readdirSync(path.join(here, 'rooms')).filter((n) => n.endsWith('.room.json'))) { try { parseRoom(fs.readFileSync(path.join(here, 'rooms', f), 'utf8')); } catch (e) { broken.push(`${f}: ${e.message}`); } }
+  report('column', 'every room file still loads', !broken.length, broken.join('; ') || 'all rooms load');
+
+  // parser: the message names the room, the object's index in the file, the type and the field
+  const bad = (name, n, edit, ...needles) => {
+    const j = gal(), o = cols(j)[n];
+    edit(o, j);
+    const { msg } = load(j);
+    report('column', name, !!msg && ['component-gallery', `object ${j.objects.indexOf(o)}`, '(column)', ...needles].every((x) => msg.includes(x)), msg || 'no error');
+  };
+  bad('unknown shape is rejected', 0, (o) => { o.shape = 'oval'; }, 'shape');
+  bad('size 0 is rejected', 0, (o) => { o.baseSize = 0; }, 'baseSize');
+  bad('round column with another top size is rejected', 0, (o) => { o.topSize = 1.2; }, 'topSize', 'equal');
+  bad('funnel whose top is not larger than its base is rejected', 2, (o) => { o.topSize = 0.9; }, 'topSize', 'exceed');
+  bad('centre that is not two numbers is rejected', 0, (o) => { o.center = [1.8, 'x']; }, 'center');
+  bad('column reaching outside the plan is rejected', 0, (o) => { o.center = [0.2, 13.25]; }, 'outside');
+  bad('column covering a wall is rejected', 0, (o) => { o.center = [8.0, 13.25]; }, 'not floor');
+  bad('column in a doorway is rejected', 0, (o) => { o.center = [4.25, 7.0]; o.baseSize = o.topSize = 0.5; }, 'doorway');
+  bad('column on a ramp is rejected', 0, (o) => { o.center = [3.0, 3.5]; o.baseSize = o.topSize = 0.5; }, 'ramp');
+  bad('column over two floor heights is rejected', 0, (o) => { o.center = [7.5, 10.75]; o.baseSize = o.topSize = 1.0; }, 'two heights');
+  bad('column above the ceiling is rejected (floor 0.9 + 3.7 > 4.5)', 0, (o) => { o.height = 3.7; }, 'height', 'ceiling');
+  bad('column overlapping another column is rejected', 1, (o) => { o.center = [2.6, 13.25]; }, 'overlaps');
+  { const j = gal(); cols(j)[0].height = 3.6; cols(j)[0].center = [1.8, 13.25]; const { msg } = load(j); report('column', 'a column whose top is exactly the ceiling loads', !msg, msg || 'loads'); }
+
+  // real walking: from z 11.0 straight south into each column; the body stops at the section the body reaches
+  const walk = (wd, x, intent, secs, z0 = 11.0, yaw = Math.PI) => { let s = initialState(wd, x, z0, wd.groundHeight(x, z0) + BODY, yaw, 0); for (let i = 0; i < Math.round(secs / FIXED_DT); i++) s = step(s, intent, mid, wd, FIXED_DT); return s; };
+  gr.columns.forEach((c, k) => {
+    const half = c.shape === 'funnel' ? 0.45 + (0.95 - 0.45) * (BODY / 3.6) : 0.55; // fixture constants, not the production helper
+    const want = 13.25 - half - R, s = walk(gw, c.center[0], FWD, 5);
+    report('column', `walking south into the ${k < 3 ? 'dry' : 'wet'} ${c.shape} column stops at its face`, Number.isFinite(s.z) && s.z > 12.0 && near(s.z, want, 1e-3), `end z ${s.z.toFixed(3)} (want ${want.toFixed(3)})`);
+  });
+  { // a flat face: the body slides along it when it also moves sideways
+    let s = initialState(gw, 4.0, 12.3, gw.groundHeight(4.0, 12.3) + BODY, Math.PI, 0), deepest = 0, overlap = false; // 0.15 m from the face
+    for (let i = 0; i < 2 * 120; i++) {
+      s = step(s, { moveX: 1, moveZ: 1, lookDX: 0, lookDY: 0 }, mid, gw, FIXED_DT);
+      if (Math.abs(s.x - 4.0) < 0.55) deepest = Math.max(deepest, s.z); // while beside the column's width
+      if (gw.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap = true;
+    }
+    report('column', 'walking diagonally into the square column slides along its face: it moves sideways, never goes into it, never overlaps', Math.abs(s.x - 4.0) > 0.5 && deepest > 13.25 - 0.55 - R - 0.05 && deepest <= 13.25 - 0.55 - R + 1e-3 && !overlap, `x ${s.x.toFixed(2)} deepest z ${deepest.toFixed(3)} (face stop ${(13.25 - 0.55 - R).toFixed(3)})`);
+    const t = walk(gw, 2.1, FWD, 6);
+    report('column', 'walking south off-centre into the round column slides around it and passes', t.z > 14.0, `end z ${t.z.toFixed(2)} (column centre z 13.25)`);
+  }
+
+  // contact is exact: a circle against a circle, a circle against a square corner
+  {
+    const rc = gr.columns[0], reach = 0.55 + R, [cx, cz] = rc.center, f = rc.baseY, d = reach * 0.7071;
+    report('column', 'round column: a point at 0.99 of the reach is blocked, at 1.06 (a bounding box would still block it) is free', hit(gw, cx + d * 0.99, cz + d * 0.99, f) && !hit(gw, cx + d * 1.06, cz + d * 1.06, f), '');
+    const sc = gr.columns[1], [sx, sz] = sc.center;
+    report('column', 'square column: the corner is round (0.15 past both edges blocked, 0.2 past free)', hit(gw, sx + 0.55 + 0.15, sz + 0.55 + 0.15, sc.baseY) && !hit(gw, sx + 0.55 + 0.2, sz + 0.55 + 0.2, sc.baseY), '');
+    const fc = gr.columns[2], [fx, fz] = fc.center, fl = fc.baseY;
+    report('column', 'funnel: the head section counts (0.75 m from the axis blocks a 1.6 m body, not a 0.3 m body)', hit(gw, fx + 0.75, fz, fl, BODY) && !hit(gw, fx + 0.75, fz, fl, 0.3), '');
+    report('column', 'funnel: beyond the head section (1.1 m from the axis) a body is free although the top is wider', !hit(gw, fx + 1.1, fz, fl, BODY), '');
+    report('column', 'a body above the column top is free, and a column is never stood on', !hit(gw, cx, cz, rc.baseY + rc.height + 0.01) && near(gw.groundHeight(cx, cz), rc.baseY, 1e-6), `ground ${gw.groundHeight(cx, cz).toFixed(2)}`);
+  }
+  { // resolve: from the axis, and from many points around a column that stands near a wall, the circle ends up free
+    const stuck = [];
+    for (const [c, x0, z0] of [[gr.columns[0], 1.8, 13.25], [gr.columns[1], 4.0, 13.25]]) {
+      const r = gw.resolve(x0, z0, c.baseY, R, CLIMB, BODY);
+      if (!Number.isFinite(r.x) || !Number.isFinite(r.z) || gw.blocked(r.x, r.z, c.baseY, R - 1e-4, CLIMB, BODY)) stuck.push(`${c.shape} centre`);
+    }
+    for (let x = 0.8; x <= 3.0; x += 0.1) for (let z = 12.4; z <= 14.2; z += 0.1) {
+      const r = gw.resolve(x, z, 0.9, R, CLIMB, BODY);
+      if (gw.blocked(r.x, r.z, 0.9, R - 1e-4, CLIMB, BODY)) stuck.push(`(${x.toFixed(1)},${z.toFixed(1)})`);
+    }
+    report('column', 'resolve pushes a circle out of a column from its axis and beside a wall, leaving no overlap', !stuck.length, stuck.slice(0, 4).join(' ') || 'clear');
+  }
+
+  // solid query (used by the indirect light)
+  {
+    const solid = makeSolid(gr), [, , fc, rw, , fw] = gr.columns;
+    report('column', 'solid: inside each column at mid height, free outside it, and a square corner counts as inside', solid(1.8, 2.7, 13.25) && !solid(1.8 + 0.7, 2.7, 13.25) && solid(4.0 + 0.5, 2.7, 13.25 + 0.45) && solid(6.2, 2.7, 13.25) && solid(9.8, 1.5, 13.25), '');
+    report('column', 'solid: the funnel is narrow low and wide high (0.7 m from the axis: free 0.1 m up, solid 3.2 m up)', !solid(6.2 + 0.7, fc.baseY + 0.1, 13.25) && solid(6.2 + 0.7, fc.baseY + 3.2, 13.25), '');
+    report('column', 'solid: above the top of a wet column and below the ceiling is free', !solid(9.8, rw.baseY + rw.height + 0.1, 13.25) && !solid(14.2, fw.baseY + fw.height + 0.1, 13.25), `top ${(rw.baseY + rw.height).toFixed(2)}`);
+  }
+
+  // mesh: the columns add triangles after the grid's, and nothing else changes
+  {
+    const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column');
+    const a = buildSurfaces(parseRoom(JSON.stringify(j0)), mat), b = buildSurfaces(gr, mat);
+    const nv = b.pos.length / 3, n0 = a.pos.length / 3;
+    const same = a.pos.every((v, i) => v === b.pos[i]) && a.idx.every((v, i) => v === b.idx[i]);
+    report('column', 'mesh: the grid part is unchanged and the columns add vertices and triangles', same && nv > n0 && b.idx.length > a.idx.length, `${n0} -> ${nv} vertices, ${a.idx.length / 3} -> ${b.idx.length / 3} triangles`);
+    const okLen = b.pos.length === b.nor.length && b.pos.length === b.col.length && b.uv.length === (2 * b.pos.length) / 3 && b.idx.every((v) => v >= 0 && v < nv) && [b.pos, b.nor, b.uv, b.col].every((arr) => arr.every(Number.isFinite));
+    report('column', 'mesh: attribute lengths agree, indices are valid, every number is finite', okLen, '');
+    let flat = 0, inward = 0, badN = 0;
+    for (let t = a.idx.length; t < b.idx.length; t += 3) {
+      const [i, j, k] = [b.idx[t], b.idx[t + 1], b.idx[t + 2]], P = (q) => b.pos.slice(3 * q, 3 * q + 3);
+      const [p, q, r] = [P(i), P(j), P(k)], e1 = q.map((v, m) => v - p[m]), e2 = r.map((v, m) => v - p[m]);
+      const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      if (Math.hypot(...cr) < 1e-9) { flat++; continue; }
+      const n = [0, 1, 2].map((m) => b.nor[3 * i + m] + b.nor[3 * j + m] + b.nor[3 * k + m]);
+      if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] <= 0) inward++;
+    }
+    for (let v = n0; v < nv; v++) if (!near(Math.hypot(b.nor[3 * v], b.nor[3 * v + 1], b.nor[3 * v + 2]), 1, 1e-6)) badN++;
+    report('column', 'mesh: no column triangle is flat or wound against its normal, every column normal has length 1', !flat && !inward && !badN, `flat ${flat} inward ${inward} bad normals ${badN}`);
+    const wet = gr.columns[5], [wx, wz] = wet.center, ring = (y) => { const d = []; for (let v = n0; v < nv; v++) if (near(b.pos[3 * v + 1], y, 1e-6) && Math.hypot(b.pos[3 * v] - wx, b.pos[3 * v + 2] - wz) < 1.2) d.push(Math.hypot(b.pos[3 * v] - wx, b.pos[3 * v + 2] - wz)); return d; };
+    const lo = ring(wet.baseY), hi = ring(wet.baseY + wet.height);
+    report('column', 'mesh: the wet funnel is 0.45 m wide at the foot and 0.95 m at the top', lo.length && hi.length && near(Math.max(...lo), 0.45, 1e-6) && near(Math.max(...hi), 0.95, 1e-6), `foot ${Math.max(...lo).toFixed(3)} top ${Math.max(...hi).toFixed(3)}`);
+    let capsWet = 0, capsDry = 0;
+    for (let v = n0; v < nv; v++) if (b.nor[3 * v + 1] === 1) { if (near(b.pos[3 * v + 1], 3.9, 1e-6)) capsWet++; if (near(b.pos[3 * v + 1], 4.5, 1e-6)) capsDry++; }
+    report('column', 'mesh: a wet column has an upward top at 3.9 m; a dry column that meets the ceiling has none', capsWet > 0 && capsDry === 0, `wet cap vertices ${capsWet}, dry ${capsDry}`);
   }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);

@@ -1,7 +1,8 @@
 // Room -> triangle soup (positions, normals, UVs, albedo) + occupancy query.
 // Pure: no THREE, no DOM. Units: metres. One plan character = room.unit metres.
 import { cellAt } from './room.js';
-import { tileUV } from './kit/tile.js';
+import { tileUV } from './kit/tile-uv.js';
+import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
 import { createWorld } from './move/world.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
@@ -19,12 +20,18 @@ export function makeSolid(room) {
       if (c === '=') { const op = room.openings.get(z * w + x); sill[z * w + x] = op.sill; head[z * w + x] = op.head; }
     }
   }
+  const columnsAt = new Map(); // cell index -> columns whose widest section covers that cell
+  for (const c of room.columns) for (const [cx, cz] of columnFootprintCells(c, u)) { const k = cz * w + cx; (columnsAt.get(k) ?? columnsAt.set(k, []).get(k)).push(c); }
   return (x, y, z) => {
     if (y < 0 || y > H) return true;
     const cx = Math.floor(x / u), cz = Math.floor(z / u);
     if (cx < 0 || cz < 0 || cx >= w || cz >= d) return false;
     const i = cz * w + cx, g = grid[i];
-    if (g === 0) return y < ground(x, z) || (dh.has(i) && y > ground(x, z) + dh.get(i));
+    if (g === 0) {
+      if (y < ground(x, z) || (dh.has(i) && y > ground(x, z) + dh.get(i))) return true;
+      const cs = columnsAt.get(i);
+      return cs !== undefined && cs.some((c) => columnContains(c, x, y, z));
+    }
     if (g === 1) return true;
     return y < sill[i] || y > head[i];
   };
@@ -115,6 +122,62 @@ export function buildSurfaces(room, mat) {
             : dz === 1 ? { o: [x0, op.sill, z0 + u], a: [u, 0, 0] } : { o: [x0, op.sill, z0], a: [u, 0, 0] };
           quad(edge.o, edge.a, [0, op.head - op.sill, 0], [-dx, 0, -dz]);
         }
+      }
+    }
+  }
+  // Columns (item 8). Sides are `wall`, an exposed top is `floor`; item 5 adds the face class tag next to these colours.
+  const normalize = (v) => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
+  // one vertex per call; returns its index
+  const vert = (p, n, c, st) => { pos.push(...p); nor.push(...n); col.push(...c); uv.push(...st); return pos.length / 3 - 1; };
+  // a triangle whose winding agrees with the vertex normal n
+  const tri = (a, b, c, n) => {
+    const P = (k) => pos.slice(3 * k, 3 * k + 3), pa = P(a), pb = P(b), pc = P(c);
+    const e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+    const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
+  };
+  for (const c of room.columns) {
+    const [cx, cz] = c.center, y0 = c.baseY, y1 = columnTop(c), h0 = c.baseSize / 2, h1 = c.topSize / 2;
+    if (c.shape === 'square') {
+      const s = 2 * h0;
+      quad([cx + h0, y0, cz - h0], [0, 0, s], [0, c.height, 0], [1, 0, 0]);
+      quad([cx - h0, y0, cz - h0], [0, 0, s], [0, c.height, 0], [-1, 0, 0]);
+      quad([cx - h0, y0, cz + h0], [s, 0, 0], [0, c.height, 0], [0, 0, 1]);
+      quad([cx - h0, y0, cz - h0], [s, 0, 0], [0, c.height, 0], [0, 0, -1]);
+      if (y1 < H - 1e-6) quad([cx - h0, y1, cz - h0], [s, 0, 0], [0, 0, s], [0, 1, 0]);
+      continue;
+    }
+    const R = columnMaxHalf(c), S = Math.max(24, Math.ceil(Math.PI * 2 * R / 0.25)); // arc segments of at most 0.25 m on the widest ring
+    const rings = Math.max(1, Math.ceil(Math.hypot(h1 - h0, c.height) / STEP));
+    const tiles = Math.max(1, Math.round(2 * Math.PI * ((h0 + h1) / 2) / mat.tileSize)); // whole tiles around, so the seam matches
+    const slope = (h1 - h0) / c.height;
+    const ringAt = [];
+    for (let j = 0; j <= rings; j++) {
+      const t = j / rings, r = h0 + (h1 - h0) * t, y = y0 + c.height * t, row = [];
+      for (let k = 0; k <= S; k++) { // k = S repeats k = 0: the seam has its own vertices so the UVs can wrap
+        const a = (2 * Math.PI * k) / S, ca = Math.cos(a), sa = Math.sin(a);
+        row.push(vert([cx + r * ca, y, cz + r * sa], normalize([ca, -slope, sa]), mat.wall, [(k / S) * tiles, y / mat.tileSize]));
+      }
+      ringAt.push(row);
+    }
+    for (let j = 0; j < rings; j++) {
+      for (let k = 0; k < S; k++) {
+        const n = normalize([Math.cos(((k + 0.5) / S) * 2 * Math.PI), -slope, Math.sin(((k + 0.5) / S) * 2 * Math.PI)]);
+        tri(ringAt[j][k], ringAt[j + 1][k], ringAt[j][k + 1], n);
+        tri(ringAt[j][k + 1], ringAt[j + 1][k], ringAt[j + 1][k + 1], n);
+      }
+    }
+    if (y1 < H - 1e-6) { // exposed top: a fan of concentric rings, so the light has samples across it
+      const caps = Math.max(1, Math.ceil(h1 / STEP)), up = [0, 1, 0], top = [vert([cx, y1, cz], up, mat.floor, tileUV(cx, y1, cz, 1, mat.tileSize))]; // top[0] is the centre
+      const ring = (i) => { const r = (h1 * i) / caps, row = []; for (let k = 0; k <= S; k++) { const a = (2 * Math.PI * k) / S, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a); row.push(vert([x, y1, z], up, mat.floor, tileUV(x, y1, z, 1, mat.tileSize))); } return row; };
+      let prev = null;
+      for (let i = 1; i <= caps; i++) {
+        const row = ring(i);
+        for (let k = 0; k < S; k++) {
+          if (!prev) tri(top[0], row[k], row[k + 1], up);
+          else { tri(prev[k], row[k], prev[k + 1], up); tri(prev[k + 1], row[k], row[k + 1], up); }
+        }
+        prev = row;
       }
     }
   }

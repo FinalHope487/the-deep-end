@@ -29,9 +29,4 @@ export function createTileMaterial(p) {
   return mat;
 }
 
-// UV in tile units from a world position and a face normal axis (0=x,1=y,2=z)
-export function tileUV(x, y, z, axis, tileSize) {
-  if (axis === 1) return [x / tileSize, z / tileSize];
-  if (axis === 0) return [z / tileSize, y / tileSize];
-  return [x / tileSize, y / tileSize];
-}
+export { tileUV } from './tile-uv.js';

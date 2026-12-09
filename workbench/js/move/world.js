@@ -1,5 +1,7 @@
 // Layer 1 (pure): height, solid and water queries built once from a parsed room. No three.js, no DOM.
 // Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `ramp` cells.
+import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
+
 const DIRS = new Set(['N', 'E', 'S', 'W']);
 
 export function createWorld(room) {
@@ -53,13 +55,27 @@ export function createWorld(room) {
     return out;
   }
 
+  // Contact of the circle with a column, or null. A column is solid from its floor to its top; it is never stood on.
+  // bodyHeight 0: the widest section (a pure floor-plan query). Else the section at the highest point of the body: a funnel is
+  // wider up there, so a head can hit it while the feet are clear, and a body under the narrow part passes where it fits.
+  function columnHit(c, x, z, feetY, radius, climb, bodyHeight) {
+    let half = columnMaxHalf(c);
+    if (bodyHeight > 0) {
+      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const high = Math.max(feetY, supportY) + bodyHeight; // a body about to step up raises its head with its feet (as for a doorway)
+      if (high <= c.baseY || feetY >= columnTop(c)) return null;
+      half = columnHalfSizeAt(c, Math.min(high, columnTop(c)));
+    }
+    return columnContact(c, x, z, radius, half);
+  }
+
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
       if (!cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)) continue;
       const [qx, qz] = closest(cx, cz, x, z);
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
-    return false;
+    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null);
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
@@ -85,6 +101,13 @@ export function createWorld(room) {
         }
         x += nx * push; z += nz * push; moved = true;
         normals.push([nx, nz]);
+      }
+      // columns after the cells, inside the same pass: the next pass checks the walls again where a column pushed the circle
+      for (const c of room.columns) {
+        const hit = columnHit(c, x, z, feetY, radius, climb, bodyHeight);
+        if (!hit) continue;
+        x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true;
+        normals.push([hit.nx, hit.nz]);
       }
       if (!moved) break;
     }
