@@ -137,19 +137,19 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [next] 暗房牆面與天花板的亮斑、暗斑（user，2026-12-10）
 **具體細節**：`bounceFalloff` > 0 時，牆和天花板出現一塊塊不合理的亮暗。原因是反射光每個頂點只取 40 條方向固定的光線（`workbench/js/kit/indirect.js` 的 `RAYS`），房裡光源又小，有沒有射中窗或亮處全看運氣。暫時改成 400 條時斑點消失（對照圖：dark-test-d3，相機 (4.5, 1.4, 12.5) 看向 (3.5, 2.6, 0.5)）。
-**怎麼做**：Sonnet＋ChatGPT。先改成約 400 條，量載入時間並調 `MAX_LOCAL_LINKS`；太慢再改成每頂點換方向、加鄰近平均。驗收：同視角對照圖不見斑點、feel-check 通過、既有視角只在開衰減的房間改變。
+**怎麼做**：Sonnet＋ChatGPT。
 **會改變什麼**：`workbench/js/kit/indirect.js`、`workbench/feel-check.mjs`。
 **做後回退代價**：`git revert`。
 
 ### [next] 波紋扭曲不隨距離縮小，遠處倒影碎成暗塊（2026-12-10）
 **具體細節**：水面反射的扭曲是畫面上的固定位移（`workbench/js/kit/water.js` 的 `distort`），遠處小小的窗戶倒影被推到旁邊的暗牆上，近處反而完整，跟真實水面相反。水面平靜時倒影幾何正確。
-**怎麼做**：Sonnet＋ChatGPT。讓位移量隨距離縮小，用 `opening-wet` 與上一項的視角出前後對照圖。
+**怎麼做**：Sonnet＋ChatGPT。
 **會改變什麼**：`workbench/js/kit/water.js`；所有有反射的畫面。
 **做後回退代價**：`git revert`。
 
 ### [blocked] 受陽光照的水太暗，牆底那塊陽光顯得孤立（user，2026-12-10）
 **具體細節**：dark-test 東牆底（z 11–12）那塊亮光是真的直射陽光（已驗算），但陽光落在池底的路徑上，水面看不出被照亮，所以那塊光像憑空出現；光線幾乎貼牆掠過，亮度只有正面的 10%，四周全黑而顯得很亮。原因是開衰減時水本身只吃局部反射光，太陽只給閃光。
-**怎麼做**：Opus 設計（水體怎麼吃直射光、池底受光要不要透上來），再交 Sonnet＋ChatGPT 做。要等 user 決定「受光處的水」與光照方法（第 2 項）。
+**怎麼做**：Opus 設計，再交 Sonnet＋ChatGPT。等 user 決定受光處的水與光照方法（第 2 項）。
 **會改變什麼**：`workbench/js/kit/water.js`、`workbench/js/kit/indirect.js`。
 **做後回退代價**：`git revert`；預設關閉時畫面不變。
 
