@@ -5,7 +5,7 @@
 
 | 日期 | 決定 | user 原話 | 反悔代價 |
 |---|---|---|---|
-| 2026-12-09 | 項目 22（深水染色）提前到光照選定之前做，只做機制：新水面參數 `deepTint`、`deepStrength`、`deepDepth`，預設強度 0（不加 shader 分支、不改任何既有畫面）；吸收、透明度、反射不變；示範預設 `deep-demo` 只是機制測試，不是水色選擇。光照契約不解除，水色仍等光照選定後由 user 調（項目 24）。 | 「開始做完你的待辦」（agent 讀成：做完未結項目，含第 22 項） | `git revert` 該 commit；預設組沒有用到新鍵，刪掉 `deep-demo.json` 與 `deep-gallery*` 即可 |
+| 2026-12-09 | 項目 22（深水染色）提前到光照選定之前做，只做機制：新水面參數 `deepTint`、`deepStrength`、`deepDepth`，預設強度 0（不加 shader 分支、不改任何既有畫面）；吸收、透明度、反射不變；示範預設 `deep-demo` 只是機制測試，不是水色選擇。光照契約不解除，水色仍等光照選定後由 user 調（項目 24）。 | 「開始做完你的待辦」（agent 讀成：做完未結項目，含第 22 項） | `git revert` 該 commit；預設組沒有用到新鍵，刪掉 `workbench/looks/water/deep-demo.json`、`workbench/rooms/deep-gallery.room.json` 與 `workbench/sheets/deep-gallery*.json` 即可 |
 | 2026-12-09 | 項目 9（窗列與壁龕）縮減 ChatGPT 計畫兩處：不做低於水位的窗洞水面（水面只由地板格產生，洞內水屬水體項目）、（已於 18c8b3c 修正，現在會衍生）不為穿透室外的窗衍生採光來源（光線本來就由 `makeSolid` 占用查詢穿過窗洞，展示房另有太陽）。展示房只增 8 列地板與 2 列牆（43 列），不是計畫的 45。agent 的決定，起因是 user 要求逐項做完計畫中給 Sonnet＋ChatGPT 的項目。 | 「照順序逐項做規劃中被劃為給你和chatgpt協作的部分」 | 補做：在 `buildWaterPlan` 為洞內加水面，或等項目 4 的水體模型 |
 | 2026-12-09 | 項目 31（文件檢查腳本）不另寫 Node 腳本：kit 的 `tools/hooks/doc_check.py`（`.git/hooks/pre-commit`）已擋 Markdown 超過 32 KiB、`STATE.md` 超過 6 KiB、`CLAUDE.md` 缺匯入，並警告反引號路徑不存在。路徑不存在維持只警告（kit 的選擇：反引號常是分支名或規劃路徑）。偏離 `ROADMAP.md` 原寫的「路徑不存在也要擋」。agent 的決定，起因是 user 要求逐項做完計畫中給 Sonnet＋ChatGPT 的項目。 | 「照順序逐項做規劃中被劃為給你和chatgpt協作的部分」 | 改成要擋：在 `tools/hooks/doc_check.py` 把該警告改為 problem（kit 檔，重裝會被蓋掉，先回提 kit） |
 | 2026-12-09 | 冷審查可用 ChatGPT 當審查者（`docs/cold-review.md` 的「另一個 agent 工具」），在 commit 前送審。起因：agents-with-chatgpt 開著時子代理被關掉，冷審查只剩自查。 | 「授權 ChatGPT」 | 刪掉 `docs/project-rules.md`〈授權〉那一行 |
