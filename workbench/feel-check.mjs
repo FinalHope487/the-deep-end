@@ -8,7 +8,7 @@ import { parseRoom } from './js/room.js';
 import { makeArchProfile, archHeadAt, archClearSpan } from './js/door-profile.js';
 import { createWorld } from './js/move/world.js';
 import { createWalker } from './js/walk.js';
-import { buildSurfaces, makeSolid } from './js/geometry.js';
+import { buildSurfaces, makeSolid, buildWaterPlan } from './js/geometry.js';
 import { step, advance, createSim, initialState, checkFeel, FIXED_DT } from './js/move/mover.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -826,6 +826,128 @@ const rayHit = (m, o, d, tmax) => {
       report('arch', 'raised exit: the fixture really has the exit 0.3 m above the arch floor and a crown of 1.8 m', near(w.groundHeight(2.5, 3.2), 0.3, 1e-6) && near(open.baseY, 0, 1e-9) && near(archHeadAt(open.profile, 1.0), 1.8, 1e-9), '');
     }
   }
+}
+// 20. platforms and islands (components-plan item 11): one `platform` object lifts a block of floor to an exact height
+{
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const N = 15;
+  // 15 x 15 cells of 0.5 m, floor 0.3 m everywhere, water 0.6 m, platform x 5-8, z 5-8 (2.5-4.5 m)
+  const mk = (objs = [{ type: 'platform', x: [5, 8], z: [5, 8], top: 0.62 }], tweak) => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push('2'.repeat(N)); }
+    const j = { id: 'plat', unit: 0.5, ceiling: 4, waterLevel: 0.6, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const setCell = (rows, x, z, ch) => { rows[z] = rows[z].slice(0, x) + ch + rows[z].slice(x + 1); };
+  const P = (top, extra = {}) => ({ type: 'platform', x: [5, 8], z: [5, 8], top, ...extra });
+  const bad = (name, json, ...needles) => { const { msg } = load(json); report('plat', `${name} is rejected, naming ${needles.join(' and ')}`, !!msg && needles.every((n) => msg.includes(n)), msg || 'LOADED'); };
+  const ok = (name, json) => { const { room: rm, msg } = load(json); report('plat', `${name} loads`, !!rm, msg || 'loads'); };
+
+  // parser: what loads
+  ok('a platform with a top that is no multiple of floorStep (0.62)', mk());
+  ok('a platform on a room with no floor grid (raw floor 0)', mk([P(0.4)], (j) => { delete j.grids.floor; }));
+  ok('a platform over floor of several heights (it lifts all of it to one top)', mk([P(0.9)], (j) => { setCell(j.grids.floor, 5, 5, '4'); setCell(j.grids.floor, 8, 8, '0'); }));
+  ok('a rise of exactly 0.001 m', mk([P(0.301)]));
+  ok('two platforms side by side with different tops (a riser between them)', mk([{ type: 'platform', x: [5, 6], z: [5, 8], top: 0.5 }, { type: 'platform', x: [7, 8], z: [5, 8], top: 0.7 }]));
+  // parser: what does not
+  bad('a platform with a reversed range', mk([P(0.62, { x: [8, 5] })]), 'object 2 (platform)', '"x"');
+  bad('a range of 1e20 (rejected before any loop)', mk([P(0.62, { z: [5, 1e20] })]), 'object 2 (platform)', '"z"', 'outside the plan');
+  bad('a negative cell', mk([P(0.62, { x: [-1, 3] })]), 'object 2 (platform)', '"x"');
+  bad('a range past the plan', mk([P(0.62, { z: [5, 15] })]), 'object 2 (platform)', 'outside the plan');
+  bad('a top equal to the floor', mk([P(0.3)]), 'object 2 (platform)', '"top"');
+  bad('a top below the floor', mk([P(0.1)]), 'object 2 (platform)', '"top"');
+  bad('a rise of 0.0009 m', mk([P(0.3009)]), 'object 2 (platform)', '"top"', '0.001');
+  bad('a top within 0.001 m of the ceiling', mk([P(3.9995)]), 'object 2 (platform)', '"top"', 'ceiling');
+  bad('a platform over a wall', mk([P(0.62, { x: [0, 3] })]), 'object 2 (platform)', 'not floor');
+  bad('a platform over a ramp', mk([{ type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.4 }, P(0.62)]), 'object 3 (platform)', 'ramp');
+  bad('a platform beside a ramp (edge contact)', mk([{ type: 'ramp', x: [9, 10], z: [5, 8], dir: 'E', from: 0.3, to: 0.4 }, P(0.62)]), 'object 3 (platform)', 'ramp');
+  ok('a platform that meets a ramp only at a corner', mk([{ type: 'ramp', x: [9, 10], z: [9, 10], dir: 'E', from: 0.3, to: 0.4 }, P(0.62)]));
+  { const wall10 = (j) => { j.grids.plan[10] = '#'.repeat(N); }, door = { type: 'doorway', cell: [5, 10], side: 'N', width: 0.5, height: 2.2 };
+    ok('a doorway in an inner wall with no platform near it', mk([door], wall10));
+    bad('a platform over a doorway cell', mk([P(0.62, { z: [7, 10] }), door], wall10), 'object 2 (platform)', 'doorway cell');
+    bad('a platform beside a doorway cell (edge contact)', mk([P(0.62, { z: [6, 9] }), door], wall10), 'object 2 (platform)', 'doorway cell'); }
+  bad('a platform that overlaps another (either order)', mk([P(0.62), P(0.7, { x: [8, 9] })]), 'object 3 (platform)', 'overlap platform object 2');
+  bad('the same overlap, objects swapped', mk([P(0.7, { x: [8, 9] }), P(0.62)]), 'object 3 (platform)', 'overlap platform object 2');
+  { // a "=" opening beside the platform
+    const j = mk([P(0.62, { x: [5, 8], z: [1, 4] }), { type: 'opening', wall: 'N', from: 2, to: 4, sill: 0.3, head: 2 }], (jj) => { for (const x of [3, 4]) jj.grids.plan[0] = jj.grids.plan[0].slice(0, x) + '=' + jj.grids.plan[0].slice(x + 1); });
+    j.objects[2] = { type: 'platform', x: [4, 6], z: [1, 4], top: 0.62 };
+    bad('a platform touching a "=" opening cell', j, 'object 2 (platform)', '"="');
+  }
+
+  // heights, occupancy, water with independent expected values
+  const rm = parseRoom(JSON.stringify(mk())), w = createWorld(rm), sd = makeSolid(rm);
+  report('plat', 'the platform top is exactly 0.62 m and the floor beside it stays 0.3 m (no rounding to floorStep)', w.groundHeight(3.5, 3.5) === 0.62 && near(w.groundHeight(2.0, 3.5), 0.3, 1e-6) && near(w.groundHeight(2.49, 3.5), 0.3, 1e-6) && w.groundHeight(2.51, 3.5) === 0.62 && near(w.groundHeight(4.49, 3.5), 0.62, 0) && near(w.groundHeight(4.51, 3.5), 0.3, 1e-6), `top ${w.groundHeight(3.5, 3.5)}, beside ${w.groundHeight(2.0, 3.5)}`);
+  report('plat', 'the solid query agrees: solid at 0.5 m inside the block, free at 0.7 m, free at 0.5 m beside it', sd(3.5, 0.5, 3.5) && !sd(3.5, 0.7, 3.5) && !sd(2.0, 0.5, 3.5) && sd(2.0, 0.2, 3.5));
+  report('plat', 'the file data is untouched: platformHeights holds 16 cells and the plan and floor grids are as written', rm.platformHeights.size === 16 && JSON.stringify(rm.floor) === JSON.stringify(mk().grids.floor) && JSON.stringify(rm.plan) === JSON.stringify(mk().grids.plan), `size ${rm.platformHeights.size}`);
+  report('plat', 'water depth: 0 on a block 0.02 m above the water, 0.3 m beside it', w.waterDepth(3.5, 3.5) === 0 && near(w.waterDepth(2.0, 3.5), 0.3, 1e-6));
+  { const r2 = parseRoom(JSON.stringify(mk([P(0.6)]))), w2 = createWorld(r2); report('plat', 'a top level with the water has depth exactly 0 and no water mesh over it (no Float32 sliver)', w2.waterDepth(3.5, 3.5) === 0 && buildWaterPlan(r2).pos.length / 12 === 169 - 16, `${buildWaterPlan(r2).pos.length / 12} water cells`); }
+  { const r2 = parseRoom(JSON.stringify(mk([P(0.55)]))), w2 = createWorld(r2); report('plat', 'a top 0.05 m under the water has depth 0.05', near(w2.waterDepth(3.5, 3.5), 0.05, 1e-9)); }
+
+  // mesh: rays and areas
+  const m = buildSurfaces(rm, mat);
+  const tri = (t) => { const g = (k) => [m.pos[3 * m.idx[t + k]], m.pos[3 * m.idx[t + k] + 1], m.pos[3 * m.idx[t + k] + 2]]; return [g(0), g(1), g(2)]; };
+  const areaN = (a, b, c) => { const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; const l = Math.hypot(...n); return { area: l / 2, n: l ? n.map((v) => v / l) : [0, 0, 0] }; };
+  const inBox = (v) => v[0] >= 2.5 - 1e-6 && v[0] <= 4.5 + 1e-6 && v[2] >= 2.5 - 1e-6 && v[2] <= 4.5 + 1e-6;
+  let top = 0, riser = 0, other = 0;
+  for (let t = 0; t < m.idx.length; t += 3) {
+    const [a, b, c] = tri(t); if (!(inBox(a) && inBox(b) && inBox(c)) || a[1] > 3) continue; // the ceiling above is not part of the block
+    const { area, n } = areaN(a, b, c);
+    if (Math.abs(n[1]) > 0.999 && [a, b, c].every((v) => Math.abs(v[1] - 0.62) < 1e-6)) top += area;
+    else if (Math.abs(n[1]) < 1e-6) riser += area; else other += area;
+  }
+  report('plat', 'mesh: the top face is 4 m2 at y 0.62 and the four risers total 2.56 m2 (0.32 m x 8 m); nothing else lies in the footprint box', near(top, 4, 1e-4) && near(riser, 2.56, 1e-4) && other < 1e-9, `top ${top.toFixed(4)}, risers ${riser.toFixed(4)}, other ${other.toFixed(4)}`);
+  const down = rayHit(m, [3.5, 2, 3.5], [0, -1, 0], 3), beside = rayHit(m, [2.0, 2, 3.5], [0, -1, 0], 3);
+  report('plat', 'mesh: a ray down hits the top at 0.62 m and the floor beside at 0.3 m', down !== null && near(2 - down, 0.62, 1e-5) && beside !== null && near(2 - beside, 0.3, 1e-5), `${down} ${beside}`);
+  const sides = [[[1.5, 3.5], [1, 0], 1.0], [[5.5, 3.5], [-1, 0], 1.0], [[3.5, 1.5], [0, 1], 1.0], [[3.5, 5.5], [0, -1], 1.0]];
+  const lowHit = sides.map(([o, d, t]) => rayHit(m, [o[0], 0.5, o[1]], [d[0], 0, d[1]], 1.5)), highHit = sides.map(([o, d]) => rayHit(m, [o[0], 0.7, o[1]], [d[0], 0, d[1]], 1.5));
+  report('plat', 'mesh: a horizontal ray at 0.5 m meets a riser 1.0 m away from each of the four sides; at 0.7 m it passes over', lowHit.every((t) => t !== null && near(t, 1.0, 1e-5)) && highHit.every((t) => t === null), `${lowHit} / ${highHit}`);
+
+  // water mesh
+  const wArea = (r) => { const p = buildWaterPlan(r); return { area: p.pos.length / 12 * 0.25, p }; };
+  const wa0 = wArea(parseRoom(JSON.stringify(mk([])))).area, wa55 = wArea(parseRoom(JSON.stringify(mk([P(0.55)])))).area, wa62 = wArea(rm), wa60 = wArea(parseRoom(JSON.stringify(mk([P(0.6)]))));
+  report('plat', 'water area: 42.25 m2 with no platform and a platform under the water, 38.25 m2 when the top is level with or above the water', near(wa0, 42.25, 1e-9) && near(wa55, 42.25, 1e-9) && near(wa62.area, 38.25, 1e-9) && near(wa60.area, 38.25, 1e-9), `${wa0} ${wa55} ${wa62.area} ${wa60.area}`);
+  { const p = wa62.p; let inside = 0, around = 0, yOk = true;
+    for (let k = 0; k < p.idx.length; k += 3) { const cx = (p.pos[3 * p.idx[k]] + p.pos[3 * p.idx[k + 1]] + p.pos[3 * p.idx[k + 2]]) / 3, cz = (p.pos[3 * p.idx[k] + 2] + p.pos[3 * p.idx[k + 1] + 2] + p.pos[3 * p.idx[k + 2] + 2]) / 3; if (cx > 2.5 && cx < 4.5 && cz > 2.5 && cz < 4.5) inside++; if (cx > 2.0 && cx < 2.5 && cz > 2.5 && cz < 4.5) around++; for (let q = 0; q < 3; q++) if (p.pos[3 * p.idx[k + q] + 1] !== 0.6) yOk = false; }
+    report('plat', 'water mesh: no water triangle over the island, water right up to its edge, every water vertex at the water level', inside === 0 && around > 0 && yOk, `inside ${inside}, beside ${around}`); }
+
+  // walking
+  const walk = (rr, x, z0, yaw, intent, secs, stop) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, finite = true; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (stop && stop(s)) break; } return { s, overlap, finite, ww }; };
+  { const a = walk(rm, 3.5, 1.5, Math.PI, FWD, 4, (s) => s.z > 3.3); report('plat', 'walking: a 0.32 m step (under the 0.35 m climb) is walked up; feet end at 0.62 m, no overlap', a.finite && a.overlap === 0 && a.s.z > 3.3 && near(a.s.y, 0.62, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
+  { const r2 = parseRoom(JSON.stringify(mk([P(0.77)]))), a = walk(r2, 3.5, 1.5, Math.PI, FWD, 4);
+    report('plat', 'walking: a 0.47 m rise stops the body at z = 2.5 - radius, feet still at 0.3 m (it did walk up to the block)', a.finite && a.overlap === 0 && near(a.s.z, 2.5 - R, 0.02) && near(a.s.y, 0.3, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y} overlap ${a.overlap}`); }
+  { const a = walk(rm, 3.5, 3.0, Math.PI, FWD, 4, (s) => s.z > 5.2); report('plat', 'walking: off the far side the body steps down to 0.3 m', a.finite && a.overlap === 0 && a.s.z > 5.2 && near(a.s.y, 0.3, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
+  { const r2 = parseRoom(JSON.stringify(mk([P(0.77)]))), a = walk(r2, 1.7, 2.0, -Math.PI / 4 * 3 + Math.PI, FWD, 4);
+    report('plat', 'walking: moving diagonally along a high block slides along its edge without entering it', a.finite && a.overlap === 0 && a.s.y < 0.31, `x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)} overlap ${a.overlap}`); }
+  { const r2 = parseRoom(JSON.stringify(mk([{ type: 'platform', x: [5, 8], z: [5, 6], top: 0.6 }, { type: 'platform', x: [5, 8], z: [7, 8], top: 0.9 }]))), a = walk(r2, 3.5, 1.5, Math.PI, FWD, 6, (s) => s.z > 4.3);
+    report('plat', 'walking: two blocks 0.3 m apart in height are climbed one after the other (0.3, 0.6, 0.9)', a.finite && a.overlap === 0 && a.s.z > 4.3 && near(a.s.y, 0.9, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
+  { const r2 = parseRoom(JSON.stringify(mk([P(0.55)]))), a = walk(r2, 3.5, 1.5, Math.PI, FWD, 4, (s) => s.z > 3.3);
+    report('plat', 'walking: standing on a block 0.05 m under the water the water is 0.05 m deep', a.finite && near(a.ww.waterDepth(a.s.x, a.s.z), 0.05, 1e-9)); }
+
+  // composition: columns and window rows read the lifted floor
+  { const col = { type: 'column', center: [3.5, 3.5], shape: 'round', baseSize: 0.8, topSize: 0.8, height: 2 }, r2 = load(mk([P(0.62), col]));
+    const c = r2.room && r2.room.columns[0];
+    report('plat', 'a column inside the platform stands on its top: baseY is 0.62', !!c && c.baseY === 0.62, c ? `baseY ${c.baseY}` : r2.msg);
+    bad('a column across the platform edge (two floor heights)', mk([P(0.62), { ...col, center: [2.5, 3.5] }]), 'object 3 (column)', 'two heights'); }
+  { const wr = { type: 'windowRow', cell: [5, 14], side: 'N', mode: 'through', count: 1, width: 1, sill: 0.8, head: 2 };
+    ok('a window whose sill is above a platform in front of it', mk([wr, { type: 'platform', x: [5, 8], z: [12, 13], top: 0.7 }]));
+    bad('a window whose sill is below the platform in front of it', mk([wr, { type: 'platform', x: [5, 8], z: [12, 13], top: 0.9 }]), 'object 2 (windowRow)', '"sill"'); }
+
+  // equivalence: a platform is the same as the floor digits it replaces
+  { const A = parseRoom(JSON.stringify(mk([P(0.75)]))), B = parseRoom(JSON.stringify(mk([], (j) => { for (let z = 5; z <= 8; z++) for (let x = 5; x <= 8; x++) setCell(j.grids.floor, x, z, '5'); })));
+    const ma = buildSurfaces(A, mat), mb = buildSurfaces(B, mat), wa = buildWaterPlan(A), wb = buildWaterPlan(B);
+    const same = (p, q) => p.length === q.length && p.every((v, i) => v === q[i]);
+    const geom = ['pos', 'nor', 'uv', 'col', 'idx'].every((k) => same(Array.from(ma[k]), Array.from(mb[k]))) && same(wa.pos, wb.pos) && same(wa.idx, wb.idx);
+    const sa = makeSolid(A), sb = makeSolid(B), wA = createWorld(A), wB = createWorld(B);
+    let q = 0, bad2 = 0;
+    for (let x = 0.1; x < 7.5; x += 0.37) for (let z = 0.1; z < 7.5; z += 0.37) {
+      for (const y of [0.1, 0.5, 0.74, 0.76, 1.5]) { q++; if (sa(x, y, z) !== sb(x, y, z)) bad2++; }
+      q++; if (wA.groundHeight(x, z) !== wB.groundHeight(x, z) || wA.waterDepth(x, z) !== wB.waterDepth(x, z) || wA.blocked(x, z, 0.3, R, CLIMB, BODY) !== wB.blocked(x, z, 0.3, R, CLIMB, BODY)) bad2++;
+    }
+    report('plat', 'equivalence: a platform (top 0.75) and floor digits 5 give identical mesh, water mesh, solid, height, depth and blocking', geom && bad2 === 0, `geometry ${geom}, ${bad2} of ${q} probes differ`); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

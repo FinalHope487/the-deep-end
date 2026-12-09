@@ -1,5 +1,5 @@
 // Layer 1 (pure): height, solid and water queries built once from a parsed room. No three.js, no DOM.
-// Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `ramp` cells.
+// Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `platform` blocks (exact metres) and `ramp` cells (a platform never covers or touches a ramp).
 import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
 import { archClearSpan } from '../door-profile.js';
 
@@ -19,7 +19,7 @@ export function createWorld(room) {
   // height of floor cell (cx,cz) at the point (x,z) inside it
   function cellHeight(cx, cz, x, z) {
     const i = cz * w + cx, ri = rampOf[i];
-    if (ri < 0) return base[i];
+    if (ri < 0) return room.platformHeights.get(i) ?? base[i]; // a platform keeps its exact double: top == waterLevel must stay exact
     const r = room.ramps[ri];
     const ax = r.x0 * u, bx = (r.x1 + 1) * u, az = r.z0 * u, bz = (r.z1 + 1) * u;
     let t = r.dir === 'E' ? (x - ax) / (bx - ax) : r.dir === 'W' ? (bx - x) / (bx - ax) : r.dir === 'S' ? (z - az) / (bz - az) : (bz - z) / (bz - az);
