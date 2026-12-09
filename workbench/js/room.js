@@ -388,7 +388,8 @@ export function parseRoom(text) {
   });
   // railings: validated and expanded into a top bar and posts (boxes), standing on one flat height of floor, clear of walls, doorways, ramps, columns and each other
   const RAIL_MAX_POSTS = 4096, RAIL_MAX_QUADS = 100000, EPS = 1e-9;
-  const cellSpan = (a0, a1) => [Math.floor(a0 / room.unit + EPS), Math.ceil(a1 / room.unit - EPS) - 1];
+  // candidate cells for a metre range: deliberately generous (one cell more each side, inside the plan); the exact overlap is decided separately
+  const cellSpan = (a0, a1, count) => [Math.max(0, Math.floor(a0 / room.unit) - 1), Math.min(count - 1, Math.floor(a1 / room.unit) + 1)];
   room.railings.forEach((r, i) => {
     const at = `object ${fileIndex.railings[i]} (railing)`, u = room.unit, t = r.thickness;
     // work bounds first: sizes, direction and the plan limits are checked before any count or cell loop
@@ -399,30 +400,39 @@ export function parseRoom(text) {
     const along = [lo, hi], across = [mid - t / 2, mid + t / 2], lim = axis === 'x' ? [w * u, room.d * u] : [room.d * u, w * u];
     if (!(lo >= 0 && hi <= lim[0] && across[0] >= 0 && across[1] <= lim[1])) fail(`${at}: fields "from", "to" and "thickness" reach outside the plan (the rail with its thickness covers ${axis === 'x' ? 'x' : 'z'} ${lo}..${hi}, ${axis === 'x' ? 'z' : 'x'} ${+across[0].toFixed(6)}..${+across[1].toFixed(6)}, plan ${w * u} x ${room.d * u} m)`);
     if (!(r.height - t >= 0.001)) fail(`${at}: fields "height" and "thickness": the height ${r.height} leaves less than 0.001 m of post under a bar ${t} thick`);
+    // the sizes the floating-point coordinates really give (far from the origin a thin rail can collapse): checked before any count or cell loop
+    if (!(across[1] - across[0] >= 0.001 - EPS) || !(len >= 0.001 - EPS) || !Number.isFinite(across[1] - across[0] + len)) fail(`${at}: fields "from", "to" and "thickness": at these coordinates the rail is ${+(across[1] - across[0]).toPrecision(6)} m thick and ${+len.toPrecision(6)} m long, under 0.001 m`);
     const span = len - t, intervals = Math.max(1, Math.ceil(span / r.postSpacing - EPS)), spacing = span / intervals, postCount = intervals + 1;
     if (!(span > 0) || !Number.isSafeInteger(intervals) || postCount > RAIL_MAX_POSTS) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": the rail would need ${Number.isSafeInteger(intervals) ? postCount : 'too many'} posts (at most ${RAIL_MAX_POSTS}), or is not longer than its own thickness`);
     if (!(spacing - t >= 0.001)) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": posts would be ${+spacing.toFixed(6)} m apart centre to centre, leaving under 0.001 m between posts of ${t} m`);
     const sub = (v) => Math.max(1, Math.ceil(v / 0.5)), quads = (a, b, c) => 2 * (sub(a) * sub(b) + sub(a) * sub(c) + sub(b) * sub(c));
     const budget = quads(len, t, t) + postCount * (quads(t, r.height - t, t) + sub(t));
     if (!(budget <= RAIL_MAX_QUADS)) fail(`${at}: fields "from", "to" and "height": the rail would need about ${budget} quads (at most ${RAIL_MAX_QUADS})`);
-    // the floor under the whole footprint: plain floor, no doorway, no ramp, one height
-    const [ca0, ca1] = cellSpan(...(axis === 'x' ? [lo, hi] : across)), [cb0, cb1] = cellSpan(...(axis === 'x' ? across : [lo, hi]));
+    // the floor under the whole footprint: plain floor, no doorway, no ramp, one height. Candidates are generous; only a cell the footprint really overlaps counts.
+    const [cx0, cx1] = cellSpan(axis === 'x' ? lo : across[0], axis === 'x' ? hi : across[1], w), [cz0, cz1] = cellSpan(axis === 'x' ? across[0] : lo, axis === 'x' ? across[1] : hi, room.d);
+    const fx0 = axis === 'x' ? lo : across[0], fx1 = axis === 'x' ? hi : across[1], fz0 = axis === 'x' ? across[0] : lo, fz1 = axis === 'x' ? across[1] : hi;
     let baseY = null, lowY = null;
-    for (let z = cb0; z <= cb1; z++) for (let x = ca0; x <= ca1; x++) {
+    for (let z = cz0; z <= cz1; z++) for (let x = cx0; x <= cx1; x++) {
+      if (!(Math.min(fx1, (x + 1) * u) - Math.max(fx0, x * u) > EPS && Math.min(fz1, (z + 1) * u) - Math.max(fz0, z * u) > EPS)) continue;
       if (room.plan[z][x] !== '.') fail(`${at}: fields "from", "to" and "thickness" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
       if (room.doorHeights.has(z * w + x)) fail(`${at}: fields "from" and "to" cover a doorway cell (x=${x} z=${z})`);
       if (onRampCell(x, z)) fail(`${at}: fields "from" and "to" cover a ramp cell (x=${x} z=${z}); a railing stands on flat floor`);
       const fy = room.platformHeights.get(z * w + x) ?? Math.fround(rawFloor(x, z)); // the height the world stands on
       if (baseY === null) { baseY = lowY = fy; } else { baseY = Math.max(baseY, fy); lowY = Math.min(lowY, fy); }
     }
-    if (baseY === null || !(baseY - lowY <= 1e-6)) fail(`${at}: fields "from", "to" and "thickness" cover floor of two heights (${+lowY.toFixed(4)} and ${+baseY.toFixed(4)}); a railing stands on one flat floor`);
+    if (baseY === null) fail(`${at}: fields "from", "to" and "thickness" cover no floor cell`);
+    if (!(baseY - lowY <= 1e-6)) fail(`${at}: fields "from", "to" and "thickness" cover floor of two heights (${+lowY.toFixed(4)} and ${+baseY.toFixed(4)}); a railing stands on one flat floor`);
     const topY = baseY + r.height, barY = topY - t;
-    if (!(Number.isFinite(topY) && topY > barY && barY > baseY) || topY > room.ceiling - 0.001) fail(`${at}: field "height" reaches the ceiling: floor ${+baseY.toFixed(4)} + height ${r.height} must stay 0.001 m under ceiling ${room.ceiling}`);
+    if (!(Number.isFinite(topY) && topY - barY >= 0.001 - EPS && barY - baseY >= 0.001 - EPS) || topY > room.ceiling - 0.001) fail(`${at}: field "height" reaches the ceiling: floor ${+baseY.toFixed(4)} + height ${r.height} must stay 0.001 m under ceiling ${room.ceiling}`);
     const box = (a0, a1, b0, b1, y0, y1) => (axis === 'x' ? { x0: a0, x1: a1, z0: b0, z1: b1, y0, y1 } : { x0: b0, x1: b1, z0: a0, z1: a1, y0, y1 });
     const posts = [];
     for (let k = 0; k < postCount; k++) {
-      const a0 = k === 0 ? lo : k === postCount - 1 ? hi - t : lo + t / 2 + k * spacing - t / 2;
-      posts.push(box(a0, a0 + t, across[0], across[1], baseY, barY));
+      const a0 = k === 0 ? lo : k === postCount - 1 ? hi - t : lo + t / 2 + k * spacing - t / 2, a1 = k === 0 ? lo + t : k === postCount - 1 ? hi : a0 + t; // the end faces are exactly `lo` and `hi`
+      posts.push(box(a0, a1, across[0], across[1], baseY, barY));
+    }
+    for (let k = 0; k < postCount; k++) { // the sizes the posts really have, and the gaps between them
+      const p = posts[k], a = axis === 'x' ? [p.x0, p.x1] : [p.z0, p.z1], nx = posts[k + 1], g = nx ? (axis === 'x' ? nx.x0 : nx.z0) - a[1] : 1;
+      if (!(a[1] - a[0] >= 0.001 - EPS) || !(g >= 0.001 - EPS)) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": post ${k} is ${+(a[1] - a[0]).toPrecision(6)} m wide with a gap of ${+g.toPrecision(6)} m after it, under 0.001 m`);
     }
     r.axis = axis; r.baseY = baseY; r.topY = topY; r.barY = barY; r.postCount = postCount;
     r.bounds = box(lo, hi, across[0], across[1], baseY, topY);
@@ -441,7 +451,7 @@ export function parseRoom(text) {
     });
     // light: every post and the bar are registered per cell they cover; the gaps stay free
     for (const b of [r.bar, ...posts]) {
-      const [x0, x1] = cellSpan(b.x0, b.x1), [z0, z1] = cellSpan(b.z0, b.z1);
+      const [x0, x1] = cellSpan(b.x0, b.x1, w), [z0, z1] = cellSpan(b.z0, b.z1, room.d); // a generous index: makeSolid compares the real box
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k = z * w + x; (room.railingCells.get(k) ?? room.railingCells.set(k, []).get(k)).push(b); }
     }
   });

@@ -1115,10 +1115,11 @@ const rayHit = (m, o, d, tmax) => {
   };
   const bad = (name, objs, tweak, ...needles) => {
     const { msg } = load(mk(objs, tweak)), res = needles.map((n) => n.replace('@R0', `object ${objs.findIndex((o) => o.type === 'railing') + 2} (railing)`).replace('@R1', `object ${objs.findIndex((o, k) => o.type === 'railing' && k > objs.findIndex((q) => q.type === 'railing')) + 2} (railing)`));
-    report('rail', `${name} is rejected, naming ${res.join(' and ')}`, !!msg && res.every((n) => msg.includes(n)), msg || 'LOADED');
+    report('rail', `${name} is rejected, naming ${res.join(' and ')}`, !!msg && msg.includes('room "rail"') && res.every((n) => msg.includes(n)), msg || 'LOADED');
   };
   const ok = (name, objs, tweak, check = () => true) => { const { room: rm, msg } = load(mk(objs, tweak)); report('rail', `${name} loads`, !!rm && check(rm), msg || 'loads'); };
-  const walk = (rr, x, z0, yaw, secs, intent = FWD, stop) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, finite = true; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (stop && stop(s)) break; } return { s, overlap, finite, ww }; };
+  const RECT = [2.0, 5.0, 3.45, 3.55]; // the fixture's rail envelope in x and z, written out here (not read from the parser)
+  const walk = (rr, x, z0, yaw, secs, intent = FWD, stop, rect = RECT) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (Math.hypot(s.x - Math.max(rect[0], Math.min(rect[1], s.x)), s.z - Math.max(rect[2], Math.min(rect[3], s.z))) < R - 1e-3) indep++; if (stop && stop(s)) break; } return { s, overlap, indep, finite, ww }; };
   const rm = parseRoom(JSON.stringify(mk())), r0 = rm.railings[0], solid = makeSolid(rm), ww = createWorld(rm);
 
   // parser: what loads, and the descriptors it builds (expected numbers from the fixture, not from the code)
@@ -1152,6 +1153,13 @@ const rayHit = (m, o, d, tmax) => {
   for (const [shape, top] of [['square', 0.6], ['round', 0.6], ['funnel', 1.0]]) bad(`a rail through a ${shape} column`, [RL(), { type: 'column', center: [3.5, 3.5], shape, baseSize: 0.6, topSize: top, height: 2 }], null, '@R0', 'overlap column object 3');
   ok('a rail that only touches a square column (end to end)', [RL(), { type: 'column', center: [5.25, 3.5], shape: 'square', baseSize: 0.5, topSize: 0.5, height: 2 }]);
 
+  // generated sizes and cell candidates (item 14 review)
+  ok('a rail whose face ends exactly on a cell edge (z 6.92-7.00) does not claim the wall cell beyond', [RL({ from: [2.0, 6.96], to: [5.0, 6.96], thickness: 0.08 })]);
+  bad('the same rail pushed 0.02 m over the edge into the wall cell', [RL({ from: [2.0, 6.98], to: [5.0, 6.98], thickness: 0.08 })], null, '@R0', 'not floor');
+  ok('a rail on a plan with a huge unit (1e8 m) straddling two cells loads, and both cells hold the posts', [RL({ from: [200000001, 300000000], to: [200000004, 300000000], thickness: 0.08 })], (j) => { j.unit = 1e8; }, (r) => { const s = makeSolid(r); return r.railings[0].posts.length === 4 && s(200000001.04, 0.5, 300000000.02) && s(200000001.04, 0.5, 299999999.98) && !s(200000001.04, 0.5, 300000000.1); });
+  bad('far from the origin a thin rail collapses to no thickness (unit 1e15, x 6e15, z 7e15)', [RL({ from: [6e15, 7e15], to: [6e15 + 4, 7e15], thickness: 0.08 })], (j) => { j.unit = 1e15; }, '@R0', 'under 0.001 m');
+  { const s0 = makeSolid(rm); report('rail', 'solid: both sides of the cell edge through the thickness (z 3.46 in one cell, z 3.54 in the next) hold the post', s0(2.05, 0.5, 3.46) && s0(2.05, 0.5, 3.54) && !s0(2.05, 0.5, 3.56), 'two cells'); }
+
   // solid: the posts and the bar block light, the gaps do not
   { const P = (x, y, z) => solid(x, y, z), mids = [0.5, 1.5, 2.5].map((k) => 2.05 + (k - 0.5) * 2.9 / 3 + 1.45 / 3);
     report('rail', 'solid: every post, the bar, and not the gap, the space above, the outside of a post', centres.every((c) => P(c, 0.5, 3.5)) && !P(2.5, 0.5, 3.5) && mids.every((m) => !P(m, 0.5, 3.5)) && P(2.5, 0.95, 3.5) && !P(2.5, 1.05, 3.5) && !P(2.05, 0.5, 3.44) && !P(2.05, 0.5, 3.56) && P(2.05, 0.5, 3.46) && !P(1.99, 0.5, 3.5) && !P(5.01, 0.95, 3.5), 'posts / bar / gaps'); }
@@ -1178,18 +1186,18 @@ const rayHit = (m, o, d, tmax) => {
   { const clear = (s) => { const qx = Math.max(2.0, Math.min(5.0, s.x)), qz = Math.max(3.45, Math.min(3.55, s.z)); return Math.hypot(s.x - qx, s.z - qz) >= R - 1e-3; };
     for (const [name, x, z, yaw, intent, want] of [['north of a gap', 3.5, 1.5, SOUTH, FWD, 3.45 - R], ['north of a post', 2.05, 1.5, SOUTH, FWD, 3.45 - R], ['south of a gap', 3.5, 5.5, 0, FWD, 3.55 + R]]) {
       const a = walk(rm, x, z, yaw, 6, intent);
-      report('rail', `walking straight at the rail from ${name}: stops ${R} m from its face`, a.finite && a.overlap === 0 && clear(a.s) && near(a.s.z, want, 0.02), `z ${a.s.z.toFixed(3)} want ${want.toFixed(3)} overlap ${a.overlap}`);
+      report('rail', `walking straight at the rail from ${name}: stops ${R} m from its face`, a.finite && a.overlap === 0 && a.indep === 0 && clear(a.s) && near(a.s.z, want, 0.02), `z ${a.s.z.toFixed(3)} want ${want.toFixed(3)} overlap ${a.overlap}`);
     }
     for (const sgn of [1, -1]) { const a = walk(rm, 3.5, 1.5, SOUTH + sgn * 0.6, 1.2);
-      report('rail', `walking at a slant (${sgn > 0 ? '+' : '-'}0.6 rad) slides along the rail: x moves by more than 0.4 m, z stays R from the face`, a.finite && a.overlap === 0 && clear(a.s) && Math.abs(a.s.x - 3.5) > 0.4 && near(a.s.z, 3.45 - R, 0.03), `x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)}`); }
+      report('rail', `walking at a slant (${sgn > 0 ? '+' : '-'}0.6 rad) slides along the rail: x moves by more than 0.4 m, z stays R from the face`, a.finite && a.overlap === 0 && a.indep === 0 && clear(a.s) && Math.abs(a.s.x - 3.5) > 0.4 && near(a.s.z, 3.45 - R, 0.03), `x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)}`); }
     { const a = walk(rm, 5.2, 1.5, SOUTH, 6, FWD, (s) => s.z > 4.6);
-      report('rail', 'walking past the end of the rail: a body 0.2 m beside the end gets round the corner and on to the far side', a.finite && a.overlap === 0 && a.s.z > 4.6, `z ${a.s.z.toFixed(3)} x ${a.s.x.toFixed(3)}`); }
+      report('rail', 'walking past the end of the rail: a body 0.2 m beside the end gets round the corner and on to the far side', a.finite && a.overlap === 0 && a.indep === 0 && a.s.z > 4.6, `z ${a.s.z.toFixed(3)} x ${a.s.x.toFixed(3)}`); }
     { const a = walk(rm, 3.5, 1.5, SOUTH, 2, FWD), c = walk(rm, a.s.x, a.s.z, SOUTH, 2, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 });
-      report('rail', 'walking back from the rail: no sticking, the body leaves it', c.finite && c.overlap === 0 && c.s.z < a.s.z - 1.0, `from z ${a.s.z.toFixed(3)} to ${c.s.z.toFixed(3)}`); }
-    { const rz2 = parseRoom(JSON.stringify(mk([RL({ from: [3.5, 2.0], to: [3.5, 5.0] })]))), a = walk(rz2, 1.5, 3.5, EAST, 6);
-      report('rail', 'a rail along z blocks the same way (from the west, at a gap): stops R from its face', a.finite && a.overlap === 0 && near(a.s.x, 3.45 - R, 0.02), `x ${a.s.x.toFixed(3)}`); }
-    { const wet = parseRoom(JSON.stringify(mk([RL()], (j) => { j.waterLevel = 5; }))), a = walk(wet, 3.5, 1.5, SOUTH, 6);
-      report('rail', 'the same rail in water (water level 5 m) blocks the same: stops R from the face', a.finite && a.overlap === 0 && near(a.s.z, 3.45 - R, 0.02) && a.ww.waterDepth(a.s.x, a.s.z) > 0, `z ${a.s.z.toFixed(3)}`); } }
+      report('rail', 'walking back from the rail: no sticking, the body leaves it', near(a.s.z, 3.45 - R, 0.02) && a.indep === 0 && c.finite && c.overlap === 0 && c.indep === 0 && c.s.z < a.s.z - 1.0, `from z ${a.s.z.toFixed(3)} to ${c.s.z.toFixed(3)}`); }
+    { const rz2 = parseRoom(JSON.stringify(mk([RL({ from: [3.5, 2.0], to: [3.5, 5.0] })]))), a = walk(rz2, 1.5, 3.5, EAST, 6, FWD, null, [3.45, 3.55, 2.0, 5.0]);
+      report('rail', 'a rail along z blocks the same way (from the west, at a gap): stops R from its face', a.finite && a.overlap === 0 && a.indep === 0 && near(a.s.x, 3.45 - R, 0.02), `x ${a.s.x.toFixed(3)}`); }
+    for (const [label, level] of [['dry (water level 0)', 0], ['wet (water level 0.6 m, the body wades)', 0.6]]) { const rr3 = parseRoom(JSON.stringify(mk([RL()], (j) => { j.waterLevel = level; }))), a = walk(rr3, 3.5, 1.5, SOUTH, 6);
+      report('rail', `the same rail ${label}: the body reaches it, stops R from the face with no overlap, and the water depth is ${level ? 'above' : 'exactly'} 0`, a.finite && a.overlap === 0 && a.indep === 0 && near(a.s.z, 3.45 - R, 0.02) && (level ? a.ww.waterDepth(a.s.x, a.s.z) > 0 : a.ww.waterDepth(a.s.x, a.s.z) === 0), `z ${a.s.z.toFixed(3)}`); } }
 
   // raised floors
   { const rp = parseRoom(JSON.stringify(mk([{ type: 'platform', x: [2, 10], z: [5, 9], top: 0.82 }, RL({ from: [2.0, 3.0], to: [4.0, 3.0] })]))), sp = makeSolid(rp), a = walk(rp, 3.0, 4.6, 0, 4);
