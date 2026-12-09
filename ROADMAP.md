@@ -108,6 +108,12 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：Room format in `workbench/js/room.js`, `workbench/rooms/*.room.json`. A format change needs a line in `DECISIONS.md`.
 **做後回退代價**：`git revert`; rooms in the new format must be changed back by hand.
 
+### [next] Material for component meshes (item 37, tier C)
+**具體細節**：`spiralStair`, `railing`, `ladder`, `stairs` and `prop` use the room's tile look, so a spiral stair is all grouted tile. Items 3 and 5 only cover grid faces by class and only tile-style finishes (colour, tile size, grout); they do not say what a component mesh looks like.
+**怎麼做**：Opus extends the item 3 design: a default finish per component type (stone, metal, wood, plain colour without grout) that the room can override. Then Sonnet + ChatGPT build it after items 3 and 5.
+**會改變什麼**：`workbench/js/kit/` (the component meshes), the material preset, `workbench/js/kit/tile.js` (a finish without grout).
+**做後回退代價**：`git revert`; presets that gain the new keys keep working because the old keys stay.
+
 ### [next] Shape components (items 12, 16, 19, tiers A and B)
 **具體細節**：Sunken pool, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
 **怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Item 16 design: `docs/handoff/item-16-wall-paths-2026-12-09.md`. Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.

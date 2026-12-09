@@ -71,6 +71,7 @@ Who builds (user, 2026-12-09: split by how abstract the work is):
 | 34 | A light test scene: two joined rooms with a view from one room into the other. Item 2 uses this scene. (User, 2026-11-17) | C | Part of item 2 | Sonnet + ChatGPT (after 2 is designed) |
 | 35 | Join two or three pre-made rooms and walk through them. It tests if pre-made rooms alone are sufficient. (User, 2026-11-17) | B | User judges | Sonnet + ChatGPT |
 | 36 | Gloss on tiled walls and ceilings: they reflect bright openings (`ppool12`: the window row in the ceiling). Today only water reflects. | C | | Opus |
+| 37 | Material for component meshes (`spiralStair`, `railing`, `ladder`, `stairs`, `prop`): today they take the room's tile look, so a spiral stair is all tile. Each component type gets a default finish (stone, metal, wood, plain colour without grout) that a room can override. Item 3 covers only grid faces by class; this item extends it to the component meshes. (User, 2026-12-09) | C | Part of item 3 | Opus designs, then Sonnet + ChatGPT |
 
 Only items 2, 24 and 35 need the user in person.
 
