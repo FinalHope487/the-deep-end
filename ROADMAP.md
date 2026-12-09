@@ -53,7 +53,7 @@
 | 6 元件展示房與接觸表 | 2026-12-09 | `cd61cc4`, `7f5eba8` | `node workbench/feel-check.mjs` 93/93；`shots.mjs component-gallery --gallery` 六視角；ChatGPT 審查 PASS |
 | 7 門洞建議項（門頂高於天花板、斜坡在門洞內、門頂碰撞） | 2026-12-09 | `191ca6e`, `fdfd361` | feel-check 107/107；五個 mutation 各自只讓對應檢查失敗；ChatGPT 審查 PASS |
 | 8 柱子（圓、方、漏斗） | 2026-12-09 | `9aa3353`, `2becb5c` | feel-check 148/148；四個 mutation 各自讓對應檢查失敗；`shots.mjs component-gallery --gallery` 12 視角（888x2932，含三組柱子乾濕視角）；ChatGPT 審查 PASS |
-| 9 窗列與壁龕（`windowRow`：穿透窗、有後壁的壁龕） | 2026-12-09 | 見回報 | feel-check 181/181；五個 mutation 各自讓對應檢查失敗；接觸表 16 視角（888x3880）；偏離：不做低於水位的窗洞水面、不衍生採光來源（見 `DECISIONS.md`） |
+| 9 窗列與壁龕（`windowRow`：穿透窗、有後壁的壁龕） | 2026-12-09 | `ba8d275` | feel-check 181/181；五個 mutation 各自讓對應檢查失敗；接觸表 16 視角（888x3880）；偏離：不做低於水位的窗洞水面、不衍生採光來源（見 `DECISIONS.md`） |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
 ## 待辦項目
