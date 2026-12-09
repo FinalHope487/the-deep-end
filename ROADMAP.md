@@ -86,12 +86,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：`workbench/js/kit/`, light presets. Items 25 to 27 follow this choice.
 **做後回退代價**：`git revert` the test commits; delete the test presets.
 
-### [next] Analyse `pool12` and `pool20` (item 32, tier C)
-**具體細節**：The component list was made without these two pictures. They can add components or room format needs.
-**怎麼做**：Fable reads the two pictures before the room format changes (items 3, 4).
-**會改變什麼**：`docs/components-plan.md` only.
-**做後回退代價**：None.
-
 ### [next] Foundations that need a design: material for each surface, more than one water body (items 3, 4, tier C)
 **具體細節**：One material covers all surfaces. One water level covers the room. Fable has not written the designs. The room file has no version field.
 **怎麼做**：Fable writes each design; the builder builds; water bodies get a test room. Add a version field to the room file in the same change.
