@@ -479,5 +479,134 @@ for (const [name, feel] of feels) {
     report('column', 'mesh: a wet column has an upward top at 3.9 m; a dry column that meets the ceiling has none', capsWet > 0 && capsDry === 0, `wet cap vertices ${capsWet}, dry ${capsDry}`);
   }
 }
+
+// 18. window rows and niches (components-plan item 9): parser, solid query, mesh (ray probes), real walking. Fixtures are in-memory.
+{
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(here, 'rooms', f), 'utf8'));
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const gal = () => read('component-gallery.room.json');
+  const wrows = (j) => j.objects.filter((o) => o.type === 'windowRow');
+  const gr = parseRoom(JSON.stringify(gal())), gw = createWorld(gr), solid = makeSolid(gr);
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const mesh = buildSurfaces(gr, mat);
+
+  // first hit of a ray with the mesh (two-sided Moller-Trumbore); null when nothing is hit within tmax
+  const rayHit = (m, o, d, tmax) => {
+    let best = null;
+    for (let t = 0; t < m.idx.length; t += 3) {
+      const P = (k) => m.pos.slice(3 * m.idx[t + k], 3 * m.idx[t + k] + 3), a = P(0), b = P(1), c = P(2);
+      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const p = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+      const det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+      if (Math.abs(det) < 1e-12) continue;
+      const s = [o[0] - a[0], o[1] - a[1], o[2] - a[2]], u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+      if (u < 0 || u > 1) continue;
+      const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
+      const v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+      if (v < 0 || u + v > 1) continue;
+      const tt = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+      if (tt > 1e-6 && tt <= tmax && (best === null || tt < best)) best = tt;
+    }
+    return best;
+  };
+
+  report('window', 'the gallery holds four window rows: eight openings, sixteen mouths', wrows(gal()).length === 4 && gr.windowApertures.length === 8 && gr.windowMouths.size === 16, `${gr.windowApertures.length} openings, ${gr.windowMouths.size} mouths`);
+
+  // parser: the message names the room, the object's index in the file, the type and the field
+  const bad = (name, n, edit, ...needles) => {
+    const j = gal(), o = wrows(j)[n];
+    edit(o, j);
+    const { msg } = load(j);
+    report('window', name, !!msg && ['component-gallery', `object ${j.objects.indexOf(o)}`, '(windowRow)', ...needles].every((x) => msg.includes(x)), msg || 'no error');
+  };
+  bad('unknown mode is rejected', 0, (o) => { o.mode = 'glass'; }, 'mode');
+  bad('count 0 is rejected', 0, (o) => { o.count = 0; }, 'count');
+  bad('count 1e20 is rejected at once', 0, (o) => { o.count = 1e20; }, 'count');
+  bad('cell 1e20 is rejected at once', 0, (o) => { o.cell = [1e20, 40]; }, 'cell');
+  bad('width 1e20 is rejected at once', 0, (o) => { o.width = 1e20; }, 'width');
+  bad('width 1e-9 is rejected', 0, (o) => { o.width = 1e-9; }, 'width', '0.001');
+  bad('width that is not whole cells is rejected', 0, (o) => { o.width = 0.75; }, 'width', 'cells');
+  bad('several openings with gap 0 are rejected', 0, (o) => { o.gap = 0; }, 'gap');
+  bad('head not above sill is rejected', 0, (o) => { o.head = 1.05; }, 'sill', 'head');
+  bad('head above the ceiling is rejected', 0, (o) => { o.head = 4.6; }, 'head', 'ceiling');
+  bad('sill below the floor is rejected', 0, (o) => { o.sill = 0.5; }, 'sill', 'floor');
+  bad('niche without depth is rejected', 1, (o) => { delete o.depth; }, 'depth', 'niche');
+  bad('niche that leaves no back wall is rejected (outside wall needs 0.35 m)', 1, (o) => { o.depth = 1.2; }, 'depth', 'back wall');
+  bad('through opening with a depth is rejected', 0, (o) => { o.depth = 0.5; }, 'depth');
+  bad('an entry that is not wall is rejected', 0, (o) => { o.cell = [2, 38]; }, 'not wall');
+  bad('two rows on the same wall cell are rejected', 0, (o, j) => { j.objects.push({ ...o }); }, 'already belongs');
+  bad('openings that touch are rejected (a row in the post cell)', 0, (o, j) => { j.objects.push({ type: 'windowRow', cell: [4, 40], side: 'N', mode: 'niche', count: 1, width: 0.5, sill: 1.05, head: 3.15, depth: 0.5 }); o.sill = o.sill; }, 'touches another opening');
+  { const j = gal(); j.grids.plan[41] = j.grids.plan[41].slice(0, 3) + '.' + j.grids.plan[41].slice(4); const { msg } = load(j); report('window', 'a wall that is thicker behind one cell of an opening is rejected', !!msg && msg.includes('equally thick') && msg.includes('(windowRow)'), msg || 'no error'); }
+  { const j = gal(); j.objects = [...wrows(j), ...j.objects.filter((o) => o.type !== 'windowRow')].reverse(); const { room: rm, msg } = load(j); report('window', 'the order of the objects does not change the result', !!rm && rm.windowApertures.length === 8, msg || 'loads'); }
+
+  // solid query
+  const free = (x, y, z) => !solid(x, y, z);
+  report('window', 'solid: the cavity of a dry through opening is free along the whole wall, and the sill, the head wall and the post are solid', free(1.5, 2, 20.1) && free(1.5, 2, 21.4) && !free(1.5, 1.0, 20.7) && !free(1.5, 3.3, 20.7) && !free(2.25, 2, 20.7), '');
+  report('window', 'solid: a niche is free to its depth (0.8 m) and solid behind it', free(5.0, 2, 20.4) && !free(5.0, 2, 20.9) && !free(5.0, 2, 21.4), '');
+  report('window', 'solid: the wet openings (sill 0.45 m, below the 0.6 m water) are free inside and solid below the sill', free(9.5, 1.5, 20.7) && free(13.0, 1.5, 20.4) && !free(9.5, 0.4, 20.7) && !free(13.0, 1.5, 21.0), '');
+
+  // mesh: rays from the floor cell in front of the wall, straight into the wall (z 19.9 -> south)
+  {
+    const probe = (x, y) => rayHit(mesh, [x, y, 19.9], [0, 0, 1], 3);
+    const t = [['dry through, centre', probe(1.5, 2.0)], ['dry niche, centre', probe(5.0, 2.0)], ['below the sill', probe(1.5, 1.0)], ['on the post', probe(2.25, 2.0)], ['above the head', probe(1.5, 3.3)], ['wet through', probe(9.5, 1.5)], ['wet niche', probe(13.0, 1.5)]];
+    const ok = t[0][1] === null && near(t[1][1], 0.9, 1e-3) && near(t[2][1], 0.1, 1e-3) && near(t[3][1], 0.1, 1e-3) && near(t[4][1], 0.1, 1e-3) && t[5][1] === null && near(t[6][1], 0.9, 1e-3);
+    report('window', 'mesh: a ray through a through opening hits nothing, in a niche it hits the back wall at 0.8 m, below the sill, on the post and above the head it hits the wall face', ok, t.map(([n, v]) => `${n} ${v === null ? 'none' : v.toFixed(3)}`).join('; '));
+    let flat = 0, inward = 0;
+    for (let k = 0; k < mesh.idx.length; k += 3) {
+      const [i, j, q] = [mesh.idx[k], mesh.idx[k + 1], mesh.idx[k + 2]], P = (v) => mesh.pos.slice(3 * v, 3 * v + 3);
+      const [p0, p1, p2] = [P(i), P(j), P(q)], e1 = p1.map((v, m) => v - p0[m]), e2 = p2.map((v, m) => v - p0[m]);
+      const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      if (Math.hypot(...cr) < 1e-9) { flat++; continue; }
+      const n = [0, 1, 2].map((m) => mesh.nor[3 * i + m] + mesh.nor[3 * j + m] + mesh.nor[3 * q + m]);
+      if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] <= 0) inward++;
+    }
+    report('window', 'mesh: no triangle is flat or wound against its normal, attributes agree', !flat && !inward && mesh.pos.length === mesh.nor.length && mesh.uv.length === (2 * mesh.pos.length) / 3 && mesh.idx.every((v) => v < mesh.pos.length / 3), `flat ${flat} inward ${inward}`);
+  }
+
+  // an opening that runs through an inner wall: free from both sides, and its two mouths are cut
+  {
+    const j = gal(); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 });
+    const rm = parseRoom(JSON.stringify(j)), sd = makeSolid(rm), m = buildSurfaces(rm, mat);
+    const there = rayHit(m, [2.0, 2.0, 6.4], [0, 0, 1], 2.0), back = rayHit(m, [2.0, 2.0, 7.6], [0, 0, -1], 2.0), low = rayHit(m, [2.0, 1.0, 6.4], [0, 0, 1], 2.0);
+    report('window', 'an opening through an inner wall is free from end to end and cut on both faces', !sd(2.0, 2, 6.7) && !sd(2.0, 2, 7.4) && sd(2.0, 1.0, 7.0) && there === null && back === null && near(low, 0.1, 1e-3), `rays ${there} ${back} ${low}`);
+  }
+
+  // all four sides: a thick wall on each side of a small room, one through opening in each
+  {
+    const N = 17, rows = [];
+    for (let z = 0; z < N; z++) rows.push(Array.from({ length: N }, (_, x) => (x >= 3 && x <= 13 && z >= 3 && z <= 13 ? '.' : '#')).join(''));
+    const objects = [{ type: 'sun', dir: [0.3, -1, 0.2] }, { type: 'camera', name: 'main', pos: [4, 1.6, 4], look: [8, 1.6, 8] }];
+    const sides = [['S', [6, 2], 'z', -1], ['N', [6, 14], 'z', 1], ['E', [2, 6], 'x', -1], ['W', [14, 6], 'x', 1]];
+    for (const [side, cell] of sides) objects.push({ type: 'windowRow', cell, side, mode: 'through', count: 1, width: 1.0, sill: 1.0, head: 2.0 });
+    const rm = parseRoom(JSON.stringify({ id: 'sides', unit: 0.5, ceiling: 4, grids: { plan: rows }, objects }));
+    const sd = makeSolid(rm), m = buildSurfaces(rm, mat), c = N * 0.25; // plan centre 4.25 m
+    const out = [];
+    for (const [side, cell, axis, dir] of sides) {
+      const ap = rm.windowApertures.find((a) => a.side === side);
+      const mid2 = axis === 'z' ? [(cell[0] + 1) * 0.5, 1.5, dir === -1 ? 0.75 : 7.75] : [dir === -1 ? 0.75 : 7.75, 1.5, (cell[1] + 1) * 0.5];
+      const behind = axis === 'z' ? [mid2[0], 1.5, mid2[2] - dir * 0.4] : [mid2[0] - dir * 0.4, 1.5, mid2[2]];
+      const o = axis === 'z' ? [mid2[0], 1.5, c - dir * 0] : [c, 1.5, mid2[2]], d = axis === 'z' ? [0, 0, dir] : [dir, 0, 0];
+      const origin = axis === 'z' ? [mid2[0], 1.5, dir === -1 ? 1.75 : 6.75] : [dir === -1 ? 1.75 : 6.75, 1.5, mid2[2]];
+      const hitOpen = rayHit(m, origin, d, 3.0), lowO = [origin[0], 0.5, origin[2]], hitLow = rayHit(m, lowO, d, 3.0);
+      if (sd(...mid2) || sd(...behind) || !sd(mid2[0], 3.0, mid2[2]) || hitOpen !== null || !(hitLow > 0 && hitLow < 0.3) || !ap) out.push(side);
+    }
+    report('window', 'all four sides work: free inside the cavity, solid above it, a ray through it hits nothing and a ray under the sill hits the wall face', !out.length, out.length ? `wrong: ${out.join(' ')}` : 'N E S W');
+  }
+
+  // real walking: the opening is not a doorway; the wall still blocks
+  const walkTo = (x, z0, intent, secs) => { let s = initialState(gw, x, z0, gw.groundHeight(x, z0) + BODY, Math.PI, 0); for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, gw, FIXED_DT); if (!Number.isFinite(s.z)) break; } return s; };
+  for (const [x, label] of [[1.5, 'dry through opening'], [5.0, 'dry niche'], [9.5, 'wet through opening'], [13.0, 'wet niche']]) {
+    const s = walkTo(x, 18.5, FWD, 4), want = 20.0 - R;
+    report('window', `walking south into the ${label} stops at the wall face`, s.z > 19.0 && near(s.z, want, 1e-3), `end z ${s.z.toFixed(3)} (want ${want.toFixed(3)})`);
+  }
+  {
+    let s = initialState(gw, 3.0, 19.6, gw.groundHeight(3.0, 19.6) + BODY, Math.PI, 0), deepest = 0, overlap = false;
+    for (let i = 0; i < 2 * 120; i++) { s = step(s, { moveX: 1, moveZ: 1, lookDX: 0, lookDY: 0 }, mid, gw, FIXED_DT); deepest = Math.max(deepest, s.z); if (gw.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap = true; }
+    report('window', 'walking diagonally along the window wall slides, never enters an opening, never overlaps', Math.abs(s.x - 3.0) > 0.5 && deepest <= 20.0 - R + 1e-3 && !overlap, `x ${s.x.toFixed(2)} deepest z ${deepest.toFixed(3)}`);
+    report('window', 'the cavity is not floor: no ground height inside a window cell, and blocked() stays true there', !Number.isFinite(gw.groundHeight(1.5, 20.7)) && gw.blocked(1.5, 20.7, 0.9, R, CLIMB, BODY), '');
+  }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

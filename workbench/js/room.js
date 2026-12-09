@@ -3,6 +3,7 @@
 // Plan symbols: # wall, . floor, = opening to outside.
 
 import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
+import { mouthKey } from './window-row.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
 
@@ -62,6 +63,16 @@ const OBJECTS = {
     fields: { center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
     build: (o) => ({ center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
   },
+  // A row of `count` rectangular openings cut into a wall (pictures: window rows, niches). The wall stays `#` in the plan; nobody can walk in.
+  // `cell` is the first wall cell and `side` the face of it that you look at (its neighbour on that side is floor), as for `doorway`.
+  // mode "through": the openings run through the whole wall (to the floor on the far side, or to the outside).
+  // mode "niche": each opening is `depth` m deep and has a solid back wall.
+  // width and gap are whole numbers of cells (m); the row runs toward +x for N/S, toward +z for E/W. sill and head are heights above 0 (m).
+  windowRow: {
+    store: 'windowRows',
+    fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
+    build: (o) => ({ ...o }),
+  },
 };
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -74,11 +85,12 @@ const CHECK = {
   cell: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger),
   vec2: (v) => Array.isArray(v) && v.length === 2 && v.every(isNum),
   vec3: (v) => Array.isArray(v) && v.length === 3 && v.every(isNum),
+  windowMode: (v) => v === 'through' || v === 'niche',
   columnShape: (v) => ['round', 'square', 'funnel'].includes(v),
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"' };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"' };
 
 export function parseRoom(text) {
   let src;
@@ -87,7 +99,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], doorways: [], columns: [], doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], doorways: [], columns: [], windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -127,7 +139,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], columns: [] };
+  const fileIndex = { doorways: [], ramps: [], columns: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -212,6 +224,80 @@ export function parseRoom(text) {
     if (floorY + c.height > room.ceiling + 1e-6) fail(`${at}: field "height" reaches above the ceiling: floor ${+floorY.toFixed(3)} + height ${c.height} > ceiling ${room.ceiling}`);
     for (let j = 0; j < i; j++) if (columnsOverlap(c, room.columns[j])) fail(`${at}: field "center" overlaps column object ${fileIndex.columns[j]}`);
   });
+  // window rows: resolve each opening into a cavity box and register its wall cells and its mouths (faces that look at a floor cell)
+  const WIN = { N: [0, 1, 1, 0], S: [0, -1, 1, 0], E: [-1, 0, 0, 1], W: [1, 0, 0, 1] }; // [inward x, inward z, across x, across z]
+  const claimed = new Map(), laterals = [];
+  const inPlan = (x, z) => x >= 0 && z >= 0 && x < w && z < room.d;
+  const floorAt = (x, z) => (room.floor ? Number(room.floor[z][x]) * room.floorStep : 0);
+  room.windowRows.forEach((row, i) => {
+    const at = `object ${fileIndex.windowRows[i]} (windowRow)`, u = room.unit;
+    // work bounds first: every number is checked before any loop that depends on it
+    if (!Number.isSafeInteger(row.count) || row.count < 1) fail(`${at}: field "count" must be a whole number of at least 1`);
+    const toCells = (m, f) => { const k = m / u; if (!(Math.abs(k - Math.round(k)) < 1e-6) || !(k < 1e9)) fail(`${at}: field "${f}" must be a whole number of cells (unit ${u} m), got ${m}`); return Math.round(k); };
+    if (row.width < 0.001) fail(`${at}: field "width" must be at least 0.001 m, got ${row.width}`);
+    const wc = toCells(row.width, 'width');
+    if (row.gap < 0) fail(`${at}: field "gap" must not be negative`);
+    const gc = row.count > 1 ? toCells(row.gap, 'gap') : 0;
+    if (wc < 1) fail(`${at}: field "width" must be at least one cell`);
+    if (row.count > 1 && gc < 1) fail(`${at}: field "gap" must be at least one cell when count is above 1 (a solid post between openings)`);
+    if (!(row.sill >= 0) || !(row.head - row.sill >= 0.001)) fail(`${at}: fields "sill" and "head" must satisfy 0 <= sill and head - sill >= 0.001 (sill ${row.sill}, head ${row.head})`);
+    if (row.head > room.ceiling + 1e-6) fail(`${at}: field "head" reaches above the ceiling (${row.head} > ${room.ceiling})`);
+    if (row.mode === 'through' && row.depth !== null) fail(`${at}: field "depth" is for a niche; a through opening runs through the whole wall`);
+    if (row.mode === 'niche' && row.depth === null) fail(`${at}: field "depth" is necessary for a niche`);
+    if (!Number.isSafeInteger(row.cell[0]) || !Number.isSafeInteger(row.cell[1]) || !inPlan(row.cell[0], row.cell[1])) fail(`${at}: field "cell" lies outside the plan`);
+    const span = row.count * wc + (row.count - 1) * gc;
+    if (!(span <= Math.max(w, room.d))) fail(`${at}: the row (${span} cells) is longer than the plan`);
+    const [ix, iz, ax, az] = WIN[row.side];
+    for (let j = 0; j < row.count; j++) {
+      const k = j * (wc + gc), runs = [];
+      let exterior = false, exitFloor = false;
+      for (let a = 0; a < wc; a++) {
+        const ex = row.cell[0] + ax * (k + a), ez = row.cell[1] + az * (k + a);
+        if (!inPlan(ex, ez) || room.plan[ez][ex] !== '#') fail(`${at}: field "cell" or "width" covers a cell that is not wall (x=${ex} z=${ez})`);
+        const fx = ex - ix, fz = ez - iz;
+        if (!inPlan(fx, fz) || room.plan[fz][fx] !== '.' || room.doorHeights.has(fz * w + fx)) fail(`${at}: the cell on side "${row.side}" of (${ex},${ez}) is not plain floor`);
+        if (floorAt(fx, fz) > row.sill + 1e-6) fail(`${at}: field "sill" is below the floor at the opening (floor ${+floorAt(fx, fz).toFixed(3)}, sill ${row.sill})`);
+        let x = ex, z = ez, run = 0;
+        while (inPlan(x, z) && room.plan[z][x] === '#') { x += ix; z += iz; run++; }
+        if (inPlan(x, z)) {
+          if (room.plan[z][x] !== '.' || room.doorHeights.has(z * w + x)) fail(`${at}: the wall run from (${ex},${ez}) ends in a cell that is not plain floor (x=${x} z=${z})`);
+          if (floorAt(x, z) > row.sill + 1e-6) fail(`${at}: field "sill" is below the floor on the far side (floor ${+floorAt(x, z).toFixed(3)}, sill ${row.sill})`);
+          exitFloor = true;
+        } else exterior = true;
+        runs.push(run);
+      }
+      if (runs.some((r) => r !== runs[0]) ) fail(`${at}: the wall is not equally thick behind the opening (runs ${runs.join(', ')} cells)`);
+      const run = runs[0], thick = run * u;
+      let depth = thick;
+      if (row.mode === 'niche') {
+        depth = row.depth;
+        if (depth > thick - (exterior ? 0.35 : 0.001) + 1e-9) fail(`${at}: field "depth" leaves no solid back wall (depth ${depth}, wall ${thick} m${exterior ? ', at least 0.35 m must stay on an outside wall' : ''})`);
+      }
+      const e0 = [row.cell[0] + ax * k, row.cell[1] + az * k];
+      const range = (e, i, a, span) => (a === 1 ? [e * u, (e + span) * u] : i === 1 ? [e * u, e * u + depth] : [(e + 1) * u - depth, (e + 1) * u]);
+      const [x0, x1] = range(e0[0], ix, ax, wc), [z0, z1] = range(e0[1], iz, az, wc);
+      const ap = { mode: row.mode, side: row.side, x0, x1, z0, z1, sill: row.sill, head: row.head, inward: [ix, iz], across: [ax, az], cells: [] };
+      for (let a = 0; a < wc; a++) {
+        for (let r = 0; r < run; r++) {
+          const x = e0[0] + ax * a + ix * r, z = e0[1] + az * a + iz * r, idx = z * w + x;
+          if (claimed.has(idx)) fail(`${at}: wall cell (${x},${z}) already belongs to another opening (object ${claimed.get(idx)})`);
+          claimed.set(idx, fileIndex.windowRows[i]);
+          ap.cells.push(idx);
+          if (!room.windowCells.has(idx)) room.windowCells.set(idx, []);
+          room.windowCells.get(idx).push(ap);
+        }
+        room.windowMouths.set(mouthKey((e0[1] + az * a) * w + e0[0] + ax * a, ix, iz), ap);
+        if (row.mode === 'through' && exitFloor) room.windowMouths.set(mouthKey((e0[1] + az * a + iz * (run - 1)) * w + e0[0] + ax * a + ix * (run - 1), -ix, -iz), ap);
+      }
+      for (let r = 0; r < run; r++) for (const s of [-1, wc]) laterals.push([e0[0] + ax * s + ix * r, e0[1] + az * s + iz * r, ap, fileIndex.windowRows[i]]);
+      room.windowApertures.push(ap);
+    }
+  });
+  // each opening has a solid post on both sides (after all rows are known, so the order of objects does not matter)
+  for (const [x, z, , obj] of laterals) {
+    if (!inPlan(x, z) || room.plan[z][x] !== '#') fail(`object ${obj} (windowRow): an opening has no solid wall beside it at (${x},${z})`);
+    if (claimed.has(z * w + x)) fail(`object ${obj} (windowRow): an opening touches another opening at (${x},${z}); leave a solid post`);
+  }
   if (!room.sources.length) fail('no light source (add an object of type "sun" or "opening")');
   // every "=" cell must belong to a declared opening object
   room.openings = new Map();

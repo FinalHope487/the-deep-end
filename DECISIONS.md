@@ -5,6 +5,7 @@
 
 | 日期 | 決定 | user 原話 | 反悔代價 |
 |---|---|---|---|
+| 2026-12-09 | 項目 9（窗列與壁龕）縮減 ChatGPT 計畫兩處：不做低於水位的窗洞水面（水面只由地板格產生，洞內水屬水體項目）、不為穿透室外的窗衍生採光來源（光線本來就由 `makeSolid` 占用查詢穿過窗洞，展示房另有太陽）。展示房只增 8 列地板與 2 列牆（43 列），不是計畫的 45。agent 的決定，起因是 user 要求逐項做完計畫中給 Sonnet＋ChatGPT 的項目。 | 「照順序逐項做規劃中被劃為給你和chatgpt協作的部分」 | 補做：在 `buildWaterPlan` 為洞內加水面，或等項目 4 的水體模型 |
 | 2026-12-09 | 項目 31（文件檢查腳本）不另寫 Node 腳本：kit 的 `tools/hooks/doc_check.py`（`.git/hooks/pre-commit`）已擋 Markdown 超過 32 KiB、`STATE.md` 超過 6 KiB、`CLAUDE.md` 缺匯入，並警告反引號路徑不存在。路徑不存在維持只警告（kit 的選擇：反引號常是分支名或規劃路徑）。偏離 `ROADMAP.md` 原寫的「路徑不存在也要擋」。agent 的決定，起因是 user 要求逐項做完計畫中給 Sonnet＋ChatGPT 的項目。 | 「照順序逐項做規劃中被劃為給你和chatgpt協作的部分」 | 改成要擋：在 `tools/hooks/doc_check.py` 把該警告改為 problem（kit 檔，重裝會被蓋掉，先回提 kit） |
 | 2026-12-09 | 冷審查可用 ChatGPT 當審查者（`docs/cold-review.md` 的「另一個 agent 工具」），在 commit 前送審。起因：agents-with-chatgpt 開著時子代理被關掉，冷審查只剩自查。 | 「授權 ChatGPT」 | 刪掉 `docs/project-rules.md`〈授權〉那一行 |
 | 2026-12-09 | 項目 21（波紋樣式）提前到光照選定之前做。只改波紋形狀，不改水色，所以不違反「光照選定前不調水的外觀」。新增 `warped`／`warped-low` 樣式，`env-haze` 改用 `warped`。 | 「先改水面 讓它不要再長得那麼規則」 | 把 `workbench/looks/water/env-haze.json` 的 `rippleStyle` 改回 `waves`；或 `git revert` 該 commit |

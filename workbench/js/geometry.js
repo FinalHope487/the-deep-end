@@ -2,6 +2,7 @@
 // Pure: no THREE, no DOM. Units: metres. One plan character = room.unit metres.
 import { cellAt } from './room.js';
 import { tileUV } from './kit/tile-uv.js';
+import { windowContains, mouthKey } from './window-row.js';
 import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
 import { createWorld } from './move/world.js';
 
@@ -32,7 +33,7 @@ export function makeSolid(room) {
       const cs = columnsAt.get(i);
       return cs !== undefined && cs.some((c) => columnContains(c, x, y, z));
     }
-    if (g === 1) return true;
+    if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
     return y < sill[i] || y > head[i];
   };
 }
@@ -98,7 +99,12 @@ export function buildSurfaces(room, mat) {
             if (nt < top - 1e-6) quad([edge.o[0], nt, edge.o[2]], edge.a, [0, top - nt, 0], n);
           }
           if (nc === '#') {
-            quad(edge.o, edge.a, [0, top - eh, 0], n);
+            const win = room.windowMouths.get(mouthKey((cz + dz) * room.w + cx + dx, dx, dz)); // a window or niche mouth: the wall is cut
+            if (!win) quad(edge.o, edge.a, [0, top - eh, 0], n);
+            else {
+              if (win.sill > eh) quad(edge.o, edge.a, [0, win.sill - eh, 0], n);
+              if (win.head < top) quad([edge.o[0], win.head, edge.o[2]], edge.a, [0, top - win.head, 0], n);
+            }
           } else if (nc === '=') {
             const op = room.openings.get((cz + dz) * room.w + (cx + dx));
             if (op.sill > eh) quad(edge.o, edge.a, [0, op.sill - eh, 0], n);
@@ -123,6 +129,19 @@ export function buildSurfaces(room, mat) {
           quad(edge.o, edge.a, [0, op.head - op.sill, 0], [-dx, 0, -dz]);
         }
       }
+    }
+  }
+  // Window and niche cavities (item 9). Face classes (item 5): sill, soffit and reveals are `reveal`-like, the back wall is `wall`.
+  for (const a of room.windowApertures) {
+    const h = a.head - a.sill, dx = a.x1 - a.x0, dz = a.z1 - a.z0;
+    quad([a.x0, a.sill, a.z0], [dx, 0, 0], [0, 0, dz], [0, 1, 0]); // sill
+    quad([a.x0, a.head, a.z0], [dx, 0, 0], [0, 0, dz], [0, -1, 0]); // soffit
+    const xPlane = (p, s) => quad([p, a.sill, a.z0], [0, 0, dz], [0, h, 0], [s, 0, 0]);
+    const zPlane = (p, s) => quad([a.x0, a.sill, p], [dx, 0, 0], [0, h, 0], [0, 0, s]);
+    if (a.across[0] === 1) { xPlane(a.x0, 1); xPlane(a.x1, -1); } else { zPlane(a.z0, 1); zPlane(a.z1, -1); } // reveals
+    if (a.mode === 'niche') { // back wall: the far end of the cavity, facing the room
+      const [ix, iz] = a.inward;
+      if (ix === 1) xPlane(a.x1, -1); else if (ix === -1) xPlane(a.x0, 1); else if (iz === 1) zPlane(a.z1, -1); else zPlane(a.z0, 1);
     }
   }
   // Columns (item 8). Sides are `wall`, an exposed top is `floor`; item 5 adds the face class tag next to these colours.

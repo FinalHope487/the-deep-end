@@ -53,6 +53,7 @@
 | 6 元件展示房與接觸表 | 2026-12-09 | `cd61cc4`, `7f5eba8` | `node workbench/feel-check.mjs` 93/93；`shots.mjs component-gallery --gallery` 六視角；ChatGPT 審查 PASS |
 | 7 門洞建議項（門頂高於天花板、斜坡在門洞內、門頂碰撞） | 2026-12-09 | `191ca6e`, `fdfd361` | feel-check 107/107；五個 mutation 各自只讓對應檢查失敗；ChatGPT 審查 PASS |
 | 8 柱子（圓、方、漏斗） | 2026-12-09 | `9aa3353`, `2becb5c` | feel-check 148/148；四個 mutation 各自讓對應檢查失敗；`shots.mjs component-gallery --gallery` 12 視角（888x2932，含三組柱子乾濕視角）；ChatGPT 審查 PASS |
+| 9 窗列與壁龕（`windowRow`：穿透窗、有後壁的壁龕） | 2026-12-09 | 見回報 | feel-check 181/181；五個 mutation 各自讓對應檢查失敗；接觸表 16 視角（888x3880）；偏離：不做低於水位的窗洞水面、不衍生採光來源（見 `DECISIONS.md`） |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
 ## 待辦項目
@@ -97,8 +98,8 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：Room format in `workbench/js/room.js`, `workbench/rooms/*.room.json`. A format change needs a line in `DECISIONS.md`.
 **做後回退代價**：`git revert`; rooms in the new format must be changed back by hand.
 
-### [next] Shape components (items 9 to 20, tiers A and B)
-**具體細節**：Window rows, arch, platforms, sunken pool, stairs into water, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
+### [next] Shape components (items 10 to 20, tiers A and B)
+**具體細節**：Arch, platforms, sunken pool, stairs into water, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
 **怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Item 16 design: `docs/handoff/item-16-wall-paths-2026-12-09.md`. Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.
 **會改變什麼**：The `OBJECTS` table in `workbench/js/room.js`, geometry and collision.
 **做後回退代價**：`git revert` each round; rooms that use a removed type do not load.

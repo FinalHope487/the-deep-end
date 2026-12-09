@@ -1,6 +1,6 @@
 {
   "id": "component-gallery",
-  "note": "Evidence room for the shape components (components-plan items 6 to 8). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand in the back rows, z 12-16 m. Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
+  "note": "Evidence room for the shape components (components-plan items 6 to 9). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
   "unit": 0.5,
   "ceiling": 4.5,
   "waterLevel": 0.6,
@@ -38,6 +38,16 @@
       "#...............#...............#",
       "#...............#...............#",
       "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#...............#...............#",
+      "#################################",
+      "#################################",
       "#################################"
     ],
     "floor": [
@@ -73,6 +83,16 @@
       "666666666666666622222222222222222",
       "666666666666666622222222222222222",
       "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
+      "666666666666666622222222222222222",
       "666666666666666622222222222222222"
     ]
   },
@@ -90,6 +110,10 @@
     {"type": "column", "center": [9.8, 13.25], "shape": "round", "baseSize": 1.1, "topSize": 1.1, "height": 3.6},
     {"type": "column", "center": [12.0, 13.25], "shape": "square", "baseSize": 1.1, "topSize": 1.1, "height": 3.6},
     {"type": "column", "center": [14.2, 13.25], "shape": "funnel", "baseSize": 0.9, "topSize": 1.9, "height": 3.6},
+    {"type": "windowRow", "cell": [2, 40], "side": "N", "mode": "through", "count": 2, "width": 1.0, "gap": 0.5, "sill": 1.05, "head": 3.15},
+    {"type": "windowRow", "cell": [9, 40], "side": "N", "mode": "niche", "count": 2, "width": 1.0, "gap": 0.5, "sill": 1.05, "head": 3.15, "depth": 0.8},
+    {"type": "windowRow", "cell": [18, 40], "side": "N", "mode": "through", "count": 2, "width": 1.0, "gap": 0.5, "sill": 0.45, "head": 2.55},
+    {"type": "windowRow", "cell": [25, 40], "side": "N", "mode": "niche", "count": 2, "width": 1.0, "gap": 0.5, "sill": 0.45, "head": 2.55, "depth": 0.8},
     {"type": "camera", "name": "main", "pos": [2.0, 2.2, 1.5], "look": [6.0, 1.6, 4.0]},
     {"type": "camera", "name": "opening-dry", "pos": [3.0, 2.5, 5.5], "look": [3.0, 2.2, 0.0]},
     {"type": "camera", "name": "opening-wet", "pos": [11.0, 1.9, 5.5], "look": [11.0, 1.6, 0.0]},
@@ -102,6 +126,10 @@
     {"type": "camera", "name": "column-square-dry", "pos": [3.3, 2.5, 9.15], "look": [4.0, 2.7, 13.25]},
     {"type": "camera", "name": "column-square-wet", "pos": [11.3, 1.9, 9.15], "look": [12.0, 2.1, 13.25]},
     {"type": "camera", "name": "column-funnel-dry", "pos": [6.2, 2.5, 9.15], "look": [6.2, 2.7, 13.25]},
-    {"type": "camera", "name": "column-funnel-wet", "pos": [14.2, 1.9, 9.15], "look": [14.2, 2.1, 13.25]}
+    {"type": "camera", "name": "column-funnel-wet", "pos": [14.2, 1.9, 9.15], "look": [14.2, 2.1, 13.25]},
+    {"type": "camera", "name": "window-row-dry", "pos": [2.25, 2.5, 17.5], "look": [2.25, 2.4, 21.0]},
+    {"type": "camera", "name": "window-row-wet", "pos": [10.25, 1.9, 17.5], "look": [10.25, 1.8, 21.0]},
+    {"type": "camera", "name": "niche-row-dry", "pos": [5.75, 2.5, 17.5], "look": [5.75, 2.4, 21.0]},
+    {"type": "camera", "name": "niche-row-wet", "pos": [13.75, 1.9, 17.5], "look": [13.75, 1.8, 21.0]}
   ]
 }
