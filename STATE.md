@@ -25,7 +25,7 @@
 
 ## 下一步
 
-- user 2026-12-09 要求：照 `docs/components-plan.md` 的順序，逐項做標給 Sonnet＋ChatGPT 的項目（Sonnet 規劃、ChatGPT 審查）。做完一項就在 `ROADMAP.md`〈已做完，等 user 驗收〉標記並更新相關文件，再做下一項。已做完：6、7、8、9、10、11、13、14、15、17、18、20、31。
+- user 2026-12-09 要求：照 `docs/components-plan.md` 的順序，逐項做標給 Sonnet＋ChatGPT 的項目（Sonnet 規劃、ChatGPT 審查）。做完一項就在 `ROADMAP.md`〈已做完，等 user 驗收〉標記並更新相關文件，再做下一項。已做完：6、7、8、9、10、11、13、14、15、17、18、20、26、31。
 - 其餘項目開工要 user 在對話中說。
 - 項目與順序：`docs/components-plan.md`。待辦：`ROADMAP.md`。
 - Fable 可先寫光照設計的基礎（user 2026-11-17）。
