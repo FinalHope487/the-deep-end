@@ -21,12 +21,19 @@ Store the class as an integer. Ids only grow; a new class takes the next free id
 | 5 | `soffit` | Down-facing quad below the ceiling: top quad of a doorway cell (`room.doorHeights` has the cell); tunnel ceiling of an `=` cell |
 | 6 | `lintel` | Vertical face where a cell is higher than its doorway neighbour (the "lintel face") |
 | 7 | `reveal` | Side faces inside an `=` tunnel (toward `#`); the tunnel floor of an `=` cell (the sill) |
+| 8 | `column` | Every face of a `column` (round, square, funnel) |
+| 9 | `railing` | Every face of a `railing` (posts and bar) |
+| 10 | `ladder` | Every face of a `ladder` (side rails, rungs, brackets) |
+| 11 | `spiralStair` | Every face of a `spiralStair` (core and treads) |
+| 12 | `prop` | Every face of a `prop` (`block` and `grille`) |
+
+Components that compile into the height grid or carve cells (`platform`, `stairs`, `windowRow`, `doorway` with `archRise`, `surfaceOpening`) emit grid faces and take classes 0 to 7 by the rules above (user, 2026-12-10). Item 37 picks a component's default finish from classes 8 to 12.
 
 Wet or dry is not a class. Derive it from height in the shader or the material: with item 4 the water level differs per water body, and a tag would go stale.
 
 ## Steps
 
-1. Add `const FACE = { floor: 0, ramp: 1, wall: 2, ceiling: 3, riser: 4, soffit: 5, lintel: 6, reveal: 7 }` and export it.
+1. Add `const FACE = { floor: 0, ramp: 1, wall: 2, ceiling: 3, riser: 4, soffit: 5, lintel: 6, reveal: 7, column: 8, railing: 9, ladder: 10, spiralStair: 11, prop: 12 }` and export it.
 2. Give `quad(o, a, b, n)` a fifth argument `cls`. Push `cls` once per vertex into a new array `cls`. Return `{ pos, nor, uv, col, idx, cls }`.
 3. Pass the class at each `quad` call, per the table. A doorway cell's top quad is `soffit`; any other top quad is `ceiling`.
 4. Keep `colorFor` and `col` as they are. Item 3 replaces them. This item must not change a single pixel.
@@ -41,6 +48,7 @@ Wet or dry is not a class. Derive it from height in the shader or the material: 
   - every `floor` vertex has normal y > 0.5, and every `ceiling` and `soffit` vertex has normal y < -0.5;
   - at least one `soffit` and one `lintel` vertex exist (the room has doorways);
   - `ramp` exists only if the room has a ramp.
+  - for `workbench/rooms/component-gallery.room.json`: each of classes 8 to 12 exists, and the vertex count per class equals the vertex count that component's mesh code emits.
 - `node workbench/feel-check.mjs` passes, with the old count plus the new checks.
 - Screenshot `?sheet=m1-pool15-doorways` before and after. The two pictures are the same.
 

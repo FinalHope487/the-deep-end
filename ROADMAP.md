@@ -113,7 +113,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [next] Material for component meshes (item 37, tier C)
 **具體細節**：`spiralStair`, `railing`, `ladder`, `stairs` and `prop` use the room's tile look, so a spiral stair is all grouted tile. Items 3 and 5 only cover grid faces by class and only tile-style finishes (colour, tile size, grout); they do not say what a component mesh looks like.
-**怎麼做**：Opus extends the item 3 design: a default finish per component type (stone, metal, wood, plain colour without grout) that the room can override. Then Sonnet + ChatGPT build it after items 3 and 5.
+**怎麼做**：Sonnet + ChatGPT after items 3 and 5. Design: `docs/handoff/item-37-component-finishes-2026-12-10.md`.
 **會改變什麼**：`workbench/js/kit/` (the component meshes), the material preset, `workbench/js/kit/tile.js` (a finish without grout).
 **做後回退代價**：`git revert`; presets that gain the new keys keep working because the old keys stay.
 
