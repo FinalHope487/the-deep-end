@@ -123,11 +123,11 @@ async function boot() {
       scene.add(mesh.room);
     }
     if (lightChanged && at('sun')) {
-      if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); }
+      if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
       mesh.sun = addSun(scene, room, light);
     }
     if ((lightChanged || kinds.has('water')) && at('water')) {
-      if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); }
+      if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); mesh.water = null; } // a failed rebuild leaves no disposed water in the frame loop
       mesh.water = createWater(room, buildWaterPlan(room, waterP.deepStrength > 0), waterP, light, renderer, size, fog);
       scene.add(mesh.water.mesh);
     }
