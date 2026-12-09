@@ -1,6 +1,6 @@
 {
   "id": "component-gallery",
-  "note": "Evidence room for the shape components (components-plan items 6 to 11). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Arches (item 10): a wall at z 16-17 m with two round and two shallow arches per zone. Platforms (item 11): a low platform (rise 0.32 m, walkable) and a high island (rise 0.82 m, a step too tall) at z 0.5-2 m in each zone; in the wet zone the low one is under water and the island shows 0.22 m above it. Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
+  "note": "Evidence room for the shape components (components-plan items 6 to 13). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Arches (item 10): a wall at z 16-17 m with two round and two shallow arches per zone. Platforms (item 11): a low platform (rise 0.32 m, walkable) and a high island (rise 0.82 m, a step too tall) at z 0.5-2 m in each zone; in the wet zone the low one is under water and the island shows 0.22 m above it. Stairs (item 13): three steps at z 8-9.5 m rising 0.15 m each toward +z, dry 0.9 to 1.35 m, wet 0.3 to 0.75 m, so the wet flight climbs out of the water. Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
   "unit": 0.5,
   "ceiling": 4.5,
   "waterLevel": 0.6,
@@ -70,7 +70,7 @@
       "666666666666666622222222222222222",
       "666666666666666622222222222222222",
       "666666666666666622222222222222222",
-      "666666666666666622222222222222222",
+      "666666669996666622222222555222222",
       "666666666666665432222222222222222",
       "666666666666665432222222222222222",
       "666666666666665432222222222222222",
@@ -146,6 +146,10 @@
     {"type": "camera", "name": "platform-dry", "pos": [2.7, 2.2, 2.0], "look": [1.0, 0.92, 1.25]},
     {"type": "camera", "name": "platform-wet", "pos": [10.7, 1.6, 2.0], "look": [9.0, 0.32, 1.25]},
     {"type": "camera", "name": "island-dry", "pos": [3.7, 2.2, 1.5], "look": [6.0, 1.42, 1.5]},
-    {"type": "camera", "name": "island-wet", "pos": [11.7, 1.6, 1.5], "look": [14.0, 0.82, 1.5]}
+    {"type": "camera", "name": "island-wet", "pos": [11.7, 1.6, 1.5], "look": [14.0, 0.82, 1.5]},
+    {"type": "stairs", "x": [8, 10], "z": [16, 18], "dir": "S", "from": 0.9, "to": 1.35, "steps": 3},
+    {"type": "stairs", "x": [24, 26], "z": [16, 18], "dir": "S", "from": 0.3, "to": 0.75, "steps": 3},
+    {"type": "camera", "name": "stairs-dry", "pos": [1.6, 2.6, 8.75], "look": [5.0, 1.2, 8.75]},
+    {"type": "camera", "name": "stairs-wet", "pos": [9.6, 2.0, 8.75], "look": [13.0, 0.6, 8.75]}
   ]
 }

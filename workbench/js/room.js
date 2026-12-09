@@ -56,6 +56,15 @@ const OBJECTS = {
     fields: { x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, top: { kind: 'positive', required: true } },
     build: (o) => ({ x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], top: o.top }),
   },
+  // Straight solid stairs into (or out of) the water: `steps` equal treads that rise from `from` to `to` (absolute metres). `dir` is the
+  // way UP (N E S W), the footprint x and z (inclusive cells) is the treads only: the low landing is the row of cells just beyond the low end,
+  // the high landing the row just beyond the high end, and both must already be floor of height `from` / `to`. The last tread is at `to`.
+  // The footprint length along `dir` is a whole number of cells per tread. It writes into the same height map as `platform`.
+  stairs: {
+    store: 'stairs',
+    fields: { x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, dir: { kind: 'wall', required: true }, from: { kind: 'number', required: true }, to: { kind: 'number', required: true }, steps: { kind: 'int', required: true } },
+    build: (o) => ({ x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], dir: o.dir, from: o.from, to: o.to, steps: o.steps }),
+  },
   // An opening through an inner wall (pictures/pool15.jpg: doorways in a row). `cell` is the first wall cell, `side` is the face of that
   // cell that you enter by (its neighbour on that side must be floor). The opening runs straight through the wall cells to the far floor,
   // is `width` m wide (a whole number of cells, toward +x for N/S, toward +z for E/W) and `height` m high above the local floor.
@@ -110,7 +119,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -150,7 +159,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], platforms: [], columns: [], windowRows: [] };
+  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -267,30 +276,75 @@ export function parseRoom(text) {
   const rawFloor = (x, z) => (room.floor ? Number(room.floor[z][x]) * room.floorStep : 0);
   const floorAt = (x, z) => room.platformHeights.get(z * w + x) ?? rawFloor(x, z);
   const onRampCell = (x, z) => room.ramps.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
-  const owner = new Map(); // cell index -> file index of the platform that holds it
-  room.platforms.forEach((p, i) => {
-    const at = `object ${fileIndex.platforms[i]} (platform)`;
-    // work bounds first: the ranges are checked against the plan before any loop runs over them
+  const owner = new Map(); // cell index -> { type, index } of the platform or stairs that holds it
+  // the rules every raised block shares: its range sits inside the plan (and off the outermost cells) before any loop runs over it
+  const raisedBounds = (p, at) => {
     if (p.x0 < 0 || p.z0 < 0 || p.x1 >= w || p.z1 >= room.d) fail(`${at}: fields "x" and "z" reach outside the plan (x ${p.x0}..${p.x1}, z ${p.z0}..${p.z1}, plan ${w} x ${room.d} cells)`);
-    if (p.x0 === 0 || p.z0 === 0 || p.x1 === w - 1 || p.z1 === room.d - 1) fail(`${at}: fields "x" and "z" must not cover the outermost plan cells (a platform needs a wall or floor around it to close its sides)`);
+    if (p.x0 === 0 || p.z0 === 0 || p.x1 === w - 1 || p.z1 === room.d - 1) fail(`${at}: fields "x" and "z" must not cover the outermost plan cells (a raised block needs a wall or floor around it to close its sides)`);
     const fw = (p.x1 - p.x0 + 1) * room.unit, fd = (p.z1 - p.z0 + 1) * room.unit;
     if (!Number.isFinite(fw) || !Number.isFinite(fd) || fw < 0.001 || fd < 0.001) fail(`${at}: fields "x" and "z" must cover at least 0.001 m each way`);
+  };
+  // lift one cell to `top`; the same rules for a platform and for a tread of stairs
+  const raiseCell = (x, z, top, at, type, index, heightFields) => {
+    const kind = type === 'platform' ? 'a platform' : 'stairs';
+    if (room.plan[z][x] !== '.') fail(`${at}: fields "x" and "z" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
+    if (room.doorHeights.has(z * w + x)) fail(`${at}: fields "x" and "z" cover a doorway cell (x=${x} z=${z}); ${kind} may not touch a doorway`);
+    if (onRampCell(x, z)) fail(`${at}: fields "x" and "z" cover a ramp cell (x=${x} z=${z})`);
+    const held = owner.get(z * w + x);
+    if (held) fail(`${at}: fields "x" and "z" overlap ${held.type} object ${held.index} (x=${x} z=${z})`);
+    if (!(top - rawFloor(x, z) >= 0.001 - 1e-9)) fail(`${at}: ${heightFields} must put the top at least 0.001 m above the floor it covers (floor ${+rawFloor(x, z).toFixed(3)} at x=${x} z=${z}, top ${+top.toFixed(4)})`);
+    owner.set(z * w + x, { type, index });
+    room.platformHeights.set(z * w + x, top);
+    // a doorway, an arch, a "=" opening or a ramp beside it would need a joint this version does not build
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      if (nx < 0 || nz < 0 || nx >= w || nz >= room.d) continue;
+      if (room.doorHeights.has(nz * w + nx)) fail(`${at}: fields "x" and "z" touch a doorway cell (x=${nx} z=${nz}); leave one cell of floor between ${kind} and a doorway`);
+      if (room.plan[nz][nx] === '=') fail(`${at}: fields "x" and "z" touch a "=" opening cell (x=${nx} z=${nz})`);
+      if (onRampCell(nx, nz)) fail(`${at}: fields "x" and "z" touch a ramp cell (x=${nx} z=${nz}); ${kind} and a ramp may meet only at a corner`);
+    }
+  };
+  room.platforms.forEach((p, i) => {
+    const at = `object ${fileIndex.platforms[i]} (platform)`;
+    raisedBounds(p, at);
     if (!(p.top <= room.ceiling - 0.001 + 1e-9)) fail(`${at}: field "top" leaves less than 0.001 m below the ceiling (top ${p.top}, ceiling ${room.ceiling})`);
-    for (let z = p.z0; z <= p.z1; z++) for (let x = p.x0; x <= p.x1; x++) {
-      if (room.plan[z][x] !== '.') fail(`${at}: fields "x" and "z" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
-      if (room.doorHeights.has(z * w + x)) fail(`${at}: fields "x" and "z" cover a doorway cell (x=${x} z=${z}); a platform may not touch a doorway`);
-      if (onRampCell(x, z)) fail(`${at}: fields "x" and "z" cover a ramp cell (x=${x} z=${z})`);
-      if (owner.has(z * w + x)) fail(`${at}: fields "x" and "z" overlap platform object ${owner.get(z * w + x)} (x=${x} z=${z})`);
-      if (!(p.top - rawFloor(x, z) >= 0.001 - 1e-9)) fail(`${at}: field "top" must be at least 0.001 m above the floor it covers (floor ${+rawFloor(x, z).toFixed(3)} at x=${x} z=${z}, top ${p.top})`);
-      owner.set(z * w + x, fileIndex.platforms[i]);
-      room.platformHeights.set(z * w + x, p.top);
-      // a doorway, an arch, a "=" opening or a ramp beside the platform would need a joint this version does not build
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx, nz = z + dz;
-        if (nx < 0 || nz < 0 || nx >= w || nz >= room.d) continue;
-        if (room.doorHeights.has(nz * w + nx)) fail(`${at}: fields "x" and "z" touch a doorway cell (x=${nx} z=${nz}); leave one cell of floor between a platform and a doorway`);
-        if (room.plan[nz][nx] === '=') fail(`${at}: fields "x" and "z" touch a "=" opening cell (x=${nx} z=${nz})`);
-        if (onRampCell(nx, nz)) fail(`${at}: fields "x" and "z" touch a ramp cell (x=${nx} z=${nz}); a platform and a ramp may meet only at a corner`);
+    for (let z = p.z0; z <= p.z1; z++) for (let x = p.x0; x <= p.x1; x++) raiseCell(x, z, p.top, at, 'platform', fileIndex.platforms[i], 'field "top"');
+  });
+  // stairs: every number is checked before the tread heights or the cell loop exist
+  room.stairs.forEach((st, i) => {
+    const at = `object ${fileIndex.stairs[i]} (stairs)`, FT = 'fields "from", "to" and "steps"';
+    raisedBounds(st, at);
+    if (!Number.isSafeInteger(st.steps) || st.steps < 1) fail(`${at}: field "steps" must be a whole number of at least 1, got ${st.steps}`);
+    if (!(st.from >= 0)) fail(`${at}: field "from" must not be negative, got ${st.from}`);
+    if (!(st.to > st.from)) fail(`${at}: fields "from" and "to": "to" must be above "from" (from ${st.from}, to ${st.to})`);
+    if (!(st.to <= room.ceiling - 0.001 + 1e-9)) fail(`${at}: field "to" leaves less than 0.001 m below the ceiling (to ${st.to}, ceiling ${room.ceiling})`);
+    const rise = (st.to - st.from) / st.steps;
+    if (!Number.isFinite(rise) || !(rise >= 0.001 - 1e-9)) fail(`${at}: ${FT}: each step would rise ${rise} m; it must be at least 0.001 m`);
+    const alongX = st.dir === 'E' || st.dir === 'W', lengthCells = alongX ? st.x1 - st.x0 + 1 : st.z1 - st.z0 + 1;
+    if (st.steps > lengthCells) fail(`${at}: fields "steps" and ${alongX ? '"x"' : '"z"'}: ${st.steps} steps do not fit in ${lengthCells} cells along "${st.dir}"`);
+    if (lengthCells % st.steps !== 0) fail(`${at}: fields "steps" and ${alongX ? '"x"' : '"z"'}: ${lengthCells} cells along "${st.dir}" do not divide into ${st.steps} equal steps`);
+    const treadCells = lengthCells / st.steps;
+    if (!(treadCells * room.unit >= 0.001)) fail(`${at}: fields "steps" and ${alongX ? '"x"' : '"z"'}: a step would be ${treadCells * room.unit} m deep; it must be at least 0.001 m`);
+    const heights = Array.from({ length: st.steps }, (_, k) => (k === st.steps - 1 ? st.to : st.from + (k + 1) * rise));
+    for (let z = st.z0; z <= st.z1; z++) for (let x = st.x0; x <= st.x1; x++) {
+      const offset = st.dir === 'E' ? x - st.x0 : st.dir === 'W' ? st.x1 - x : st.dir === 'S' ? z - st.z0 : st.z1 - z;
+      raiseCell(x, z, heights[Math.floor(offset / treadCells)], at, 'stairs', fileIndex.stairs[i], FT);
+    }
+  });
+  // landings, checked once every block is placed (so the order of the objects does not matter): a whole row of floor across the stairs
+  // at each end, as high as `from` (low end) and `to` (high end)
+  room.stairs.forEach((st, i) => {
+    const at = `object ${fileIndex.stairs[i]} (stairs)`;
+    const [lx, lz, hx, hz] = { E: [-1, 0, 1, 0], W: [1, 0, -1, 0], S: [0, -1, 0, 1], N: [0, 1, 0, -1] }[st.dir];
+    const lowEdge = st.dir === 'E' ? st.x0 : st.dir === 'W' ? st.x1 : st.dir === 'S' ? st.z0 : st.z1, highEdge = st.dir === 'E' ? st.x1 : st.dir === 'W' ? st.x0 : st.dir === 'S' ? st.z1 : st.z0;
+    for (const [end, dx, dz, edge, want, label] of [['low', lx, lz, lowEdge, st.from, 'from'], ['high', hx, hz, highEdge, st.to, 'to']]) {
+      for (let z = st.z0; z <= st.z1; z++) for (let x = st.x0; x <= st.x1; x++) {
+        if ((st.dir === 'E' || st.dir === 'W' ? x : z) !== edge) continue;
+        const cx = x + dx, cz = z + dz;
+        if (cx < 0 || cz < 0 || cx >= w || cz >= room.d || room.plan[cz][cx] !== '.' || room.doorHeights.has(cz * w + cx)) fail(`${at}: the ${end} landing cell (x=${cx} z=${cz}) is not plain floor; stairs need a row of floor across their width at each end`);
+        const held = owner.get(cz * w + cx);
+        if (held && held.type === 'stairs') fail(`${at}: the ${end} landing cell (x=${cx} z=${cz}) is a tread of stairs object ${held.index}; put a floor cell or a platform between two flights`);
+        if (!(Math.abs(floorAt(cx, cz) - want) <= 1e-6)) fail(`${at}: field "${label}" is ${want} but the ${end} landing cell (x=${cx} z=${cz}) is ${+floorAt(cx, cz).toFixed(4)} m high`);
       }
     }
   });

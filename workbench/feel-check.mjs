@@ -547,8 +547,8 @@ const rayHit = (m, o, d, tmax) => {
   bad('niche depth 1e-20 is rejected', 1, (o) => { o.depth = 1e-20; }, 'depth', '0.001');
   { const j = gal(); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'niche', count: 1, width: 1.0, sill: 1.05, head: 3.15, depth: 0.001 }); const { msg } = load(j); report('window', 'a niche exactly 0.001 m deep loads', !msg, msg || 'loads'); }
   { const j = gal(); const r = j.objects.find((o) => o.type === 'ramp'); r.z = [9, 12]; j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 }); const { msg } = load(j); report('window', 'an opening with a ramp cell in front of it is rejected', !!msg && msg.includes('(windowRow)') && msg.includes('ramp'), msg || 'no error'); }
-  { const j = gal(); const r = j.objects.find((o) => o.type === 'ramp'); r.z = [15, 16]; j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 }); const { msg } = load(j); report('window', 'an opening through an inner wall that ends on a ramp is rejected', !!msg && msg.includes('(windowRow)') && msg.includes('ramp'), msg || 'no error'); }
-  { const j = gal(); j.grids.floor[15] = j.grids.floor[15].slice(0, 3) + '99' + j.grids.floor[15].slice(5); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'niche', count: 1, width: 1.0, sill: 1.05, head: 3.15, depth: 0.3 }); const { msg } = load(j); report('window', 'a niche in an inner wall may have higher floor behind it (it has no far mouth)', !msg, msg || 'loads'); }
+  { const j = gal(); j.objects = j.objects.filter((o) => o.type !== 'stairs'); const r = j.objects.find((o) => o.type === 'ramp'); r.z = [15, 16]; j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 }); const { msg } = load(j); report('window', 'an opening through an inner wall that ends on a ramp is rejected', !!msg && msg.includes('(windowRow)') && msg.includes('ramp'), msg || 'no error'); }
+  { const j = gal(); j.objects = j.objects.filter((o) => o.type !== 'stairs'); j.grids.floor[15] = j.grids.floor[15].slice(0, 3) + '99' + j.grids.floor[15].slice(5); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'niche', count: 1, width: 1.0, sill: 1.05, head: 3.15, depth: 0.3 }); const { msg } = load(j); report('window', 'a niche in an inner wall may have higher floor behind it (it has no far mouth)', !msg, msg || 'loads'); }
   {
     const ext = gr.sources.filter((s) => s.type === 'opening' && s.wall === 'S');
     report('window', 'each through opening that leads outside declares an opening of the far wall (gallery: four, S wall, cells 2-4, 5-7, 18-20, 21-23)', ext.length === 4 && ext[0].from === 2 && ext[0].to === 4 && ext[1].from === 5 && ext[1].to === 7 && ext[2].from === 18 && ext[3].to === 23 && ext[0].sill === 1.05 && ext[0].head === 3.15 && gr.sources.length === gal().objects.filter((o) => o.type === 'sun' || o.type === 'opening').length + 4, `${ext.length} derived`);
@@ -883,7 +883,7 @@ const rayHit = (m, o, d, tmax) => {
   { // the gallery itself: its four platforms and four cameras must stay (the in-memory fixtures above would pass without them)
     const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gwd = createWorld(gp);
     const at = [[1.0, 1.25, 0.92, 0], [9.0, 1.25, 0.32, 0.28], [6.0, 1.5, 1.42, 0], [14.0, 1.5, 0.82, 0]];
-    report('plat', 'gallery: 4 platform objects (28 cells) with the tops 0.92 / 0.32 / 1.42 / 0.82 and the water depths 0 / 0.28 / 0 / 0, and the cameras platform-dry/wet, island-dry/wet', gp.platforms.length === 4 && gp.platformHeights.size === 28 && at.every(([x, z, h, dep]) => gwd.groundHeight(x, z) === h && near(gwd.waterDepth(x, z), dep, 1e-6)) && ['platform-dry', 'platform-wet', 'island-dry', 'island-wet'].every((n) => gp.cameras[n]), `${gp.platforms.length} platforms, ${gp.platformHeights.size} cells`);
+    report('plat', 'gallery: 4 platform objects (28 cells, each at its own top) with the tops 0.92 / 0.32 / 1.42 / 0.82 and the water depths 0 / 0.28 / 0 / 0, and the cameras platform-dry/wet, island-dry/wet', gp.platforms.length === 4 && gp.platforms.reduce((n, q) => n + (q.x1 - q.x0 + 1) * (q.z1 - q.z0 + 1), 0) === 28 && gp.platforms.every((q) => { for (let z = q.z0; z <= q.z1; z++) for (let x = q.x0; x <= q.x1; x++) if (gp.platformHeights.get(z * gp.w + x) !== q.top) return false; return true; }) && at.every(([x, z, h, dep]) => gwd.groundHeight(x, z) === h && near(gwd.waterDepth(x, z), dep, 1e-6)) && ['platform-dry', 'platform-wet', 'island-dry', 'island-wet'].every((n) => gp.cameras[n]), `${gp.platforms.length} platforms`);
   }
   // heights, occupancy, water with independent expected values
   const rm = parseRoom(JSON.stringify(mk())), w = createWorld(rm), sd = makeSolid(rm);
@@ -955,6 +955,143 @@ const rayHit = (m, o, d, tmax) => {
       q++; if (wA.groundHeight(x, z) !== wB.groundHeight(x, z) || wA.waterDepth(x, z) !== wB.waterDepth(x, z) || wA.blocked(x, z, 0.3, R, CLIMB, BODY) !== wB.blocked(x, z, 0.3, R, CLIMB, BODY)) bad2++;
     }
     report('plat', 'equivalence: a platform (top 0.75) and floor digits 5 give identical mesh, water mesh, solid, height, depth and blocking', geom && bad2 === 0, `geometry ${geom}, ${bad2} of ${q} probes differ`); }
+}
+// 21. stairs into water (components-plan item 13): one `stairs` object compiles to platform-style heights, one per tread
+{
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const N = 15;
+  const setCell = (rows, x, z, ch) => { rows[z] = rows[z].slice(0, x) + ch + rows[z].slice(x + 1); };
+  const ST = (extra = {}) => ({ type: 'stairs', x: [5, 8], z: [5, 7], dir: 'S', from: 0, to: 0.9, steps: 3, ...extra });
+  const LP = (extra = {}) => ({ type: 'platform', x: [5, 8], z: [8, 9], top: 0.9, ...extra });
+  // 15 x 15 cells of 0.5 m, flat floor 0, water 0.6 m; the stairs climb 0.3 m a step toward +z; the high landing is a platform
+  const mk = (objs = [ST(), LP()], tweak) => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push('0'.repeat(N)); }
+    const j = { id: 'stairs', unit: 0.5, ceiling: 4, waterLevel: 0.6, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const idxOf = (objs, type, nth = 0) => objs.filter((o) => o.type === type).length > nth ? objs.indexOf(objs.filter((o) => o.type === type)[nth]) + 2 : -1;
+  const bad = (name, objs, tweak, ...needles) => {
+    const { msg } = load(mk(objs, tweak)), res = needles.map((n) => n.replace('@S0', `object ${idxOf(objs, 'stairs', 0)} (stairs)`).replace('@S1', `stairs object ${idxOf(objs, 'stairs', 1)}`).replace('@P0', `platform object ${idxOf(objs, 'platform', 0)}`).replace('@S2', `stairs object ${idxOf(objs, 'stairs', 0)}`));
+    report('stairs', `${name} is rejected, naming ${needles.join(' and ')}`, !!msg && res.every((n) => msg.includes(n)), msg || 'LOADED');
+  };
+  const ok = (name, objs, tweak) => { const { room: rm, msg } = load(mk(objs, tweak)); report('stairs', `${name} loads`, !!rm, msg || 'loads'); };
+
+  // parser: what loads
+  ok('three steps up to a platform landing', [ST(), LP()]);
+  ok('the same, objects in the other order', [LP(), ST()]);
+  ok('a single step (steps 1) with a platform landing', [ST({ z: [5, 5], to: 0.3, steps: 1 }), LP({ z: [6, 7], top: 0.3 })]);
+  ok('a plain-floor landing (the floor grid is as high as "to")', [ST()], (j) => { for (const x of [5, 6, 7, 8]) setCell(j.grids.floor, x, 8, '6'); });
+  ok('stairs on a room with no floor grid', [ST(), LP()], (j) => { delete j.grids.floor; });
+  ok('treads over floor of several heights, all lower than the tread', [ST(), LP()], (j) => { setCell(j.grids.floor, 5, 5, '1'); setCell(j.grids.floor, 8, 7, '2'); });
+  // parser: what does not
+  bad('steps 0', [ST({ steps: 0 }), LP()], null, '@S0', '"steps"');
+  bad('steps -1', [ST({ steps: -1 }), LP()], null, '@S0', '"steps"');
+  bad('steps 1.5', [ST({ steps: 1.5 }), LP()], null, '@S0', '"steps"');
+  bad('steps 1e20 (before any loop)', [ST({ steps: 1e20 }), LP()], null, '@S0', '"steps"');
+  bad('more steps than cells', [ST({ steps: 4 }), LP()], null, '@S0', 'do not fit');
+  bad('cells that do not divide into the steps', [ST({ steps: 2 }), LP()], null, '@S0', 'equal steps');
+  bad('a range of 1e20', [ST({ x: [5, 1e20] }), LP()], null, '@S0', '"x"', 'outside the plan');
+  bad('a negative "from"', [ST({ from: -0.1 }), LP()], null, '@S0', '"from"');
+  bad('"to" not above "from"', [ST({ to: 0 }), LP()], null, '@S0', '"to"');
+  bad('a rise of under 0.001 m a step', [ST({ to: 0.0025 }), LP({ top: 0.0025 })], null, '@S0', 'at least 0.001');
+  bad('a "to" within 0.001 m of the ceiling', [ST({ to: 3.9995 })], null, '@S0', '"to"', 'ceiling');
+  bad('a step less than 0.001 m deep', [ST({ z: [5, 6], steps: 2, to: 0.6 }), LP({ z: [7, 8], top: 0.6 })], (j) => { j.unit = 0.0005; }, '@S0', 'a step would be');
+  bad('a width under 0.001 m', [ST({ x: [5, 5] })], (j) => { j.unit = 0.0005; }, '@S0', '0.001');
+  bad('stairs on an outermost plan cell', [ST({ x: [0, 3] }), LP()], null, '@S0', 'outermost');
+  bad('a wall inside the footprint', [ST(), LP()], (j) => { setCell(j.grids.plan, 6, 6, '#'); }, '@S0', 'not floor');
+  bad('a tread lower than the floor it covers', [ST(), LP()], (j) => { setCell(j.grids.floor, 5, 5, '9'); }, '@S0', '"to"', 'above the floor');
+  bad('stairs over a ramp', [{ type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0, to: 0.1 }, ST()], null, '@S0', 'ramp');
+  bad('stairs beside a ramp (edge contact)', [{ type: 'ramp', x: [9, 10], z: [5, 7], dir: 'E', from: 0, to: 0.1 }, ST(), LP()], null, '@S0', 'ramp');
+  { const wall10 = (j) => { j.grids.plan[10] = '#'.repeat(N); }, door = { type: 'doorway', cell: [5, 10], side: 'N', width: 0.5, height: 2.2 };
+    bad('stairs beside a doorway cell', [ST({ x: [5, 6], z: [7, 9] }), door], wall10, '@S0', 'doorway cell'); }
+  bad('stairs over a platform (platform first)', [LP({ x: [8, 9], z: [6, 7], top: 0.5 }), ST(), LP()], null, '@S0', 'overlap platform object 2');
+  bad('stairs over a platform (stairs first)', [ST(), LP({ x: [8, 9], z: [6, 7], top: 0.5 }), LP()], null, '@S0', 'overlap platform object 3');
+  bad('stairs over stairs (first order)', [ST(), ST({ x: [8, 9] }), LP()], null, 'object 3 (stairs)', 'overlap stairs object 2');
+  bad('stairs over stairs (swapped)', [ST({ x: [8, 9] }), ST(), LP()], null, 'object 3 (stairs)', 'overlap stairs object 2');
+  bad('a missing low landing (wall under the first step)', [ST(), LP()], (j) => { for (let x = 1; x < 14; x++) setCell(j.grids.plan, x, 4, '#'); }, '@S0', 'low landing');
+  bad('a high landing at the wrong height', [ST(), LP({ top: 0.8 })], null, '@S0', '"to"', 'high landing');
+  bad('a high landing right on only part of the width', [ST(), LP({ x: [5, 7] })], null, '@S0', '"to"', 'high landing');
+  bad('a low landing at the wrong height', [ST({ from: 0.15, to: 0.9 }), LP()], null, '@S0', '"from"', 'low landing');
+  bad('another flight as the landing', [ST(), ST({ z: [8, 9], from: 0.9, to: 1.2, steps: 2 })], null, '@S0', 'tread of stairs object 3');
+
+  // the shared fixture: heights, orientation, own data
+  const rm = parseRoom(JSON.stringify(mk())), w = createWorld(rm), sd = makeSolid(rm);
+  const want = [[2.25, 0, 0.6], [2.75, 0.3, 0.3], [3.25, 0.6, 0], [3.75, 0.9, 0], [4.25, 0.9, 0]];
+  report('stairs', 'heights: 0 / 0.3 / 0.6 / 0.9 / 0.9 m and water 0.6 / 0.3 / 0 / 0 / 0 m along the flight at z 2.25 .. 4.25', want.every(([z, h, d]) => near(w.groundHeight(3.5, z), h, 1e-6) && near(w.waterDepth(3.5, z), d, 1e-6)) && [3.0, 3.5, 4.0].every((x) => near(w.groundHeight(x, 3.25), 0.6, 1e-6)), want.map(([z]) => w.groundHeight(3.5, z)).join(' '));
+  report('stairs', 'own data: one stairs and one platform object, 12 + 8 cells of height, plan and floor grids untouched', rm.stairs.length === 1 && rm.platforms.length === 1 && rm.platformHeights.size === 20 && JSON.stringify(rm.plan) === JSON.stringify(mk().grids.plan) && JSON.stringify(rm.floor) === JSON.stringify(mk().grids.floor), `${rm.platformHeights.size} cells`);
+  report('stairs', 'outside the flight nothing is lifted (the cells beside and in front keep floor 0)', [[2.2, 3.5], [4.8, 3.2], [2.4, 3.2], [3.5, 2.2]].every(([x, z]) => w.groundHeight(x, z) === 0), '');
+  { const j = mk([ST({ z: [5, 8], steps: 2, to: 0.6 }), LP({ z: [9, 10], top: 0.6 })]), r2 = parseRoom(JSON.stringify(j)), w2 = createWorld(r2);
+    report('stairs', 'steps 2 over four cells: each step is two cells deep (0.3 over z 2.5-3.5, 0.6 over z 3.5-4.5)', [2.6, 3.4].every((z) => near(w2.groundHeight(3.5, z), 0.3, 1e-6)) && [3.6, 4.4].every((z) => near(w2.groundHeight(3.5, z), 0.6, 1e-6))); }
+
+  // mesh: solid, rays, areas
+  report('stairs', 'solid: 0.01 m under each tread is solid, 0.01 m over it is free', [[2.75, 0.3], [3.25, 0.6], [3.75, 0.9]].every(([z, h]) => sd(3.5, h - 0.01, z) && !sd(3.5, h + 0.01, z)));
+  const m = buildSurfaces(rm, mat);
+  const downs = [2.75, 3.25, 3.75].map((z) => rayHit(m, [3.5, 2, z], [0, -1, 0], 3));
+  report('stairs', 'mesh: rays down hit the three treads at 0.3, 0.6 and 0.9 m', downs.every((t, i) => t !== null && near(2 - t, [0.3, 0.6, 0.9][i], 1e-5)), downs.join(' '));
+  const ups = [[0.15, 2.5], [0.45, 3.0], [0.75, 3.5]].map(([y, z]) => rayHit(m, [3.5, y, z - 0.2], [0, 0, 1], 1));
+  report('stairs', 'mesh: a horizontal ray along the flight meets each riser at the front of its step (z 2.5, 3.0, 3.5)', ups.every((t) => t !== null && near(t, 0.2, 1e-5)), ups.join(' '));
+  const tri = (t) => { const g = (k) => [m.pos[3 * m.idx[t + k]], m.pos[3 * m.idx[t + k] + 1], m.pos[3 * m.idx[t + k] + 2]]; return [g(0), g(1), g(2)]; };
+  const inBox = (v) => v[0] >= 2.5 - 1e-6 && v[0] <= 4.5 + 1e-6 && v[2] >= 2.5 - 1e-6 && v[2] <= 4.0 + 1e-6;
+  let tops = 0, front = 0, side = 0, other = 0;
+  for (let t = 0; t < m.idx.length; t += 3) {
+    const [a, b, c] = tri(t); if (!(inBox(a) && inBox(b) && inBox(c)) || a[1] > 3) continue;
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], L = Math.hypot(...nn), ar = L / 2, n = nn.map((v) => v / L);
+    if (Math.abs(n[1]) > 0.999) tops += ar; else if (Math.abs(n[2]) > 0.999) front += ar; else if (Math.abs(n[0]) > 0.999) side += ar; else other += ar;
+  }
+  report('stairs', 'mesh: treads 3.0 m2, fronts 1.8 m2 (3 x 2 m x 0.3 m), sides 1.8 m2, nothing else in the flight box', near(tops, 3.0, 1e-4) && near(front, 1.8, 1e-4) && near(side, 1.8, 1e-4) && other < 1e-9, `${tops.toFixed(3)} ${front.toFixed(3)} ${side.toFixed(3)} ${other.toFixed(3)}`);
+
+  // water
+  const wArea = (r) => buildWaterPlan(r).pos.length / 12 * 0.25;
+  report('stairs', 'water area: 38.25 m2 at 0.6 m (tread 2 is level, tread 3 and the landing above), 37.25 m2 at 0.2 m, 42.25 m2 at 2 m', near(wArea(rm), 38.25, 1e-9) && near(wArea(parseRoom(JSON.stringify(mk(undefined, (j) => { j.waterLevel = 0.2; })))), 37.25, 1e-9) && near(wArea(parseRoom(JSON.stringify(mk(undefined, (j) => { j.waterLevel = 2; })))), 42.25, 1e-9), `${wArea(rm)}`);
+  { const p = buildWaterPlan(rm); let t1 = 0, hi = 0;
+    for (let k = 0; k < p.idx.length; k += 3) { const cx = (p.pos[3 * p.idx[k]] + p.pos[3 * p.idx[k + 1]] + p.pos[3 * p.idx[k + 2]]) / 3, cz = (p.pos[3 * p.idx[k] + 2] + p.pos[3 * p.idx[k + 1] + 2] + p.pos[3 * p.idx[k + 2] + 2]) / 3; if (cx > 2.5 && cx < 4.5 && cz > 2.5 && cz < 3.0) t1++; if (cx > 2.5 && cx < 4.5 && cz > 3.0 && cz < 5.0) hi++; }
+    report('stairs', 'water mesh: the first (submerged) step keeps its water, nothing over the other steps or the landing', t1 > 0 && hi === 0, `step 1 ${t1}, above ${hi}`); }
+
+  // walking
+  const walk = (rr, x, z0, yaw, secs, stop, feel = mid) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, finite = true; const ys = new Set(), depths = []; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, FWD, feel, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; ys.add(+s.y.toFixed(3)); depths.push(ww.waterDepth(s.x, s.z)); if (stop && stop(s)) break; } return { s, overlap, finite, ys: [...ys].sort((a, b) => a - b), depths, ww }; };
+  { const a = walk(rm, 3.5, 1.5, SOUTH, 8, (s) => s.z > 4.6);
+    report('stairs', 'walking up: through 0.3, 0.6 and 0.9 m onto the landing, out of the water (depth goes from above 0 to 0), no overlap', a.finite && a.overlap === 0 && [0.3, 0.6, 0.9].every((h) => a.ys.some((y) => near(y, h, 1e-3))) && near(a.s.y, 0.9, 1e-6) && a.depths[0] > 0 && a.depths[a.depths.length - 1] === 0, `ys ${a.ys.join(' ')} end z ${a.s.z.toFixed(2)}`);
+    const b = walk(rm, 3.5, 4.5, 0, 8, (s) => s.z < 2.0);
+    report('stairs', 'walking down: back through 0.6 and 0.3 m to the floor and into the water (depth from 0 to above 0)', b.finite && b.overlap === 0 && [0.6, 0.3].every((h) => b.ys.some((y) => near(y, h, 1e-3))) && near(b.s.y, 0, 1e-6) && b.depths[0] === 0 && b.depths[b.depths.length - 1] > 0, `ys ${b.ys.join(' ')} end z ${b.s.z.toFixed(2)}`); }
+  { const hi = parseRoom(JSON.stringify(mk([ST({ to: 1.2 }), LP({ top: 1.2 })]))), a = walk(hi, 3.5, 1.5, SOUTH, 5);
+    report('stairs', 'walking: a 0.4 m step is too high for the body: it stops at the first riser (z = 2.5 - radius), feet at 0', a.finite && a.overlap === 0 && near(a.s.z, 2.5 - R, 0.02) && near(a.s.y, 0, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`);
+    const lo = walk(rm, 3.5, 1.5, SOUTH, 5, null, { ...mid, stepHeight: 0.25 });
+    report('stairs', 'walking: with a stepHeight of 0.25 m the same 0.3 m steps stop the body at the first riser', lo.finite && near(lo.s.z, 2.5 - R, 0.02) && near(lo.s.y, 0, 1e-6), `z ${lo.s.z.toFixed(3)}`); }
+  { const rm2 = parseRoom(JSON.stringify(mk([ST({ z: [5, 8], steps: 2, to: 0.6 }), LP({ z: [9, 10], top: 0.6 })]))), a = walk(rm2, 3.5, 1.5, SOUTH, 8, (s) => s.z > 5.3);
+    report('stairs', 'walking: steps two cells deep (1 m) are climbed in order 0.3 then 0.6 with no step skipped', a.finite && a.overlap === 0 && a.ys.some((y) => near(y, 0.3, 1e-3)) && near(a.s.y, 0.6, 1e-6), `ys ${a.ys.join(' ')}`); }
+  { // all four ways: a 2 x 3 cell flight, landing platform beyond the high end, walk up from the low end
+    const L = { S: { st: { x: [6, 7], z: [5, 7] }, lp: { x: [6, 7], z: [8, 8] }, from: [3.5, 1.5], yaw: SOUTH, done: (s) => s.z > 4.6 }, N: { st: { x: [6, 7], z: [5, 7] }, lp: { x: [6, 7], z: [4, 4] }, from: [3.5, 5.5], yaw: 0, done: (s) => s.z < 2.3 }, E: { st: { x: [5, 7], z: [6, 7] }, lp: { x: [8, 8], z: [6, 7] }, from: [1.5, 3.5], yaw: EAST, done: (s) => s.x > 4.6 }, W: { st: { x: [5, 7], z: [6, 7] }, lp: { x: [4, 4], z: [6, 7] }, from: [5.5, 3.5], yaw: WEST, done: (s) => s.x < 2.3 } };
+    // hand-made orientation: the flight must run 0.3, 0.6, 0.9 from the low landing to the high one
+    for (const [dir, c] of Object.entries(L)) {
+      const rr = load(mk([{ type: 'stairs', ...c.st, dir, from: 0, to: 0.9, steps: 3 }, { type: 'platform', ...c.lp, top: 0.9 }])).room, a = rr && walk(rr, c.from[0], c.from[1], c.yaw, 8, c.done);
+      report('stairs', `walking up toward ${dir}: onto the landing at 0.9 m through 0.3 and 0.6 m, no overlap`, !!a && a.finite && a.overlap === 0 && near(a.s.y, 0.9, 0.02) && [0.3, 0.6].every((h) => a.ys.some((y) => near(y, h, 1e-3))), a ? `ys ${a.ys.join(' ')} end ${a.s.x.toFixed(2)},${a.s.z.toFixed(2)}` : 'did not load');
+    }
+  }
+
+  // equivalence: stairs and the three platforms they stand for
+  { const B = parseRoom(JSON.stringify(mk([{ type: 'platform', x: [5, 8], z: [5, 5], top: 0.3 }, { type: 'platform', x: [5, 8], z: [6, 6], top: 0.6 }, { type: 'platform', x: [5, 8], z: [7, 7], top: 0.9 }, LP()])));
+    const ma = buildSurfaces(rm, mat), mb = buildSurfaces(B, mat), wa = buildWaterPlan(rm), wb = buildWaterPlan(B);
+    const same = (p, q) => p.length === q.length && p.every((v, i) => v === q[i]);
+    const geom = ['pos', 'nor', 'uv', 'col', 'idx'].every((k) => same(Array.from(ma[k]), Array.from(mb[k]))) && same(wa.pos, wb.pos) && same(wa.idx, wb.idx);
+    const sa = makeSolid(rm), sb = makeSolid(B), wA = createWorld(rm), wB = createWorld(B);
+    let q = 0, bad2 = 0;
+    for (let x = 0.1; x < 7.5; x += 0.37) for (let z = 0.1; z < 7.5; z += 0.37) {
+      for (const y of [0.1, 0.29, 0.31, 0.61, 0.89, 0.91, 1.5]) { q++; if (sa(x, y, z) !== sb(x, y, z)) bad2++; }
+      q++; if (wA.groundHeight(x, z) !== wB.groundHeight(x, z) || wA.waterDepth(x, z) !== wB.waterDepth(x, z) || wA.blocked(x, z, 0, R, CLIMB, BODY) !== wB.blocked(x, z, 0, R, CLIMB, BODY)) bad2++;
+    }
+    const trace = (r, x, z, yaw, stop) => { const ww = createWorld(r); let s = initialState(ww, x, z, ww.groundHeight(x, z) + BODY, yaw, 0); const out = []; for (let i = 0; i < 8 * 120; i++) { s = step(s, FWD, mid, ww, FIXED_DT); out.push(`${s.x}|${s.y}|${s.z}`); if (stop(s)) break; } return out.join(','); };
+    const simSame = trace(rm, 3.5, 1.5, SOUTH, (s) => s.z > 4.6) === trace(B, 3.5, 1.5, SOUTH, (s) => s.z > 4.6) && trace(rm, 3.5, 4.5, 0, (s) => s.z < 2.0) === trace(B, 3.5, 4.5, 0, (s) => s.z < 2.0);
+    report('stairs', 'equivalence: stairs and three platforms at 0.3 / 0.6 / 0.9 give identical mesh, water mesh, solid, height, depth, blocking and identical walking up and down', geom && bad2 === 0 && simSame, `geometry ${geom}, ${bad2} of ${q} probes differ, walking ${simSame}`); }
+
+  // the gallery's own stairs
+  { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gwd = createWorld(gp);
+    const zs = [7.75, 8.25, 8.75, 9.25, 9.75], dry = [0.9, 1.05, 1.2, 1.35, 1.35], wet = [0.3, 0.45, 0.6, 0.75, 0.75], dep = [0.3, 0.15, 0, 0, 0];
+    report('stairs', 'gallery: 2 stairs of 9 cells each (46 cells of lifted floor with the 4 platforms), dry treads 0.9 to 1.35 m, wet treads 0.3 to 0.75 m with water depths 0.3 / 0.15 / 0 / 0 / 0, and the cameras stairs-dry/wet', gp.stairs.length === 2 && gp.stairs.reduce((n, q) => n + (q.x1 - q.x0 + 1) * (q.z1 - q.z0 + 1), 0) === 18 && gp.platformHeights.size === 46 && zs.every((z, i) => near(gwd.groundHeight(4.75, z), dry[i], 1e-6) && near(gwd.groundHeight(12.75, z), wet[i], 1e-6) && near(gwd.waterDepth(12.75, z), dep[i], 1e-6)) && gp.cameras['stairs-dry'] && gp.cameras['stairs-wet'], `${gp.stairs.length} stairs, ${gp.platformHeights.size} cells`); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
