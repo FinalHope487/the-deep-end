@@ -665,6 +665,13 @@ export function parseRoom(text) {
     room.columns.forEach((cl, j) => { const half = columnMaxHalf(cl), [cx, cz] = cl.center; if (over(o.bounds, { x0: cx - half, x1: cx + half, z0: cz - half, z1: cz + half })) fail(`${at}: fields "x" and "z" meet column object ${fileIndex.columns[j]}`); });
     if (floor) {
       room.railings.forEach((r, j) => { if (over(o.bounds, r.bounds)) fail(`${at}: fields "x" and "z" meet railing object ${fileIndex.railings[j]}`); });
+      // a ladder may stand off its edge by any distance, so its envelope can reach into a hole whose rim ends at the edge
+      room.ladders.forEach((r, j) => { if (over(o.bounds, r.bounds)) fail(`${at}: fields "x" and "z" meet ladder object ${fileIndex.ladders[j]}`); });
+      // a camera is where a walker starts: it must not stand over a place with no floor
+      for (const [name, cam] of Object.entries(room.cameras)) {
+        const cx = Math.floor(cam.pos[0] / u), cz = Math.floor(cam.pos[2] / u);
+        if (cx >= o.x0 && cx <= o.x1 && cz >= o.z0 && cz <= o.z1) fail(`${at}: fields "x" and "z" remove the floor under camera "${name}"`);
+      }
     }
     const map = floor ? room.floorOpeningCells : room.ceilingOpeningCells;
     for (const k of cells) map.set(k, o);

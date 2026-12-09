@@ -22,7 +22,7 @@ export function addSun(scene, room, preset) {
   // shadow-only lid just above the wall tops: stops light creeping over the top 1-2 cm of walls
   // With ceiling openings (item 17) the lid is built from strips that leave the openings out, at the ceiling plane itself so that an oblique ray is not shifted past the edge.
   const lidMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
-  const lid = new THREE.Mesh(room.ceilingOpeningCells.size ? lidStrips(room, lidMat) : new THREE.PlaneGeometry(W, D), lidMat);
+  const lid = new THREE.Mesh(room.ceilingOpeningCells.size ? lidStrips(room) : new THREE.PlaneGeometry(W, D), lidMat);
   if (room.ceilingOpeningCells.size) lid.position.set(0, 0, 0); else { lid.rotation.x = Math.PI / 2; lid.position.set(W / 2, room.ceiling + 0.04, D / 2); }
   lid.castShadow = true; lid.renderOrder = -2;
   scene.add(light, light.target, lid);

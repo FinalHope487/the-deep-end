@@ -1362,7 +1362,16 @@ const rayHit = (m, o, d, tmax) => {
   { const { msg } = load(mk([FLOOR], null, false)); report('hole', 'a room with only a floor hole and no other light is rejected: no light source', !!msg && msg.includes('no light source'), msg || 'LOADED'); }
   ok('a floor hole at floor height 0 (floor digit 0)', [FLOOR], (j) => { j.grids.floor = j.grids.floor.map((r) => '0'.repeat(r.length)); }, (r) => r.surfaceOpenings[0].floorY === 0);
   ok('two holes in the same surface with one cell between', [CEIL, SO('ceiling', [10, 11], [5, 8])]);
-  ok('a ceiling hole over a ramp and over a platform', [SO('ceiling', [5, 8], [5, 8]), { type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.6 }]);
+  ok('a ceiling hole over a ramp', [SO('ceiling', [5, 8], [5, 8]), { type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.6 }]);
+  ok('a ceiling hole over a platform', [CEIL, { type: 'platform', x: [6, 7], z: [6, 7], top: 0.9 }]);
+  // a ladder that stands 2 m off its edge: the high and low floors are both flat, but its envelope reaches into the hole (the rim ends at the edge)
+  { const LAD = { type: 'ladder', edge: [3.5, 1.5], side: 'S', width: 0.8, thickness: 0.08, standOff: 2.0, handHeight: 0.5, rungs: 3 }, hi = (j) => { for (const x of [6, 7]) setCell(j.grids.floor, x, 2, '8'); };
+    ok('that ladder alone', [LAD], hi, (r) => near(r.ladders[0].highY, 1.2, 1e-6) && near(r.ladders[0].lowY, 0.3, 1e-6));
+    bad('a floor hole that meets that ladder', [LAD, FLOOR], 1, hi, '@', 'meet ladder object 2');
+    ok('a ceiling hole over that ladder', [LAD, CEIL], hi); }
+  bad('a floor hole under the main camera', [FLOOR], 0, (j) => { j.objects.find((o) => o.name === 'main').pos = [3.5, 1.6, 3.5]; }, '@', 'under camera "main"');
+  bad('a floor hole under another camera', [FLOOR, { type: 'camera', name: 'second', pos: [3.5, 1.6, 3.5], look: [1, 1.6, 1] }], 0, null, '@', 'under camera "second"');
+  ok('a ceiling hole over the main camera', [CEIL], (j) => { j.objects.find((o) => o.name === 'main').pos = [3.5, 1.6, 3.5]; });
   ok('a ceiling hole against a wall (cell 1)', [SO('ceiling', [1, 3], [5, 6])]);
   bad('a hole with an unknown surface', [SO('wall', [5, 8], [5, 8])], 0, null, '@', '"surface"');
   for (const [name, x] of [['reversed', [8, 5]], ['not whole', [5.5, 8]], ['to 1e20', [5, 1e20]], ['negative', [-1, 3]]]) bad(`a hole with x ${name}`, [SO('ceiling', x, [5, 8])], 0, null, '@', '"x"');
@@ -1415,11 +1424,11 @@ const rayHit = (m, o, d, tmax) => {
     report('hole', 'solid: the hole is half-open at its edges (x 2.5 is in, 2.4999 out, 4.4999 in, 4.5 out; z likewise)', !S.both(2.5, 4.1, 3.5) && S.both(2.4999, 4.1, 3.5) && !S.both(4.4999, 4.1, 3.5) && S.both(4.5, 4.1, 3.5) && !S.both(3.5, 4.1, 2.5) && S.both(3.5, 4.1, 4.5) && !S.both(2.5, -0.1, 3.5) && S.both(4.5, -0.1, 3.5), 'edges'); }
 
   // walking: the whole rectangle blocks, at any height of the body
-  const walk = (rr, x, z0, yaw, secs, intent = FWD) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true, touch = null, log = []; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); log.push([s.x, s.y, s.z]); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; const dd = Math.hypot(s.x - Math.max(2.5, Math.min(4.5, s.x)), s.z - Math.max(2.5, Math.min(4.5, s.z))); if (dd < R - 1e-3) indep++; if (!touch && dd <= R + 0.02) touch = { x: s.x, z: s.z }; } return { s, overlap, indep, finite, touch, log, ww }; };
+  const walk = (rr, x, z0, yaw, secs, intent = FWD) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true, touch = null, log = [], feetOff = 0; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); log.push([s.x, s.y, s.z]); if (!Object.values(s).every((v) => typeof v !== 'number' || Number.isFinite(v))) { finite = false; break; } if (Math.abs(s.y - 0.3) > 1e-5) feetOff++; if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; const dd = Math.hypot(s.x - Math.max(2.5, Math.min(4.5, s.x)), s.z - Math.max(2.5, Math.min(4.5, s.z))); if (dd < R - 1e-3) indep++; if (!touch && dd <= R + 0.02) touch = { x: s.x, z: s.z }; } return { s, overlap, indep, finite, touch, log, ww, feetOff }; };
   for (const [name, x, z, yaw, axis, want] of [['north', 3.5, 6.5, 0, 'z', 4.75], ['south', 3.5, 1.0, SOUTH, 'z', 2.25], ['west', 6.5, 3.5, WEST, 'x', 4.75], ['east', 1.0, 3.5, EAST, 'x', 2.25]]) {
     for (const [label, level] of [['dry', 0], ['wet', 0.6]]) { const rr = room([FLOOR]); rr.waterLevel = level; const a = walk(rr, x, z, yaw, 6);
-      report('hole', `walking at a floor hole from the ${name} (${label}): stops ${R} m from its edge (${axis} ${want}), feet stay at floor height 0.3, never inside, water depth ${level ? 0.3 : 0}`,
-        a.finite && a.overlap === 0 && a.indep === 0 && near(a.s[axis], want, 0.02) && near(a.s.y, 0.3, 1e-5) && near(a.s.waterDepth, level ? 0.3 : 0, 1e-6), `${axis} ${a.s[axis].toFixed(3)} y ${a.s.y} depth ${a.s.waterDepth}`); } }
+      report('hole', `walking at a floor hole from the ${name} (${label}): stops ${R} m from its edge (${axis} ${want}), feet stay at floor height 0.3 at every step, every state number finite, never inside, water depth ${level ? 0.3 : 0}`,
+        a.finite && a.overlap === 0 && a.indep === 0 && a.feetOff === 0 && near(a.s[axis], want, 0.02) && near(a.s.y, 0.3, 1e-5) && near(a.s.waterDepth, level ? 0.3 : 0, 1e-6), `${axis} ${a.s[axis].toFixed(3)} y ${a.s.y} depth ${a.s.waterDepth}`); } }
   { const a = walk(room([FLOOR]), 5.0, 6.2, 0.6, 3);
     report('hole', 'walking at a slant first reaches the hole edge, then moves more than 0.2 m along it, never inside', a.finite && a.overlap === 0 && a.indep === 0 && !!a.touch && Math.abs(a.s.x - a.touch.x) > 0.2, `touched at ${a.touch ? a.touch.x.toFixed(3) + ',' + a.touch.z.toFixed(3) : 'never'}`); }
   { const a = walk(room([FLOOR]), 3.5, 6.5, 0, 3), c = walk(room([FLOOR]), a.s.x, a.s.z, 0, 2, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 });
@@ -1428,7 +1437,7 @@ const rayHit = (m, o, d, tmax) => {
     report('hole', 'blocked: the circle corner is real (0.18 m off both corners is free, 0.17 m is blocked); a body at any height (feet 5 m) and a plan query (body height 0) are blocked in the middle; the edge is exact', !b(4.5 + 0.18, 4.5 + 0.18) && b(4.5 + 0.17, 4.5 + 0.17) && b(3.5, 3.5, 5) && b(3.5, 3.5, 0.3, 0) && b(4.76, 3.5) === false && b(4.74, 3.5) === true);
     const r = w.resolve(3.5, 3.4, 0.3, R, CLIMB, BODY);
     report('hole', 'resolve: a circle placed inside the hole is pushed out to a point R from the rectangle, finite', Number.isFinite(r.x) && Number.isFinite(r.z) && Math.hypot(r.x - Math.max(2.5, Math.min(4.5, r.x)), r.z - Math.max(2.5, Math.min(4.5, r.z))) >= R - 1e-6, `${r.x.toFixed(3)},${r.z.toFixed(3)}`);
-    report('hole', 'ground: the middle of the hole has no ground (Infinity, as for any place with no floor), the cell still has its floor height 0.3 and the water depth query stays finite', w.groundHeight(3.5, 3.5) === Infinity && near(w.cellHeight(6, 6, 3.5, 3.5), 0.3, 1e-6) && w.groundHeight(2.0, 3.5) !== Infinity); }
+    report('hole', 'ground: the middle of the hole has no ground (Infinity, as for any place with no floor), the cell still has its floor height 0.3 and the water depth query there is 0 (as for any cell with no floor)', w.groundHeight(3.5, 3.5) === Infinity && w.waterDepth(3.5, 3.5) === 0 && near(w.cellHeight(6, 6, 3.5, 3.5), 0.3, 1e-6) && w.groundHeight(2.0, 3.5) !== Infinity); }
   { const a = walk(room([CEIL]), 3.5, 6.5, 0, 3), b = walk(room([]), 3.5, 6.5, 0, 3);
     report('hole', 'a ceiling hole changes nothing for walking: the walk through its middle is the same step by step as without it, and walking at a ceiling hole is not blocked', JSON.stringify(a.log) === JSON.stringify(b.log) && a.s.z < 2.5, `z ${a.s.z.toFixed(3)}`); }
 
