@@ -1756,7 +1756,7 @@ const rayHit = (m, o, d, tmax) => {
   { const plat = { type: 'platform', x: [5, 8], z: [4, 5], top: 0.9 }, lad = { type: 'ladder', edge: [3.5, 3.0], side: 'S', width: 0.8, thickness: 0.08, standOff: 0.2, handHeight: 0.5, rungs: 3 }, blk = BL({ center: [3.5, 3.25], width: 0.2, depth: 0.2 });
     ok('a platform with a ladder, and the platform with a block on it (each alone)', [plat, lad], null);
     ok('a block of 0.2 m on the same platform without the ladder', [plat, blk], null);
-    bad('a block that overlaps a ladder (platform, ladder, block)', [plat, lad, blk], 2, null, '@', 'ladder object 3');
+    bad('a block that overlaps a ladder (platform, ladder, block on the low side)', [plat, lad, blk], 2, null, '@', 'ladder object 3');
     ok('two blocks 0.002 m apart (the new one keeps 0.001 m clear of the old one)', [BL({ center: [3.0, 3.5], width: 0.4 }), BL({ center: [3.402, 3.5], width: 0.4 })], null);
     bad('two blocks 0.0005 m apart (under the 0.001 m a block keeps from its neighbour)', [BL({ center: [3.0, 3.5], width: 0.4 }), BL({ center: [3.4005, 3.5], width: 0.4 })], 1, null, '@', 'prop object 2');
     bad('the same two blocks in the other order', [BL({ center: [3.4005, 3.5], width: 0.4 }), BL({ center: [3.0, 3.5], width: 0.4 })], 1, null, '@', 'prop object 2'); }
@@ -1787,7 +1787,7 @@ const rayHit = (m, o, d, tmax) => {
       }
       report('prop', 'mesh: lengths agree, every number is finite, indices valid; no prop triangle is flat, wound against its normal or off the normal; every normal is a unit vector', finite && flat === 0 && inward === 0 && badN === 0, `finite ${finite} flat ${flat} inward ${inward} bad normals ${badN}`); } }
 
-  // walking: a block stops a body 0.25 m from each face; the grille is shown to block by itself (without it the wall stops the body 0.2 m further back)
+  // walking: a block stops a body 0.25 m from each face; the grille is shown to block by itself (without it the wall stops the body 0.12 m further back)
   const walk = (rr, x, z0, yaw, secs, rect, intent = FWD) => { const ww = createWorld(rr), floorY = ww.groundHeight(x, z0); let s = initialState(ww, x, z0, floorY + BODY, yaw, 0), overlap = 0, indep = 0, finite = true, feetOff = 0, touch = null, maxAlong = 0; const dist = (t) => rect ? Math.hypot(t.x - Math.max(rect[0], Math.min(rect[1], t.x)), t.z - Math.max(rect[2], Math.min(rect[3], t.z))) : Infinity; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (!Object.values(s).every((v) => typeof v !== 'number' || Number.isFinite(v))) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (dist(s) < R - 1e-3) indep++; if (Math.abs(s.y - floorY) > 1e-6) feetOff++; if (!touch && dist(s) <= R + 0.005) touch = { x: s.x, z: s.z }; if (touch) maxAlong = Math.max(maxAlong, Math.hypot(s.x - touch.x, s.z - touch.z)); } return { s, overlap, indep, finite, ww, feetOff, touch, maxAlong }; };
   const RB = [3.1, 3.9, 3.2, 3.8];
   for (const [level, label] of [[0, 'dry'], [0.6, 'wet']]) for (const [name, x, z, yaw, axis, want] of [['-z', 3.5, 1.5, SOUTH, 'z', 2.95], ['+z', 3.5, 5.5, 0, 'z', 4.05], ['-x', 1.5, 3.5, EAST, 'x', 2.85], ['+x', 5.5, 3.5, WEST, 'x', 4.15]]) {

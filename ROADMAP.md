@@ -60,6 +60,7 @@
 | 15 池梯（`ladder`：兩根側桿、等距踏桿、兩根固定支架，高低由地板自動取得；身體不能穿過，不可攀爬） | 2026-12-09 | `d5c9925`, `552085b` | feel-check 452/452（新增 60 項）；ChatGPT 審查 PASS；審查後補：單根側桿退化（unit 1e15）、mesh 工作量上限、斜向行走確實碰到邊界再橫移、五組 mesh 陣列前綴、無梯子的 gallery 與舊 mesh 雜湊相同；14 個 mutation（含 M9b、M12）各自讓對應檢查失敗；舊房間 mesh 與 HEAD 相同；接觸表 30 視角 888x7198；只支援直線方截面、單一高度的高低地板，不做攀爬、彎曲扶手、金屬材質 |
 | 17 天花板／地板開口（`surfaceOpening`：矩形、整格；天窗讓天空與陽光進入，地板洞不可進入、周圍有向內的牆） | 2026-12-09 | `72a3025`, `95e4ba3` | feel-check 520/520（新增 68 項）；ChatGPT 審查 PASS（一輪修正）：補梯子與地板洞重疊檢查、地板洞不得在 camera 下、瀏覽器實測 addSun 的遮光頂蓋（中心無命中、旁邊命中 y=4、38 三角形、無縫隙）、sky-only 房間載入並渲染；mutation 各自讓對應檢查失敗（M4 共 11 項）；舊房間與沒有新物件的 gallery 的 mesh、solid、地面、水面雜湊與 HEAD 相同（三個舊房間另含間接光雜湊）；接觸表 32 視角 888x7672；不做圓形開口、屋頂厚度、真正的上下層、掉落、水流 |
 | 18 螺旋梯（`spiralStair`：中央柱加真正超過一圈的環形踏板，踏板之間透光；實體與光照用同一組多邊形頂點；身體不能進入外圓柱，不可攀爬、不可從下面走過） | 2026-12-09 | e43b768、6ef4916、5088ce8 | feel-check 611/611（新增 91 項）；ChatGPT 審查 PASS（兩輪修正：逐 slice 尺寸／角度／嚴格凸性驗證、法線由實際邊計算、CCW mesh 檢查、極端座標 fixtures；feel-check 612/612）；mutation：M1–M10、M12、M13、M11b–e、M14、M17 各自讓對應檢查失敗（不可能單獨觸發的總高度檢查已刪除；核心三角形檢查沒有專屬 fixture）；舊房間與沒有螺旋梯的 gallery 的 mesh、solid、地面、水面雜湊與 HEAD 相同（三個舊房間另含間接光雜湊）；接觸表 34 視角 888x8146；實際高度：乾 0.9 到 3.3、濕 0.3 到 2.7；未做：攀爬、上層平台、曲線扶手、從高踏板下方通過 |
+| 20 小道具（`prop`：獨立方塊 `block`、釘在實牆上的橫條格柵 `grille`；網格與光照用同一組實際方塊，光穿過橫條間隙；碰撞用外框，高掛的格柵可從下面走過） | 2026-12-09 | 144f6d4、9899666 | feel-check 697/697（新增 85 項）；ChatGPT 審查 PASS（一輪修正：生成後工作量檢查、接觸後滑行、逐步 state／腳高／水深檢查、梯子與相鄰方塊 fixtures）；mutation：M1–M18 各自讓對應檢查失敗（M10d、M10e 補 fixture 後）；舊房間與沒有道具的 gallery 雜湊與 HEAD 相同；接觸表 36 視角 888x8620；偏離：與鄰物的重疊以支撐矩形判斷，格柵不放在窗口上；未做：文字、貼圖、金屬、植物、懸空物、可移動道具、真排水孔；**格柵外觀只用數值驗證，未目視放大，待 user 驗收** |
 | 13 入水階梯（`stairs`：等高差踏階，編譯成與 `platform` 相同的高度表） | 2026-12-09 | `98e0ae2`, `11625f5` | feel-check 338/338（新增 58 項）；ChatGPT 審查 PASS；ChatGPT 審查後補行走終點、生成高度、Float32 接合高度；六個 mutation 與 gallery 移除檢查各自讓對應檢查失敗；階梯與三個等價 platform 產出相同 mesh／水面／行走；三個舊房間 mesh 與 HEAD 相同；接觸表 26 視角 888x6250；不做螺旋、轉折、懸空、與斜坡或門洞直接相接 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
@@ -105,7 +106,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：Room format in `workbench/js/room.js`, `workbench/rooms/*.room.json`. A format change needs a line in `DECISIONS.md`.
 **做後回退代價**：`git revert`; rooms in the new format must be changed back by hand.
 
-### [next] Shape components (items 12, 16, 19, 20, tiers A and B)
+### [next] Shape components (items 12, 16, 19, tiers A and B)
 **具體細節**：Sunken pool, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
 **怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Item 16 design: `docs/handoff/item-16-wall-paths-2026-12-09.md`. Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.
 **會改變什麼**：The `OBJECTS` table in `workbench/js/room.js`, geometry and collision.
