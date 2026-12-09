@@ -44,9 +44,19 @@
 
 ---
 
+## 已做完，等 user 驗收
+
+<!-- user 2026-12-09 要求：每做完一項就在這裡標記完成並更新相關文件。user 驗收後刪掉該行。agent 不得自稱「已接受」。 -->
+
+| 項目 | 完成日 | commit | 證據 |
+|---|---|---|---|
+| 6 元件展示房與接觸表 | 2026-12-09 | `cd61cc4`, `7f5eba8` | `node workbench/feel-check.mjs` 93/93；`shots.mjs component-gallery --gallery` 六視角；ChatGPT 審查 PASS |
+| 7 門洞建議項（門頂高於天花板、斜坡在門洞內、門頂碰撞） | 2026-12-09 | `191ca6e`, `fdfd361` | feel-check 107/107；五個 mutation 各自只讓對應檢查失敗；ChatGPT 審查 PASS |
+| 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
+
 ## 待辦項目
 
-<!-- 條目照本檔開頭的格式。做完的直接刪掉，不留「已完成」條目。 -->
+<!-- 條目照本檔開頭的格式。做完的移到上面〈已做完，等 user 驗收〉。 -->
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
