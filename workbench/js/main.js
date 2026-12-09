@@ -8,6 +8,7 @@ import { createStats } from './stats.js';
 import { createTileMaterial } from './kit/tile.js';
 import { addSun } from './kit/sun.js';
 import { createWater } from './kit/water.js';
+import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { computeIndirect } from './kit/indirect.js';
 import { fillDefaults, checkPreset } from './params.js';
 
@@ -35,6 +36,7 @@ function fail(e) {
 async function boot() {
   const sheet = await getJSON(`/sheets/${encodeURIComponent(q.get('sheet'))}.json`);
   const room = parseRoom(await getText(`/rooms/${encodeURIComponent(sheet.room)}.room.json`));
+  const fog = createRoomFog(room.fog); // null keeps every shader as it was
   // The four look presets live in `look`. The loader and the panel use the same two functions: loadPreset and build.
   const ids = { light: sheet.light, water: sheet.water, material: sheet.material, feel: sheet.feel || DEFAULT_FEEL };
   const loadPreset = async (kind, id) => {
@@ -106,6 +108,11 @@ async function boot() {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aInd; varying vec3 vInd;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvInd = aInd;');
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vInd;').replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * vInd;');
       };
+      if (fog !== null) {
+        const indirectOnly = tile.onBeforeCompile, key = tile.customProgramCacheKey();
+        tile.onBeforeCompile = (sh, r) => { indirectOnly(sh, r); applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz'); };
+        tile.customProgramCacheKey = () => `${key}|room-fog:${fog.mode}`;
+      }
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map.dispose(); mesh.tile.bumpMap.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert;
       mesh.room = new THREE.Mesh(geo, tile);
@@ -118,7 +125,7 @@ async function boot() {
     }
     if ((lightChanged || kinds.has('water')) && at('water')) {
       if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); }
-      mesh.water = createWater(room, buildWaterPlan(room), waterP, light, renderer, size);
+      mesh.water = createWater(room, buildWaterPlan(room), waterP, light, renderer, size, fog);
       scene.add(mesh.water.mesh);
     }
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change
@@ -143,7 +150,7 @@ async function boot() {
   let simTime = 0;
   const frame = (dt) => {
     walker.update(dt);
-    if (mesh.water) { mesh.water.setTime(simTime); mesh.water.renderReflection(scene, camera); }
+    if (mesh.water) { mesh.water.setTime(simTime); withoutRoomFog(fog, () => mesh.water.renderReflection(scene, camera)); }
     renderer.render(scene, camera);
   };
   renderer.shadowMap.needsUpdate = true;

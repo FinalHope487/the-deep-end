@@ -2,6 +2,7 @@
 // Format: blueprint section 5. One file `rooms/<id>.room.json`: scalars, `grids` (named arrays of row strings), `objects` (typed entries).
 // Plan symbols: # wall, . floor, = opening to outside.
 
+import { parseFog } from './kit/fog.js';
 import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
 import { mouthKey } from './window-row.js';
 import { makeArchProfile } from './door-profile.js';
@@ -169,10 +170,10 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
-    if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
+    if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
   }
   for (const [key, spec] of Object.entries(SCALARS)) {
     if (src[key] === undefined) {
@@ -181,6 +182,8 @@ export function parseRoom(text) {
     } else if (!CHECK[spec.kind](src[key])) fail(`key "${key}" must be ${EXPECT[spec.kind]}`);
     else room[key] = src[key];
   }
+
+  if (Object.hasOwn(src, 'fog')) { try { room.fog = parseFog(src.fog); } catch (e) { fail(e.message); } }
 
   // grids
   const grids = src.grids;

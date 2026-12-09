@@ -1,6 +1,7 @@
 // K2: water. Planar reflection (mirror camera + clip plane), see-through to the tiled floor by depth absorption,
 // animated ripples that bend the reflection and break up the sun glint.
 import * as THREE from 'three';
+import { applyRoomFog } from './fog.js';
 
 const VERT = /* glsl */`
 varying vec3 vW;
@@ -90,7 +91,7 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function createWater(room, plan, preset, light, renderer, size) {
+export function createWater(room, plan, preset, light, renderer, size, fog = null) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(plan.pos, 3));
   geo.setIndex(plan.idx);
@@ -118,6 +119,7 @@ export function createWater(room, plan, preset, light, renderer, size) {
       distort: { value: preset.distort }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
     },
   });
+  applyRoomFog(mat, fog, 'gl_Position = projectionMatrix * viewMatrix * w;', '(viewMatrix * w).xyz'); // no-op without fog
   const mesh = new THREE.Mesh(geo, mat);
   mesh.renderOrder = 5;
   mesh.frustumCulled = false;
