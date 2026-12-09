@@ -36,8 +36,9 @@ export function makeSolid(room) {
       else if (dh.has(i) && y > ground(x, z) + dh.get(i)) return true;
       const cs = columnsAt.get(i);
       if (cs !== undefined && cs.some((c) => columnContains(c, x, y, z))) return true;
-      const rs = room.railingCells.get(i); // the posts and the bar of a railing; the gaps between them stay free for light
-      return rs !== undefined && rs.some((b) => x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1 && y >= b.y0 && y <= b.y1);
+      const inBox = (b) => x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1 && y >= b.y0 && y <= b.y1;
+      const rs = room.railingCells.get(i), ls = room.ladderCells.get(i); // the posts and bar of a railing, the parts of a ladder; the gaps between them stay free for light
+      return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox));
     }
     if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
     return y < sill[i] || y > head[i];
@@ -260,6 +261,31 @@ export function buildSurfaces(room, mat) {
       const a = r.posts[k], b = r.posts[k + 1], x0 = r.axis === 'x' ? a.x1 : bar.x0, x1 = r.axis === 'x' ? b.x0 : bar.x1, z0 = r.axis === 'x' ? bar.z0 : a.z1, z1 = r.axis === 'x' ? bar.z1 : b.z0;
       quad([x0, bar.y0, z0], [x1 - x0, 0, 0], [0, 0, z1 - z0], [0, -1, 0]);
     }
+  }
+  // Ladders (item 15). One AABB face at a time; a face can have y ranges left out where another part is joined to it, so no cap is buried.
+  // Item 5 face classes: sides `wall`, tops `floor`, undersides `soffit`.
+  const faceOf = (b, ax, sg, ya = b.y0, yb = b.y1) => {
+    if (!(yb - ya > 1e-9)) return;
+    if (ax === 'x') quad([sg > 0 ? b.x1 : b.x0, ya, b.z0], [0, 0, b.z1 - b.z0], [0, yb - ya, 0], [sg, 0, 0]);
+    else if (ax === 'z') quad([b.x0, ya, sg > 0 ? b.z1 : b.z0], [b.x1 - b.x0, 0, 0], [0, yb - ya, 0], [0, 0, sg]);
+    else quad([b.x0, sg > 0 ? b.y1 : b.y0, b.z0], [b.x1 - b.x0, 0, 0], [0, 0, b.z1 - b.z0], [0, sg, 0]);
+  };
+  const faceCut = (b, ax, sg, cuts) => { // a vertical face without the (sorted, disjoint) y intervals in `cuts`
+    let y = b.y0;
+    for (const [c0, c1] of cuts) { faceOf(b, ax, sg, y, c0); y = c1; }
+    faceOf(b, ax, sg, y, b.y1);
+  };
+  for (const r of room.ladders) {
+    const lat = r.ns ? 'x' : 'z', dep = r.ns ? 'z' : 'x', toLow = r.sg, toWall = -r.sg; // the sign, on the depth axis, of the way to the low floor
+    const rungCuts = r.steps.map((b) => [b.y0, b.y1]), bracketCut = [[r.brackets[0].y0, r.brackets[0].y1]];
+    r.uprights.forEach((b, n) => {
+      const inner = n === 0 ? 1 : -1; // the face that looks at the other upright
+      faceCut(b, lat, inner, rungCuts); faceOf(b, lat, -inner);
+      faceOf(b, dep, toLow); faceCut(b, dep, toWall, bracketCut);
+      faceOf(b, 'y', 1);
+    });
+    for (const b of r.steps) { faceOf(b, dep, toLow); faceOf(b, dep, toWall); faceOf(b, 'y', 1); faceOf(b, 'y', -1); }
+    for (const b of r.brackets) { faceOf(b, lat, 1); faceOf(b, lat, -1); faceOf(b, 'y', 1); faceOf(b, 'y', -1); }
   }
   return { pos, nor, uv, col, idx };
 }

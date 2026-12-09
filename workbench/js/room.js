@@ -92,6 +92,16 @@ const OBJECTS = {
     fields: { from: { kind: 'vec2', required: true }, to: { kind: 'vec2', required: true }, height: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, postSpacing: { kind: 'positive', required: true } },
     build: (o) => ({ from: o.from, to: o.to, height: o.height, thickness: o.thickness, postSpacing: o.postSpacing }),
   },
+  // A pool ladder (pictures: the metal ladder on a pool wall): two uprights and `rungs` rungs of square section, hung on the riser by two brackets.
+  // `edge` is the middle [x, z] of the line where the high floor meets the low floor; its coordinate across the edge must lie on a cell boundary.
+  // `side` is the way toward the LOW floor (N E S W). The heights come from the floor itself (floor grid, platform or a flat stairs tread): the
+  // ladder runs from the low floor up to handHeight above the high floor. width is across the outside of the uprights; thickness is the square
+  // section of every part; standOff is the clear distance from the riser to the uprights. It is a shape that blocks a body; it cannot be climbed.
+  ladder: {
+    store: 'ladders',
+    fields: { edge: { kind: 'vec2', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, standOff: { kind: 'positive', required: true }, handHeight: { kind: 'positive', required: true }, rungs: { kind: 'int', required: true } },
+    build: (o) => ({ edge: o.edge, side: o.side, width: o.width, thickness: o.thickness, standOff: o.standOff, handHeight: o.handHeight, rungs: o.rungs }),
+  },
   // A row of `count` rectangular openings cut into a wall (pictures: window rows, niches). The wall stays `#` in the plan; nobody can walk in.
   // `cell` is the first wall cell and `side` the face of it that you look at (its neighbour on that side is floor), as for `doorway`.
   // mode "through": the openings run through the whole wall (to the floor on the far side, or to the outside).
@@ -128,7 +138,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -168,7 +178,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], windowRows: [] };
+  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -453,6 +463,75 @@ export function parseRoom(text) {
     for (const b of [r.bar, ...posts]) {
       const [x0, x1] = cellSpan(b.x0, b.x1, w), [z0, z1] = cellSpan(b.z0, b.z1, room.d); // a generous index: makeSolid compares the real box
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k = z * w + x; (room.railingCells.get(k) ?? room.railingCells.set(k, []).get(k)).push(b); }
+    }
+  });
+  // ladders: heights from the floor on both sides of an edge; the boxes (uprights, rungs, brackets) are worked out once and shared by mesh, light and collision
+  room.ladders.forEach((r, i) => {
+    const at = `object ${fileIndex.ladders[i]} (ladder)`, u = room.unit, t = r.thickness, W = r.width, D = r.standOff;
+    // work bounds first: sizes, rung count and the edge position are checked before any cell or rung loop
+    for (const f of ['width', 'thickness', 'standOff', 'handHeight']) if (r[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${r[f]}`);
+    if (!(W - 2 * t >= 0.001 - EPS)) fail(`${at}: fields "width" and "thickness": the width ${W} leaves less than 0.001 m between two uprights ${t} thick`);
+    if (!Number.isSafeInteger(r.rungs) || r.rungs < 1 || r.rungs > RAIL_MAX_POSTS) fail(`${at}: field "rungs" must be a whole number from 1 to ${RAIL_MAX_POSTS}, got ${r.rungs}`);
+    const ns = r.side === 'N' || r.side === 'S', sg = r.side === 'S' || r.side === 'E' ? 1 : -1; // ns: the edge runs along x (across axis z); sg: the sign of "toward the low floor" on the across axis
+    const c = ns ? r.edge[0] : r.edge[1], nc = ns ? r.edge[1] : r.edge[0], cells = ns ? room.d : w, k = Math.round(nc / u);
+    if (!(k >= 1 && k <= cells - 1) || !(Math.abs(nc - k * u) <= EPS)) fail(`${at}: field "edge" must lie on a cell boundary across the edge (a multiple of ${u} m between 1 and ${cells - 1} cells), got ${nc}`);
+    // a local box: s along the edge, d from the riser toward the low floor, y up
+    const box = (s0, s1, d0, d1, y0, y1) => { const sa = c + s0, sb = c + s1, da = nc + sg * d0, db = nc + sg * d1, dl = Math.min(da, db), dh = Math.max(da, db); return ns ? { x0: sa, x1: sb, z0: dl, z1: dh, y0, y1 } : { x0: dl, x1: dh, z0: sa, z1: sb, y0, y1 }; };
+    const sizeOf = (b) => [b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0];
+    const bad = (b) => !sizeOf(b).every((v) => v >= 0.001 - EPS) || ![b.x0, b.x1, b.z0, b.z1, b.y0, b.y1].every(Number.isFinite);
+    const env0 = box(-W / 2, W / 2, 0, D + t, 0, 1);
+    if (!(env0.x0 >= 0 && env0.x1 <= w * u && env0.z0 >= 0 && env0.z1 <= room.d * u)) fail(`${at}: fields "edge", "width" and "standOff" reach outside the plan`);
+    if (bad(env0)) fail(`${at}: fields "edge", "width", "thickness" and "standOff": at these coordinates the ladder footprint is ${sizeOf(env0).filter((_, n) => n !== 1).map((v) => +v.toPrecision(6)).join(' x ')} m, under 0.001 m`);
+    const sub = (v) => Math.max(1, Math.ceil(v / 0.5)), quads = (a, b2, c2) => 2 * (sub(a) * sub(b2) + sub(a) * sub(c2) + sub(b2) * sub(c2));
+    // the floor on one side: the cells the rectangle really overlaps must be plain floor of one height
+    const support = (b, which) => {
+      let hi = null, lo = null;
+      const [x0, x1] = cellSpan(b.x0, b.x1, w), [z0, z1] = cellSpan(b.z0, b.z1, room.d);
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+        if (!(Math.min(b.x1, (x + 1) * u) - Math.max(b.x0, x * u) > EPS && Math.min(b.z1, (z + 1) * u) - Math.max(b.z0, z * u) > EPS)) continue;
+        if (room.plan[z][x] !== '.') fail(`${at}: fields "edge", "side" and "width" cover a cell that is not floor on the ${which} side (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
+        if (room.doorHeights.has(z * w + x)) fail(`${at}: fields "edge", "side" and "width" cover a doorway cell on the ${which} side (x=${x} z=${z})`);
+        if (onRampCell(x, z)) fail(`${at}: fields "edge", "side" and "width" cover a ramp cell on the ${which} side (x=${x} z=${z})`);
+        const fy = room.platformHeights.get(z * w + x) ?? Math.fround(rawFloor(x, z));
+        if (hi === null) { hi = lo = fy; } else { hi = Math.max(hi, fy); lo = Math.min(lo, fy); }
+      }
+      if (hi === null) fail(`${at}: fields "edge", "side" and "width" cover no floor cell on the ${which} side`);
+      if (!(hi - lo <= 1e-6)) fail(`${at}: fields "edge", "side" and "width" cover floor of two heights on the ${which} side (${+lo.toFixed(4)} and ${+hi.toFixed(4)})`);
+      return hi;
+    };
+    const highY = support(box(-W / 2, W / 2, -u, 0, 0, 1), 'high'), lowY = support(env0, 'low');
+    const drop = highY - lowY, pitch = drop / (r.rungs + 1), topY = highY + r.handHeight;
+    if (!(drop >= 0.001 - EPS)) fail(`${at}: fields "edge" and "side": the floor on the "${r.side}" side (${+lowY.toFixed(4)}) must be at least 0.001 m lower than the floor behind the edge (${+highY.toFixed(4)})`);
+    if (!(pitch - t >= 0.001 - EPS)) fail(`${at}: fields "rungs" and "thickness": the rungs would be ${+pitch.toFixed(6)} m apart centre to centre, leaving under 0.001 m between rungs of ${t} m`);
+    if (!(Number.isFinite(topY) && topY - highY >= 0.001 - EPS) || topY > room.ceiling - 0.001) fail(`${at}: field "handHeight" reaches the ceiling: floor ${+highY.toFixed(4)} + handHeight ${r.handHeight} must stay 0.001 m under ceiling ${room.ceiling}`);
+    const budget = 2 * quads(t, topY - lowY, t) + r.rungs * quads(W - 2 * t, t, t) + 2 * quads(t, t, D) + 2 * (r.rungs + 2) * 2;
+    if (!(budget <= RAIL_MAX_QUADS)) fail(`${at}: fields "rungs" and "handHeight": the ladder would need about ${budget} quads (at most ${RAIL_MAX_QUADS})`);
+    // the shared boundaries, worked out once: uprights, rungs and brackets meet on exactly these numbers
+    const SL1 = -W / 2 + t, SR0 = W / 2 - t;
+    const uprights = [box(-W / 2, SL1, D, D + t, lowY, topY), box(SR0, W / 2, D, D + t, lowY, topY)];
+    const brackets = [box(-W / 2, SL1, 0, D, highY - t, highY), box(SR0, W / 2, 0, D, highY - t, highY)];
+    const steps = [];
+    for (let n = 1; n <= r.rungs; n++) { const yk = lowY + n * pitch; steps.push(box(SL1, SR0, D, D + t, yk - t / 2, yk + t / 2)); }
+    let prev = lowY;
+    for (const b of steps) { if (!(b.y0 - prev >= 0.001 - EPS)) fail(`${at}: fields "rungs" and "thickness": a rung leaves less than 0.001 m under it at these heights`); prev = b.y1; }
+    if (!(highY - prev >= 0.001 - EPS)) fail(`${at}: fields "rungs" and "thickness": the top rung leaves less than 0.001 m under the high floor`);
+    for (const b of [...uprights, ...brackets, ...steps]) if (bad(b)) fail(`${at}: fields "width", "thickness", "standOff" and "rungs": a part of the ladder is thinner than 0.001 m at these coordinates`);
+    r.ns = ns; r.sg = sg; r.lowY = lowY; r.highY = highY; r.topY = topY; r.pitch = pitch;
+    r.bounds = box(-W / 2, W / 2, 0, D + t, lowY, topY);
+    r.uprights = uprights; r.brackets = brackets; r.steps = steps;
+    // no overlap (positive area) with a railing, a column's widest section or an earlier ladder
+    const over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > EPS && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > EPS;
+    room.railings.forEach((o, j) => { if (over(r.bounds, o.bounds)) fail(`${at}: fields "edge" and "width" overlap railing object ${fileIndex.railings[j]}`); });
+    for (let j = 0; j < i; j++) if (over(r.bounds, room.ladders[j].bounds)) fail(`${at}: fields "edge" and "width" overlap ladder object ${fileIndex.ladders[j]}`);
+    room.columns.forEach((cl, j) => {
+      const half = columnMaxHalf(cl), b = r.bounds, [cx, cz] = cl.center;
+      const hit = cl.shape === 'square' ? Math.min(b.x1, cx + half) - Math.max(b.x0, cx - half) > EPS && Math.min(b.z1, cz + half) - Math.max(b.z0, cz - half) > EPS
+        : (cx - Math.max(b.x0, Math.min(b.x1, cx))) ** 2 + (cz - Math.max(b.z0, Math.min(b.z1, cz))) ** 2 < half * half - EPS;
+      if (hit) fail(`${at}: fields "edge" and "width" overlap column object ${fileIndex.columns[j]}`);
+    });
+    for (const b of [...uprights, ...steps, ...brackets]) {
+      const [x0, x1] = cellSpan(b.x0, b.x1, w), [z0, z1] = cellSpan(b.z0, b.z1, room.d); // a generous index: makeSolid compares the real box
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k2 = z * w + x; (room.ladderCells.get(k2) ?? room.ladderCells.set(k2, []).get(k2)).push(b); }
     }
   });
   // window rows: resolve each opening into a cavity box and register its wall cells and its mouths (faces that look at a floor cell)

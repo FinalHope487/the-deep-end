@@ -454,7 +454,7 @@ for (const [name, feel] of feels) {
   // mesh: the columns add triangles after the grid's, and nothing else changes
   {
     const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
-    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column' && o.type !== 'railing'); // the railings are appended after the columns
+    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column' && o.type !== 'railing' && o.type !== 'ladder'); // the railings are appended after the columns
     const a = buildSurfaces(parseRoom(JSON.stringify(j0)), mat), b = buildSurfaces(gr, mat);
     const nv = b.pos.length / 3, n0 = a.pos.length / 3;
     const same = a.pos.every((v, i) => v === b.pos[i]) && a.idx.every((v, i) => v === b.idx[i]);
@@ -1210,6 +1210,112 @@ const rayHit = (m, o, d, tmax) => {
   { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gs = makeSolid(gp), gw = createWorld(gp);
     const dry = gp.railings[0], wet = gp.railings[1], mx = (b) => (b.x0 + b.x1) / 2;
     report('rail', 'gallery: 2 railings of 4 posts, dry on 0.9 m floor (top 1.9), wet on 0.3 m floor (top 1.3) with water 0.3 m deep at the foot, solid at post and bar and free in the gap, and the cameras railing-dry/wet', gp.railings.length === 2 && gp.railings.every((r) => r.posts.length === 4) && near(dry.baseY, 0.9, 1e-6) && near(wet.baseY, 0.3, 1e-6) && near(gw.waterDepth(mx(wet.bar), 18.5), 0.3, 1e-6) && [dry, wet].every((r) => { const p = r.posts[1], g = (p.z1 + r.posts[2].z0) / 2, x = mx(r.bar); return gs(x, r.baseY + 0.3, (p.z0 + p.z1) / 2) && !gs(x, r.baseY + 0.3, g) && gs(x, r.topY - 0.04, g); }) && gp.cameras['railing-dry'] && gp.cameras['railing-wet'], `${gp.railings.length} railings`); }
+}
+// 23. pool ladders (components-plan item 15): parser, descriptors, solid, mesh (rays, area), collision and real walking. It is a shape that blocks; it cannot be climbed.
+{
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const N = 15, setCell = (rows, x, z, ch) => { rows[z] = rows[z].slice(0, x) + ch + rows[z].slice(x + 1); };
+  const PF = { type: 'platform', x: [5, 8], z: [4, 6], top: 0.9 };
+  const LD = (extra = {}) => ({ type: 'ladder', edge: [3.5, 3.5], side: 'S', width: 0.8, thickness: 0.08, standOff: 0.2, handHeight: 0.5, rungs: 3, ...extra });
+  const mk = (objs = [PF, LD()], tweak) => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push('0'.repeat(N)); }
+    const j = { id: 'ladder-test', unit: 0.5, ceiling: 4, waterLevel: 0.6, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const bad = (name, objs, tweak, ...needles) => {
+    const { msg } = load(mk(objs, tweak)), res = needles.map((n) => n.replace('@L0', `object ${objs.findIndex((o) => o.type === 'ladder') + 2} (ladder)`).replace('@L1', `object ${objs.findIndex((o, k) => o.type === 'ladder' && k > objs.findIndex((q) => q.type === 'ladder')) + 2} (ladder)`));
+    report('ladder', `${name} is rejected, naming ${res.join(' and ')}`, !!msg && msg.includes('room "ladder-test"') && res.every((n) => msg.includes(n)), msg || 'LOADED');
+  };
+  const ok = (name, objs, tweak, check = () => true) => { const { room: rm, msg } = load(mk(objs, tweak)); report('ladder', `${name} loads`, !!rm && check(rm), msg || 'loads'); };
+  const RECT = [3.10, 3.90, 3.50, 3.78]; // the S fixture's envelope in x and z, written out here (not read from the parser)
+  const walk = (rr, x, z0, yaw, secs, intent = FWD, stop, rect = RECT) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (Math.hypot(s.x - Math.max(rect[0], Math.min(rect[1], s.x)), s.z - Math.max(rect[2], Math.min(rect[3], s.z))) < R - 1e-3) indep++; if (stop && stop(s)) break; } return { s, overlap, indep, finite, ww }; };
+  const rm = parseRoom(JSON.stringify(mk())), L = rm.ladders[0], solid = makeSolid(rm), ww = createWorld(rm);
+  const inBox = (b, x0, x1, z0, z1, y0, y1) => near(b.x0, x0, 1e-9) && near(b.x1, x1, 1e-9) && near(b.z0, z0, 1e-9) && near(b.z1, z1, 1e-9) && near(b.y0, y0, 1e-9) && near(b.y1, y1, 1e-9);
+
+  // descriptors: the numbers are worked out by hand from the fixture
+  report('ladder', 'descriptors: high 0.9, low 0, top 1.4; uprights x 3.10-3.18 and 3.82-3.90, z 3.70-3.78; rungs x 3.18-3.82 centred on y 0.225 / 0.450 / 0.675, 0.08 thick; brackets z 3.50-3.70, y 0.82-0.90; envelope x 3.10-3.90, z 3.50-3.78, y 0-1.4',
+    near(L.highY, 0.9, 1e-9) && L.lowY === 0 && near(L.topY, 1.4, 1e-9) && L.uprights.length === 2 && inBox(L.uprights[0], 3.10, 3.18, 3.70, 3.78, 0, 1.4) && inBox(L.uprights[1], 3.82, 3.90, 3.70, 3.78, 0, 1.4)
+    && L.steps.length === 3 && [0.225, 0.45, 0.675].every((y, k) => inBox(L.steps[k], 3.18, 3.82, 3.70, 3.78, y - 0.04, y + 0.04)) && L.brackets.length === 2 && inBox(L.brackets[0], 3.10, 3.18, 3.50, 3.70, 0.82, 0.90) && inBox(L.brackets[1], 3.82, 3.90, 3.50, 3.70, 0.82, 0.90) && inBox(L.bounds, 3.10, 3.90, 3.50, 3.78, 0, 1.4), 'S');
+  // the four directions: the same ladder turned; platform on the high side, expected envelope written out
+  { const F = { S: [{ ...PF }, [3.5, 3.5], [3.10, 3.90, 3.50, 3.78]], N: [{ type: 'platform', x: [5, 8], z: [8, 10], top: 0.9 }, [3.5, 4.0], [3.10, 3.90, 3.72, 4.0]], E: [{ type: 'platform', x: [4, 6], z: [5, 8], top: 0.9 }, [3.5, 3.5], [3.5, 3.78, 3.10, 3.90]], W: [{ type: 'platform', x: [7, 9], z: [5, 8], top: 0.9 }, [3.5, 3.5], [3.22, 3.5, 3.10, 3.90]] };
+    for (const [side, [pf, edge, e]] of Object.entries(F)) { const r2 = load(mk([pf, LD({ side, edge })])).room, b = r2 && r2.ladders[0].bounds;
+      report('ladder', `side ${side}: envelope ${e.join(' / ')}, 2 uprights, 3 rungs, 2 brackets, all inside it`, !!b && inBox(b, ...e, 0, 1.4) && r2.ladders[0].uprights.length === 2 && r2.ladders[0].steps.length === 3 && [...r2.ladders[0].uprights, ...r2.ladders[0].steps, ...r2.ladders[0].brackets].every((p) => p.x0 >= e[0] - 1e-9 && p.x1 <= e[1] + 1e-9 && p.z0 >= e[2] - 1e-9 && p.z1 <= e[3] + 1e-9), b ? JSON.stringify([b.x0, b.x1, b.z0, b.z1].map((v) => +v.toFixed(3))) : 'did not load'); } }
+  ok('the same ladder with the objects in the other order', [LD(), PF]);
+  ok('heights from the floor grid alone (high row 0.9 by digit 6)', [LD()], (j) => { for (const x of [6, 7]) setCell(j.grids.floor, x, 6, '6'); }, (r) => near(r.ladders[0].highY, Math.fround(0.9), 1e-6));
+  ok('a single rung', [PF, LD({ rungs: 1 })], null, (r) => r.ladders[0].steps.length === 1 && near((r.ladders[0].steps[0].y0 + r.ladders[0].steps[0].y1) / 2, 0.45, 1e-9));
+  ok('a ladder whose face ends exactly on a cell edge (edge z 3.5, depth 0.28 stays inside the cell row)', [PF, LD({ standOff: 0.5 - 0.08 })]);
+  ok('a ladder on the dry floor with a platform at the low side too (low floor 0.3 by platform)', [PF, { type: 'platform', x: [5, 8], z: [7, 8], top: 0.3 }, LD()], null, (r) => near(r.ladders[0].lowY, 0.3, 1e-9));
+  bad('an edge off the cell boundary (z 3.4)', [PF, LD({ edge: [3.5, 3.4] })], null, '@L0', '"edge"', 'cell boundary');
+  bad('an edge at 1e20 (before any cell or rung)', [PF, LD({ edge: [3.5, 1e20] })], null, '@L0', '"edge"');
+  bad('a width that leaves the plan', [PF, LD({ width: 40 })], null, '@L0', '"width"', 'outside the plan');
+  for (const [f, v] of [['width', 0.0005], ['thickness', 0.0005], ['standOff', 0.0005], ['handHeight', 0.0005]]) bad(`${f} under 0.001 m`, [PF, LD({ [f]: v })], null, '@L0', `"${f}"`);
+  bad('a width too narrow for two uprights', [PF, LD({ width: 0.1 })], null, '@L0', '"width"', 'two uprights');
+  for (const v of [0, -1, 1.5, 1e20, 4097]) bad(`rungs ${v}`, [PF, LD({ rungs: v })], null, '@L0', '"rungs"');
+  bad('rungs too close together (11 rungs of 0.08 m on a 0.9 m drop)', [PF, LD({ rungs: 11 })], null, '@L0', 'between rungs');
+  bad('no drop (flat floor on both sides)', [LD()], null, '@L0', 'lower than the floor behind');
+  bad('the low side where the high side is (side N on the S fixture)', [PF, LD({ side: 'N' })], null, '@L0', 'lower than the floor behind');
+  bad('floor of two heights on the high side', [LD()], (j) => { setCell(j.grids.floor, 6, 6, '6'); setCell(j.grids.floor, 7, 6, '5'); }, '@L0', 'two heights on the high side');
+  bad('floor of two heights on the low side', [PF, LD()], (j) => setCell(j.grids.floor, 6, 7, '1'), '@L0', 'two heights on the low side');
+  bad('a footprint that reaches the wall (standOff 0.6 at z 6.5)', [LD({ edge: [3.5, 6.5], standOff: 0.6 })], (j) => { for (const x of [6, 7]) setCell(j.grids.floor, x, 12, '6'); }, '@L0', 'not floor', 'low side');
+  bad('a ramp under the low side', [{ type: 'ramp', x: [6, 7], z: [7, 8], dir: 'S', from: 0, to: 0.3 }, LD()], (j) => { for (const x of [6, 7]) setCell(j.grids.floor, x, 6, '6'); }, '@L0', 'ramp cell', 'low side');
+  bad('a doorway cell under the low side', [LD()], (j) => { for (const x of [6, 7]) setCell(j.grids.floor, x, 6, '6'); setCell(j.grids.plan, 7, 7, '#'); j.objects.push({ type: 'doorway', cell: [7, 7], side: 'N', width: 0.5, height: 2 }); }, '@L0', 'doorway cell', 'low side');
+  bad('a hand grip above the ceiling', [PF, LD({ handHeight: 3.5 })], null, '@L0', '"handHeight"', 'ceiling');
+  bad('over a column', [PF, LD(), { type: 'column', center: [3.5, 3.65], shape: 'square', baseSize: 0.2, topSize: 0.2, height: 2 }], null, '@L0', 'overlap column object 4');
+  bad('over a railing', [PF, LD(), { type: 'railing', from: [3.0, 3.65], to: [4.0, 3.65], height: 1, thickness: 0.1, postSpacing: 1 }], null, '@L0', 'overlap railing object 4');
+  bad('over an earlier ladder', [PF, LD(), LD()], null, '@L1', 'overlap ladder object 3');
+  bad('far from the origin the depth of the ladder collapses (unit 1e15, edge z 7e15)', [LD({ edge: [1e15 + 100, 7e15] })], (j) => { j.unit = 1e15; }, '@L0', 'under 0.001 m');
+  bad('far from the origin the width of the ladder collapses (unit 1e15, edge x 7e15, z 1e15)', [LD({ edge: [7e15, 1e15] })], (j) => { j.unit = 1e15; }, '@L0', 'under 0.001 m');
+
+  // solid: the parts block light, the gaps do not (points worked out from the fixture)
+  { const P = (x, y, z) => solid(x, y, z);
+    report('ladder', 'solid: both uprights, all three rungs and both brackets are solid; the gap between rungs, the space between the brackets, the room between riser and ladder, and the space above the top are free', P(3.14, 0.5, 3.74) && P(3.86, 0.5, 3.74) && [0.225, 0.45, 0.675].every((y) => P(3.5, y, 3.74)) && !P(3.5, 0.35, 3.74) && P(3.14, 0.86, 3.6) && P(3.86, 0.86, 3.6) && !P(3.5, 0.86, 3.6) && !P(3.5, 0.5, 3.6) && !P(3.14, 1.45, 3.74) && P(3.5, 0.5, 3.49) && !P(3.5, 0.5, 3.79), 'parts / gaps');
+    report('ladder', 'solid near the box edges: 0.001 m inside and outside an upright, a rung and a bracket', P(3.1005, 0.5, 3.74) && !P(3.0995, 0.5, 3.74) && P(3.5, 0.2655, 3.74) === false && P(3.5, 0.2645, 3.74) && P(3.14, 0.86, 3.6995) && !P(3.14, 0.86, 3.7005 + 0.0) === false && !P(3.5, 0.225, 3.6995), 'edges'); }
+
+  // mesh: rays and added area (the distances worked out by hand)
+  { const m = buildSurfaces(rm, mat), none = buildSurfaces(parseRoom(JSON.stringify(mk([PF]))), mat), ray = (o, d, t) => rayHit(m, o, d, t);
+    const h = [ray([3.14, 0.5, 4.5], [0, 0, -1], 0.8), ray([3.5, 0.225, 4.5], [0, 0, -1], 0.8), ray([3.5, 0.45, 4.5], [0, 0, -1], 0.8), ray([3.5, 0.675, 4.5], [0, 0, -1], 0.8), ray([3.5, 0.35, 4.5], [0, 0, -1], 0.8), ray([3.14, 1.2, 3.6], [0, -1, 0], 2), ray([3.5, 1.2, 3.6], [0, -1, 0], 2), ray([3.5, 1.0, 3.74], [0, -1, 0], 2), ray([3.5, 0.3, 3.74], [0, 1, 0], 2), ray([3.14, 2, 3.74], [0, -1, 0], 3)];
+    report('ladder', 'mesh: rays hit an upright (0.72), each rung (0.72), pass between rungs, hit a bracket top (0.30) and not between the brackets (floor 1.2), hit the top rung top (0.285), a rung underside (0.11) and the upright top (0.60)', near(h[0], 0.72, 1e-3) && [1, 2, 3].every((k) => near(h[k], 0.72, 1e-3)) && h[4] === null && near(h[5], 0.3, 1e-3) && near(h[6], 1.2, 1e-3) && near(h[7], 0.285, 1e-3) && near(h[8], 0.11, 1e-3) && near(h[9], 0.6, 1e-3), h.map((v) => (v === null ? '-' : v.toFixed(3))).join(' '));
+    let area = 0, deg = 0, inward = 0; const P = (k) => m.pos.slice(3 * k, 3 * k + 3);
+    for (let t = none.idx.length; t < m.idx.length; t += 3) { const a = P(m.idx[t]), b = P(m.idx[t + 1]), c = P(m.idx[t + 2]), e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]), cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], A = Math.hypot(...cr) / 2, n = m.nor.slice(3 * m.idx[t], 3 * m.idx[t] + 3); if (!(A > 1e-9)) deg++; if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] <= 0) inward++; area += A; }
+    const prefix = none.pos.every((v, i) => v === m.pos[i]) && none.idx.every((v, i) => v === m.idx[i]);
+    report('ladder', 'mesh: the ladder adds exactly 1.6000 m2 after the old triangles (uprights 0.8576, rungs 0.6144, brackets 0.1280), none degenerate, all facing outward, finite, old mesh unchanged', prefix && near(area, 1.6, 1e-6) && deg === 0 && inward === 0 && [m.pos, m.nor, m.uv, m.col].every((a) => a.every(Number.isFinite)) && m.idx.every((v) => v >= 0 && v < m.pos.length / 3), `area ${area.toFixed(6)}, ${deg} degenerate, ${inward} inward`); }
+
+  // collision: the whole envelope blocks (the space between riser and ladder as well), a body above it does not
+  { const b = (x, z, y = 0, bh = BODY) => ww.blocked(x, z, y, R, CLIMB, bh);
+    report('ladder', 'blocked: low end free at z 4.04 and blocked at 4.02 (3.78 + R); high end free at 3.24 and blocked at 3.26 (3.50 - R, feet 0.9); the middle of the width blocks too', !b(3.5, 4.04) && b(3.5, 4.02) && !b(3.5, 3.24, 0.9) && b(3.5, 3.26, 0.9) && b(3.5, 3.9) && b(3.14, 4.02));
+    report('ladder', 'blocked: the corner is real (a circle 0.8 R off both low corners is free), feet above the top (1.41) are free, bodyHeight 0 still blocks', !b(3.9 + 0.8 * R, 3.78 + 0.8 * R) && b(3.9 + 0.5 * R, 3.78 + 0.5 * R) && !b(3.5, 3.9, 1.41) && b(3.5, 3.9, 0, 0), 'corner / above / plan');
+    const w0 = createWorld(parseRoom(JSON.stringify(mk([PF]))));
+    report('ladder', 'ground and water are the same with and without the ladder', [[3.5, 3.9], [3.14, 3.74], [3.5, 3.6], [1.2, 1.2]].every(([x, z]) => w0.groundHeight(x, z) === ww.groundHeight(x, z) && w0.waterDepth(x, z) === ww.waterDepth(x, z)) && JSON.stringify(buildWaterPlan(parseRoom(JSON.stringify(mk([PF]))))) === JSON.stringify(buildWaterPlan(rm))); }
+
+  // real walking
+  { const stopAt = [['from the low floor at the middle', 3.5, 5.5, 0, 4.03, 'z', 0], ['from the low floor straight at an upright', 3.14, 5.5, 0, 4.03, 'z', 0], ['from the high platform (feet 0.9)', 3.5, 2.5, SOUTH, 3.25, 'z', 0.9]];
+    for (const [name, x, z, yaw, want, axis, feet] of stopAt) { const a = walk(rm, x, z, yaw, 6);
+      report('ladder', `walking ${name}: stops R from the envelope (z ${want}), feet ${feet}, no overlap`, a.finite && a.overlap === 0 && a.indep === 0 && near(a.s[axis], want, 0.02) && near(a.s.y, feet, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
+    for (const sgn of [1, -1]) { const a = walk(rm, 3.5, 5.5, sgn * 0.6, 1.4);
+      report('ladder', `walking at a slant (${sgn > 0 ? '+' : '-'}0.6 rad) from below slides along the envelope and round its end: x moves by more than 0.3 m, never inside it`, a.finite && a.overlap === 0 && a.indep === 0 && Math.abs(a.s.x - 3.5) > 0.3, `x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)}`); }
+    { const a = walk(rm, 3.5, 5.5, 0, 2), c = walk(rm, a.s.x, a.s.z, 0, 2, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 });
+      report('ladder', 'walking back from the ladder: it first stops at 4.03, then leaves without sticking', near(a.s.z, 4.03, 0.02) && a.indep === 0 && c.finite && c.overlap === 0 && c.indep === 0 && c.s.z > a.s.z + 1.0, `from z ${a.s.z.toFixed(3)} to ${c.s.z.toFixed(3)}`); }
+    { const a = walk(rm, 4.3, 5.5, 0, 5, FWD, (s) => s.z < 3.0);
+      report('ladder', 'walking past the side of the ladder (x 4.3, clear of its 3.90 edge by 0.4) reaches the platform riser (z 3.75 = 3.5 + R); no wall of air beside it', a.finite && a.overlap === 0 && a.indep === 0 && near(a.s.z, 3.75, 0.03), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
+    for (const [label, level] of [['dry (water level 0)', 0], ['wet (water level 0.6 m)', 0.6]]) { const rr3 = parseRoom(JSON.stringify(mk([PF, LD()], (j) => { j.waterLevel = level; }))), a = walk(rr3, 3.5, 5.5, 0, 6);
+      report('ladder', `the same ladder ${label}: blocks at 4.03, no overlap, water depth ${level ? 'above' : 'exactly'} 0`, a.finite && a.overlap === 0 && a.indep === 0 && near(a.s.z, 4.03, 0.02) && (level ? a.s.waterDepth > 0 : a.s.waterDepth === 0), `z ${a.s.z.toFixed(3)} depth ${a.s.waterDepth}`); }
+    // the other three directions: from the low side straight at the middle
+    const W4 = { N: [{ type: 'platform', x: [5, 8], z: [8, 10], top: 0.9 }, [3.5, 4.0], [3.5, 2.0, 0], [3.10, 3.90, 3.72, 4.0], 3.72 - R, 'z'], E: [{ type: 'platform', x: [4, 6], z: [5, 8], top: 0.9 }, [3.5, 3.5], [5.5, 3.5, WEST], [3.5, 3.78, 3.10, 3.90], 3.78 + R, 'x'], W: [{ type: 'platform', x: [7, 9], z: [5, 8], top: 0.9 }, [3.5, 3.5], [1.5, 3.5, EAST], [3.22, 3.5, 3.10, 3.90], 3.22 - R, 'x'] };
+    for (const [side, [pf, edge, [sx, sz, yaw], rect, want, axis]] of Object.entries(W4)) { const r4 = parseRoom(JSON.stringify(mk([pf, LD({ side, edge })]))), a = walk(r4, sx, sz, side === 'N' ? SOUTH : yaw, 6, FWD, null, rect);
+      report('ladder', `walking at the side ${side} ladder from its low side: stops at ${axis} ${want.toFixed(2)}, no overlap`, a.finite && a.overlap === 0 && a.indep === 0 && near(a.s[axis], want, 0.02), `${axis} ${a.s[axis].toFixed(3)}`); } }
+
+  // the gallery's own ladders
+  { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gs = makeSolid(gp), [d, w] = gp.ladders;
+    const rungMid = (r) => r.steps.map((b) => (b.y0 + b.y1) / 2);
+    report('ladder', 'gallery: 2 ladders (dry low 0.6 / high 1.42 / top 1.92, wet low 0 / high 0.82 / top 1.32), each with 2 uprights, 3 rungs and 2 brackets, rungs dry 0.805 / 1.01 / 1.215 and wet 0.205 / 0.41 / 0.615 (the top wet rung crosses the water at 0.6), parts solid and gaps free, cameras ladder-dry/wet',
+      gp.ladders.length === 2 && gp.ladders.every((r) => r.uprights.length === 2 && r.steps.length === 3 && r.brackets.length === 2) && near(d.lowY, 0.6, 1e-6) && near(d.highY, 1.42, 1e-9) && near(d.topY, 1.92, 1e-9) && near(w.lowY, 0, 1e-9) && near(w.highY, 0.82, 1e-9) && near(w.topY, 1.32, 1e-9)
+      && [0.805, 1.01, 1.215].every((y, k) => near(rungMid(d)[k], y, 1e-6)) && [0.205, 0.41, 0.615].every((y, k) => near(rungMid(w)[k], y, 1e-6)) && w.steps[2].y0 < 0.6 && w.steps[2].y1 > 0.6
+      && gs(5.58, 1.0, 2.2) && gs(6.0, 0.805, 2.21) && !gs(6.0, 0.9, 2.21) && gs(13.58, 0.5, 2.2) && gs(14.0, 0.205, 2.21) && !gs(14.0, 0.3, 2.21) && gp.cameras['ladder-dry'] && gp.cameras['ladder-wet'], `${gp.ladders.length} ladders`); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

@@ -57,6 +57,7 @@
 | 10 拱形開口（`doorway` 加 `archRise`：半圓與淺弧） | 2026-12-09 | `28d0fd9`, `d9adde6` | feel-check 232/232；ChatGPT 審查 PASS；六個 mutation 各自讓對應檢查失敗；ChatGPT 審查後補淨寬不足與走出較高出口；接觸表 20 視角（888x4828）；沒有拱的三個房間網格與 HEAD 逐位元相同；未做尖拱 |
 | 11 平台與島（`platform`：絕對高度的矩形實心地板塊） | 2026-12-09 | `3b106a2`, `fdfd07a` | feel-check 280/280（新增 48 項）；ChatGPT 審查 PASS；五個 mutation 加 gallery 移除檢查 各自讓對應檢查失敗；平台與等價地板數字產出相同 mesh／水面／碰撞；三個舊房間 mesh 與 HEAD 相同；接觸表 24 視角 888x5776；不做圓角、懸空、與斜坡直接相接、鑲邊 |
 | 14 欄杆（`railing`：兩端立柱、等距立柱加水平扶手，光線穿過間隙、身體不能穿過） | 2026-12-09 | `2196e76`, `b81656f` | feel-check 392/392（新增 54 項）；ChatGPT 審查 PASS；審查後補格線候選與重疊判斷、衍生尺寸檢查、逐步獨立碰撞斷言、乾濕兩種房間、沿軸立柱退化；14 個 mutation 各自讓對應檢查失敗；舊房間 mesh 與 HEAD 相同；接觸表 28 視角 888x6724；只支援水平直線、單一高度地板，不做轉角、斜向扶手、跨階欄杆 |
+| 15 池梯（`ladder`：兩根側桿、等距踏桿、兩根固定支架，高低由地板自動取得；身體不能穿過，不可攀爬） | 2026-12-09 | HASH15 | feel-check 449/449（新增 57 項）；ChatGPT 審查待送；13 個 mutation 中 12 個各自讓對應檢查失敗（M9b 單一零件尺寸的重複防線無測試案例，未覆蓋）；舊房間 mesh 與 HEAD 相同；接觸表 30 視角 888x7198；只支援直線方截面、單一高度的高低地板，不做攀爬、彎曲扶手、金屬材質 |
 | 13 入水階梯（`stairs`：等高差踏階，編譯成與 `platform` 相同的高度表） | 2026-12-09 | `98e0ae2`, `11625f5` | feel-check 338/338（新增 58 項）；ChatGPT 審查 PASS；ChatGPT 審查後補行走終點、生成高度、Float32 接合高度；六個 mutation 與 gallery 移除檢查各自讓對應檢查失敗；階梯與三個等價 platform 產出相同 mesh／水面／行走；三個舊房間 mesh 與 HEAD 相同；接觸表 26 視角 888x6250；不做螺旋、轉折、懸空、與斜坡或門洞直接相接 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
@@ -102,7 +103,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：Room format in `workbench/js/room.js`, `workbench/rooms/*.room.json`. A format change needs a line in `DECISIONS.md`.
 **做後回退代價**：`git revert`; rooms in the new format must be changed back by hand.
 
-### [next] Shape components (items 12 and 15 to 20, tiers A and B)
+### [next] Shape components (items 12 and 16 to 20, tiers A and B)
 **具體細節**：Sunken pool, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
 **怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Item 16 design: `docs/handoff/item-16-wall-paths-2026-12-09.md`. Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.
 **會改變什麼**：The `OBJECTS` table in `workbench/js/room.js`, geometry and collision.
