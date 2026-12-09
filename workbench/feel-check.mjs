@@ -998,6 +998,7 @@ const rayHit = (m, o, d, tmax) => {
   bad('a range of 1e20', [ST({ x: [5, 1e20] }), LP()], null, '@S0', '"x"', 'outside the plan');
   bad('a negative "from"', [ST({ from: -0.1 }), LP()], null, '@S0', '"from"');
   bad('"to" not above "from"', [ST({ to: 0 }), LP()], null, '@S0', '"to"');
+  bad('generated heights that collapse in floating point (from 1e16, to 1e16 + 2, 3 steps)', [ST({ from: 1e16, to: 1e16 + 2 }), LP({ top: 1e16 + 2 })], (j) => { j.ceiling = 1e17; setCell(j.grids.floor, 5, 4, '0'); }, '@S0', 'generated step heights');
   bad('a rise of under 0.001 m a step', [ST({ to: 0.0025 }), LP({ top: 0.0025 })], null, '@S0', 'at least 0.001');
   bad('a "to" within 0.001 m of the ceiling', [ST({ to: 3.9995 })], null, '@S0', '"to"', 'ceiling');
   bad('a step less than 0.001 m deep', [ST({ z: [5, 6], steps: 2, to: 0.6 }), LP({ z: [7, 8], top: 0.6 })], (j) => { j.unit = 0.0005; }, '@S0', 'a step would be');
@@ -1016,6 +1017,9 @@ const rayHit = (m, o, d, tmax) => {
   bad('a missing low landing (wall under the first step)', [ST(), LP()], (j) => { for (let x = 1; x < 14; x++) setCell(j.grids.plan, x, 4, '#'); }, '@S0', 'low landing');
   bad('a high landing at the wrong height', [ST(), LP({ top: 0.8 })], null, '@S0', '"to"', 'high landing');
   bad('a high landing right on only part of the width', [ST(), LP({ x: [5, 7] })], null, '@S0', '"to"', 'high landing');
+  { const hiFloor = (j) => { j.ceiling = 200; j.floorStep = 80.3; for (const x of [5, 6, 7, 8]) setCell(j.grids.floor, x, 8, '1'); };
+    bad('a plain-floor landing named by the exact double 80.3 (the world stands on its Float32, 80.30000305)', [ST({ to: 80.3 })], hiFloor, '@S0', '"to"', 'high landing');
+    ok('the same landing named by the height the world really stands on (Math.fround(80.3))', [ST({ to: Math.fround(80.3) })], hiFloor); }
   bad('a low landing at the wrong height', [ST({ from: 0.15, to: 0.9 }), LP()], null, '@S0', '"from"', 'low landing');
   bad('another flight as the landing', [ST(), ST({ z: [8, 9], from: 0.9, to: 1.2, steps: 2 })], null, '@S0', 'tread of stairs object 3');
 
@@ -1053,11 +1057,11 @@ const rayHit = (m, o, d, tmax) => {
     report('stairs', 'water mesh: the first (submerged) step keeps its water, nothing over the other steps or the landing', t1 > 0 && hi === 0, `step 1 ${t1}, above ${hi}`); }
 
   // walking
-  const walk = (rr, x, z0, yaw, secs, stop, feel = mid) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, finite = true; const ys = new Set(), depths = []; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, FWD, feel, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; ys.add(+s.y.toFixed(3)); depths.push(ww.waterDepth(s.x, s.z)); if (stop && stop(s)) break; } return { s, overlap, finite, ys: [...ys].sort((a, b) => a - b), depths, ww }; };
+  const walk = (rr, x, z0, yaw, secs, stop, feel = mid) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, finite = true; const ys = new Set(), depths = [], seq = []; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, FWD, feel, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, feel.radius - 1e-4, feel.stepHeight, feel.eyeHeight)) overlap++; ys.add(+s.y.toFixed(3)); { const lv = [0, 0.3, 0.6, 0.9].find((h) => Math.abs(s.y - h) < 1e-3); if (lv !== undefined && seq[seq.length - 1] !== lv) seq.push(lv); } depths.push(ww.waterDepth(s.x, s.z)); if (stop && stop(s)) break; } return { s, overlap, finite, ys: [...ys].sort((a, b) => a - b), depths, seq, ww }; };
   { const a = walk(rm, 3.5, 1.5, SOUTH, 8, (s) => s.z > 4.6);
-    report('stairs', 'walking up: through 0.3, 0.6 and 0.9 m onto the landing, out of the water (depth goes from above 0 to 0), no overlap', a.finite && a.overlap === 0 && [0.3, 0.6, 0.9].every((h) => a.ys.some((y) => near(y, h, 1e-3))) && near(a.s.y, 0.9, 1e-6) && a.depths[0] > 0 && a.depths[a.depths.length - 1] === 0, `ys ${a.ys.join(' ')} end z ${a.s.z.toFixed(2)}`);
+    report('stairs', 'walking up: through 0.3, 0.6 and 0.9 m onto the landing, out of the water (depth goes from above 0 to 0), no overlap', a.finite && a.overlap === 0 && a.seq.join() === '0,0.3,0.6,0.9' && a.s.z > 4.6 && near(a.s.y, 0.9, 1e-6) && a.depths[0] > 0 && a.depths[a.depths.length - 1] === 0, `ys ${a.ys.join(' ')} end z ${a.s.z.toFixed(2)}`);
     const b = walk(rm, 3.5, 4.5, 0, 8, (s) => s.z < 2.0);
-    report('stairs', 'walking down: back through 0.6 and 0.3 m to the floor and into the water (depth from 0 to above 0)', b.finite && b.overlap === 0 && [0.6, 0.3].every((h) => b.ys.some((y) => near(y, h, 1e-3))) && near(b.s.y, 0, 1e-6) && b.depths[0] === 0 && b.depths[b.depths.length - 1] > 0, `ys ${b.ys.join(' ')} end z ${b.s.z.toFixed(2)}`); }
+    report('stairs', 'walking down: back through 0.6 and 0.3 m to the floor and into the water (depth from 0 to above 0)', b.finite && b.overlap === 0 && b.seq.join() === '0.9,0.6,0.3,0' && b.s.z < 2.0 && near(b.s.y, 0, 1e-6) && b.depths[0] === 0 && b.depths[b.depths.length - 1] > 0, `ys ${b.ys.join(' ')} end z ${b.s.z.toFixed(2)}`); }
   { const hi = parseRoom(JSON.stringify(mk([ST({ to: 1.2 }), LP({ top: 1.2 })]))), a = walk(hi, 3.5, 1.5, SOUTH, 5);
     report('stairs', 'walking: a 0.4 m step is too high for the body: it stops at the first riser (z = 2.5 - radius), feet at 0', a.finite && a.overlap === 0 && near(a.s.z, 2.5 - R, 0.02) && near(a.s.y, 0, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`);
     const lo = walk(rm, 3.5, 1.5, SOUTH, 5, null, { ...mid, stepHeight: 0.25 });
@@ -1065,11 +1069,11 @@ const rayHit = (m, o, d, tmax) => {
   { const rm2 = parseRoom(JSON.stringify(mk([ST({ z: [5, 8], steps: 2, to: 0.6 }), LP({ z: [9, 10], top: 0.6 })]))), a = walk(rm2, 3.5, 1.5, SOUTH, 8, (s) => s.z > 5.3);
     report('stairs', 'walking: steps two cells deep (1 m) are climbed in order 0.3 then 0.6 with no step skipped', a.finite && a.overlap === 0 && a.ys.some((y) => near(y, 0.3, 1e-3)) && near(a.s.y, 0.6, 1e-6), `ys ${a.ys.join(' ')}`); }
   { // all four ways: a 2 x 3 cell flight, landing platform beyond the high end, walk up from the low end
-    const L = { S: { st: { x: [6, 7], z: [5, 7] }, lp: { x: [6, 7], z: [8, 8] }, from: [3.5, 1.5], yaw: SOUTH, done: (s) => s.z > 4.6 }, N: { st: { x: [6, 7], z: [5, 7] }, lp: { x: [6, 7], z: [4, 4] }, from: [3.5, 5.5], yaw: 0, done: (s) => s.z < 2.3 }, E: { st: { x: [5, 7], z: [6, 7] }, lp: { x: [8, 8], z: [6, 7] }, from: [1.5, 3.5], yaw: EAST, done: (s) => s.x > 4.6 }, W: { st: { x: [5, 7], z: [6, 7] }, lp: { x: [4, 4], z: [6, 7] }, from: [5.5, 3.5], yaw: WEST, done: (s) => s.x < 2.3 } };
+    const L = { S: { st: { x: [6, 7], z: [5, 7] }, lp: { x: [6, 7], z: [8, 8] }, from: [3.5, 1.5], yaw: SOUTH, done: (s) => s.z > 4.25 }, N: { st: { x: [6, 7], z: [5, 7] }, lp: { x: [6, 7], z: [4, 4] }, from: [3.5, 5.5], yaw: 0, done: (s) => s.z < 2.25 }, E: { st: { x: [5, 7], z: [6, 7] }, lp: { x: [8, 8], z: [6, 7] }, from: [1.5, 3.5], yaw: EAST, done: (s) => s.x > 4.25 }, W: { st: { x: [5, 7], z: [6, 7] }, lp: { x: [4, 4], z: [6, 7] }, from: [5.5, 3.5], yaw: WEST, done: (s) => s.x < 2.25 } };
     // hand-made orientation: the flight must run 0.3, 0.6, 0.9 from the low landing to the high one
     for (const [dir, c] of Object.entries(L)) {
       const rr = load(mk([{ type: 'stairs', ...c.st, dir, from: 0, to: 0.9, steps: 3 }, { type: 'platform', ...c.lp, top: 0.9 }])).room, a = rr && walk(rr, c.from[0], c.from[1], c.yaw, 8, c.done);
-      report('stairs', `walking up toward ${dir}: onto the landing at 0.9 m through 0.3 and 0.6 m, no overlap`, !!a && a.finite && a.overlap === 0 && near(a.s.y, 0.9, 0.02) && [0.3, 0.6].every((h) => a.ys.some((y) => near(y, h, 1e-3))), a ? `ys ${a.ys.join(' ')} end ${a.s.x.toFixed(2)},${a.s.z.toFixed(2)}` : 'did not load');
+      report('stairs', `walking up toward ${dir}: stops inside the landing at exactly 0.9 m, having stood at 0, 0.3, 0.6, 0.9 in that order, no overlap`, !!a && a.finite && a.overlap === 0 && c.done(a.s) && near(a.s.y, 0.9, 1e-6) && a.seq.join() === '0,0.3,0.6,0.9', a ? `ys ${a.ys.join(' ')} end ${a.s.x.toFixed(2)},${a.s.z.toFixed(2)}` : 'did not load');
     }
   }
 

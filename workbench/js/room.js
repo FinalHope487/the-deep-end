@@ -326,6 +326,11 @@ export function parseRoom(text) {
     const treadCells = lengthCells / st.steps;
     if (!(treadCells * room.unit >= 0.001)) fail(`${at}: fields "steps" and ${alongX ? '"x"' : '"z"'}: a step would be ${treadCells * room.unit} m deep; it must be at least 0.001 m`);
     const heights = Array.from({ length: st.steps }, (_, k) => (k === st.steps - 1 ? st.to : st.from + (k + 1) * rise));
+    let previous = st.from; // the generated heights, not just the theory, must rise by at least 0.001 m
+    for (const h of heights) {
+      if (!Number.isFinite(h) || h <= previous || h - previous < 0.001 - 1e-9) fail(`${at}: ${FT}: the generated step heights must rise by at least 0.001 m each (${previous} then ${h})`);
+      previous = h;
+    }
     for (let z = st.z0; z <= st.z1; z++) for (let x = st.x0; x <= st.x1; x++) {
       const offset = st.dir === 'E' ? x - st.x0 : st.dir === 'W' ? st.x1 - x : st.dir === 'S' ? z - st.z0 : st.z1 - z;
       raiseCell(x, z, heights[Math.floor(offset / treadCells)], at, 'stairs', fileIndex.stairs[i], FT);
@@ -341,10 +346,11 @@ export function parseRoom(text) {
       for (let z = st.z0; z <= st.z1; z++) for (let x = st.x0; x <= st.x1; x++) {
         if ((st.dir === 'E' || st.dir === 'W' ? x : z) !== edge) continue;
         const cx = x + dx, cz = z + dz;
-        if (cx < 0 || cz < 0 || cx >= w || cz >= room.d || room.plan[cz][cx] !== '.' || room.doorHeights.has(cz * w + cx)) fail(`${at}: the ${end} landing cell (x=${cx} z=${cz}) is not plain floor; stairs need a row of floor across their width at each end`);
+        if (cx < 0 || cz < 0 || cx >= w || cz >= room.d || room.plan[cz][cx] !== '.' || room.doorHeights.has(cz * w + cx)) fail(`${at}: fields "dir", "x" and "z": the ${end} landing cell (x=${cx} z=${cz}) is not plain floor; stairs need a row of floor across their width at each end`);
         const held = owner.get(cz * w + cx);
-        if (held && held.type === 'stairs') fail(`${at}: the ${end} landing cell (x=${cx} z=${cz}) is a tread of stairs object ${held.index}; put a floor cell or a platform between two flights`);
-        if (!(Math.abs(floorAt(cx, cz) - want) <= 1e-6)) fail(`${at}: field "${label}" is ${want} but the ${end} landing cell (x=${cx} z=${cz}) is ${+floorAt(cx, cz).toFixed(4)} m high`);
+        if (held && held.type === 'stairs') fail(`${at}: fields "dir", "x" and "z": the ${end} landing cell (x=${cx} z=${cz}) is a tread of stairs object ${held.index}; put a floor cell or a platform between two flights`);
+        const landingY = room.platformHeights.get(cz * w + cx) ?? Math.fround(rawFloor(cx, cz)); // the height the world really stands on: platforms exact, grid floor as Float32
+        if (!(Math.abs(landingY - want) <= 1e-6)) fail(`${at}: fields "${label}", "dir", "x" and "z": ${label} is ${want} but the ${end} landing cell (x=${cx} z=${cz}) is ${+landingY.toFixed(4)} m high`);
       }
     }
   });
