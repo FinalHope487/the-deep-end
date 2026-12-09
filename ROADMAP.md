@@ -64,6 +64,7 @@
 | 26 霧（`fog`：房間檔頂層欄位，顏色、近、遠、強度、`radial`／`depth` 兩種距離；磁磚與水面在色調映射後加霧，水面保留自己的 alpha，反射畫面不加霧，天空不加霧；沒有 `fog` 或強度 0 時不加任何 shader 程式碼） | 2026-12-09 | c0c3b10、59c3b2d | feel-check 757/757（新增 60 項）；瀏覽器 GPU 探針 21/21（距離公式、離軸 radial／depth、水面 premultiplied alpha、反射目標無霧、跨相機平面三角形、真實 viewer 反射與重建時的霧強度、真實磁磚像素）；ChatGPT 審查 PASS（一輪修正：depth 改在插值後逐片段截斷、null 安全 fixtures、resolve 與間接光不變性、真實 viewer 探針）；mutation：node 端 M1–M15、M19、瀏覽器端 M13–M18、M20、M21 各自讓對應檢查失敗；舊房間 39 視角像素與基準相同（聚合 sha1 e1cf4192050a；`stairs-dry` 首次基準擷取曾不一致，重擷兩次皆等於新版）；效能無穩定差異；展示房 `fog-gallery`（乾濕各一視角，另有無霧、depth 對照圖 `item26-fog*.png`）；GPU 探針是暫存腳本，未進版本庫，第 27 項動著色流程時要重跑；未做：天空霧、完整反射光路霧量、與第 27 項色調整合；**外觀只由 user 驗收** |
 | 27 畫面後製（`finish` 預設組：調色強度／對比／飽和／色調，加可選的邊緣平滑；在已合成的畫面之後處理，不重新色調映射；中性時不多一次拷貝或繪製，曝光仍在 light 預設） | 2026-12-09 | d61113c、44e5459 | feel-check 775/775；瀏覽器 GPU 探針 57 項（調色公式與方向、先混合後截斷、邊緣平滑 89／166、平滑先於調色、真實霧＋水場景 638 個樣本誤差 0.54 色階、複製與繪製次數、重建後仍每幀一次、尺寸與 render target 防呆）；真實側邊欄流程（編輯、預設切換、A/B 按住、重設、下載 JSON）；資源生命週期無洩漏；ChatGPT 審查 PASS（一輪修正：finish／feel 的 apply 不再進入場景重建）；mutation 皆讓對應檢查失敗；舊房間 39 視角與霧展示間 2 視角像素與基準相同；桌面幀時間在雜訊內 | 側邊欄 `finish` 區調；`workbench/sheets/fog-gallery-finish.json`；證據圖 `workbench/out/item27-*.png` |
 | 13 入水階梯（`stairs`：等高差踏階，編譯成與 `platform` 相同的高度表） | 2026-12-09 | `98e0ae2`, `11625f5` | feel-check 338/338（新增 58 項）；ChatGPT 審查 PASS；ChatGPT 審查後補行走終點、生成高度、Float32 接合高度；六個 mutation 與 gallery 移除檢查各自讓對應檢查失敗；階梯與三個等價 platform 產出相同 mesh／水面／行走；三個舊房間 mesh 與 HEAD 相同；接觸表 26 視角 888x6250；不做螺旋、轉折、懸空、與斜坡或門洞直接相接 |
+| 21 波紋樣式（水面預設組 `rippleStyle` 加 `warped`：用兩層慢速雜訊彎曲五個正弦波的相位，排列不再規則；`warped-low` 只留三個最大的正弦波，是低成本形態；不改水色） | 2026-12-09 | `0badb56` | feel-check 775/775（含波紋樣式檢查）；ChatGPT 審查 PASS（2026-12-09 補審）；pool15 只換樣式的三張對照圖 `workbench/out/item21-waves.png`、`-warped.png`、`-warped-low.png`；成本（RTX 4060）waves 1.38 ms、warped 約 2 ms；細碎程度屬調整範圍，留給第 24 項 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
 ## 待辦項目
@@ -127,7 +128,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **做後回退代價**：Delete the room and the sheet.
 
 ### [next] Water: ripple styles, deep tint, caustics, then the final look by the user (items 21 to 24)
-**具體細節**：The `waves` ripple style is too regular. Water colour is tint times ambient light, so it follows the light choice. Parked preset sets G, H, K are not committed and not verified. Each effect needs a low-cost form (example from the user: no reflection, but the water still shows change).
+**具體細節**：Item 21 is done (see the done table). Water colour is tint times ambient light, so it follows the light choice. Parked preset sets G, H, K are not committed and not verified. Each effect needs a low-cost form (example from the user: no reflection, but the water still shows change).
 **怎麼做**：Tier B rounds for 21 to 23. Then the user tunes with the sidebar (`?panel=1`) and exports a preset.
 **會改變什麼**：`workbench/js/kit/water.js`, `workbench/js/params.js`, water presets.
 **做後回退代價**：`git revert`; exported presets stay valid only if the parameter keys stay.
