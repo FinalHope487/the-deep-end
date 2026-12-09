@@ -68,12 +68,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：Trial rooms and small workbench parts (a sound layer, a photo capture, a water movement preset). The game body stays paused.
 **做後回退代價**：`git revert` each trial. Trials are separate rooms and parts.
 
-### [next] Document check script and the hook that runs it (item 31, tier A)
-**具體細節**：No machine checks the documents. A dead path or a file above its size limit is found only when an agent reads it. Fable did not write the script: Fable does not write code (user, 2026-11-10).
-**怎麼做**：One Node script with no dependency, for example `tools/check-docs.mjs`, plus an npm script. It fails when: a path in backticks in a current Markdown file does not exist (ignore `archive/`, `node_modules/`, `work/`, placeholders and command lines); a Markdown file is above 32 KiB; `STATE.md` is above 6 KiB; `CLAUDE.md` imports a file that does not exist. A pre-commit hook in a tracked hooks folder runs it, and `git config core.hooksPath` turns the hook on. The agent then runs the check at each commit without a rule to read.
-**會改變什麼**：`tools/`, `package.json` scripts, a hooks folder, the local Git config. No dependency is added.
-**做後回退代價**：`git config --unset core.hooksPath`, then `git revert`.
-
 ### [next] Layer views (item 28, tier B)
 **具體細節**：Moved before the light test by the user on 2026-11-17. A layer view shows which factor makes an effect. It needs the face class tags (item 5).
 **怎麼做**：ChatGPT plan, then one builder round.
