@@ -2,6 +2,7 @@
 //   node workbench/feel-check.mjs
 // Runs scripted intents in rooms/feel-test.room.json for every preset in looks/feel/ and prints PASS or FAIL per invariant.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseRoom } from './js/room.js';
@@ -1233,7 +1234,7 @@ const rayHit = (m, o, d, tmax) => {
   };
   const ok = (name, objs, tweak, check = () => true) => { const { room: rm, msg } = load(mk(objs, tweak)); report('ladder', `${name} loads`, !!rm && check(rm), msg || 'loads'); };
   const RECT = [3.10, 3.90, 3.50, 3.78]; // the S fixture's envelope in x and z, written out here (not read from the parser)
-  const walk = (rr, x, z0, yaw, secs, intent = FWD, stop, rect = RECT) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (Math.hypot(s.x - Math.max(rect[0], Math.min(rect[1], s.x)), s.z - Math.max(rect[2], Math.min(rect[3], s.z))) < R - 1e-3) indep++; if (stop && stop(s)) break; } return { s, overlap, indep, finite, ww }; };
+  const walk = (rr, x, z0, yaw, secs, intent = FWD, stop, rect = RECT) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true, touch = null; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; const dd = Math.hypot(s.x - Math.max(rect[0], Math.min(rect[1], s.x)), s.z - Math.max(rect[2], Math.min(rect[3], s.z))); if (dd < R - 1e-3) indep++; if (!touch && dd <= R + 0.02) touch = { x: s.x, z: s.z }; if (stop && stop(s)) break; } return { s, overlap, indep, finite, ww, touch }; };
   const rm = parseRoom(JSON.stringify(mk())), L = rm.ladders[0], solid = makeSolid(rm), ww = createWorld(rm);
   const inBox = (b, x0, x1, z0, z1, y0, y1) => near(b.x0, x0, 1e-9) && near(b.x1, x1, 1e-9) && near(b.z0, z0, 1e-9) && near(b.z1, z1, 1e-9) && near(b.y0, y0, 1e-9) && near(b.y1, y1, 1e-9);
 
@@ -1271,6 +1272,15 @@ const rayHit = (m, o, d, tmax) => {
   bad('far from the origin the depth of the ladder collapses (unit 1e15, edge z 7e15)', [LD({ edge: [1e15 + 100, 7e15] })], (j) => { j.unit = 1e15; }, '@L0', 'under 0.001 m');
   bad('far from the origin the width of the ladder collapses (unit 1e15, edge x 7e15, z 1e15)', [LD({ edge: [7e15, 1e15] })], (j) => { j.unit = 1e15; }, '@L0', 'under 0.001 m');
 
+  // far from the origin one upright collapses although the whole ladder is wide enough (unit 1e15: the spacing of numbers near 6e15 is 1 m)
+  bad('far from the origin an upright collapses (unit 1e15, width 4, thickness 0.2)', [LD({ edge: [6e15 + 100, 2e15], width: 4, thickness: 0.2, standOff: 0.5, rungs: 1 })], (j) => { j.unit = 1e15; setCell(j.grids.floor, 6, 1, '6'); }, '@L0', 'thinner than 0.001 m');
+  // a legal drop and spacing, but too many quads (4000 rungs 8 m wide): the work limit stops it before anything is built
+  bad('4000 rungs of an 8 m wide ladder (over the 100000 quad limit)', [LD({ edge: [7.5, 7], width: 8, thickness: 0.001, standOff: 0.2, rungs: 4000 })], (j) => { j.unit = 1; j.floorStep = 2; j.ceiling = 20; for (let x = 3; x <= 11; x++) setCell(j.grids.floor, x, 6, '6'); }, '@L0', '"rungs"', 'quads');
+  // the gallery without its ladders is the mesh of the commit before the ladders (railings and all), five arrays hashed
+  { const gj = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); gj.objects = gj.objects.filter((o) => o.type !== 'ladder' && !(o.type === 'camera' && o.name.startsWith('ladder')));
+    const gm = buildSurfaces(parseRoom(JSON.stringify(gj)), mat), hh = crypto.createHash('sha256'); for (const k2 of ['pos', 'nor', 'uv', 'col', 'idx']) hh.update(JSON.stringify(gm[k2]));
+    report('ladder', 'the gallery without its ladders has exactly the mesh it had before ladders existed (hash 08308055270e43ba, 19512 vertices)', hh.digest('hex').slice(0, 16) === '08308055270e43ba' && gm.pos.length / 3 === 19512, `${gm.pos.length / 3} vertices`); }
+
   // solid: the parts block light, the gaps do not (points worked out from the fixture)
   { const P = (x, y, z) => solid(x, y, z);
     report('ladder', 'solid: both uprights, all three rungs and both brackets are solid; the gap between rungs, the space between the brackets, the room between riser and ladder, and the space above the top are free', P(3.14, 0.5, 3.74) && P(3.86, 0.5, 3.74) && [0.225, 0.45, 0.675].every((y) => P(3.5, y, 3.74)) && !P(3.5, 0.35, 3.74) && P(3.14, 0.86, 3.6) && P(3.86, 0.86, 3.6) && !P(3.5, 0.86, 3.6) && !P(3.5, 0.5, 3.6) && !P(3.14, 1.45, 3.74) && P(3.5, 0.5, 3.49) && !P(3.5, 0.5, 3.79), 'parts / gaps');
@@ -1282,7 +1292,7 @@ const rayHit = (m, o, d, tmax) => {
     report('ladder', 'mesh: rays hit an upright (0.72), each rung (0.72), pass between rungs, hit a bracket top (0.30) and not between the brackets (floor 1.2), hit the top rung top (0.285), a rung underside (0.11) and the upright top (0.60)', near(h[0], 0.72, 1e-3) && [1, 2, 3].every((k) => near(h[k], 0.72, 1e-3)) && h[4] === null && near(h[5], 0.3, 1e-3) && near(h[6], 1.2, 1e-3) && near(h[7], 0.285, 1e-3) && near(h[8], 0.11, 1e-3) && near(h[9], 0.6, 1e-3), h.map((v) => (v === null ? '-' : v.toFixed(3))).join(' '));
     let area = 0, deg = 0, inward = 0; const P = (k) => m.pos.slice(3 * k, 3 * k + 3);
     for (let t = none.idx.length; t < m.idx.length; t += 3) { const a = P(m.idx[t]), b = P(m.idx[t + 1]), c = P(m.idx[t + 2]), e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]), cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], A = Math.hypot(...cr) / 2, n = m.nor.slice(3 * m.idx[t], 3 * m.idx[t] + 3); if (!(A > 1e-9)) deg++; if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] <= 0) inward++; area += A; }
-    const prefix = none.pos.every((v, i) => v === m.pos[i]) && none.idx.every((v, i) => v === m.idx[i]);
+    const prefix = ['pos', 'nor', 'uv', 'col', 'idx'].every((k2) => m[k2].length >= none[k2].length && none[k2].every((v, i) => v === m[k2][i]));
     report('ladder', 'mesh: the ladder adds exactly 1.6000 m2 after the old triangles (uprights 0.8576, rungs 0.6144, brackets 0.1280), none degenerate, all facing outward, finite, old mesh unchanged', prefix && near(area, 1.6, 1e-6) && deg === 0 && inward === 0 && [m.pos, m.nor, m.uv, m.col].every((a) => a.every(Number.isFinite)) && m.idx.every((v) => v >= 0 && v < m.pos.length / 3), `area ${area.toFixed(6)}, ${deg} degenerate, ${inward} inward`); }
 
   // collision: the whole envelope blocks (the space between riser and ladder as well), a body above it does not
@@ -1296,8 +1306,8 @@ const rayHit = (m, o, d, tmax) => {
   { const stopAt = [['from the low floor at the middle', 3.5, 5.5, 0, 4.03, 'z', 0], ['from the low floor straight at an upright', 3.14, 5.5, 0, 4.03, 'z', 0], ['from the high platform (feet 0.9)', 3.5, 2.5, SOUTH, 3.25, 'z', 0.9]];
     for (const [name, x, z, yaw, want, axis, feet] of stopAt) { const a = walk(rm, x, z, yaw, 6);
       report('ladder', `walking ${name}: stops R from the envelope (z ${want}), feet ${feet}, no overlap`, a.finite && a.overlap === 0 && a.indep === 0 && near(a.s[axis], want, 0.02) && near(a.s.y, feet, 1e-6), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
-    for (const sgn of [1, -1]) { const a = walk(rm, 3.5, 5.5, sgn * 0.6, 1.4);
-      report('ladder', `walking at a slant (${sgn > 0 ? '+' : '-'}0.6 rad) from below slides along the envelope and round its end: x moves by more than 0.3 m, never inside it`, a.finite && a.overlap === 0 && a.indep === 0 && Math.abs(a.s.x - 3.5) > 0.3, `x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)}`); }
+    for (const sgn of [1, -1]) { const a = walk(rm, sgn > 0 ? 4.5 : 2.5, 5.5, sgn * 0.6, 3);
+      report('ladder', `walking at a slant (${sgn > 0 ? '+' : '-'}0.6 rad) from below first reaches the envelope boundary, then moves more than 0.2 m across it, never inside it`, a.finite && a.overlap === 0 && a.indep === 0 && !!a.touch && Math.abs(a.s.x - a.touch.x) > 0.2, `touched at ${a.touch ? a.touch.x.toFixed(3) + ',' + a.touch.z.toFixed(3) : 'never'}, ended x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)}`); }
     { const a = walk(rm, 3.5, 5.5, 0, 2), c = walk(rm, a.s.x, a.s.z, 0, 2, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 });
       report('ladder', 'walking back from the ladder: it first stops at 4.03, then leaves without sticking', near(a.s.z, 4.03, 0.02) && a.indep === 0 && c.finite && c.overlap === 0 && c.indep === 0 && c.s.z > a.s.z + 1.0, `from z ${a.s.z.toFixed(3)} to ${c.s.z.toFixed(3)}`); }
     { const a = walk(rm, 4.3, 5.5, 0, 5, FWD, (s) => s.z < 3.0);
