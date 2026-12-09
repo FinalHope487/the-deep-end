@@ -1978,7 +1978,7 @@ const rayHit = (m, o, d, tmax) => {
     const outside = src.replace(/#ifdef DEEP_TINT[\s\S]*?#endif/g, '');
     const vert = src.slice(src.indexOf('const VERT'), src.indexOf('const FRAG'));
     report('deep', 'every deep-tint line of the shaders is inside #ifdef DEEP_TINT; the vertex shader passes aDepth without max(); the fragment clamps with max(vDepth, 0.0) and multiplies by bl', !/aDepth|vDepth|deepTint|deepStrength|deepDepth/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && vert.includes('vDepth = aDepth;') && !vert.includes('max(') && src.includes('smoothstep(0.0, deepDepth, max(vDepth, 0.0))') && src.includes('mix(body, bl*deepTint, deepK)'));
-    report('deep', 'createWater adds the define, the attribute and the uniforms only when deepStrength > 0, converts deepTint with lin(), and rejects a plan without one finite depth per vertex; main.js asks for depth only then', src.includes('const deep = preset.deepStrength > 0;') && src.includes("...(deep ? { defines: { DEEP_TINT: 1 } } : {})") && src.includes("if (deep) geo.setAttribute('aDepth'") && src.includes('deepTint: { value: lin(preset.deepTint) }') && src.includes('d.length !== plan.pos.length / 3') && src.includes('!Number.isFinite(d[i]) || !Number.isFinite(Math.fround(d[i]))') && mainSrc.includes('buildWaterPlan(room, waterP.deepStrength > 0)')); }
+    report('deep', 'createWater adds the define, the attribute and the uniforms only when deepStrength > 0, converts deepTint with lin(), and rejects a plan without one finite depth per vertex; main.js asks for depth only then', src.includes('const deep = preset.deepStrength > 0;') && src.includes("...(deep ? { DEEP_TINT: 1 } : {})") && src.includes("if (deep) geo.setAttribute('aDepth'") && src.includes('deepTint: { value: lin(preset.deepTint) }') && src.includes('d.length !== plan.pos.length / 3') && src.includes('!Number.isFinite(d[i]) || !Number.isFinite(Math.fround(d[i]))') && mainSrc.includes('buildWaterPlan(room, waterP.deepStrength > 0)')); }
 
   // the evidence room
   { const dg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'deep-gallery.room.json'), 'utf8')), gw = createWorld(dg), d = dg.cameras['deep-dry'], wt = dg.cameras['deep-wet'];
@@ -1987,6 +1987,96 @@ const rayHit = (m, o, d, tmax) => {
     report('deep', 'deep gallery cameras: deep-dry stands 1.6 m above a dry 2.7 m floor, deep-wet 1.6 m above a 2.1 m floor in 0.3 m of water; neither is blocked and both heads are below the ceiling', !!d && !!wt && near(gw.groundHeight(d.pos[0], d.pos[2]), 2.7, 1e-6) && near(d.pos[1] - 2.7, 1.6, 1e-6) && near(gw.waterDepth(d.pos[0], d.pos[2]), 0, 1e-9) && near(gw.groundHeight(wt.pos[0], wt.pos[2]), 2.1, 1e-6) && near(wt.pos[1] - 2.1, 1.6, 1e-6) && near(gw.waterDepth(wt.pos[0], wt.pos[2]), 0.3, 1e-6) && !gw.blocked(d.pos[0], d.pos[2], 2.7, 0.25, 0.3, 1.6) && !gw.blocked(wt.pos[0], wt.pos[2], 2.1, 0.25, 0.3, 1.6) && d.pos[1] < dg.ceiling && wt.pos[1] < dg.ceiling);
     const a = readJson('sheets/deep-gallery.json'), b = readJson('sheets/deep-gallery-demo.json');
     report('deep', 'the two deep gallery sheets differ only by water: env-haze and deep-demo', a.water === 'env-haze' && b.water === 'deep-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
+}
+// ---- 30: bounce falloff, local bounce light (item 2, method 1; user 2026-12-10) ----
+{
+  const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
+  const { computeIndirect, buildLocalIndirect, MAX_LOCAL_LINKS, makeRoomExit } = await import('./js/kit/indirect.js');
+  const { createSurfaceTracer } = await import('./js/kit/surface-trace.js');
+  const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
+  const MAT = { floor: [0.8, 0.8, 0.8], wall: [0.7, 0.7, 0.7], ceiling: [0.6, 0.6, 0.6], tileSize: 0.3 };
+  const LIGHT = (o = {}) => fill('light', { sunColor: [1, 1, 1], sunStrength: 2, skyTop: [0.5, 0.7, 1], skyHorizon: [0.8, 0.9, 1], skyStrength: 1, bounceGain: 1.5, ambientFloor: 0, ...o });
+  const local = (r, o) => buildLocalIndirect(r, makeSolid(r), buildSurfaces(r, MAT), LIGHT(o), MAT);
+  const mk = (plan, objects, extra = {}) => parseRoom(JSON.stringify({ id: 'falloff-test', unit: 1, ceiling: 3, grids: { plan }, objects: [{ type: 'camera', name: 'main', pos: [1.5, 1.6, 1.5], look: [2.5, 1.6, 2.5] }, ...objects], ...extra }));
+  const sha = (a) => crypto.createHash('sha256').update(Buffer.from(a.buffer)).digest('hex');
+
+  // parameter
+  const e = P.light.find((x) => x.key === 'bounceFalloff');
+  report('falloff', 'light table: bounceFalloff 0..14 m, default 0 (off)', !!e && e.min === 0 && e.max === 14 && e.default === 0);
+  { const named = (v) => chk('light', { bounceFalloff: v }).some((m) => m.startsWith('bounceFalloff'));
+    report('falloff', 'bounceFalloff: 0 and 14 are valid; below, above, text, NaN and Infinity are rejected naming the key', chk('light', { bounceFalloff: 0 }).length === 0 && chk('light', { bounceFalloff: 14 }).length === 0 && [-0.01, 14.01, '3', NaN, Infinity, null].every(named)); }
+  { const files = fs.readdirSync(path.join(here, 'looks', 'light')).filter((n) => n.endsWith('.json')), presets = files.map((n) => readJson(`looks/light/${n}`)), omitted = presets.filter((x) => !Object.hasOwn(x, 'bounceFalloff'));
+    report('falloff', `every light preset without bounceFalloff (${omitted.length}) is filled with 0; the dark-test presets are e5-aqua-glass with ambientFloor 0 and falloff 0, 1, 3, 6`, omitted.length > 0 && omitted.every((x) => fill('light', x).bounceFalloff === 0) && ['off', 'd1', 'd3', 'd6'].every((k, i) => { const a = readJson(`looks/light/dark-test-${k}.json`), b = readJson('looks/light/e5-aqua-glass.json'); return a.bounceFalloff === [0, 1, 3, 6][i] && a.ambientFloor === 0 && Object.keys(b).every((key) => key === 'ambientFloor' || JSON.stringify(a[key]) === JSON.stringify(b[key])); })); }
+  { const r = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'pool15.room.json'), 'utf8')), surf = buildSurfaces(r, MAT), sd = makeSolid(r);
+    const a = computeIndirect(r, sd, surf, { ...LIGHT(), bounceFalloff: undefined }, MAT), b = computeIndirect(r, sd, surf, LIGHT({ bounceFalloff: 0 }), MAT);
+    report('falloff', 'off: bounceFalloff 0 and an absent key give the same indirect light, bit for bit (the old solver)', sha(a) === sha(b)); }
+
+  // the tracer
+  { const tri = (z) => [0, 0, z, 1, 0, z, 0, 1, z]; const pos = [...tri(1), ...tri(2)], nor = Array(6).fill([0, 0, -1]).flat();
+    const tr = createSurfaceTracer({ pos, nor, idx: [0, 1, 2, 3, 4, 5] });
+    const h1 = tr.trace([0.25, 0.5, 0], [0, 0, 1], 10), h2 = tr.trace([0.25, 0.5, 1.5], [0, 0, 1], 10), hb = tr.trace([0.25, 0.5, 3], [0, 0, -1], 10);
+    report('falloff', 'tracer: the nearest triangle wins (t 1, triangle 0), barycentric u 0.25 / v 0.5, front face', !!h1 && h1.triangle === 0 && near(h1.t, 1, 1e-9) && near(h1.u, 0.25, 1e-9) && near(h1.v, 0.5, 1e-9) && h1.front === true);
+    report('falloff', 'tracer: from between the two, the far one at t 0.5; from behind, the back face is hit (front false)', !!h2 && h2.triangle === 1 && near(h2.t, 0.5, 1e-9) && !!hb && hb.triangle === 1 && hb.front === false);
+    report('falloff', 'tracer: a ray parallel to the triangles, one past their edge and one cut short by maxDistance all miss', tr.trace([0.25, 0.5, 1.5], [1, 0, 0], 10) === null && tr.trace([2, 2, 0], [0, 0, 1], 10) === null && tr.trace([0.25, 0.5, 0], [0, 0, 1], 0.9) === null); }
+
+  const box = (w, d, row0 = null) => [row0 ?? '#'.repeat(w), ...Array(d - 2).fill('#' + '.'.repeat(w - 2) + '#'), '#'.repeat(w)];
+  // tracer precision and the distance limit; a BVH with inner nodes (20 triangles)
+  { const one = (z) => createSurfaceTracer({ pos: [0, 0, z, 1, 0, z, 0, 1, z], nor: [0, 0, -1, 0, 0, -1, 0, 0, -1], idx: [0, 1, 2] });
+    const h03 = one(0.3).trace([0.25, 0.25, 0], [0, 0, 1], 0.300000005), h1 = one(1).trace([0.25, 0.25, 0], [0, 0, 1], 1);
+    report('falloff', 'tracer: a triangle at z 0.3 is hit with maxDistance 0.300000005 (the BVH box is not rounded to Float32), one at z 1 with maxDistance exactly 1; 0.999 misses', !!h03 && !!h1 && one(1).trace([0.25, 0.25, 0], [0, 0, 1], 0.999) === null);
+    const pos = [], nor = [], idx = []; for (let i = 0; i < 20; i++) { pos.push(i, 0, 1 + i * 0.1, i + 1, 0, 1 + i * 0.1, i, 1, 1 + i * 0.1); nor.push(0, 0, -1, 0, 0, -1, 0, 0, -1); idx.push(i * 3, i * 3 + 1, i * 3 + 2); }
+    const tr = createSurfaceTracer({ pos, nor, idx }), hits = [3, 11, 17].map((i) => tr.trace([i + 0.25, 0.25, 0], [0, 0, 1], 10));
+    report('falloff', 'tracer: 20 triangles (inner BVH nodes): rays at triangles 3, 11 and 17 hit exactly those, at their distance', hits.every((h, k) => h && h.triangle === [3, 11, 17][k] && near(h.t, 1 + [3, 11, 17][k] * 0.1, 1e-9))); }
+  // room exits: opening "to" is exclusive, ceiling cells are bounds-checked, an outside origin or a blocked face at a corner is no sky
+  { const r = { unit: 1, w: 6, d: 6, ceiling: 3, sources: [{ type: 'opening', wall: 'N', from: 2, to: 4, sill: 0, head: 3 }], ceilingOpeningCells: new Set([2 * 6 + 0]) }, ex = makeRoomExit(r);
+    const n = (x) => ex([x, 1, 3], [0, 0, -1]);
+    report('falloff', 'room exit: north opening from 2 to 4 is sky at x 2 and 3.99, not at x 4 (to is exclusive) or 1.99', n(2).sky && n(3.99).sky && !n(4).sky && !n(1.99).sky && near(n(3).t, 3, 1e-12));
+    report('falloff', 'room exit: a ray already on the wall plane leaves at t 0 through the opening; an origin outside the box is no sky', ex([3, 1, 0], [0, 0, -1]).sky && ex([3, 1, 0], [0, 0, -1]).t === 0 && !ex([3, 1, -0.5], [0, 0, -1]).sky);
+    report('falloff', 'room exit: straight up from the east plane (cell column 6, outside the grid) is no sky although the index would wrap to the ceiling opening at cell (0, 2); that opening itself is sky', !ex([6, 2.5, 1.5], [0, 1, 0]).sky && ex([0.5, 2.5, 2.5], [0, 1, 0]).sky);
+    report('falloff', 'room exit: a ray leaving through the corner of the opening wall and the closed floor is no sky', !ex([3, 1, 1], [0, -1, -1]).sky); }
+  // light paths
+  { const r = mk(box(6, 6), [{ type: 'sun', dir: [0.3, -1, 0.2] }]);
+    const z0 = local(r, { bounceFalloff: 3 }).indirect, z2 = local(r, { bounceFalloff: 3, ambientFloor: 0.02 }).indirect, f = Math.fround(0.02);
+    report('falloff', 'a closed room (sun but no opening): every value is 0; with ambientFloor 0.02 every value is exactly 0.02 (added once, not bounced)', z0.every((v) => v === 0) && z2.every((v) => v === f)); }
+  { const two = ['###=######', ...Array(4).fill('#....#...#'), '##########'];
+    const r = mk(two, [{ type: 'sun', dir: [0.2, -0.6, 1] }, { type: 'opening', wall: 'N', from: 3, to: 4, sill: 0.3, head: 2.5 }]);
+    const surf = buildSurfaces(r, MAT), L = buildLocalIndirect(r, makeSolid(r), surf, LIGHT({ bounceFalloff: 3 }), MAT).indirect;
+    let lit = 0, shut = 0; for (let v = 0; v < surf.pos.length / 3; v++) { const x = surf.pos[v * 3]; if (x > 1.01 && x < 4.99) lit += L[v * 3]; if (x > 6.01 && x < 8.99) shut = Math.max(shut, L[v * 3]); }
+    report('falloff', 'two compartments split by a wall: the one with the window is lit, the closed one gets nothing through the wall (no room mean)', lit > 0 && shut === 0, `lit sum ${lit.toFixed(2)}, closed max ${shut}`); }
+  { const sky = mk(box(6, 6), [{ type: 'surfaceOpening', surface: 'ceiling', x: [2, 3], z: [2, 3] }]), hole = mk(box(6, 6), [{ type: 'sun', dir: [0.3, -1, 0.2] }, { type: 'surfaceOpening', surface: 'floor', x: [2, 3], z: [2, 3] }]);
+    report('falloff', 'a ceiling opening lets sky in; a floor hole lets none in', local(sky, { bounceFalloff: 3 }).indirect.some((v) => v > 0) && local(hole, { bounceFalloff: 3 }).indirect.every((v) => v === 0)); }
+  { const r = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'dark-test.room.json'), 'utf8')), surf = buildSurfaces(r, MAT), sd = makeSolid(r);
+    const run = (d) => buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: d }), MAT), R1 = run(1), R3 = run(3), R6 = run(6), g0 = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceGain: 0, sunStrength: 0 }), MAT).indirect;
+    let mono = true, s1 = 0, s6 = 0; for (let i = 0; i < R1.indirect.length; i++) { if (R1.indirect[i] > R3.indirect[i] + 1e-6 || R3.indirect[i] > R6.indirect[i] + 1e-6) mono = false; s1 += R1.indirect[i]; s6 += R6.indirect[i]; }
+    report('falloff', 'dark-test: a shorter half-distance never gives more light at any vertex (1 <= 3 <= 6 m), and 6 m gives more in total than 1 m', mono && s6 > s1, `sum d1 ${s1.toFixed(1)}, d6 ${s6.toFixed(1)}`);
+    { // pass structure: albedo scales the sun bounce linearly; ambientFloor is a pure offset; three passes = degree 2 in bounceGain (each pass reads only the previous one)
+      const half = { ...MAT, floor: MAT.floor.map((c) => c / 2), wall: MAT.wall.map((c) => c / 2), ceiling: MAT.ceiling.map((c) => c / 2) };
+      const sunOnly = (m) => buildLocalIndirect(r, sd, buildSurfaces(r, m), LIGHT({ bounceFalloff: 3, bounceGain: 0, skyStrength: 0 }), m).indirect;
+      const A = sunOnly(MAT), B = sunOnly(half); let lin = A.some((v) => v > 0); for (let i = 0; i < A.length; i++) if (Math.abs(B[i] - A[i] / 2) > 1e-6 * Math.max(1, A[i])) lin = false;
+      report('falloff', 'albedo: halving every surface colour halves the sun bounce at every vertex', lin);
+      const c1 = (m) => { const run = (g) => buildLocalIndirect(r, sd, buildSurfaces(r, m), LIGHT({ bounceFalloff: 3, bounceGain: g, skyStrength: 0 }), m).indirect; const [a, b, c] = [0, 1, 2].map(run); let t = 0; for (let i = 0; i < a.length; i++) t += (-3 * a[i] + 4 * b[i] - c[i]) / 2; return t; };
+      const k1 = c1(half) / c1(MAT);
+      report('falloff', 'albedo on every bounce: the twice-bounced sunlight (linear term in bounceGain) falls to 1/4 when all colours are halved', Math.abs(k1 - 0.25) < 1e-4, `ratio ${k1.toFixed(5)}`);
+      const F = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, ambientFloor: 0.02 }), MAT).indirect; let off = true; for (let i = 0; i < F.length; i++) if (Math.abs(F[i] - R3.indirect[i] - 0.02) > 1e-6) off = false;
+      report('falloff', 'ambientFloor 0.02 raises every vertex by exactly 0.02 (it never bounces)', off);
+      const G = [0, 1, 2, 3].map((g) => buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceGain: g }), MAT).indirect); let d3 = 0, top = 0;
+      for (let i = 0; i < G[0].length; i++) { d3 = Math.max(d3, Math.abs(G[3][i] - 3 * G[2][i] + 3 * G[1][i] - G[0][i])); top = Math.max(top, G[3][i]); }
+      report('falloff', 'three passes, each reading only the previous pass: the light is a degree-2 polynomial in bounceGain (third difference 0)', d3 <= 1e-5 * Math.max(1, top), `third difference ${d3.toExponential(2)}, max ${top.toFixed(3)}`);
+    }
+    let far = 0; for (let v = 0; v < surf.pos.length / 3; v++) if (surf.pos[v * 3] > 14) far = Math.max(far, g0[v * 3], g0[v * 3 + 1], g0[v * 3 + 2]);
+    report('falloff', 'dark-test: the far end of the corridor (x > 14 m) sees no sky (0 with the sun off and bounceGain 0)', far === 0, `max ${far}`);
+    const plan = buildWaterPlan(r), wl = R3.sampleWater(plan), m = plan.pos.length / 3;
+    let ok = wl instanceof Float32Array && wl.length === m * 4, hall = [0, 0], end = [0, 0];
+    for (let j = 0; ok && j < m; j++) { if (![0, 1, 2].every((k) => Number.isFinite(wl[j * 4 + k]) && wl[j * 4 + k] >= 0) || !(wl[j * 4 + 3] === 0 || wl[j * 4 + 3] === 1)) ok = false; const x = plan.pos[j * 3], z = plan.pos[j * 3 + 2]; if (z < 6) { hall[0] += wl[j * 4 + 1]; hall[1]++; } if (x > 14) { end[0] += wl[j * 4 + 1]; end[1]++; if (wl[j * 4 + 3] !== 0) ok = false; } }
+    report('falloff', 'dark-test water: one finite RGB >= 0 and a 0/1 sun flag per vertex; the water at the dark end gets no direct sun and less light than near the window', ok && hall[1] > 0 && end[1] > 0 && end[0] / end[1] < hall[0] / hall[1], `hall ${(hall[0] / hall[1]).toFixed(3)}, end ${(end[0] / end[1]).toFixed(4)}`); }
+  { let msg = null; try { buildLocalIndirect({ id: 'big' }, () => false, { pos: new Float32Array((MAX_LOCAL_LINKS / 40 + 1) * 3), nor: [], col: [], idx: [] }, LIGHT({ bounceFalloff: 3 }), MAT); } catch (x) { msg = x.message; }
+    report('falloff', 'a mesh with more than 4,000,000 ray links is refused with the room id and both numbers', MAX_LOCAL_LINKS === 4000000 && !!msg && msg.includes('"big"') && msg.includes('4000040') && msg.includes('4000000'), msg || 'no error'); }
+
+  // wiring text: off adds nothing to the water shader; main builds the local field only for falloff > 0 and refreshes the water on a material change
+  { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+    const outside = src.replace(/#ifdef LOCAL_WATER_LIGHT[\s\S]*?#endif/g, '');
+    report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
+    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

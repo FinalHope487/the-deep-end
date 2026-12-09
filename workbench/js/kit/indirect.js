@@ -1,6 +1,8 @@
 // K5: soft indirect light. CPU gather at load time, one value per vertex:
 //   sky seen through openings + one bounce off sunlit surfaces (cosine-weighted rays marched through the room grid).
 // Inputs are the declared sources (through the grid) and the light preset. No per-surface or per-room key.
+// bounceFalloff > 0 (item 2, method 1) switches to buildLocalIndirect below: a hit reads the light of the surface it hits, not the room mean.
+import { createSurfaceTracer } from './surface-trace.js';
 const RAYS = 40;
 const PASSES = 3; // pass k adds the mean light of pass k-1 to every hit surface: a cheap stand-in for further bounces
 const MAX_DIST = 14;
@@ -21,6 +23,7 @@ export function verticalBoundaryCrossing(room, from, to) {
 }
 
 export function computeIndirect(room, solid, surf, light, mat) {
+  if (light.bounceFalloff > 0) return buildLocalIndirect(room, solid, surf, light, mat).indirect;
   const { pos, nor } = surf;
   const n = pos.length / 3;
   const out = new Float32Array(n * 3);
@@ -116,4 +119,134 @@ export function computeIndirect(room, solid, surf, light, mat) {
   amb = sum.map((x) => (x / n) * light.bounceGain);
   }
   return out;
+}
+
+// ---- local bounce (bounceFalloff > 0) ----
+// Every receiver gathers RAYS cosine rays against the real mesh (surface-trace.js). A ray that leaves the room box through a declared opening (or a
+// ceiling opening) within MAX_DIST adds sky; a ray that hits the front of a triangle adds, attenuated by 2^(-t / bounceFalloff), the hit's albedo times
+// (direct sun at the hit + bounceGain x the hit's light of the previous pass, interpolated from its three vertices). A back face blocks and adds nothing;
+// no hit and no opening adds nothing. ambientFloor is added once to the output and takes no part in the passes.
+// Returns { indirect: RGB per surface vertex, sampleWater(plan): RGBA per water vertex (local light, sun visibility 0/1) }.
+// where a ray from o along d leaves the room box ({ t, sky }), sky = through a declared opening (to exclusive) or a ceiling opening
+// an origin outside the box is no sky; a ray leaving through an edge or corner (several faces at once) is sky only if every face lets it through
+export function makeRoomExit(room) {
+  const u = room.unit, W = room.w * u, D = room.d * u, H = room.ceiling, openings = room.sources.filter((s) => s.type === 'opening');
+  return function exitOf(o, d) {
+    if (!(o[0] >= 0 && o[0] <= W && o[1] >= 0 && o[1] <= H && o[2] >= 0 && o[2] <= D)) return { t: 0, sky: false };
+    const hits = [];
+    const tryFace = (a, plane, f) => { if (d[a] !== 0) hits.push([Math.max(0, (plane - o[a]) / d[a]), f]); };
+    tryFace(0, d[0] > 0 ? W : 0, d[0] > 0 ? 'E' : 'W'); tryFace(1, d[1] > 0 ? H : 0, d[1] > 0 ? 'top' : 'bottom'); tryFace(2, d[2] > 0 ? D : 0, d[2] > 0 ? 'S' : 'N');
+    if (hits.length === 0) return { t: 0, sky: false };
+    const t = Math.min(...hits.map((h) => h[0])), x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
+    const skyThrough = (face) => {
+      if (face === 'bottom') return false;
+      if (face === 'top') { const cx = Math.floor(x / u), cz = Math.floor(z / u); return cx >= 0 && cx < room.w && cz >= 0 && cz < room.d && room.ceilingOpeningCells.has(cz * room.w + cx); }
+      const along = face === 'N' || face === 'S' ? x : z;
+      return openings.some((s) => s.wall === face && along >= s.from * u && along < s.to * u && y >= s.sill && y <= s.head); // to is exclusive
+    };
+    return { t, sky: hits.filter((h) => h[0] === t).every((h) => skyThrough(h[1])) };
+  };
+}
+
+export const MAX_LOCAL_LINKS = 4000000;
+export function buildLocalIndirect(room, solid, surf, light, mat) {
+  const { pos, nor, col, idx } = surf, n = pos.length / 3, u = room.unit;
+  const half = light.bounceFalloff;
+  if (n * RAYS > MAX_LOCAL_LINKS) throw new Error(`room "${room.id}": local bounce needs ${n * RAYS} ray links, more than ${MAX_LOCAL_LINKS}`);
+  const tracer = createSurfaceTracer(surf);
+  const sunSrc = room.sources.find((s) => s.type === 'sun');
+  const L = sunSrc ? (() => { const l = Math.hypot(...sunSrc.dir); return sunSrc.dir.map((v) => -v / l); })() : null;
+  const sunE = light.sunColor.map((c) => c * light.sunStrength);
+  const skyTop = light.skyTop, skyHor = light.skyHorizon, skyK = light.skyStrength, g = light.bounceGain;
+  const samples = [];
+  for (let i = 0; i < RAYS; i++) { const u1 = (i + 0.5) / RAYS, u2 = ((i * 0.618034) % 1), r = Math.sqrt(u1), ph = 2 * Math.PI * u2; samples.push([r * Math.cos(ph), r * Math.sin(ph), Math.sqrt(1 - u1)]); }
+
+  // where a ray leaves the room box, and whether that point is sky (a declared opening or a ceiling opening)
+  const exitOf = makeRoomExit(room);
+  function sunVisible(p) {
+    if (!L) return false;
+    const ex = exitOf(p, L);
+    return ex.sky && tracer.trace(p, L, ex.t) === null;
+  }
+  const albedoAt = (tri, uu, vv, out) => { const w = 1 - uu - vv, a = idx[tri * 3] * 3, b = idx[tri * 3 + 1] * 3, c = idx[tri * 3 + 2] * 3; for (let k = 0; k < 3; k++) out[k] = w * col[a + k] + uu * col[b + k] + vv * col[c + k]; };
+  // the hit point's direct sun (albedo not included), from its interpolated normal
+  function directAt(tri, uu, vv, t, o, d) {
+    if (!L) return 0;
+    const w = 1 - uu - vv, a = idx[tri * 3] * 3, b = idx[tri * 3 + 1] * 3, c = idx[tri * 3 + 2] * 3;
+    let nx = w * nor[a] + uu * nor[b] + vv * nor[c], ny = w * nor[a + 1] + uu * nor[b + 1] + vv * nor[c + 1], nz = w * nor[a + 2] + uu * nor[b + 2] + vv * nor[c + 2];
+    const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    const cl = nx * L[0] + ny * L[1] + nz * L[2];
+    if (cl <= 0) return 0;
+    const p = [o[0] + d[0] * t + nx * 1e-3, o[1] + d[1] * t + ny * 1e-3, o[2] + d[2] * t + nz * 1e-3];
+    return sunVisible(p) ? cl / Math.PI : 0;
+  }
+  // one receiver: fills base (sky + attenuated albedo x direct) and appends its surface links
+  const tmp = [0, 0, 0];
+  function gather(p, nm, base, bo, add) {
+    let tx, ty, tz;
+    if (Math.abs(nm[1]) > 0.9) { tx = 1; ty = 0; tz = 0; } else { tx = 0; ty = 1; tz = 0; }
+    let bx = nm[1] * tz - nm[2] * ty, by = nm[2] * tx - nm[0] * tz, bz = nm[0] * ty - nm[1] * tx; const bl = Math.hypot(bx, by, bz); bx /= bl; by /= bl; bz /= bl;
+    tx = by * nm[2] - bz * nm[1]; ty = bz * nm[0] - bx * nm[2]; tz = bx * nm[1] - by * nm[0];
+    const o = [p[0] + nm[0] * 1e-4, p[1] + nm[1] * 1e-4, p[2] + nm[2] * 1e-4];
+    for (const [sa, sb, sc] of samples) {
+      const d = [tx * sa + bx * sb + nm[0] * sc, ty * sa + by * sb + nm[1] * sc, tz * sa + bz * sb + nm[2] * sc];
+      const ex = exitOf(o, d), lim = Math.min(ex.t, MAX_DIST), hit = tracer.trace(o, d, lim);
+      if (hit) {
+        if (!hit.front) continue;
+        const att = Math.pow(2, -hit.t / half), dir = directAt(hit.triangle, hit.u, hit.v, hit.t, o, d);
+        albedoAt(hit.triangle, hit.u, hit.v, tmp);
+        for (let k = 0; k < 3; k++) base[bo + k] += att * tmp[k] * sunE[k] * dir;
+        add(hit.triangle, hit.u, hit.v, att * tmp[0], att * tmp[1], att * tmp[2]);
+      } else if (ex.sky && ex.t <= MAX_DIST) {
+        const k = Math.max(0, Math.min(1, d[1]));
+        for (let c = 0; c < 3; c++) base[bo + c] += (skyHor[c] + (skyTop[c] - skyHor[c]) * k) * skyK;
+      }
+    }
+  }
+  // surface links: typed arrays sized by the guarded n x RAYS; a water receiver keeps its few links in plain arrays
+  const mkLinks = () => { const l = { tri: [], u: [], v: [], rho: [] }; l.add = (t, uu, vv, r, gg, b) => { l.tri.push(t); l.u.push(uu); l.v.push(vv); l.rho.push(r, gg, b); }; return l; };
+  // the light a link brings from the previous pass E (RGB per surface vertex)
+  function linked(links, li, E, k) {
+    const t = links.tri[li], w = 1 - links.u[li] - links.v[li], a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+    return links.rho[li * 3 + k] * g * (w * E[a + k] + links.u[li] * E[b + k] + links.v[li] * E[c + k]);
+  }
+  const cap = n * RAYS, base = new Float32Array(n * 3);
+  let links = { tri: new Int32Array(cap), u: new Float64Array(cap), v: new Float64Array(cap), rho: new Float32Array(cap * 3), start: new Uint32Array(n + 1) }, count = 0;
+  const addSurf = (t, uu, vv, r, gg, b) => { links.tri[count] = t; links.u[count] = uu; links.v[count] = vv; links.rho[count * 3] = r; links.rho[count * 3 + 1] = gg; links.rho[count * 3 + 2] = b; count++; };
+  for (let v = 0; v < n; v++) { links.start[v] = count; gather([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]], base, v * 3, addSurf); }
+  links.start[n] = count;
+  const stats = { links: count, capacity: cap, bytes: links.tri.byteLength + links.u.byteLength + links.v.byteLength + links.rho.byteLength + links.start.byteLength };
+  let prev = new Float32Array(n * 3), E2 = null;
+  for (let pass = 0; pass < PASSES; pass++) {
+    const next = new Float32Array(n * 3);
+    for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) {
+      let s = base[v * 3 + k];
+      for (let li = links.start[v]; li < links.start[v + 1]; li++) s += linked(links, li, prev, k);
+      next[v * 3 + k] = s / RAYS;
+    }
+    if (pass === PASSES - 2) E2 = next;
+    prev = next;
+  }
+  const indirect = new Float32Array(n * 3);
+  for (let i = 0; i < n * 3; i++) indirect[i] = prev[i] + light.ambientFloor;
+  links = null; // the water needs only the tracer, the surfaces and E2
+
+  // water: the same gather at each water vertex (normal up), reading the surfaces' pass-2 light, so the water is in the same third pass
+  function sampleWater(plan) {
+    const m = plan.pos.length / 3, out = new Float32Array(m * 4), sh = Math.min(0.01, u / 4);
+    for (let q = 0; q < m; q += 4) {
+      const cx = (plan.pos[q * 3] + plan.pos[(q + 3) * 3]) / 2, cz = (plan.pos[q * 3 + 2] + plan.pos[(q + 3) * 3 + 2]) / 2;
+      for (let j = q; j < q + 4; j++) {
+        const x = plan.pos[j * 3], z = plan.pos[j * 3 + 2];
+        const p = [x + Math.sign(cx - x) * sh, plan.pos[j * 3 + 1] + 1e-4, z + Math.sign(cz - z) * sh];
+        if (solid(p[0], p[1], p[2])) continue; // zero light, not lit by the sun
+        const b = new Float32Array(3), lk = mkLinks();
+        gather(p, [0, 1, 0], b, 0, lk.add);
+        for (let k = 0; k < 3; k++) { let s = b[k]; for (let li = 0; li < lk.tri.length; li++) s += linked(lk, li, E2, k); out[j * 4 + k] = s / RAYS + light.ambientFloor; }
+        out[j * 4 + 3] = sunVisible([p[0], p[1] + 1e-3, p[2]]) ? 1 : 0;
+      }
+    }
+    return out;
+  }
+  return { indirect, sampleWater, stats };
 }

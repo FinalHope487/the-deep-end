@@ -9,9 +9,16 @@ varying vec3 vW;
 attribute float aDepth;
 varying float vDepth;
 #endif
+#ifdef LOCAL_WATER_LIGHT
+attribute vec4 aLocalLight;
+varying vec4 vLocalLight;
+#endif
 void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz;
 #ifdef DEEP_TINT
   vDepth = aDepth; // signed: interpolated first, clamped per fragment
+#endif
+#ifdef LOCAL_WATER_LIGHT
+  vLocalLight = aLocalLight;
 #endif
   gl_Position = projectionMatrix * viewMatrix * w; }`;
 
@@ -25,6 +32,9 @@ varying vec3 vW;
 uniform vec3 deepTint;
 uniform float deepStrength, deepDepth;
 varying float vDepth;
+#endif
+#ifdef LOCAL_WATER_LIGHT
+varying vec4 vLocalLight; // rgb: local light at this point of the water (item 2 method 1), a: 1 where the sun reaches it
 #endif
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // 2D value noise: returns vec3(value, d/dx, d/dy), quintic smoothing, one hash fetch of 4 corners
@@ -93,7 +103,12 @@ void main(){
   float path = depth / max(V.y, 0.06);
   float T = exp(-absorb*path) * (1.0 - haze);                 // light from the floor that survives the water
   float bodyA = (1.0-F)*(1.0-T);               // water body colour weight; alpha = 1-(1-F)*T
-  vec3 bl = mix(vec3(dot(bodyLight, vec3(0.2126,0.7152,0.0722))), bodyLight, ambientTint);
+#ifdef LOCAL_WATER_LIGHT
+  vec3 ambient = vLocalLight.rgb;
+#else
+  vec3 ambient = bodyLight;
+#endif
+  vec3 bl = mix(vec3(dot(ambient, vec3(0.2126,0.7152,0.0722))), ambient, ambientTint);
   vec3 body = mix(bl, bl*tint, tintWeight);
 #ifdef DEEP_TINT
   // item 22: tint by the vertical depth to the floor; absorption, alpha and reflection keep the constant depth
@@ -102,6 +117,9 @@ void main(){
 #endif
   vec3 R = reflect(-sunToward, N);
   float sp = pow(max(dot(R, V), 0.0), glintSize) * glint;
+#ifdef LOCAL_WATER_LIGHT
+  sp *= clamp(vLocalLight.a, 0.0, 1.0); // no sun glint where the sun does not reach the water
+#endif
   vec3 prem = refl*F + body*bodyA + sunCol*sp;
   float a = F + bodyA;
   gl_FragColor = vec4(prem, clamp(a + sp*0.2, 0.0, 1.0));
@@ -109,7 +127,12 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function createWater(room, plan, preset, light, renderer, size, fog = null) {
+export function createWater(room, plan, preset, light, renderer, size, fog = null, localLight = null) {
+  if (localLight !== null) { // RGBA per vertex from buildLocalIndirect().sampleWater: finite RGB >= 0, sun visibility 0 or 1
+    const m = plan.pos.length / 3; let ok = localLight instanceof Float32Array && localLight.length === m * 4;
+    for (let i = 0; ok && i < m; i++) ok = [0, 1, 2].every((k) => Number.isFinite(localLight[i * 4 + k]) && localLight[i * 4 + k] >= 0) && (localLight[i * 4 + 3] === 0 || localLight[i * 4 + 3] === 1);
+    if (!ok) throw new Error(`room "${room.id}": local water light needs finite RGB and sun visibility per vertex`);
+  }
   const deep = preset.deepStrength > 0; // off: no define, no attribute, no uniforms, the shader is the same as before item 22
   if (deep) { // a plain loop: every() skips holes, and Math.fround alone accepts null and numeric text
     const d = plan.depth, fail = () => { throw new Error(`room "${room.id}": deep tint needs one finite Float32 depth per water vertex`); };
@@ -119,6 +142,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(plan.pos, 3));
   if (deep) geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(plan.depth, 1));
+  if (localLight !== null) geo.setAttribute('aLocalLight', new THREE.BufferAttribute(localLight, 4));
   geo.setIndex(plan.idx);
   const sun = room.sources.find((s) => s.type === 'sun');
   const sd = sun ? new THREE.Vector3(...sun.dir).normalize() : new THREE.Vector3(0, -1, 0);
@@ -128,7 +152,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   const lin = (c) => { const k = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return new THREE.Vector3(k.r, k.g, k.b); };
   const texMat = new THREE.Matrix4();
   const mat = new THREE.ShaderMaterial({
-    ...(deep ? { defines: { DEEP_TINT: 1 } } : {}),
+    ...(deep || localLight !== null ? { defines: { ...(deep ? { DEEP_TINT: 1 } : {}), ...(localLight !== null ? { LOCAL_WATER_LIGHT: 1 } : {}) } } : {}),
     vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,

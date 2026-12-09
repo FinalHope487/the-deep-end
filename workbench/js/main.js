@@ -10,7 +10,7 @@ import { addSun } from './kit/sun.js';
 import { createWater } from './kit/water.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
-import { computeIndirect } from './kit/indirect.js';
+import { computeIndirect, buildLocalIndirect } from './kit/indirect.js';
 import { fillDefaults, checkPreset } from './params.js';
 
 const q = new URLSearchParams(location.search);
@@ -74,6 +74,7 @@ async function boot() {
   // build(kinds): (re)builds what depends on the preset kinds in `kinds`.
   //   light: sky, room light, sun, water. material: room surfaces and light. water: water.
   const mesh = { sky: null, room: null, sun: null, water: null, tile: null, vertices: 0 };
+  let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
   function build(kinds) {
     const lightChanged = kinds.has('light'), matChanged = kinds.has('material');
     const { light, material: matP, water: waterP } = look;
@@ -98,7 +99,9 @@ async function boot() {
       const surf = buildSurfaces(room, matLin);
       const solid = makeSolid(room);
       const nVert = surf.pos.length / 3;
-      const ind = at('indirect') ? computeIndirect(room, solid, surf, light, matLin) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
+      // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
+      localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin) : null;
+      const ind = at('indirect') ? (localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(surf.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(surf.nor, 3));
@@ -126,9 +129,10 @@ async function boot() {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
       mesh.sun = addSun(scene, room, light);
     }
-    if ((lightChanged || kinds.has('water')) && at('water')) {
+    if ((lightChanged || kinds.has('water') || (matChanged && localIndirect !== null)) && at('water')) {
       if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); mesh.water = null; } // a failed rebuild leaves no disposed water in the frame loop
-      mesh.water = createWater(room, buildWaterPlan(room, waterP.deepStrength > 0), waterP, light, renderer, size, fog);
+      const plan = buildWaterPlan(room, waterP.deepStrength > 0);
+      mesh.water = createWater(room, plan, waterP, light, renderer, size, fog, localIndirect ? localIndirect.sampleWater(plan) : null);
       scene.add(mesh.water.mesh);
     }
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change
