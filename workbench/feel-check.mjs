@@ -1158,6 +1158,7 @@ const rayHit = (m, o, d, tmax) => {
   bad('the same rail pushed 0.02 m over the edge into the wall cell', [RL({ from: [2.0, 6.98], to: [5.0, 6.98], thickness: 0.08 })], null, '@R0', 'not floor');
   ok('a rail on a plan with a huge unit (1e8 m) straddling two cells loads, and both cells hold the posts', [RL({ from: [200000001, 300000000], to: [200000004, 300000000], thickness: 0.08 })], (j) => { j.unit = 1e8; }, (r) => { const s = makeSolid(r); return r.railings[0].posts.length === 4 && s(200000001.04, 0.5, 300000000.02) && s(200000001.04, 0.5, 299999999.98) && !s(200000001.04, 0.5, 300000000.1); });
   bad('far from the origin a thin rail collapses to no thickness (unit 1e15, x 6e15, z 7e15)', [RL({ from: [6e15, 7e15], to: [6e15 + 4, 7e15], thickness: 0.08 })], (j) => { j.unit = 1e15; }, '@R0', 'under 0.001 m');
+  bad('far from the origin along the rail the posts collapse (unit 1e15, x 6e15, z 1e15 + 100, 0.2 m posts)', [RL({ from: [6e15, 1e15 + 100], to: [6e15 + 4, 1e15 + 100], thickness: 0.2 })], (j) => { j.unit = 1e15; }, '@R0', 'post');
   { const s0 = makeSolid(rm); report('rail', 'solid: both sides of the cell edge through the thickness (z 3.46 in one cell, z 3.54 in the next) hold the post', s0(2.05, 0.5, 3.46) && s0(2.05, 0.5, 3.54) && !s0(2.05, 0.5, 3.56), 'two cells'); }
 
   // solid: the posts and the bar block light, the gaps do not
