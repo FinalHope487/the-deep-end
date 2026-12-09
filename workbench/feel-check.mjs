@@ -387,6 +387,10 @@ for (const [name, feel] of feels) {
   bad('funnel whose top is not larger than its base is rejected', 2, (o) => { o.topSize = 0.9; }, 'topSize', 'exceed');
   bad('centre that is not two numbers is rejected', 0, (o) => { o.center = [1.8, 'x']; }, 'center');
   bad('column reaching outside the plan is rejected', 0, (o) => { o.center = [0.2, 13.25]; }, 'outside');
+  bad('column with a huge centre is rejected at once', 0, (o) => { o.center = [1e20, 13.25]; }, 'outside');
+  bad('column with a huge size is rejected at once', 0, (o) => { o.baseSize = o.topSize = 1e20; }, 'outside');
+  bad('column with a tiny size is rejected', 0, (o) => { o.baseSize = o.topSize = 1e-9; }, 'baseSize', '0.001');
+  bad('column with a tiny height is rejected', 0, (o) => { o.height = 1e-9; }, 'height', '0.001');
   bad('column covering a wall is rejected', 0, (o) => { o.center = [8.0, 13.25]; }, 'not floor');
   bad('column in a doorway is rejected', 0, (o) => { o.center = [4.25, 7.0]; o.baseSize = o.topSize = 0.5; }, 'doorway');
   bad('column on a ramp is rejected', 0, (o) => { o.center = [3.0, 3.5]; o.baseSize = o.topSize = 0.5; }, 'ramp');

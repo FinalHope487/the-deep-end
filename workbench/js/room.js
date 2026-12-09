@@ -2,7 +2,7 @@
 // Format: blueprint section 5. One file `rooms/<id>.room.json`: scalars, `grids` (named arrays of row strings), `objects` (typed entries).
 // Plan symbols: # wall, . floor, = opening to outside.
 
-import { columnFootprintCells, columnsOverlap } from './column.js';
+import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
 
@@ -193,6 +193,10 @@ export function parseRoom(text) {
   room.columns.forEach((c, i) => {
     const at = `object ${fileIndex.columns[i]} (column)`;
     if (c.shape === 'funnel' ? !(c.topSize > c.baseSize) : c.topSize !== c.baseSize) fail(`${at}: field "topSize" must ${c.shape === 'funnel' ? 'exceed baseSize for a funnel' : `equal baseSize for a ${c.shape} column`} (baseSize ${c.baseSize}, topSize ${c.topSize})`);
+    // work bounds first: huge or tiny numbers must not reach the cell enumeration
+    for (const f of ['baseSize', 'topSize', 'height']) if (c[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${c[f]}`);
+    const half = columnMaxHalf(c);
+    if (c.center[0] - half < 0 || c.center[1] - half < 0 || c.center[0] + half > w * room.unit || c.center[1] + half > room.d * room.unit) fail(`${at}: field "center" with the widest size ${half * 2} reaches outside the plan`);
     let floorY = null;
     for (const [x, z] of columnFootprintCells(c, room.unit)) {
       if (x < 0 || z < 0 || x >= w || z >= room.d) fail(`${at}: field "center" with the widest size ${Math.max(c.baseSize, c.topSize)} reaches outside the plan at cell (${x},${z})`);
@@ -203,6 +207,7 @@ export function parseRoom(text) {
       if (floorY !== null && Math.abs(fy - floorY) > 1e-9) fail(`${at}: field "center" covers floor of two heights (${+floorY.toFixed(3)} and ${+fy.toFixed(3)} at cell (${x},${z})); a column stands on one flat floor`);
       floorY = fy;
     }
+    if (floorY === null) fail(`${at}: fields "baseSize" and "topSize" cover no floor cell`);
     c.baseY = floorY;
     if (floorY + c.height > room.ceiling + 1e-6) fail(`${at}: field "height" reaches above the ceiling: floor ${+floorY.toFixed(3)} + height ${c.height} > ceiling ${room.ceiling}`);
     for (let j = 0; j < i; j++) if (columnsOverlap(c, room.columns[j])) fail(`${at}: field "center" overlaps column object ${fileIndex.columns[j]}`);
