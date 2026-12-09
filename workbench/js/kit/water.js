@@ -111,8 +111,10 @@ void main(){
 
 export function createWater(room, plan, preset, light, renderer, size, fog = null) {
   const deep = preset.deepStrength > 0; // off: no define, no attribute, no uniforms, the shader is the same as before item 22
-  if (deep && (!Array.isArray(plan.depth) || plan.depth.length !== plan.pos.length / 3 || !plan.depth.every((v) => Number.isFinite(Math.fround(v))))) {
-    throw new Error(`room "${room.id}": deep tint needs one finite Float32 depth per water vertex`);
+  if (deep) { // a plain loop: every() skips holes, and Math.fround alone accepts null and numeric text
+    const d = plan.depth, fail = () => { throw new Error(`room "${room.id}": deep tint needs one finite Float32 depth per water vertex`); };
+    if (!Array.isArray(d) || d.length !== plan.pos.length / 3) fail();
+    for (let i = 0; i < d.length; i++) if (!Number.isFinite(d[i]) || !Number.isFinite(Math.fround(d[i]))) fail();
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(plan.pos, 3));
