@@ -67,6 +67,7 @@
 | 21 波紋樣式（水面預設組 `rippleStyle` 加 `warped`：用兩層慢速雜訊彎曲五個正弦波的相位，排列不再規則；`warped-low` 只留三個最大的正弦波，是低成本形態；不改水色） | 2026-12-09 | `0badb56` | feel-check 775/775（含波紋樣式檢查）；ChatGPT 審查 PASS（2026-12-09 補審）；pool15 只換樣式的三張對照圖 `workbench/out/item21-waves.png`、`-warped.png`、`-warped-low.png`；成本（RTX 4060）waves 1.38 ms、warped 約 2 ms；細碎程度屬調整範圍，留給第 24 項 |
 | 22 深水染色（水面預設組加 `deepTint`、`deepStrength`、`deepDepth`：水體顏色依水面到池底的垂直深度偏向深水色；預設強度 0，不加 shader 分支、不改任何既有畫面；吸收、透明度、反射不變；只做機制，水色等光照選定後由 user 調） | 2026-12-09 | `513809a`, `2e8cee2` | feel-check 796/796（新增 21 項）；ChatGPT 審查 PASS（一輪修正：深度檢查擋 null、文字與空洞；使用者匯出的預設組可設強度）；GPU 公式探針 13/13、檢視器探針 6/6（強度 0→0.8→0 畫面雜湊復原）；15 個 mutation 各自讓檢查失敗；42 個既有視角與 ecc4621 逐張相同；展示房 `deep-gallery`：`workbench/out/item22-off.png`、`item22-deep.png`；桌機效能無穩定差異；示範色 `deep-demo` 不是水色選擇 |
 | 2（方法 1 擴充）反射光衰減（光照預設組 `bounceFalloff`：反射光依距離減半，不再把整間房的平均亮度灌進沒有光的地方；水面用當地光照，暗處是暗鏡面；預設 0＝舊算法，畫面不變；暗房測試房 `dark-test`） | 2026-12-10 | `2ad8f23` | feel-check 822/822（新增 26 項）；ChatGPT 審查 DONE（一輪修正：光線追蹤精度、房間出口邊界、記憶體上限）；GPU 水面探針 7/7、檢視器探針 7/7；21 個 mutation（解算 10、邊界 7、水面 shader 4）各自讓檢查失敗；44 個既有視角與 3c26fe9 逐張相同；比較圖 `workbench/out/dark-test-compare.png`、`dark-test-floor001.png`，數字在 `docs/handoff/item-02-light-test-2026-12-09.md`；暗度與受光處的水由 user 看圖決定 |
+| 受陽光照的水（水面預設組加 `sunScatter` 0–2 預設 0、`floorPathCap` 1–16 預設 16＝停用；只在 Method 1 且陽光照到的水面生效；牆底掠射陽光不變；示範預設 `sunwater-demo`、sheet `dark-test-d3-sunwater`、相機 `south-to-window`） | 2026-12-10 | 見 git log | feel-check 834/834（新增 10 項）；六個 mutation 各自讓對應檢查失敗；38 張既有畫面（Method 1 關／開、深水、霧、finish、pool15）預設值下與修改前逐像素相同（changedPixels 0）；四個視角矩陣：A、B 各自有差異，Method 1 關時六組設定全同，改回預設完全恢復；側邊欄「sunlit water」群組、滑桿可調、無 console 錯誤；對照圖 `workbench/out/sunwater-before-after.png`、`sunwater-A-B-only.png`；外觀由 user 用側邊欄調 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
 ## 待辦項目
@@ -146,12 +147,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **怎麼做**：Sonnet＋ChatGPT。
 **會改變什麼**：`workbench/js/kit/water.js`；所有有反射的畫面。
 **做後回退代價**：`git revert`。
-
-### [next] 受陽光照的水太暗，牆底那塊陽光顯得孤立（user，2026-12-10）
-**具體細節**：dark-test 東牆底（z 11–12）那塊亮光是真的直射陽光（已驗算），但陽光落在池底的路徑上，水面看不出被照亮，所以那塊光像憑空出現；光線幾乎貼牆掠過，亮度只有正面的 10%，四周全黑而顯得很亮。原因是開衰減時水本身只吃局部反射光，太陽只給閃光。
-**怎麼做**：Sonnet＋ChatGPT，照 `docs/handoff/sunlit-water-2026-12-10.md`。
-**會改變什麼**：`workbench/js/kit/water.js`、`workbench/js/kit/indirect.js`。
-**做後回退代價**：`git revert`；預設關閉時畫面不變。
 
 ### [next] Eye adaptation in the dark (user, 2026-12-10)
 **具體細節**：Exposure follows the average brightness of the picture over a few seconds, with a small limit (about one stop): a dark place gets a little brighter, a bright exit glares first. No torch, no flash.

@@ -36,6 +36,7 @@ varying float vDepth;
 #endif
 #ifdef LOCAL_WATER_LIGHT
 varying vec4 vLocalLight; // rgb: local light at this point of the water (item 2 method 1), a: 1 where the sun reaches it
+uniform float sunScatter, floorPathCap; // sunlit water: sunScatter 0 and floorPathCap 16 leave the picture as it was
 #endif
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // 2D value noise: returns vec3(value, d/dx, d/dy), quintic smoothing, one hash fetch of 4 corners
@@ -113,6 +114,13 @@ void main(){
   }
   vec3 refl = texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;
   float path = depth / max(V.y, 0.06);
+#ifdef LOCAL_WATER_LIGHT
+  // sunlit floor shows through: where the sun reaches the water, a cap below 16 shortens the slanted path (16 = off, keeps the 0.06 above)
+  if (floorPathCap < 16.0 && any(greaterThan(sunCol, vec3(0.0)))) {
+    float sunMask = clamp(vLocalLight.a, 0.0, 1.0);
+    if (sunMask > 0.0) path = depth / max(V.y, mix(0.06, 1.0 / floorPathCap, sunMask));
+  }
+#endif
   float T = exp(-absorb*path) * (1.0 - haze);                 // light from the floor that survives the water
   float bodyA = (1.0-F)*(1.0-T);               // water body colour weight; alpha = 1-(1-F)*T
 #ifdef LOCAL_WATER_LIGHT
@@ -126,6 +134,10 @@ void main(){
   // item 22: tint by the vertical depth to the floor; absorption, alpha and reflection keep the constant depth
   float deepK = deepStrength * smoothstep(0.0, deepDepth, max(vDepth, 0.0));
   body = mix(body, bl*deepTint, deepK);
+#endif
+#ifdef LOCAL_WATER_LIGHT
+  // sun scattered inside the water, where the sun reaches it; not view dependent (it still goes through bodyA, so Fresnel weighs it)
+  if (sunScatter > 0.0) body += tint * sunCol * sunScatter * clamp(vLocalLight.a, 0.0, 1.0);
 #endif
   vec3 R = reflect(-sunToward, N);
   float sp = pow(max(dot(R, V), 0.0), glintSize) * glint;
@@ -187,6 +199,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
       depth: { value: room.waterLevel }, time: { value: 0 },
       rScale: { value: preset.rippleScale }, rSpeed: { value: preset.rippleSpeed }, rAmp: { value: preset.rippleAmp },
       distort: { value: preset.distort }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
+      ...(localLight !== null ? { sunScatter: { value: preset.sunScatter ?? 0 }, floorPathCap: { value: preset.floorPathCap ?? 16 } } : {}),
       ...(deep ? { deepTint: { value: lin(preset.deepTint) }, deepStrength: { value: preset.deepStrength }, deepDepth: { value: preset.deepDepth } } : {}),
     },
   });

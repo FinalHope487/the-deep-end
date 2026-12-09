@@ -2080,5 +2080,31 @@ const rayHit = (m, o, d, tmax) => {
     report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
     report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
 }
+// ---- 31: sunlit water (sunScatter, floorPathCap; user 2026-12-10, docs/handoff/sunlit-water-2026-12-10.md) ----
+{
+  const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
+  const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
+  const ent = (k) => P.water.find((e) => e.key === k);
+  const SPEC = [['sunScatter', 0, 2, 0], ['floorPathCap', 1, 16, 16]];
+  report('sunwater', 'water table: sunScatter 0..2 default 0; floorPathCap 1..16 default 16 (16 = off)', SPEC.every(([k, lo, hi, d]) => !!ent(k) && ent(k).kind === 'range' && ent(k).min === lo && ent(k).max === hi && ent(k).default === d));
+  for (const [key, lo, hi] of SPEC) {
+    const named = (v) => chk('water', { [key]: v }).some((m) => m.startsWith(key));
+    report('sunwater', `${key}: ${lo} and ${hi} are valid; below, above, text, null, NaN and Infinity are rejected naming the key`, chk('water', { [key]: lo }).length === 0 && chk('water', { [key]: hi }).length === 0 && [lo - 0.01, hi + 0.01, String(hi), null, NaN, Infinity].every(named));
+  }
+  { const presets = fs.readdirSync(path.join(here, 'looks', 'water')).filter((n) => n.endsWith('.json')).map((n) => readJson(`looks/water/${n}`)), omitted = presets.filter((p) => !Object.hasOwn(p, 'sunScatter') && !Object.hasOwn(p, 'floorPathCap'));
+    report('sunwater', `every water preset without the new keys (${omitted.length}) is filled with 0 and 16, so its picture is unchanged; a preset that sets them keeps its values`, omitted.length > 0 && omitted.every((p) => fill('water', p).sunScatter === 0 && fill('water', p).floorPathCap === 16) && fill('water', { sunScatter: 0.4, floorPathCap: 3 }).sunScatter === 0.4 && fill('water', { sunScatter: 0.4, floorPathCap: 3 }).floorPathCap === 3); }
+  { const demo = readJson('looks/water/sunwater-demo.json'), eh = readJson('looks/water/env-haze.json'), rest = { ...demo }; delete rest.sunScatter; delete rest.floorPathCap;
+    report('sunwater', 'sunwater-demo is valid and is env-haze plus sunScatter 0.25 and floorPathCap 2', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(eh) && demo.sunScatter === 0.25 && demo.floorPathCap === 2); }
+  { const a = readJson('sheets/dark-test-d3.json'), b = readJson('sheets/dark-test-d3-sunwater.json');
+    report('sunwater', 'sheet dark-test-d3-sunwater differs from dark-test-d3 only by water: sunwater-demo', a.water === 'env-haze' && b.water === 'sunwater-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
+  { const r = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'dark-test.room.json'), 'utf8')), c = r.cameras['south-to-window'];
+    report('sunwater', 'dark-test has the camera south-to-window at [4.5, 1.4, 12.5] looking at [3.5, 2.6, 0.5], with no -dry/-wet suffix (the gallery pairs ignore it)', !!c && JSON.stringify(c.pos) === '[4.5,1.4,12.5]' && JSON.stringify(c.look) === '[3.5,2.6,0.5]'); }
+  { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), frag = src.slice(src.indexOf('const FRAG'), src.indexOf('const CLIP_SKIRT'));
+    const outside = frag.replace(/#ifdef LOCAL_WATER_LIGHT[\s\S]*?#endif/g, '');
+    const iDeep = frag.indexOf('mix(body, bl*deepTint, deepK)'), iScat = frag.indexOf('body += tint * sunCol * sunScatter'), iR = frag.indexOf('vec3 R = reflect(-sunToward, N);'), iPrem = frag.indexOf('vec3 prem =');
+    report('sunwater', 'the old path line stays exactly once: float path = depth / max(V.y, 0.06); the cap block follows it and runs only for floorPathCap < 16, a sun colour above 0 and a sun mask above 0', frag.split('float path = depth / max(V.y, 0.06);').length === 2 && frag.indexOf('floorPathCap < 16.0') > frag.indexOf('float path = depth / max(V.y, 0.06);') && frag.indexOf('floorPathCap < 16.0') < frag.indexOf('float T = exp(') && frag.includes('any(greaterThan(sunCol, vec3(0.0)))') && frag.includes('if (sunMask > 0.0)') && frag.includes('mix(0.06, 1.0 / floorPathCap, sunMask)'));
+    report('sunwater', 'the scatter term sits after the deep tint and before the sun glint and the final colour, scaled by tint, sun colour, sunScatter and the sun mask', iDeep > 0 && iScat > iDeep && iScat < iR && iR < iPrem && frag.includes('if (sunScatter > 0.0) body += tint * sunCol * sunScatter * clamp(vLocalLight.a, 0.0, 1.0);'));
+    report('sunwater', 'every sunScatter / floorPathCap line of the fragment shader is inside #ifdef LOCAL_WATER_LIGHT (Method 1 off keeps the old shader), and the uniforms are added only when the local light exists', !/sunScatter|floorPathCap/.test(outside) && src.includes('...(localLight !== null ? { sunScatter: { value: preset.sunScatter ?? 0 }, floorPathCap: { value: preset.floorPathCap ?? 16 } } : {})')); }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

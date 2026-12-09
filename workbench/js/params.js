@@ -34,6 +34,8 @@ export const PARAMS = {
     r('skyMix', 'Sky mix', 'colour', 0, 1, 0.01, 0, 'advanced'),
     r('absorption', 'Absorption', 'clarity', 0, 40, 0.1, 1),
     r('haze', 'Haze', 'clarity', 0, 1, 0.01, 0),
+    r('sunScatter', 'Sun scattering', 'sunlit water', 0, 2, 0.01, 0),
+    r('floorPathCap', 'Sunlit floor path cap', 'sunlit water', 1, 16, 0.5, 16),
     r('reflection', 'Reflection strength', 'reflection', 0, 2, 0.05, 1),
     r('f0', 'Reflection at face-on (f0)', 'reflection', 0, 1, 0.01, 0.1),
     r('reflectionScale', 'Reflection resolution', 'reflection', 0.05, 1, 0.05, 0.6, 'advanced'),

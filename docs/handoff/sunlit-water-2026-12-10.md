@@ -16,9 +16,11 @@
 ## 要做
 
 1. 水面預設組新增 `sunScatter`（0–2，預設 0）。在 `LOCAL_WATER_LIGHT` 分支：`body += tint * sunCol * sunScatter * clamp(vLocalLight.a, 0, 1)`（加在 DEEP_TINT 之後）。與視角無關，所以從旁邊看也亮。
-2. 水面預設組新增 `floorPathCap`（1–16，預設 16＝現狀）：`path = depth / max(V.y, 1.0 / floorPathCap)`，上限調小時斜看仍透出池底。
+2. 水面預設組新增 `floorPathCap`（1–16，預設 16＝停用）：只在 Method 1（`LOCAL_WATER_LIGHT`）、陽光色大於 0、`vLocalLight.a` 大於 0 的水面生效，`path = depth / max(V.y, mix(0.06, 1.0 / floorPathCap, sunMask))`，上限調小時斜看仍透出池底。16 是停用值，不是代入 1/16：原式的下限是 0.06（最大路徑 16.67 倍深度），1/16 = 0.0625 會讓預設畫面差約 4%；陰影裡的水（`sunMask` 0）也保持原路徑。
 3. 兩個參數進 `workbench/js/params.js` 的 water 區，側邊欄可調。預設值下所有既有畫面逐像素不變。
 4. 新增預設 `looks/water/` 一組示範值與 sheet `dark-test-d3-sunwater`，用 `turn-wet`、`opening-wet`、`sunlit` 與一個從大廳南端往北看窗的視角（user 截圖的確切相機位置未記錄；可用 (4.5, 1.4, 12.5) 看向 (3.5, 2.6, 0.5)）出前後對照圖。
+
+兩個效果都是藝術近似（沿用水面頂點的陽光可見性，不是沿視線積分的散射，也不是池底的受光遮罩），不是物理模型。對照圖若顯示亮區仍不連續，如實回報，不用加強度掩蓋。
 
 ## 驗收
 
