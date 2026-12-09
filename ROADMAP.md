@@ -147,9 +147,9 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：`workbench/js/kit/water.js`；所有有反射的畫面。
 **做後回退代價**：`git revert`。
 
-### [blocked] 受陽光照的水太暗，牆底那塊陽光顯得孤立（user，2026-12-10）
+### [next] 受陽光照的水太暗，牆底那塊陽光顯得孤立（user，2026-12-10）
 **具體細節**：dark-test 東牆底（z 11–12）那塊亮光是真的直射陽光（已驗算），但陽光落在池底的路徑上，水面看不出被照亮，所以那塊光像憑空出現；光線幾乎貼牆掠過，亮度只有正面的 10%，四周全黑而顯得很亮。原因是開衰減時水本身只吃局部反射光，太陽只給閃光。
-**怎麼做**：Opus 設計，再交 Sonnet＋ChatGPT。等 user 決定受光處的水與光照方法（第 2 項）。
+**怎麼做**：Sonnet＋ChatGPT，照 `docs/handoff/sunlit-water-2026-12-10.md`。
 **會改變什麼**：`workbench/js/kit/water.js`、`workbench/js/kit/indirect.js`。
 **做後回退代價**：`git revert`；預設關閉時畫面不變。
 
