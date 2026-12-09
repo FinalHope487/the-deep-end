@@ -272,7 +272,9 @@ export function parseRoom(text) {
     const at = `object ${fileIndex.platforms[i]} (platform)`;
     // work bounds first: the ranges are checked against the plan before any loop runs over them
     if (p.x0 < 0 || p.z0 < 0 || p.x1 >= w || p.z1 >= room.d) fail(`${at}: fields "x" and "z" reach outside the plan (x ${p.x0}..${p.x1}, z ${p.z0}..${p.z1}, plan ${w} x ${room.d} cells)`);
-    if ((p.x1 - p.x0 + 1) * room.unit < 0.001 || (p.z1 - p.z0 + 1) * room.unit < 0.001) fail(`${at}: fields "x" and "z" must cover at least 0.001 m each way`);
+    if (p.x0 === 0 || p.z0 === 0 || p.x1 === w - 1 || p.z1 === room.d - 1) fail(`${at}: fields "x" and "z" must not cover the outermost plan cells (a platform needs a wall or floor around it to close its sides)`);
+    const fw = (p.x1 - p.x0 + 1) * room.unit, fd = (p.z1 - p.z0 + 1) * room.unit;
+    if (!Number.isFinite(fw) || !Number.isFinite(fd) || fw < 0.001 || fd < 0.001) fail(`${at}: fields "x" and "z" must cover at least 0.001 m each way`);
     if (!(p.top <= room.ceiling - 0.001 + 1e-9)) fail(`${at}: field "top" leaves less than 0.001 m below the ceiling (top ${p.top}, ceiling ${room.ceiling})`);
     for (let z = p.z0; z <= p.z1; z++) for (let x = p.x0; x <= p.x1; x++) {
       if (room.plan[z][x] !== '.') fail(`${at}: fields "x" and "z" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);

@@ -55,7 +55,7 @@
 | 8 柱子（圓、方、漏斗） | 2026-12-09 | `9aa3353`, `2becb5c` | feel-check 148/148；四個 mutation 各自讓對應檢查失敗；`shots.mjs component-gallery --gallery` 12 視角（888x2932，含三組柱子乾濕視角）；ChatGPT 審查 PASS |
 | 9 窗列與壁龕（`windowRow`：穿透窗、有後壁的壁龕） | 2026-12-09 | `ba8d275`, `18c8b3c` | feel-check 189/189（含審查後補的 8 項）；ChatGPT 審查 PASS；五個 mutation 各自讓對應檢查失敗；接觸表 16 視角（888x3880）；未做：低於水位的窗洞水面（留給項目 4） |
 | 10 拱形開口（`doorway` 加 `archRise`：半圓與淺弧） | 2026-12-09 | `28d0fd9`, `d9adde6` | feel-check 232/232；ChatGPT 審查 PASS；六個 mutation 各自讓對應檢查失敗；ChatGPT 審查後補淨寬不足與走出較高出口；接觸表 20 視角（888x4828）；沒有拱的三個房間網格與 HEAD 逐位元相同；未做尖拱 |
-| 11 平台與島（`platform`：絕對高度的矩形實心地板塊） | 2026-12-09 | `3b106a2` | feel-check 277/277（新增 45 項）；五個 mutation 各自讓對應檢查失敗；平台與等價地板數字產出相同 mesh／水面／碰撞；三個舊房間 mesh 與 HEAD 相同；接觸表 24 視角 888x5776；不做圓角、懸空、與斜坡直接相接、鑲邊 |
+| 11 平台與島（`platform`：絕對高度的矩形實心地板塊） | 2026-12-09 | `3b106a2` | feel-check 280/280（新增 48 項；ChatGPT 審查後補外圍格與 gallery 存在性）；五個 mutation 各自讓對應檢查失敗；平台與等價地板數字產出相同 mesh／水面／碰撞；三個舊房間 mesh 與 HEAD 相同；接觸表 24 視角 888x5776；不做圓角、懸空、與斜坡直接相接、鑲邊 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 
 ## 待辦項目

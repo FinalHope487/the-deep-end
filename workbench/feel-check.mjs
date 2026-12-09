@@ -856,13 +856,15 @@ const rayHit = (m, o, d, tmax) => {
   // parser: what does not
   bad('a platform with a reversed range', mk([P(0.62, { x: [8, 5] })]), 'object 2 (platform)', '"x"');
   bad('a range of 1e20 (rejected before any loop)', mk([P(0.62, { z: [5, 1e20] })]), 'object 2 (platform)', '"z"', 'outside the plan');
+  bad('a platform on an outermost plan cell that is floor', mk([P(0.62, { x: [0, 3] })], (j) => { setCell(j.grids.plan, 0, 5, '.'); }), 'object 2 (platform)', 'outermost');
+  { const j = mk([P(0.62)]); j.unit = 1e-4; j.objects[2] = { ...P(0.62), x: [5, 5], z: [5, 5] }; bad('a footprint smaller than 0.001 m', j, 'object 2 (platform)', '0.001'); }
   bad('a negative cell', mk([P(0.62, { x: [-1, 3] })]), 'object 2 (platform)', '"x"');
   bad('a range past the plan', mk([P(0.62, { z: [5, 15] })]), 'object 2 (platform)', 'outside the plan');
   bad('a top equal to the floor', mk([P(0.3)]), 'object 2 (platform)', '"top"');
   bad('a top below the floor', mk([P(0.1)]), 'object 2 (platform)', '"top"');
   bad('a rise of 0.0009 m', mk([P(0.3009)]), 'object 2 (platform)', '"top"', '0.001');
   bad('a top within 0.001 m of the ceiling', mk([P(3.9995)]), 'object 2 (platform)', '"top"', 'ceiling');
-  bad('a platform over a wall', mk([P(0.62, { x: [0, 3] })]), 'object 2 (platform)', 'not floor');
+  bad('a platform over a wall', mk([P(0.62)], (j) => { setCell(j.grids.plan, 6, 6, '#'); }), 'object 2 (platform)', 'not floor');
   bad('a platform over a ramp', mk([{ type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.4 }, P(0.62)]), 'object 3 (platform)', 'ramp');
   bad('a platform beside a ramp (edge contact)', mk([{ type: 'ramp', x: [9, 10], z: [5, 8], dir: 'E', from: 0.3, to: 0.4 }, P(0.62)]), 'object 3 (platform)', 'ramp');
   ok('a platform that meets a ramp only at a corner', mk([{ type: 'ramp', x: [9, 10], z: [9, 10], dir: 'E', from: 0.3, to: 0.4 }, P(0.62)]));
@@ -878,6 +880,11 @@ const rayHit = (m, o, d, tmax) => {
     bad('a platform touching a "=" opening cell', j, 'object 2 (platform)', '"="');
   }
 
+  { // the gallery itself: its four platforms and four cameras must stay (the in-memory fixtures above would pass without them)
+    const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gwd = createWorld(gp);
+    const at = [[1.0, 1.25, 0.92, 0], [9.0, 1.25, 0.32, 0.28], [6.0, 1.5, 1.42, 0], [14.0, 1.5, 0.82, 0]];
+    report('plat', 'gallery: 4 platform objects (28 cells) with the tops 0.92 / 0.32 / 1.42 / 0.82 and the water depths 0 / 0.28 / 0 / 0, and the cameras platform-dry/wet, island-dry/wet', gp.platforms.length === 4 && gp.platformHeights.size === 28 && at.every(([x, z, h, dep]) => gwd.groundHeight(x, z) === h && near(gwd.waterDepth(x, z), dep, 1e-6)) && ['platform-dry', 'platform-wet', 'island-dry', 'island-wet'].every((n) => gp.cameras[n]), `${gp.platforms.length} platforms, ${gp.platformHeights.size} cells`);
+  }
   // heights, occupancy, water with independent expected values
   const rm = parseRoom(JSON.stringify(mk())), w = createWorld(rm), sd = makeSolid(rm);
   report('plat', 'the platform top is exactly 0.62 m and the floor beside it stays 0.3 m (no rounding to floorStep)', w.groundHeight(3.5, 3.5) === 0.62 && near(w.groundHeight(2.0, 3.5), 0.3, 1e-6) && near(w.groundHeight(2.49, 3.5), 0.3, 1e-6) && w.groundHeight(2.51, 3.5) === 0.62 && near(w.groundHeight(4.49, 3.5), 0.62, 0) && near(w.groundHeight(4.51, 3.5), 0.3, 1e-6), `top ${w.groundHeight(3.5, 3.5)}, beside ${w.groundHeight(2.0, 3.5)}`);
