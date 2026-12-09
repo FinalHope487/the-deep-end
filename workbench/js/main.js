@@ -141,9 +141,12 @@ async function boot() {
   // One entry for the panel: apply the preset kinds in `look`. Feel and finish need nothing: the walker and renderMain read the live objects.
   function apply(kinds) {
     const t0 = performance.now();
-    checkLight();
-    build(new Set([...kinds].filter((k) => k !== 'feel' && k !== 'finish'))); // finish is read live by the next frame
-    if (kinds.has('light') || kinds.has('material')) renderMain(); // draws the new shadow map before the reflection pass
+    const rebuild = new Set([...kinds].filter((k) => k === 'light' || k === 'water' || k === 'material')); // feel and finish are read live
+    if (rebuild.size) {
+      checkLight();
+      build(rebuild);
+      if (rebuild.has('light') || rebuild.has('material')) renderMain(); // draws the new shadow map before the reflection pass
+    }
     return performance.now() - t0;
   }
 
