@@ -176,7 +176,7 @@ export function parseRoom(text) {
     const cellsAcross = (dw, i) => { const k = dw.width / room.unit; if (!(Math.abs(k - Math.round(k)) <= 1e-6) || Math.round(k) < 1) fail(`object ${fileIndex.doorways[i]} (doorway): field "width" must be a whole number of cells (unit ${room.unit} m), got ${dw.width}`); return Math.round(k); };
     const arches = [];
     room.doorways.forEach((dw, i) => {
-      const at = `doorway ${i}`, [px, pz, ax, az] = DIR[dw.side];
+      const [px, pz, ax, az] = DIR[dw.side];
       if (dw.cell[0] < 0 || dw.cell[1] < 0 || dw.cell[0] >= w || dw.cell[1] >= room.d) fail(`object ${fileIndex.doorways[i]} (doorway): field "cell" ${JSON.stringify(dw.cell)} is outside the plan`);
       const k = cellsAcross(dw, i);
       const inside = (x, z) => x >= 0 && z >= 0 && x < w && z < room.d;
@@ -194,25 +194,25 @@ export function parseRoom(text) {
       const carved = [], runs = [], floors = new Set();
       for (let a = 0; a < k; a++) {
         let x = dw.cell[0] + ax * a, z = dw.cell[1] + az * a, run = 0;
-        if (!inside(x + bx, z + bz) || rows[z + bz][x + bx] !== '.') fail(`${at}: the cell on side "${dw.side}" of (${x},${z}) is not floor`);
+        if (!inside(x + bx, z + bz) || rows[z + bz][x + bx] !== '.') fail(`${ctx}: fields "cell" and "side": the cell on side "${dw.side}" of (${x},${z}) is not floor`);
         for (; inside(x, z) && rows[z][x] === '#'; x += px, z += pz) {
-          if (room.doorHeights.has(z * w + x)) fail(`${at}: cell (${x},${z}) belongs to two doorways`);
+          if (room.doorHeights.has(z * w + x)) fail(`${ctx}: fields "cell" and "width": cell (${x},${z}) belongs to two doorways`);
           const floorY = room.floor ? Number(room.floor[z][x]) * room.floorStep : 0;
           if (floorY + dw.height > room.ceiling + 1e-6) fail(`object ${fileIndex.doorways[i]} (doorway): field "height" reaches above the ceiling at cell (${x},${z}): floor ${+floorY.toFixed(3)} + height ${dw.height} > ceiling ${room.ceiling}`);
           rows[z][x] = '.'; room.doorHeights.set(z * w + x, dw.height); run++;
           carved.push([x, z]); floors.add(floorY);
         }
-        if (!run) fail(`${at}: cell (${dw.cell[0] + ax * a},${dw.cell[1] + az * a}) is not a wall`);
-        if (!inside(x, z) || rows[z][x] !== '.') fail(`${at}: the opening does not end on a floor cell`);
+        if (!run) fail(`${ctx}: fields "cell" and "width": cell (${dw.cell[0] + ax * a},${dw.cell[1] + az * a}) is not a wall`);
+        if (!inside(x, z) || rows[z][x] !== '.') fail(`${ctx}: fields "cell" and "side": the opening does not end on a floor cell`);
         runs.push(run);
       }
       if (dw.archRise > 0) {
         if (runs.some((r) => r !== runs[0])) fail(`${ctx}: fields "cell" and "width": the wall is not equally thick across the arch (runs ${runs.join(', ')} cells)`);
-        if (floors.size !== 1) fail(`${ctx}: the floor under the arch is not flat (${[...floors].map((f) => +f.toFixed(3)).join(', ')} m)`);
+        if (floors.size !== 1) fail(`${ctx}: fields "cell" and "width": the floor under the arch is not flat (${[...floors].map((f) => +f.toFixed(3)).join(', ')} m)`);
         for (let a = 0; a < k; a++) { // the mouths: neither may be a ramp cell
           const ex = dw.cell[0] + ax * a, ez = dw.cell[1] + az * a;
           for (const [mx, mz] of [[ex + bx, ez + bz], [ex + px * runs[0], ez + pz * runs[0]]]) {
-            if (room.ramps.some((r) => mx >= r.x0 && mx <= r.x1 && mz >= r.z0 && mz <= r.z1)) fail(`${ctx}: field "cell" has a ramp cell at a mouth of the arch (x=${mx} z=${mz}); the floor at a mouth is flat`);
+            if (room.ramps.some((r) => mx >= r.x0 && mx <= r.x1 && mz >= r.z0 && mz <= r.z1)) fail(`${ctx}: fields "cell" and "side": a ramp cell at a mouth of the arch (x=${mx} z=${mz}); the floor at a mouth is flat`);
           }
         }
         arches.push({ dw, i, ctx, carved, k, run: runs[0], floorY: [...floors][0], ax, az, px, pz, bx, bz });
@@ -225,20 +225,21 @@ export function parseRoom(text) {
       for (let a = 0; a < k; a++) {
         const ex = dw.cell[0] + ax * a, ez = dw.cell[1] + az * a;
         for (const [mx, mz] of [[ex + bx, ez + bz], [ex + px * run, ez + pz * run]]) {
-          if (room.plan[mz][mx] !== '.' || room.doorHeights.has(mz * w + mx)) fail(`${ctx}: the arch must open on plain floor at both mouths (x=${mx} z=${mz} is not)`);
+          if (room.plan[mz][mx] !== '.' || room.doorHeights.has(mz * w + mx)) fail(`${ctx}: fields "cell" and "side": the arch must open on plain floor at both mouths (x=${mx} z=${mz} is not)`);
         }
       }
       for (let r = 0; r < run; r++) {
         for (const lat of [-1, k]) {
           const jx = dw.cell[0] + ax * lat + px * r, jz = dw.cell[1] + az * lat + pz * r;
-          if (jx < 0 || jz < 0 || jx >= w || jz >= room.d || room.plan[jz][jx] !== '#') fail(`${ctx}: an arch needs a solid wall beside it on both sides (x=${jx} z=${jz} is not wall)`);
+          if (jx < 0 || jz < 0 || jx >= w || jz >= room.d || room.plan[jz][jx] !== '#') fail(`${ctx}: fields "cell" and "width": an arch needs a solid wall beside it on both sides (x=${jx} z=${jz} is not wall)`);
         }
       }
       const W = k * room.unit;
       let profile;
       try { profile = makeArchProfile(W, Math.min(dw.height, room.ceiling - A.floorY), dw.archRise); } catch (e) { fail(`${ctx}: fields "width", "height" and "archRise": ${e.message}`); }
-      const xs = carved.map((c) => c[0]), zs = carved.map((c) => c[1]);
-      const arch = { axis: ax === 1 ? 'x' : 'z', x0: Math.min(...xs) * room.unit, x1: (Math.max(...xs) + 1) * room.unit, z0: Math.min(...zs) * room.unit, z1: (Math.max(...zs) + 1) * room.unit, baseY: Math.fround(A.floorY), profile, cells: carved.map(([x, z]) => z * w + x) };
+      let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity; // bounds by a loop: no argument spread over a large wall
+      for (const [x, z] of carved) { bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); bz0 = Math.min(bz0, z); bz1 = Math.max(bz1, z); }
+      const arch = { axis: ax === 1 ? 'x' : 'z', x0: bx0 * room.unit, x1: (bx1 + 1) * room.unit, z0: bz0 * room.unit, z1: (bz1 + 1) * room.unit, baseY: Math.fround(A.floorY), profile, cells: carved.map(([x, z]) => z * w + x) };
       room.arches.push(arch);
       for (const c of arch.cells) room.archCells.set(c, arch);
     }

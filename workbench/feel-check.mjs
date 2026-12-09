@@ -680,10 +680,10 @@ const rayHit = (m, o, d, tmax) => {
   bad('width 1e20 is rejected at once', 2, (o) => { o.width = 1e20; }, 'width');
   bad('cell 1e20 is rejected at once', 2, (o) => { o.cell = [1e20, 32]; }, 'cell');
   bad('a width that is not whole cells is rejected', 2, (o) => { o.width = 0.75; }, 'width', 'cells');
-  bad('a wall that is thicker at one side of the arch is rejected', 2, (o, j) => rowSet(j.grids.plan, 34, 4, '#'), 'equally thick');
-  bad('a floor that is not flat under the arch is rejected', 2, (o, j) => rowSet(j.grids.floor, 33, 4, '7'), 'not flat');
-  bad('a missing jamb (floor beside the arch) is rejected', 2, (o, j) => { rowSet(j.grids.plan, 32, 2, '.'); rowSet(j.grids.plan, 33, 2, '.'); }, 'solid wall');
-  bad('a ramp cell at a mouth is rejected', 2, (o, j) => j.objects.push({ type: 'ramp', x: [3, 4], z: [31, 31], dir: 'S', from: 0.9, to: 0.9 }), 'ramp');
+  bad('a wall that is thicker at one side of the arch is rejected', 2, (o, j) => rowSet(j.grids.plan, 34, 4, '#'), 'equally thick', 'fields "cell" and "width"');
+  bad('a floor that is not flat under the arch is rejected', 2, (o, j) => rowSet(j.grids.floor, 33, 4, '7'), 'not flat', 'fields "cell" and "width"');
+  bad('a missing jamb (floor beside the arch) is rejected', 2, (o, j) => { rowSet(j.grids.plan, 32, 2, '.'); rowSet(j.grids.plan, 33, 2, '.'); }, 'solid wall', 'fields "cell" and "width"');
+  bad('a ramp cell at a mouth is rejected', 2, (o, j) => j.objects.push({ type: 'ramp', x: [3, 4], z: [31, 31], dir: 'S', from: 0.9, to: 0.9 }), 'ramp', 'fields "cell" and "side"');
   {
     const j = gal(); j.objects.push({ type: 'ramp', x: [3, 4], z: [32, 33], dir: 'S', from: 0.9, to: 0.9 }); const { msg } = load(j);
     report('arch', 'a ramp inside the arch is rejected', !!msg && msg.includes('ramp') && msg.includes('doorway'), msg || 'no error');
@@ -772,6 +772,12 @@ const rayHit = (m, o, d, tmax) => {
       report('arch', `walking south through the arch (${label}) gets to the other side; the circle never overlaps the curve`, r.s.z > 17 + R && r.overlap === 0 && r.indep === 0, `end z ${r.s.z.toFixed(2)} x ${r.s.x.toFixed(2)}, overlaps ${r.overlap}, clearance breaks ${r.indep}`);
     }
     const edge = rd.c.half(1.6) - R;
+    // below the crown but too narrow: the clear width at the head (2 x half) is less than the body's diameter, so both sides press on the circle
+    for (const [h, passes] of [[2.18, false], [2.17, false], [2.15, true]]) {
+      const w2 = 2 * rd.c.half(h), r = trip({ ...mid, eyeHeight: h }, rd.cx, 14.8, Math.PI, rd);
+      const finite = [r.s.x, r.s.z, r.s.y].every(Number.isFinite);
+      report('arch', `a ${h} m body (clear width ${w2.toFixed(3)} m against a diameter of ${2 * R} m) ${passes ? 'passes' : 'does not get in'}: every step is clear, nothing is non-finite`, finite && r.overlap === 0 && (passes ? r.s.z > 17 + R : r.s.z < 16 && r.s.z > 15.6), `end z ${r.s.z.toFixed(3)} x ${r.s.x.toFixed(3)}, overlaps ${r.overlap}`);
+    }
     { const r = trip(mid, rd.cx + 0.75, 14.8, Math.PI, rd); report('arch', 'walking in 0.75 m off the axis: the curve pushes the body in; it ends inside the clear stretch (|dx| <= 0.667 m)', r.s.z > 17 + R && Math.abs(r.s.x - rd.cx) <= edge + 0.004 && r.overlap === 0 && r.indep === 0, `end z ${r.s.z.toFixed(2)} x offset ${(r.s.x - rd.cx).toFixed(3)} (limit ${edge.toFixed(3)}), overlaps ${r.overlap}, clearance breaks ${r.indep}`); }
     { const r = trip({ ...mid, eyeHeight: 1.2 }, rd.cx + 0.7, 14.8, Math.PI, rd); report('arch', 'a 1.2 m body 0.7 m off the axis passes without being pushed (below the spring line the whole width is clear)', r.s.z > 17 + R && near(r.s.x, rd.cx + 0.7, 0.01) && r.overlap === 0, `end x offset ${(r.s.x - rd.cx).toFixed(3)}`); }
     { const r = trip({ ...mid, eyeHeight: 2.4 }, rd.cx, 14.8, Math.PI, rd); report('arch', 'a 2.4 m body (above the crown) stops at the mouth: z = 16 - radius', near(r.s.z, 16 - R, 2e-3) && r.overlap === 0, `end z ${r.s.z.toFixed(3)}`); }
@@ -815,7 +821,7 @@ const rayHit = (m, o, d, tmax) => {
     else {
       let s = initialState(w, 2.5, 1.0, w.groundHeight(2.5, 1.0) + BODY, Math.PI, 0), overlap = 0, past = false;
       for (let i = 0; i < 6 * 120; i++) { s = step(s, FWD, mid, w, FIXED_DT); if (w.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (s.z > 2.5 + R) past = true; }
-      report('arch', 'raised exit: walking through the arch onto a floor 0.3 m higher never leaves the head inside the curve (every step is clear)', overlap === 0, `${overlap} overlapping steps, got past the wall: ${past}, end z ${s.z.toFixed(2)} y ${s.y.toFixed(2)}`);
+      report('arch', 'raised exit: walking through the arch onto a floor 0.3 m higher never leaves the head inside the curve (every step is clear) and the body gets out onto the higher floor', overlap === 0 && past && s.z > 2.5 + R && near(s.y, 0.3, 1e-6), `${overlap} overlapping steps, got past the wall: ${past}, end z ${s.z.toFixed(2)} y ${s.y.toFixed(2)}`);
       const open = rm.arches[0];
       report('arch', 'raised exit: the fixture really has the exit 0.3 m above the arch floor and a crown of 1.8 m', near(w.groundHeight(2.5, 3.2), 0.3, 1e-6) && near(open.baseY, 0, 1e-9) && near(archHeadAt(open.profile, 1.0), 1.8, 1e-9), '');
     }

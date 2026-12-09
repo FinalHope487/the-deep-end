@@ -94,7 +94,7 @@ export function createWorld(room) {
       const head = Math.max(feetY, arch.baseY, supportY) + bodyHeight - arch.baseY;
       const clear = archClearSpan(arch.profile, head - 1e-6);
       const rects = [];
-      if (!clear) rects.push([arch.x0, arch.z0, arch.x1, arch.z1]);
+      if (!clear || clear[1] - clear[0] < 2 * radius) rects.push([arch.x0, arch.z0, arch.x1, arch.z1]); // no room, or a gap narrower than the body: no centre fits, so the two sides would push in turn
       else if (arch.axis === 'x') rects.push([arch.x0, arch.z0, arch.x0 + clear[0], arch.z1], [arch.x0 + clear[1], arch.z0, arch.x1, arch.z1]);
       else rects.push([arch.x0, arch.z0, arch.x1, arch.z0 + clear[0]], [arch.x0, arch.z0 + clear[1], arch.x1, arch.z1]);
       for (const r of rects) { const hit = rectContact(x, z, radius, ...r); if (hit) out.push(hit); }
