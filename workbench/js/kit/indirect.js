@@ -122,7 +122,7 @@ export function computeIndirect(room, solid, surf, light, mat) {
 }
 
 // ---- local bounce (bounceFalloff > 0) ----
-// Every receiver gathers RAYS cosine rays against the real mesh (surface-trace.js). A ray that leaves the room box through a declared opening (or a
+// Every receiver gathers `rays` (localRayCount) cosine rays against the real mesh (surface-trace.js). A ray that leaves the room box through a declared opening (or a
 // ceiling opening) within MAX_DIST adds sky; a ray that hits the front of a triangle adds, attenuated by 2^(-t / bounceFalloff), the hit's albedo times
 // (direct sun at the hit + bounceGain x the hit's light of the previous pass, interpolated from its three vertices). A back face blocks and adds nothing;
 // no hit and no opening adds nothing. ambientFloor is added once to the output and takes no part in the passes.
@@ -149,17 +149,26 @@ export function makeRoomExit(room) {
 }
 
 export const MAX_LOCAL_LINKS = 4000000;
+// Rays per receiver of the local solver: the target is 400 (fewer rays leave bright and dark blotches where a small light is hit by luck), cut down so that
+// vertices x rays stays within MAX_LOCAL_LINKS, never below 40; a mesh that cannot afford 40 is refused. One count for the whole mesh, so every receiver (surface
+// and water) is gathered and normalised the same way. The old solver (bounceFalloff 0) keeps its own RAYS = 40.
+const MIN_LOCAL_RAYS = 40, TARGET_LOCAL_RAYS = 400;
+export function localRayCount(n, roomId) {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error(`room "${roomId}": invalid surface vertex count ${n}`);
+  if (n * MIN_LOCAL_RAYS > MAX_LOCAL_LINKS) throw new Error(`room "${roomId}": local bounce needs ${n * MIN_LOCAL_RAYS} ray links, more than ${MAX_LOCAL_LINKS}`);
+  return Math.min(TARGET_LOCAL_RAYS, Math.floor(MAX_LOCAL_LINKS / Math.max(1, n)));
+}
 export function buildLocalIndirect(room, solid, surf, light, mat) {
   const { pos, nor, col, idx } = surf, n = pos.length / 3, u = room.unit;
   const half = light.bounceFalloff;
-  if (n * RAYS > MAX_LOCAL_LINKS) throw new Error(`room "${room.id}": local bounce needs ${n * RAYS} ray links, more than ${MAX_LOCAL_LINKS}`);
+  const rays = localRayCount(n, room.id);
   const tracer = createSurfaceTracer(surf);
   const sunSrc = room.sources.find((s) => s.type === 'sun');
   const L = sunSrc ? (() => { const l = Math.hypot(...sunSrc.dir); return sunSrc.dir.map((v) => -v / l); })() : null;
   const sunE = light.sunColor.map((c) => c * light.sunStrength);
   const skyTop = light.skyTop, skyHor = light.skyHorizon, skyK = light.skyStrength, g = light.bounceGain;
   const samples = [];
-  for (let i = 0; i < RAYS; i++) { const u1 = (i + 0.5) / RAYS, u2 = ((i * 0.618034) % 1), r = Math.sqrt(u1), ph = 2 * Math.PI * u2; samples.push([r * Math.cos(ph), r * Math.sin(ph), Math.sqrt(1 - u1)]); }
+  for (let i = 0; i < rays; i++) { const u1 = (i + 0.5) / rays, u2 = ((i * 0.618034) % 1), r = Math.sqrt(u1), ph = 2 * Math.PI * u2; samples.push([r * Math.cos(ph), r * Math.sin(ph), Math.sqrt(1 - u1)]); }
 
   // where a ray leaves the room box, and whether that point is sky (a declared opening or a ceiling opening)
   const exitOf = makeRoomExit(room);
@@ -203,26 +212,26 @@ export function buildLocalIndirect(room, solid, surf, light, mat) {
       }
     }
   }
-  // surface links: typed arrays sized by the guarded n x RAYS; a water receiver keeps its few links in plain arrays
+  // surface links: typed arrays sized by the guarded n x rays; a water receiver keeps its few links in plain arrays
   const mkLinks = () => { const l = { tri: [], u: [], v: [], rho: [] }; l.add = (t, uu, vv, r, gg, b) => { l.tri.push(t); l.u.push(uu); l.v.push(vv); l.rho.push(r, gg, b); }; return l; };
   // the light a link brings from the previous pass E (RGB per surface vertex)
   function linked(links, li, E, k) {
     const t = links.tri[li], w = 1 - links.u[li] - links.v[li], a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
     return links.rho[li * 3 + k] * g * (w * E[a + k] + links.u[li] * E[b + k] + links.v[li] * E[c + k]);
   }
-  const cap = n * RAYS, base = new Float32Array(n * 3);
+  const cap = n * rays, base = new Float32Array(n * 3);
   let links = { tri: new Int32Array(cap), u: new Float64Array(cap), v: new Float64Array(cap), rho: new Float32Array(cap * 3), start: new Uint32Array(n + 1) }, count = 0;
   const addSurf = (t, uu, vv, r, gg, b) => { links.tri[count] = t; links.u[count] = uu; links.v[count] = vv; links.rho[count * 3] = r; links.rho[count * 3 + 1] = gg; links.rho[count * 3 + 2] = b; count++; };
   for (let v = 0; v < n; v++) { links.start[v] = count; gather([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]], base, v * 3, addSurf); }
   links.start[n] = count;
-  const stats = { links: count, capacity: cap, bytes: links.tri.byteLength + links.u.byteLength + links.v.byteLength + links.rho.byteLength + links.start.byteLength };
+  const stats = { rays, links: count, capacity: cap, bytes: links.tri.byteLength + links.u.byteLength + links.v.byteLength + links.rho.byteLength + links.start.byteLength };
   let prev = new Float32Array(n * 3), E2 = null;
   for (let pass = 0; pass < PASSES; pass++) {
     const next = new Float32Array(n * 3);
     for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) {
       let s = base[v * 3 + k];
       for (let li = links.start[v]; li < links.start[v + 1]; li++) s += linked(links, li, prev, k);
-      next[v * 3 + k] = s / RAYS;
+      next[v * 3 + k] = s / rays;
     }
     if (pass === PASSES - 2) E2 = next;
     prev = next;
@@ -242,7 +251,7 @@ export function buildLocalIndirect(room, solid, surf, light, mat) {
         if (solid(p[0], p[1], p[2])) continue; // zero light, not lit by the sun
         const b = new Float32Array(3), lk = mkLinks();
         gather(p, [0, 1, 0], b, 0, lk.add);
-        for (let k = 0; k < 3; k++) { let s = b[k]; for (let li = 0; li < lk.tri.length; li++) s += linked(lk, li, E2, k); out[j * 4 + k] = s / RAYS + light.ambientFloor; }
+        for (let k = 0; k < 3; k++) { let s = b[k]; for (let li = 0; li < lk.tri.length; li++) s += linked(lk, li, E2, k); out[j * 4 + k] = s / rays + light.ambientFloor; }
         out[j * 4 + 3] = sunVisible([p[0], p[1] + 1e-3, p[2]]) ? 1 : 0;
       }
     }

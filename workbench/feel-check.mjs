@@ -1991,7 +1991,7 @@ const rayHit = (m, o, d, tmax) => {
 // ---- 30: bounce falloff, local bounce light (item 2, method 1; user 2026-12-10) ----
 {
   const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
-  const { computeIndirect, buildLocalIndirect, MAX_LOCAL_LINKS, makeRoomExit } = await import('./js/kit/indirect.js');
+  const { computeIndirect, buildLocalIndirect, MAX_LOCAL_LINKS, makeRoomExit, localRayCount } = await import('./js/kit/indirect.js');
   const { createSurfaceTracer } = await import('./js/kit/surface-trace.js');
   const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
   const MAT = { floor: [0.8, 0.8, 0.8], wall: [0.7, 0.7, 0.7], ceiling: [0.6, 0.6, 0.6], tileSize: 0.3 };
@@ -2049,6 +2049,8 @@ const rayHit = (m, o, d, tmax) => {
     const run = (d) => buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: d }), MAT), R1 = run(1), R3 = run(3), R6 = run(6), g0 = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceGain: 0, sunStrength: 0 }), MAT).indirect;
     let mono = true, s1 = 0, s6 = 0; for (let i = 0; i < R1.indirect.length; i++) { if (R1.indirect[i] > R3.indirect[i] + 1e-6 || R3.indirect[i] > R6.indirect[i] + 1e-6) mono = false; s1 += R1.indirect[i]; s6 += R6.indirect[i]; }
     report('falloff', 'dark-test: a shorter half-distance never gives more light at any vertex (1 <= 3 <= 6 m), and 6 m gives more in total than 1 m', mono && s6 > s1, `sum d1 ${s1.toFixed(1)}, d6 ${s6.toFixed(1)}`);
+    { const nv = surf.pos.length / 3, { rays, links, capacity, bytes } = R3.stats;
+      report('falloff', 'local bounce on dark-test uses the 400-ray target; the link buffers are n x rays (32 bytes a slot plus the start index) and the solver filled some of them', rays === 400 && capacity === nv * rays && links > 0 && links <= capacity && bytes === capacity * 32 + (nv + 1) * 4, `n ${nv}, rays ${rays}, links ${links}, bytes ${bytes}`); }
     { // pass structure: albedo scales the sun bounce linearly; ambientFloor is a pure offset; three passes = degree 2 in bounceGain (each pass reads only the previous one)
       const half = { ...MAT, floor: MAT.floor.map((c) => c / 2), wall: MAT.wall.map((c) => c / 2), ceiling: MAT.ceiling.map((c) => c / 2) };
       const sunOnly = (m) => buildLocalIndirect(r, sd, buildSurfaces(r, m), LIGHT({ bounceFalloff: 3, bounceGain: 0, skyStrength: 0 }), m).indirect;
@@ -2065,12 +2067,22 @@ const rayHit = (m, o, d, tmax) => {
     }
     let far = 0; for (let v = 0; v < surf.pos.length / 3; v++) if (surf.pos[v * 3] > 14) far = Math.max(far, g0[v * 3], g0[v * 3 + 1], g0[v * 3 + 2]);
     report('falloff', 'dark-test: the far end of the corridor (x > 14 m) sees no sky (0 with the sun off and bounceGain 0)', far === 0, `max ${far}`);
+    { const SK = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceGain: 0, sunStrength: 0, skyStrength: 1, skyTop: [1, 1, 1], skyHorizon: [1, 1, 1] }), MAT), wp = buildWaterPlan(r), sw = SK.sampleWater(wp);
+      let sMax = 0, wMax = 0; for (let i = 0; i < SK.indirect.length; i++) sMax = Math.max(sMax, SK.indirect[i]); for (let j = 0; j < sw.length; j++) if (j % 4 !== 3) wMax = Math.max(wMax, sw[j]);
+      report('falloff', 'dark-test: with the sun off, bounceGain 0 and a white sky of strength 1, no surface or water value exceeds 1 (a share of rays that reach the sky, divided by the ray count that was gathered) and some is above 0.2', sMax <= 1 + 1e-6 && wMax <= 1 + 1e-6 && sMax > 0.2 && wMax > 0.2, `surface max ${sMax.toFixed(4)}, water max ${wMax.toFixed(4)}`); }
     const plan = buildWaterPlan(r), wl = R3.sampleWater(plan), m = plan.pos.length / 3;
     let ok = wl instanceof Float32Array && wl.length === m * 4, hall = [0, 0], end = [0, 0];
     for (let j = 0; ok && j < m; j++) { if (![0, 1, 2].every((k) => Number.isFinite(wl[j * 4 + k]) && wl[j * 4 + k] >= 0) || !(wl[j * 4 + 3] === 0 || wl[j * 4 + 3] === 1)) ok = false; const x = plan.pos[j * 3], z = plan.pos[j * 3 + 2]; if (z < 6) { hall[0] += wl[j * 4 + 1]; hall[1]++; } if (x > 14) { end[0] += wl[j * 4 + 1]; end[1]++; if (wl[j * 4 + 3] !== 0) ok = false; } }
     report('falloff', 'dark-test water: one finite RGB >= 0 and a 0/1 sun flag per vertex; the water at the dark end gets no direct sun and less light than near the window', ok && hall[1] > 0 && end[1] > 0 && end[0] / end[1] < hall[0] / hall[1], `hall ${(hall[0] / hall[1]).toFixed(3)}, end ${(end[0] / end[1]).toFixed(4)}`); }
   { let msg = null; try { buildLocalIndirect({ id: 'big' }, () => false, { pos: new Float32Array((MAX_LOCAL_LINKS / 40 + 1) * 3), nor: [], col: [], idx: [] }, LIGHT({ bounceFalloff: 3 }), MAT); } catch (x) { msg = x.message; }
     report('falloff', 'a mesh with more than 4,000,000 ray links is refused with the room id and both numbers', MAX_LOCAL_LINKS === 4000000 && !!msg && msg.includes('"big"') && msg.includes('4000040') && msg.includes('4000000'), msg || 'no error'); }
+  { const rays = (n) => localRayCount(n, 'pol'), table = [[0, 400], [1, 400], [4695, 400], [10000, 400], [10001, 399], [25000, 160], [50000, 80], [100000, 40]];
+    let refused = null; try { rays(100001); } catch (x) { refused = x.message; }
+    report('falloff', 'local ray policy: 400 up to 10,000 vertices, then floor(4,000,000 / n), 40 at 100,000, refused above (room id and both numbers in the message)', table.every(([n, w]) => rays(n) === w) && !!refused && refused.includes('"pol"') && refused.includes('4000040') && refused.includes('4000000'), refused || 'no error');
+    let ok = true; for (const n of [1, 7, 4695, 9999, 10001, 33333, 99999, 100000]) { const q = rays(n); if (!(q >= 40 && q <= 400 && Number.isInteger(q) && n * q <= MAX_LOCAL_LINKS)) ok = false; }
+    report('falloff', 'local ray policy: for every affordable mesh the count is an integer in 40..400 and vertices x rays stays within the 4,000,000 links', ok);
+    const bad = [-1, 1.5, NaN, Infinity, '5'].map((n) => { try { rays(n); return false; } catch { return true; } });
+    report('falloff', 'local ray policy: a negative, fractional, NaN, infinite or text vertex count is refused', bad.every(Boolean)); }
 
   // wiring text: off adds nothing to the water shader; main builds the local field only for falloff > 0 and refreshes the water on a material change
   { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
