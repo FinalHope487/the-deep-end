@@ -1,6 +1,7 @@
 // Layer 1 (pure): height, solid and water queries built once from a parsed room. No three.js, no DOM.
 // Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `ramp` cells.
 import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
+import { archClearSpan } from '../door-profile.js';
 
 const DIRS = new Set(['N', 'E', 'S', 'W']);
 
@@ -40,7 +41,7 @@ export function createWorld(room) {
     const floorY = cellHeight(cx, cz, qx, qz);
     if (floorY > feetY + climb) return true;
     const doorH = room.doorHeights.get(cz * w + cx);
-    if (doorH === undefined || !(bodyHeight > 0)) return false;
+    if (doorH === undefined || !(bodyHeight > 0) || room.archCells.has(cz * w + cx)) return false; // an arch's head is handled by archContacts
     // the floor under the circle centre counts too: a body that is about to step onto higher ground raises its head with its feet
     const under = groundHeight(x, z);
     const supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
@@ -69,13 +70,45 @@ export function createWorld(room) {
     return columnContact(c, x, z, radius, half);
   }
 
+  // Contact of the circle with the rectangle [x0,x1] x [z0,z1] (circle against axis-aligned box), or null.
+  function rectContact(x, z, radius, x0, z0, x1, z1) {
+    if (!(x1 > x0) || !(z1 > z0)) return null;
+    const qx = Math.max(x0, Math.min(x1, x)), qz = Math.max(z0, Math.min(z1, z));
+    const dx = x - qx, dz = z - qz, d2 = dx * dx + dz * dz;
+    if (d2 >= radius * radius) return null;
+    if (d2 > 1e-12) { const dl = Math.sqrt(d2); return { nx: dx / dl, nz: dz / dl, push: radius - dl }; }
+    const f = [x - x0, x1 - x, z - z0, z1 - z], m = Math.min(...f); // centre inside: leave through the nearest side (ties: -x, +x, -z, +z)
+    const k = f.indexOf(m);
+    return { nx: k === 0 ? -1 : k === 1 ? 1 : 0, nz: k === 2 ? -1 : k === 3 ? 1 : 0, push: m + radius };
+  }
+
+  // The parts of an arched doorway's tunnel that a body does not fit under, as contacts with the circle. The tunnel is clear only where the
+  // curved head is higher than the top of the body (the feet count as the floor under the circle, as for a flat doorway); beside that
+  // stretch the whole depth of the tunnel is solid for this body. bodyHeight 0: no contact.
+  function archContacts(x, z, feetY, radius, climb, bodyHeight) {
+    const out = [];
+    if (!(bodyHeight > 0)) return out;
+    for (const arch of room.arches) {
+      if (x + radius <= arch.x0 || x - radius >= arch.x1 || z + radius <= arch.z0 || z - radius >= arch.z1) continue;
+      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const head = Math.max(feetY, arch.baseY, supportY) + bodyHeight - arch.baseY;
+      const clear = archClearSpan(arch.profile, head - 1e-6);
+      const rects = [];
+      if (!clear) rects.push([arch.x0, arch.z0, arch.x1, arch.z1]);
+      else if (arch.axis === 'x') rects.push([arch.x0, arch.z0, arch.x0 + clear[0], arch.z1], [arch.x0 + clear[1], arch.z0, arch.x1, arch.z1]);
+      else rects.push([arch.x0, arch.z0, arch.x1, arch.z0 + clear[0]], [arch.x0, arch.z0 + clear[1], arch.x1, arch.z1]);
+      for (const r of rects) { const hit = rectContact(x, z, radius, ...r); if (hit) out.push(hit); }
+    }
+    return out;
+  }
+
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
       if (!cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)) continue;
       const [qx, qz] = closest(cx, cz, x, z);
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
-    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null);
+    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0;
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
@@ -109,6 +142,8 @@ export function createWorld(room) {
         x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true;
         normals.push([hit.nx, hit.nz]);
       }
+      const hit = archContacts(x, z, feetY, radius, climb, bodyHeight)[0]; // arch heads after the columns; one push per pass, then everything is checked again
+      if (hit) { x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true; normals.push([hit.nx, hit.nz]); }
       if (!moved) break;
     }
     return { x, z, normals };

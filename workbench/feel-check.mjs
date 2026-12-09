@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseRoom } from './js/room.js';
+import { makeArchProfile, archHeadAt, archClearSpan } from './js/door-profile.js';
 import { createWorld } from './js/move/world.js';
 import { createWalker } from './js/walk.js';
 import { buildSurfaces, makeSolid } from './js/geometry.js';
@@ -274,7 +275,7 @@ for (const [name, feel] of feels) {
     const rampMid = [gw.groundHeight(4.0, 3.5), gw.groundHeight(4.0 + dx, 3.5)];
     report('gallery', 'ramp objects exist: height at the middle of each ramp is the average of its ends', near(rampMid[0], 0.75, 1e-4) && near(rampMid[1], 0.15, 1e-4), `dry ${rampMid[0].toFixed(3)} (0.75), wet ${rampMid[1].toFixed(3)} (0.15)`);
     report('gallery', 'opening objects exist: 8 "=" cells, all lit by an opening', gr.openings.size === 8 && gr.plan[0][4] === '=' && gr.plan[0][20] === '=', `${gr.openings.size} opening cells`);
-    report('gallery', 'doorway objects exist: 12 carved cells, each 2.5 m high', gr.doorHeights.size === 12 && [...gr.doorHeights.values()].every((h) => h === 2.5) && gr.plan[13][7] === '.' && gr.plan[13][23] === '.', `${gr.doorHeights.size} cells`);
+    report('gallery', 'doorway objects exist: 12 flat cells of 2.5 m, plus 32 arch cells (four arches of 4 x 2 cells)', (() => { const flat = [...gr.doorHeights].filter(([k]) => !gr.archCells.has(k)); return flat.length === 12 && flat.every(([, h]) => h === 2.5); })() && gr.doorHeights.size === 12 + 32 && gr.plan[13][7] === '.' && gr.plan[13][23] === '.', `${gr.doorHeights.size} cells`);
     const tilt = bases.filter((b) => { const d = gr.cameras[`${b}-dry`], w = gr.cameras[`${b}-wet`]; return !near(d.look[1] - d.pos[1], w.look[1] - w.pos[1], 1e-6) || !near(w.pos[0] - d.pos[0], dx, 1e-6) || !near(w.look[0] - d.look[0], dx, 1e-6) || !near(w.pos[2], d.pos[2], 1e-6) || !near(w.look[2], d.look[2], 1e-6); });
     report('gallery', 'each wet camera sees the same view as its dry camera (shifted 8 m, same pitch)', !tilt.length, tilt.join(', ') || `${bases.length} pairs`);
 
@@ -480,6 +481,26 @@ for (const [name, feel] of feels) {
   }
 }
 
+// first hit of a ray with the mesh (two-sided Moller-Trumbore); null when nothing is hit within tmax
+const rayHit = (m, o, d, tmax) => {
+  let best = null;
+  for (let t = 0; t < m.idx.length; t += 3) {
+    const P = (k) => m.pos.slice(3 * m.idx[t + k], 3 * m.idx[t + k] + 3), a = P(0), b = P(1), c = P(2);
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const p = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+    const det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+    if (Math.abs(det) < 1e-12) continue;
+    const s = [o[0] - a[0], o[1] - a[1], o[2] - a[2]], u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+    if (u < 0 || u > 1) continue;
+    const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
+    const v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+    if (v < 0 || u + v > 1) continue;
+    const tt = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+    if (tt > 1e-6 && tt <= tmax && (best === null || tt < best)) best = tt;
+  }
+  return best;
+};
+
 // 18. window rows and niches (components-plan item 9): parser, solid query, mesh (ray probes), real walking. Fixtures are in-memory.
 {
   const read = (f) => JSON.parse(fs.readFileSync(path.join(here, 'rooms', f), 'utf8'));
@@ -492,25 +513,6 @@ for (const [name, feel] of feels) {
   const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
   const mesh = buildSurfaces(gr, mat);
 
-  // first hit of a ray with the mesh (two-sided Moller-Trumbore); null when nothing is hit within tmax
-  const rayHit = (m, o, d, tmax) => {
-    let best = null;
-    for (let t = 0; t < m.idx.length; t += 3) {
-      const P = (k) => m.pos.slice(3 * m.idx[t + k], 3 * m.idx[t + k] + 3), a = P(0), b = P(1), c = P(2);
-      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-      const p = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
-      const det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
-      if (Math.abs(det) < 1e-12) continue;
-      const s = [o[0] - a[0], o[1] - a[1], o[2] - a[2]], u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
-      if (u < 0 || u > 1) continue;
-      const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
-      const v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
-      if (v < 0 || u + v > 1) continue;
-      const tt = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
-      if (tt > 1e-6 && tt <= tmax && (best === null || tt < best)) best = tt;
-    }
-    return best;
-  };
 
   report('window', 'the gallery holds four window rows: eight openings, sixteen mouths', wrows(gal()).length === 4 && gr.windowApertures.length === 8 && gr.windowMouths.size === 16, `${gr.windowApertures.length} openings, ${gr.windowMouths.size} mouths`);
 
@@ -625,6 +627,198 @@ for (const [name, feel] of feels) {
     for (let i = 0; i < 2 * 120; i++) { s = step(s, { moveX: 1, moveZ: 1, lookDX: 0, lookDY: 0 }, mid, gw, FIXED_DT); deepest = Math.max(deepest, s.z); if (gw.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap = true; }
     report('window', 'walking diagonally along the window wall slides, never enters an opening, never overlaps', Math.abs(s.x - 3.0) > 0.5 && deepest <= 20.0 - R + 1e-3 && !overlap, `x ${s.x.toFixed(2)} deepest z ${deepest.toFixed(3)}`);
     report('window', 'the cavity is not floor: no ground height inside a window cell, and blocked() stays true there', !Number.isFinite(gw.groundHeight(1.5, 20.7)) && gw.blocked(1.5, 20.7, 0.9, R, CLIMB, BODY), '');
+  }
+}
+// 19. arch openings (components-plan item 10): profile maths, parser, solid query, mesh (ray probes), real walking, four sides, raised exit.
+{
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(here, 'rooms', f), 'utf8'));
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const gal = () => read('component-gallery.room.json');
+  const gr = parseRoom(JSON.stringify(gal())), gw = createWorld(gr), solid = makeSolid(gr);
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const mesh = buildSurfaces(gr, mat);
+  const doorways = (j) => j.objects.filter((o) => o.type === 'doorway');
+  // the circle of an arch from its three numbers, written out here and not taken from the code under test
+  const circ = (W, H, rise) => { const a = W / 2, Rr = (a * a + rise * rise) / (2 * rise); return { a, Rr, spring: H - rise, head: (s) => H - Rr + Math.sqrt(Math.max(0, Rr * Rr - (s - a) ** 2)), half: (h) => Math.sqrt(Rr * Rr - (h - (H - Rr)) ** 2) }; };
+  const ARCH = [
+    { name: 'round dry', x0: 1.5, base: 0.9, W: 2, H: 2.2, rise: 1.0 }, { name: 'segmental dry', x0: 4.5, base: 0.9, W: 2, H: 2.0, rise: 0.5 },
+    { name: 'round wet', x0: 9.5, base: 0.3, W: 2, H: 2.2, rise: 1.0 }, { name: 'segmental wet', x0: 12.5, base: 0.3, W: 2, H: 2.0, rise: 0.5 },
+  ].map((a) => ({ ...a, c: circ(a.W, a.H, a.rise), cx: a.x0 + a.W / 2 }));
+
+  report('arch', 'the gallery holds four arches (4 x 2 cells each); archCells holds 32 cells and each descriptor has the right bounds and floor', gr.arches.length === 4 && gr.archCells.size === 32 && gr.arches.every((a, i) => a.axis === 'x' && near(a.x0, ARCH[i].x0, 1e-9) && near(a.x1, ARCH[i].x0 + 2, 1e-9) && a.z0 === 16 && a.z1 === 17 && near(a.baseY, ARCH[i].base, 1e-6) && a.cells.length === 8), `${gr.arches.length} arches, ${gr.archCells.size} cells`);
+
+  // profile: exact on the circle at its samples, within 5 mm in between, never above the circle, segments of at most 0.25 m
+  {
+    const p = makeArchProfile(2, 2.2, 1), c = circ(2, 2.2, 1), n = p.length - 1;
+    report('arch', 'profile: ends at the spring line, crown exact, left-right symmetric, strictly rising in s, finite, segments of at most 0.25 m', near(p[0][1], 1.2, 1e-12) && near(p[n][1], 1.2, 1e-12) && p[0][0] === 0 && p[n][0] === 2 && p[n / 2][1] === 2.2 && p.every((q, i) => Number.isFinite(q[0]) && Number.isFinite(q[1]) && (i === 0 || q[0] > p[i - 1][0] && Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) <= 0.25 + 1e-9)) && p.every((q, i) => near(q[0], 2 - p[n - i][0], 1e-9) && near(q[1], p[n - i][1], 1e-9)), `${n} segments`);
+    // the error of a chord is measured across the curve (near the jambs the curve is steep, so the same error is larger in height)
+    let worst = 0, outside = 0;
+    for (let k = 0; k <= 800; k++) { const s = 2 * k / 800, h = archHeadAt(p, s), r = Math.hypot(s - 1, h - 1.2); worst = Math.max(worst, 1 - r); if (r > 1 + 1e-9) outside++; }
+    report('arch', 'profile: every point of the polyline is inside the true circle and at most 5 mm from it (measured across the curve); s = 0.5 gives 2.066 m', worst <= 0.005 + 1e-9 && outside === 0 && near(archHeadAt(p, 0.5), 2.066025, 0.015), `worst ${(worst * 1000).toFixed(2)} mm, ${outside} outside`);
+    const wide = archClearSpan(p, 1.0), part = archClearSpan(p, 1.6), h16 = c.half(1.6);
+    report('arch', 'archClearSpan: whole width at or below the spring line, the circle\'s chord at 1.6 m, nothing at or above the crown', wide[0] === 0 && wide[1] === 2 && near(part[0], 1 - h16, 0.003) && near(part[1], 1 + h16, 0.003) && archClearSpan(p, 2.2) === null && archClearSpan(p, 3) === null, `[${part[0].toFixed(4)}, ${part[1].toFixed(4)}] (want ${(1 - h16).toFixed(4)}..${(1 + h16).toFixed(4)})`);
+    const throws = (...a) => { try { makeArchProfile(...a); return false; } catch (e) { return e instanceof RangeError; } };
+    report('arch', 'profile: rise above half the width, rise 0, width 1e20 and NaN are rejected before any tessellation', throws(2, 2.2, 1.5) && throws(2, 2.2, 0) && throws(1e20, 2.2, 1) && throws(2, 2.2, NaN) && throws(2, 1, 1), '');
+  }
+
+  // parser: the message names the room, the object's index in the file, the type and the field
+  const bad = (name, n, edit, ...needles) => {
+    const j = gal(), o = doorways(j)[n];
+    edit(o, j);
+    const { msg } = load(j);
+    report('arch', name, !!msg && ['component-gallery', `object ${j.objects.indexOf(o)}`, '(doorway)', ...needles].every((x) => msg.includes(x)), msg || 'no error');
+  };
+  const rowSet = (rows, r, c, ch) => { rows[r] = rows[r].slice(0, c) + ch + rows[r].slice(c + 1); };
+  const ok = (name, edit, extra = () => true) => { const j = gal(); edit(doorways(j)[2], j); const { room: rm, msg } = load(j); report('arch', name, !!rm && extra(rm), msg || 'loads'); };
+  bad('archRise -0.1 is rejected', 2, (o) => { o.archRise = -0.1; }, 'archRise');
+  bad('archRise 1e-20 is rejected', 2, (o) => { o.archRise = 1e-20; }, 'archRise', '0.001');
+  bad('a rise above half the width is rejected', 2, (o) => { o.archRise = 1.5; }, 'archRise', 'width');
+  bad('a spring line below 0.001 m (height = archRise) is rejected', 2, (o) => { o.height = 1.0; }, 'height', 'archRise');
+  bad('a crown above the ceiling is rejected', 2, (o) => { o.height = 3.7; }, 'height', 'ceiling');
+  bad('width 1e20 is rejected at once', 2, (o) => { o.width = 1e20; }, 'width');
+  bad('cell 1e20 is rejected at once', 2, (o) => { o.cell = [1e20, 32]; }, 'cell');
+  bad('a width that is not whole cells is rejected', 2, (o) => { o.width = 0.75; }, 'width', 'cells');
+  bad('a wall that is thicker at one side of the arch is rejected', 2, (o, j) => rowSet(j.grids.plan, 34, 4, '#'), 'equally thick');
+  bad('a floor that is not flat under the arch is rejected', 2, (o, j) => rowSet(j.grids.floor, 33, 4, '7'), 'not flat');
+  bad('a missing jamb (floor beside the arch) is rejected', 2, (o, j) => { rowSet(j.grids.plan, 32, 2, '.'); rowSet(j.grids.plan, 33, 2, '.'); }, 'solid wall');
+  bad('a ramp cell at a mouth is rejected', 2, (o, j) => j.objects.push({ type: 'ramp', x: [3, 4], z: [31, 31], dir: 'S', from: 0.9, to: 0.9 }), 'ramp');
+  {
+    const j = gal(); j.objects.push({ type: 'ramp', x: [3, 4], z: [32, 33], dir: 'S', from: 0.9, to: 0.9 }); const { msg } = load(j);
+    report('arch', 'a ramp inside the arch is rejected', !!msg && msg.includes('ramp') && msg.includes('doorway'), msg || 'no error');
+  }
+  for (const first of [false, true]) { // another doorway that carves the jamb: the answer does not depend on the order of the objects
+    const j = gal(), d = { type: 'doorway', cell: [2, 32], side: 'N', width: 0.5, height: 2.0 };
+    if (first) j.objects.splice(0, 0, d); else j.objects.push(d);
+    const { msg } = load(j);
+    report('arch', `another doorway that carves the jamb is rejected (${first ? 'listed first' : 'listed last'})`, !!msg && msg.includes('solid wall') && msg.includes('component-gallery'), msg || 'no error');
+  }
+  ok('archRise 0 is the old flat doorway: three arches left, the cells stay carved', (o) => { o.archRise = 0; }, (rm) => rm.arches.length === 3 && rm.doorHeights.size === 12 + 24 + 8);
+  ok('a crown exactly at the ceiling loads, and no triangle degenerates there', (o) => { o.height = 3.6; }, (rm) => {
+    const m = buildSurfaces(rm, mat); let flat = 0;
+    for (let t = 0; t < m.idx.length; t += 3) { const P = (k) => m.pos.slice(3 * m.idx[t + k], 3 * m.idx[t + k] + 3), a = P(0), b = P(1), c = P(2); const e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]); const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; if (Math.hypot(...cr) < 1e-10) flat++; }
+    return flat === 0;
+  });
+  ok('two flat floors of different height at the two mouths are allowed', (o, j) => { for (const r of [34, 35]) for (const c of [3, 4, 5, 6]) rowSet(j.grids.floor, r, c, '8'); });
+
+  // a 5 mm chord error across the curve is 0.005 / cos(angle from vertical) in height: the margin of a probe below the curve
+  const vmargin = (A, s) => 0.005 / Math.max(0.05, (A.c.head(s) - (A.H - A.c.Rr)) / A.c.Rr) + 0.003;
+  // solid query: free under the curve, solid above it and beside it, the same along the whole passage
+  {
+    let wrong = [];
+    for (const A of ARCH) for (const z of [16.1, 16.5, 16.9]) {
+      const at = (s, y) => solid(A.x0 + s, A.base + y, z);
+      if (at(1.0, A.c.head(1.0) - 0.01) || !at(1.0, A.c.head(1.0) + 0.01) || !at(1.0, A.H + 0.2)) wrong.push(`${A.name} crown z ${z}`);
+      for (const s of [0.05, 0.1, 0.3, 0.5, 0.75, 1.25, 1.5, 1.7, 1.95]) { const h = A.c.head(s); if (at(s, h - vmargin(A, s)) || !at(s, h + 0.003)) wrong.push(`${A.name} s ${s} z ${z}`); }
+      if (!solid(A.x0 - 0.1, A.base + 1.0, z) || !solid(A.x0 + 2.1, A.base + 1.0, z) || !solid(A.x0 + 1, A.base - 0.1, z)) wrong.push(`${A.name} jamb/floor z ${z}`);
+    }
+    report('arch', 'solid query: free just under the true curve and solid just above it at nine lateral positions, in all four arches and along the passage (not the crown height)', !wrong.length, wrong.slice(0, 4).join('; ') || '4 arches x 3 depths x 9 positions');
+    const A = ARCH[0];
+    report('arch', 'solid query: the examples (round dry: crown 3.1 m, spring line 2.1 m, floor 0.9 m)', !solid(2.5, 2.8, 16.5) && solid(2.5, 3.2, 16.5) && solid(1.6, 2.8, 16.5) && !solid(1.6, 2.0, 16.5) && solid(1.4, 2.0, 16.5) && solid(2.5, 0.8, 16.5), '');
+  }
+
+  // mesh: a ray along the passage passes under the curve and meets the wall face above it, at every lateral position
+  {
+    const wrong = [];
+    for (const A of ARCH) for (const s of [0.1, 0.15, 0.5, 1.0, 1.4, 1.85, 1.95]) {
+      const x = A.x0 + s, y0 = A.base + A.c.head(s);
+      if (y0 + 0.03 >= 4.5) continue;
+      for (const [z0, d] of [[17.6, -1], [15.4, 1]]) {
+        const under = rayHit(mesh, [x, y0 - 0.03, z0], [0, 0, d], 2.4), over = rayHit(mesh, [x, y0 + 0.03, z0], [0, 0, d], 2.4);
+        if (under !== null) wrong.push(`${A.name} s ${s} under, hit ${under.toFixed(2)}`);
+        if (over === null || !near(over, 0.6, 2e-3)) wrong.push(`${A.name} s ${s} over, ${over}`);
+      }
+      const up = rayHit(mesh, [x, A.base + 0.5, 16.5], [0, 1, 0], 3.5);
+      if (up === null || !near(up, A.c.head(s) - 0.5, vmargin(A, s))) wrong.push(`${A.name} s ${s} soffit ${up}`);
+    }
+    for (const A of ARCH) { const side = rayHit(mesh, [A.x0 - 0.2, A.base + 1.0, 17.6], [0, 0, -1], 2.4); if (side === null || !near(side, 0.6, 2e-3)) wrong.push(`${A.name} jamb outside ${side}`); }
+    report('arch', 'mesh rays: under the curve nothing is hit through the whole wall, 3 cm above it the wall face at 0.6 m, the soffit height matches the circle, from both sides', !wrong.length, wrong.slice(0, 4).join('; ') || '4 arches x 7 positions x 2 sides');
+  }
+  {
+    let degenerate = 0, inward = 0, soffit = 0, soffitBad = 0, nonFinite = [m => m.pos, m => m.nor, m => m.uv, m => m.col].filter((f) => f(mesh).some((v) => !Number.isFinite(v))).length, badIdx = mesh.idx.filter((i) => i < 0 || i >= mesh.pos.length / 3).length;
+    const lens = [mesh.pos.length / 3, mesh.nor.length / 3, mesh.col.length / 3, mesh.uv.length / 2];
+    for (let t = 0; t < mesh.idx.length; t += 3) {
+      const P = (k) => mesh.pos.slice(3 * mesh.idx[t + k], 3 * mesh.idx[t + k] + 3), a = P(0), b = P(1), c = P(2), nrm = mesh.nor.slice(3 * mesh.idx[t], 3 * mesh.idx[t] + 3);
+      const e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]), cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      const cen = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+      const A = ARCH.find((q) => cen[0] > q.x0 - 0.01 && cen[0] < q.x0 + 2.01 && cen[2] > 15.99 && cen[2] < 17.01);
+      if (!A) continue;
+      if (Math.hypot(...cr) < 1e-10) degenerate++;
+      if (cr[0] * nrm[0] + cr[1] * nrm[1] + cr[2] * nrm[2] <= 0) inward++;
+      if (cen[2] > 16.001 && cen[2] < 16.999 && cen[1] > A.base + A.c.spring + 0.02) { soffit++; const toCentre = [A.cx - cen[0], A.base + A.c.spring - 0.3 - cen[1], 0]; if (nrm[0] * toCentre[0] + nrm[1] * toCentre[1] <= 0) soffitBad++; }
+    }
+    report('arch', 'mesh: attributes agree in length, every number finite, indices valid; no flat triangle, none wound against its normal near the arches', nonFinite === 0 && badIdx === 0 && lens.every((l) => l === lens[0]) && degenerate === 0 && inward === 0, `flat ${degenerate}, inward ${inward}, non-finite ${nonFinite}, bad indices ${badIdx}`);
+    report('arch', 'mesh: every soffit triangle faces into the opening', soffit > 100 && soffitBad === 0, `${soffit} soffit triangles, ${soffitBad} facing away`);
+  }
+
+  // real walking, from z 14.8 through the wall z 16-17 (the columns are at z 13 to 14)
+  {
+    const trip = (feel, x, z0, yaw, A, secs = 5) => {
+      let s = initialState(gw, x, z0, gw.groundHeight(x, z0) + feel.eyeHeight, yaw, 0), overlap = 0, indep = 0;
+      for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+        s = step(s, FWD, feel, gw, FIXED_DT);
+        if (gw.blocked(s.x, s.z, s.y, feel.radius - 1e-4, feel.stepHeight, feel.eyeHeight)) overlap++;
+        if (s.z >= 16 && s.z <= 17) { // independent clearance while the centre is inside the tunnel: the circle against the written-out circle of the arch
+          const head = s.y - A.base + feel.eyeHeight;
+          if (head > A.c.spring + 1e-6 && (head >= A.H || Math.abs(s.x - A.cx) > A.c.half(head) - feel.radius + 0.004)) indep++;
+        }
+      }
+      return { s, overlap, indep };
+    };
+    const [rd, sg, rw] = [ARCH[0], ARCH[1], ARCH[2]];
+    for (const [label, A, dx] of [['round dry, centre', rd, 0], ['round dry, 0.60 m off the axis', rd, 0.6], ['segmental dry, centre', sg, 0], ['round wet, centre', rw, 0]]) {
+      const r = trip(mid, A.cx + dx, 14.8, Math.PI, A);
+      report('arch', `walking south through the arch (${label}) gets to the other side; the circle never overlaps the curve`, r.s.z > 17 + R && r.overlap === 0 && r.indep === 0, `end z ${r.s.z.toFixed(2)} x ${r.s.x.toFixed(2)}, overlaps ${r.overlap}, clearance breaks ${r.indep}`);
+    }
+    const edge = rd.c.half(1.6) - R;
+    { const r = trip(mid, rd.cx + 0.75, 14.8, Math.PI, rd); report('arch', 'walking in 0.75 m off the axis: the curve pushes the body in; it ends inside the clear stretch (|dx| <= 0.667 m)', r.s.z > 17 + R && Math.abs(r.s.x - rd.cx) <= edge + 0.004 && r.overlap === 0 && r.indep === 0, `end z ${r.s.z.toFixed(2)} x offset ${(r.s.x - rd.cx).toFixed(3)} (limit ${edge.toFixed(3)}), overlaps ${r.overlap}, clearance breaks ${r.indep}`); }
+    { const r = trip({ ...mid, eyeHeight: 1.2 }, rd.cx + 0.7, 14.8, Math.PI, rd); report('arch', 'a 1.2 m body 0.7 m off the axis passes without being pushed (below the spring line the whole width is clear)', r.s.z > 17 + R && near(r.s.x, rd.cx + 0.7, 0.01) && r.overlap === 0, `end x offset ${(r.s.x - rd.cx).toFixed(3)}`); }
+    { const r = trip({ ...mid, eyeHeight: 2.4 }, rd.cx, 14.8, Math.PI, rd); report('arch', 'a 2.4 m body (above the crown) stops at the mouth: z = 16 - radius', near(r.s.z, 16 - R, 2e-3) && r.overlap === 0, `end z ${r.s.z.toFixed(3)}`); }
+    { const r = trip(mid, rd.cx, 18.5, 0, rd); report('arch', 'the way back (north through the arch) works the same', r.s.z < 16 - R && r.overlap === 0 && r.indep === 0, `end z ${r.s.z.toFixed(2)}`); }
+    const F = BODY, base = rd.base;
+    report('arch', 'blocked(): in the middle of one cell, 0.656 m off the axis is free and 0.676 m blocked (the cell is not blocked as a whole); a 1.2 m body and bodyHeight 0 are free at 0.9 m', !gw.blocked(rd.cx + edge - 0.01, 16.5, base, R, CLIMB, F) && gw.blocked(rd.cx + edge + 0.01, 16.5, base, R, CLIMB, F) && !gw.blocked(rd.cx + 0.4, 16.5, base, R, CLIMB, F) && !gw.blocked(rd.cx + 0.7, 16.5, base, R, CLIMB, 1.2) && !gw.blocked(rd.cx + 0.7, 16.5, base, R, CLIMB, 0), `edge ${edge.toFixed(4)}`);
+  }
+
+  // all four sides: one small room each, the arch 2 m wide, round, floor 0
+  {
+    const sides = { N: { cell: [5, 7], axis: 'x', b: [2.5, 4.5, 3.5, 4.5], from: (l, p) => [l, p], o: [3.0, 1, 0, 1], d: [0, 0, 1] }, S: { cell: [5, 8], axis: 'x', b: [2.5, 4.5, 3.5, 4.5], from: (l, p) => [l, p], o: [5.0, 1, 0, -1], d: [0, 0, -1] }, E: { cell: [8, 5], axis: 'z', b: [3.5, 4.5, 2.5, 4.5], from: (l, p) => [p, l], o: [5.0, 1, 0, -1], d: [-1, 0, 0] }, W: { cell: [7, 5], axis: 'z', b: [3.5, 4.5, 2.5, 4.5], from: (l, p) => [p, l], o: [3.0, 1, 0, 1], d: [1, 0, 0] } };
+    const c = circ(2, 2.2, 1), out = [];
+    for (const [side, S] of Object.entries(sides)) {
+      const N = 15, band = side === 'N' || side === 'S' ? (x, z) => z === 7 || z === 8 : (x, z) => x === 7 || x === 8;
+      const plan = Array.from({ length: N }, (_, z) => Array.from({ length: N }, (_, x) => (x === 0 || z === 0 || x === N - 1 || z === N - 1 || band(x, z) ? '#' : '.')).join(''));
+      const { room: rm, msg } = load({ id: `arch-${side}`, unit: 0.5, ceiling: 4, grids: { plan }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1.5, 1.6, 1.5], look: [3.5, 1.6, 3.5] }, { type: 'doorway', cell: S.cell, side, width: 2.0, height: 2.2, archRise: 1.0 }] });
+      if (!rm) { out.push(`${side}: ${msg}`); continue; }
+      const a = rm.arches[0], w = createWorld(rm), sd = makeSolid(rm), m = buildSurfaces(rm, mat);
+      if (!a || a.axis !== S.axis || ![a.x0, a.x1, a.z0, a.z1].every((v, i) => near(v, S.b[i], 1e-9))) { out.push(`${side} bounds ${a && [a.x0, a.x1, a.z0, a.z1]}`); continue; }
+      const P = (l, p) => S.from(l, p), lat = (s) => 2.5 + s, mid2 = side === 'N' || side === 'S' ? 4.0 : 4.0;
+      const sol = (s, y, p = mid2) => sd(...[P(lat(s), p)[0], y, P(lat(s), p)[1]]);
+      if (sol(1.0, 2.0) || !sol(1.0, 2.3) || sol(0.1, c.head(0.1) - 0.01) || !sol(0.1, c.head(0.1) + 0.01) || !sol(-0.1, 1.0)) out.push(`${side} solid`);
+      const bl = (off) => { const [x, z] = P(lat(1.0 + off), mid2); return w.blocked(x, z, 0, R, CLIMB, 1.6); };
+      if (bl(0.6) || !bl(0.75) || bl(-0.6) || !bl(-0.75) || bl(0)) out.push(`${side} blocked`);
+      const base = P(lat(1.0), 0), o = side === 'N' ? [base[0], 0, 3.0] : side === 'S' ? [base[0], 0, 5.0] : side === 'E' ? [5.0, 0, base[1]] : [3.0, 0, base[1]];
+      const ray = (y) => rayHit(m, [o[0], y, o[2]], S.d, 1.9), up = rayHit(m, [P(lat(1.0), 4.0)[0], 0.5, P(lat(1.0), 4.0)[1]], [0, 1, 0], 3);
+      if (ray(1.8) !== null || !near(ray(2.4), 0.5, 2e-3) || up === null || !near(up, 1.7, 1e-6)) out.push(`${side} mesh ${ray(1.8)} ${ray(2.4)} ${up}`);
+      const lightOk = rm.sources.length === 1;
+      if (!lightOk) out.push(`${side} sources`);
+    }
+    report('arch', 'all four sides (N S E W) work: descriptor bounds and axis, solid under/over the curve, off-axis blocking on both sides, rays through and onto the wall, soffit at the crown', !out.length, out.join('; ') || '4 sides');
+  }
+
+  // a raised exit: the body that steps up inside the arch raises its head with its feet (item 7, C8, for an arch)
+  {
+    const plan = ['##########', '#........#', '#........#', '##########', '##########', '#........#', '#........#', '##########'];
+    const floor = ['0000000000', '0000000000', '0000000000', '0000000000', '0000000000', '2222222222', '2222222222', '2222222222'];
+    const mk = () => ({ id: 'arch-step', unit: 0.5, ceiling: 4, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, { type: 'doorway', cell: [3, 3], side: 'N', width: 2.0, height: 1.8, archRise: 1.0 }] });
+    const { room: rm, msg } = load(mk()), w = rm && createWorld(rm);
+    if (!rm) report('arch', 'raised-exit fixture loads', false, msg);
+    else {
+      let s = initialState(w, 2.5, 1.0, w.groundHeight(2.5, 1.0) + BODY, Math.PI, 0), overlap = 0, past = false;
+      for (let i = 0; i < 6 * 120; i++) { s = step(s, FWD, mid, w, FIXED_DT); if (w.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (s.z > 2.5 + R) past = true; }
+      report('arch', 'raised exit: walking through the arch onto a floor 0.3 m higher never leaves the head inside the curve (every step is clear)', overlap === 0, `${overlap} overlapping steps, got past the wall: ${past}, end z ${s.z.toFixed(2)} y ${s.y.toFixed(2)}`);
+      const open = rm.arches[0];
+      report('arch', 'raised exit: the fixture really has the exit 0.3 m above the arch floor and a crown of 1.8 m', near(w.groundHeight(2.5, 3.2), 0.3, 1e-6) && near(open.baseY, 0, 1e-9) && near(archHeadAt(open.profile, 1.0), 1.8, 1e-9), '');
+    }
   }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);

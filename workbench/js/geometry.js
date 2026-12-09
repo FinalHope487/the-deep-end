@@ -5,6 +5,7 @@ import { tileUV } from './kit/tile-uv.js';
 import { windowContains, mouthKey } from './window-row.js';
 import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
 import { createWorld } from './move/world.js';
+import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
 
@@ -29,7 +30,10 @@ export function makeSolid(room) {
     if (cx < 0 || cz < 0 || cx >= w || cz >= d) return false;
     const i = cz * w + cx, g = grid[i];
     if (g === 0) {
-      if (y < ground(x, z) || (dh.has(i) && y > ground(x, z) + dh.get(i))) return true;
+      if (y < ground(x, z)) return true;
+      const arch = room.archCells.get(i);
+      if (arch) { if (y > arch.baseY + archHeadAt(arch.profile, archLateral(arch, x, z))) return true; } // the curved head, not its crown
+      else if (dh.has(i) && y > ground(x, z) + dh.get(i)) return true;
       const cs = columnsAt.get(i);
       return cs !== undefined && cs.some((c) => columnContains(c, x, y, z));
     }
@@ -72,6 +76,46 @@ export function buildSurfaces(room, mat) {
     }
   }
 
+  // one vertex per call; returns its index
+  const vert = (p, n, c, st) => { pos.push(...p); nor.push(...n); col.push(...c); uv.push(...st); return pos.length / 3 - 1; };
+  // a triangle whose winding agrees with the vertex normal n
+  const tri = (a, b, c, n) => {
+    const P = (k) => pos.slice(3 * k, 3 * k + 3), pa = P(a), pb = P(b), pc = P(c);
+    const e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+    const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
+  };
+  // one flat triangle with its own vertices (tile UVs as for quad)
+  function flatTri(p0, p1, p2, n) {
+    const axis = Math.abs(n[0]) > 0.5 ? 0 : Math.abs(n[1]) > 0.5 ? 1 : 2, c = colorFor(n);
+    const v = (p) => vert(p, n, c, tileUV(p[0], p[1], p[2], axis, mat.tileSize));
+    tri(v(p0), v(p1), v(p2), n);
+  }
+  // Arches (item 10; future face classes: curved head `soffit`, the wall above a mouth `lintel`, side faces `reveal`).
+  // The curved head under one cell: one strip per profile segment, extruded over the cell's depth along the passage.
+  function archSoffit(arch, cx, cz) {
+    const across = arch.axis === 'x', s0 = across ? cx * u - arch.x0 : cz * u - arch.z0;
+    const sl = archProfileSlice(arch.profile, s0, s0 + u);
+    for (let k = 0; k + 1 < sl.length; k++) {
+      const [sa, ha] = sl[k], [sb, hb] = sl[k + 1], ds = sb - sa, dy = hb - ha, len = Math.hypot(ds, dy);
+      if (len < 1e-9) continue;
+      if (across) quad([arch.x0 + sa, arch.baseY + ha, cz * u], [ds, dy, 0], [0, 0, u], [dy / len, -ds / len, 0]);
+      else quad([cx * u, arch.baseY + ha, arch.z0 + sa], [0, dy, ds], [u, 0, 0], [0, -ds / len, dy / len]);
+    }
+  }
+  // The wall face of an ordinary cell (cx,cz) that looks at an arch cell: everything from the curve up to `top`.
+  function archMouth(arch, cx, cz, dx, dz, top) {
+    const across = arch.axis === 'x', s0 = across ? cx * u - arch.x0 : cz * u - arch.z0;
+    const fixed = across ? (dz === 1 ? (cz + 1) * u : cz * u) : (dx === 1 ? (cx + 1) * u : cx * u);
+    const P = (s, y) => (across ? [arch.x0 + s, y, fixed] : [fixed, y, arch.z0 + s]);
+    const n = [-dx, 0, -dz], sl = archProfileSlice(arch.profile, s0, s0 + u);
+    for (let k = 0; k + 1 < sl.length; k++) {
+      const [sa, ha] = sl[k], [sb, hb] = sl[k + 1], ya = arch.baseY + ha, yb = arch.baseY + hb, ymax = Math.max(ya, yb);
+      if (top - ymax > 1e-6) { const o = P(sa, ymax), e = P(sb, ymax); quad(o, [e[0] - o[0], 0, e[2] - o[2]], [0, top - ymax, 0], n); }
+      if (Math.abs(ya - yb) > 1e-9) flatTri(P(sa, ya), P(sb, yb), P(ya < yb ? sa : sb, ymax), n); // between the curve and the rectangle
+    }
+  }
+
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (let cz = 0; cz < room.d; cz++) {
     for (let cx = 0; cx < room.w; cx++) {
@@ -83,8 +127,8 @@ export function buildSurfaces(room, mat) {
         const y00 = h(x0, z0), y10 = h(x0 + u, z0), y01 = h(x0, z0 + u), y11 = h(x0 + u, z0 + u);
         const ay = y10 - y00, by = y01 - y00, nl = Math.hypot(ay * u, u * u, by * u);
         quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl]);
-        const top = topAt(cx, cz);
-        quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0]);
+        const top = topAt(cx, cz), arch = room.archCells.get(cz * room.w + cx);
+        if (arch) archSoffit(arch, cx, cz); else quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0]);
         const ramped = world.isRamp(cx, cz);
         for (const [dx, dz] of dirs) {
           const nc = cellAt(room, cx + dx, cz + dz);
@@ -94,16 +138,21 @@ export function buildSurfaces(room, mat) {
           const edge = dx === 1 ? { o: [x0 + u, eh, z0], a: [0, 0, u] } : dx === -1 ? { o: [x0, eh, z0], a: [0, 0, u] }
             : dz === 1 ? { o: [x0, eh, z0 + u], a: [u, 0, 0] } : { o: [x0, eh, z0], a: [u, 0, 0] };
           const n = [-dx, 0, -dz];
-          if (nc === '.') { // lintel face: this cell is higher than its doorway neighbour
+          const narch = nc === '.' ? room.archCells.get((cz + dz) * room.w + cx + dx) : undefined;
+          if (narch) { // an arch cell next to this one: the face is cut along the curve (arch to arch: no face)
+            if (!arch && (narch.axis === 'x' ? dz !== 0 : dx !== 0)) archMouth(narch, cx, cz, dx, dz, top);
+          } else if (nc === '.') { // lintel face: this cell is higher than its doorway neighbour
             const nt = topAt(cx + dx, cz + dz);
             if (nt < top - 1e-6) quad([edge.o[0], nt, edge.o[2]], edge.a, [0, top - nt, 0], n);
           }
           if (nc === '#') {
+            // beside an arch the wall ends at the spring line: the head height at this edge, not the crown
+            const wallTop = arch && (arch.axis === 'x' ? dx !== 0 : dz !== 0) ? arch.baseY + archHeadAt(arch.profile, archLateral(arch, edge.o[0], edge.o[2])) : top;
             const win = room.windowMouths.get(mouthKey((cz + dz) * room.w + cx + dx, dx, dz)); // a window or niche mouth: the wall is cut
-            if (!win) quad(edge.o, edge.a, [0, top - eh, 0], n);
+            if (!win) quad(edge.o, edge.a, [0, wallTop - eh, 0], n);
             else {
               if (win.sill > eh) quad(edge.o, edge.a, [0, win.sill - eh, 0], n);
-              if (win.head < top) quad([edge.o[0], win.head, edge.o[2]], edge.a, [0, top - win.head, 0], n);
+              if (win.head < wallTop) quad([edge.o[0], win.head, edge.o[2]], edge.a, [0, wallTop - win.head, 0], n);
             }
           } else if (nc === '=') {
             const op = room.openings.get((cz + dz) * room.w + (cx + dx));
@@ -146,15 +195,6 @@ export function buildSurfaces(room, mat) {
   }
   // Columns (item 8). Sides are `wall`, an exposed top is `floor`; item 5 adds the face class tag next to these colours.
   const normalize = (v) => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
-  // one vertex per call; returns its index
-  const vert = (p, n, c, st) => { pos.push(...p); nor.push(...n); col.push(...c); uv.push(...st); return pos.length / 3 - 1; };
-  // a triangle whose winding agrees with the vertex normal n
-  const tri = (a, b, c, n) => {
-    const P = (k) => pos.slice(3 * k, 3 * k + 3), pa = P(a), pb = P(b), pc = P(c);
-    const e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-    const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-    if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
-  };
   for (const c of room.columns) {
     const [cx, cz] = c.center, y0 = c.baseY, y1 = columnTop(c), h0 = c.baseSize / 2, h1 = c.topSize / 2;
     if (c.shape === 'square') {
