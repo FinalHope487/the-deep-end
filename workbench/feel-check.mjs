@@ -43,7 +43,7 @@ for (const [name, feel] of feels) {
     const intent = { moveX: 0.3, moveZ: 1, lookDX: 0.004, lookDY: 0 };
     s = run(feel, s, intent, 60, (t) => {
       if (![t.x, t.y, t.z, t.vx, t.vz, t.vy, t.eye, t.bob].every(Number.isFinite)) { bad = 'NaN'; return true; }
-      if (world.blocked(t.x, t.z, t.y, r - 1e-4, 1e9)) { bad = `in a wall at ${t.x.toFixed(2)},${t.z.toFixed(2)}`; return true; }
+      if (world.blocked(t.x, t.z, t.y, r - 1e-4, 1e9, feel.eyeHeight)) { bad = `in a wall at ${t.x.toFixed(2)},${t.z.toFixed(2)}`; return true; }
       return false;
     });
     report(name, 'no NaN and never inside a wall (60 s turning run)', !bad, bad || `end ${s.x.toFixed(2)},${s.z.toFixed(2)}`);
@@ -261,7 +261,7 @@ for (const [name, feel] of feels) {
 
     const bad = Object.entries(gr.cameras).filter(([, c]) => {
       const [x, z] = [c.pos[0], c.pos[2]], g = gw.groundHeight(x, z);
-      return !Number.isFinite(g) || !c.pos.every(Number.isFinite) || gw.blocked(x, z, g, mid.radius, mid.stepHeight) || c.pos[1] < g + 1.0 || c.pos[1] > gr.ceiling - 0.3;
+      return !Number.isFinite(g) || !c.pos.every(Number.isFinite) || gw.blocked(x, z, g, mid.radius, mid.stepHeight, c.pos[1] - g) || c.pos[1] < g + 1.0 || c.pos[1] > gr.ceiling - 0.3;
     }).map(([n]) => n);
     report('gallery', 'every camera stands on floor, clear of walls, 1 m or more above the floor and below the ceiling', !bad.length, bad.join(', ') || `${Object.keys(gr.cameras).length} cameras`);
 
@@ -337,6 +337,18 @@ for (const [name, feel] of feels) {
   stops('a doorway on a floor raised 0.3 m (top 1.7 m above 0) stops the body', low(1.4, (j) => setDigit(zeros(j), 14, 15, 6, 9, 2)), mid);
   stops('stepping up 0.3 m before a doorway with a 1.8 m top stops the body (feet 0.3 + 1.6 m > 1.8 m)', low(1.8, (j) => setDigit(zeros(j), 10, 13, 6, 9, 2)), mid);
   passes('a doorway exactly as high as the body is passed', low(1.6), mid);
+  {
+    // exit floor 0.3 m higher than the doorway floor, top 1.8 m: when the feet rise onto it the head (1.9 m) is above the top.
+    // The body must never be left overlapping the doorway in that state, and it still gets out.
+    const json = low(1.8, (j) => setDigit(zeros(j), 16, 19, 6, 9, 2));
+    const rm = parseRoom(JSON.stringify(json)), wd = createWorld(rm);
+    let s = initialState(wd, 5.0, 4.0, wd.groundHeight(5.0, 4.0) + mid.eyeHeight, -Math.PI / 2, 0), bad = null;
+    for (let i = 0; i < 6 * 120; i++) {
+      s = step(s, FWD, mid, wd, FIXED_DT);
+      if (!bad && wd.blocked(s.x, s.z, s.y, mid.radius - 1e-4, mid.stepHeight, mid.eyeHeight)) bad = `step ${i}: x ${s.x.toFixed(3)} feet ${s.y.toFixed(3)}`;
+    }
+    report('door-adv', 'stepping onto a higher floor at the exit never leaves the body inside a doorway it does not fit under, and the body gets out', !bad && s.x > 8.0 + mid.radius, bad || `end x ${s.x.toFixed(2)}`);
+  }
   {
     const lo = parseRoom(JSON.stringify(low(1.4))), hi = parseRoom(JSON.stringify(low(2.6)));
     const a = createWorld(lo).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight, mid.eyeHeight), b = createWorld(hi).blocked(7.5, 4.0, 0, mid.radius, mid.stepHeight, mid.eyeHeight);

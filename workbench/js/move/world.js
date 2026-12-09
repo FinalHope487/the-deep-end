@@ -38,7 +38,11 @@ export function createWorld(room) {
     const floorY = cellHeight(cx, cz, qx, qz);
     if (floorY > feetY + climb) return true;
     const doorH = room.doorHeights.get(cz * w + cx);
-    return doorH !== undefined && bodyHeight > 0 && Math.max(feetY, floorY) + bodyHeight > floorY + doorH + 1e-6;
+    if (doorH === undefined || !(bodyHeight > 0)) return false;
+    // the floor under the circle centre counts too: a body that is about to step onto higher ground raises its head with its feet
+    const under = groundHeight(x, z);
+    const supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+    return Math.max(feetY, floorY, supportY) + bodyHeight > floorY + doorH + 1e-6;
   }
 
   function touching(x, z, r) {
