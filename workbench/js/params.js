@@ -51,6 +51,13 @@ export const PARAMS = {
     r('roughness', 'Roughness', 'surface', 0, 1, 0.01, 0.5),
     r('bump', 'Grout depth', 'surface', 0, 3, 0.05, 1, 'advanced'),
   ],
+  finish: [
+    r('gradeStrength', 'Grade strength', 'colour grade', 0, 1, 0.01, 0),
+    r('gradeContrast', 'Contrast', 'colour grade', 0, 2, 0.01, 1),
+    r('gradeSaturation', 'Saturation', 'colour grade', 0, 2, 0.01, 1),
+    c('gradeTint', 'Grade tint', 'colour grade', [1, 1, 1]),
+    s('postAA', 'Additional anti-aliasing', 'anti-aliasing', ['off', 'edge'], 'off'),
+  ],
   feel: [
     r('walkSpeed', 'Walk speed (m/s)', 'pace', 0.5, 6, 0.1, 2.2),
     r('accel', 'Speed up (m/s^2)', 'pace', 2, 60, 1, 10),
@@ -83,6 +90,7 @@ export function fillDefaults(kind, preset) {
 
 // Problems of a whole preset as read from a file (before fillDefaults): a strict kind must name every key; every key present must be valid.
 export function checkPreset(kind, preset) {
+  if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return [`${kind} preset must be an object`];
   const out = [], known = new Set(PARAMS[kind].map((e) => e.key));
   for (const k of Object.keys(preset)) if (!known.has(k)) out.push(`${kind} preset: key "${k}" is not in the table`);
   for (const e of PARAMS[kind]) {

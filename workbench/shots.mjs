@@ -79,7 +79,7 @@ if (args.includes('--serve')) {
       shots[cam] = await page.evaluate(() => window.__wb.still(4.0));
       console.log(`captured ${cam}`);
     }
-    const ids = `${sheetJson.room} | light ${sheetJson.light} | water ${sheetJson.water} | material ${sheetJson.material}`;
+    const ids = `${sheetJson.room} | light ${sheetJson.light} | water ${sheetJson.water} | material ${sheetJson.material}${sheetJson.finish === undefined ? '' : ` | finish ${sheetJson.finish}`}`;
     const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
     const cell = (cam) => `<div style="width:444px"><img src="${shots[cam]}" style="width:444px;height:450px;display:block"><div style="padding:2px 6px;height:20px">${esc(cam)}</div></div>`;
     const rowsHtml = bases.map((b) => `<div style="display:flex">${cell(`${b}-dry`)}${cell(`${b}-wet`)}</div>`).join('');
@@ -111,7 +111,7 @@ if (args.includes('--serve')) {
     const info = await page.evaluate(() => ({ room: window.__wb.room.id, ref: window.__wb.room.ref, sheet: window.__wb.sheet, gl: window.__wb.glRenderer, verts: window.__wb.vertices }));
     const ft = await page.evaluate(() => window.__wb.measure(300, 30));
     const shot = await page.evaluate(() => window.__wb.still(4.0));
-    const ids = `${info.sheet.room} | light ${info.sheet.light} | water ${info.sheet.water} | material ${info.sheet.material}`;
+    const ids = `${info.sheet.room} | light ${info.sheet.light} | water ${info.sheet.water} | material ${info.sheet.material}${info.sheet.finish === undefined ? '' : ` | finish ${info.sheet.finish}`}`;
     const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
     const stats = `frame mean ${ft.mean.toFixed(1)} ms  p99 ${ft.p99.toFixed(1)} ms  (render cost, 300 frames)`;
 

@@ -8,6 +8,7 @@ import { createStats } from './stats.js';
 import { createTileMaterial } from './kit/tile.js';
 import { addSun } from './kit/sun.js';
 import { createWater } from './kit/water.js';
+import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { computeIndirect } from './kit/indirect.js';
 import { fillDefaults, checkPreset } from './params.js';
@@ -37,8 +38,10 @@ async function boot() {
   const sheet = await getJSON(`/sheets/${encodeURIComponent(q.get('sheet'))}.json`);
   const room = parseRoom(await getText(`/rooms/${encodeURIComponent(sheet.room)}.room.json`));
   const fog = createRoomFog(room.fog); // null keeps every shader as it was
-  // The four look presets live in `look`. The loader and the panel use the same two functions: loadPreset and build.
-  const ids = { light: sheet.light, water: sheet.water, material: sheet.material, feel: sheet.feel || DEFAULT_FEEL };
+  // The look presets live in `look`. The loader and the panel use the same two functions: loadPreset and build.
+  const finishId = Object.hasOwn(sheet, 'finish') ? sheet.finish : 'neutral'; // a sheet without finish gets the neutral one
+  if (typeof finishId !== 'string' || finishId.length === 0) throw new Error('sheet: key "finish" must be a non-empty preset id');
+  const ids = { light: sheet.light, water: sheet.water, material: sheet.material, finish: finishId, feel: sheet.feel || DEFAULT_FEEL };
   const loadPreset = async (kind, id) => {
     const raw = await getJSON(`/looks/${kind}/${encodeURIComponent(id)}.json`);
     const bad = checkPreset(kind, raw);
@@ -131,12 +134,16 @@ async function boot() {
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change
   }
   build(new Set(['light', 'water', 'material']));
-  // One entry for the panel: apply the preset kinds in `look`. Feel needs nothing: the walker reads the live object.
+  // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
+  const finish = createFinish(renderer);
+  function renderMain() { renderer.render(scene, camera); finish.render(look.finish); }
+
+  // One entry for the panel: apply the preset kinds in `look`. Feel and finish need nothing: the walker and renderMain read the live objects.
   function apply(kinds) {
     const t0 = performance.now();
     checkLight();
-    build(new Set([...kinds].filter((k) => k !== 'feel')));
-    if (kinds.has('light') || kinds.has('material')) renderer.render(scene, camera); // draws the new shadow map before the reflection pass
+    build(new Set([...kinds].filter((k) => k !== 'feel' && k !== 'finish'))); // finish is read live by the next frame
+    if (kinds.has('light') || kinds.has('material')) renderMain(); // draws the new shadow map before the reflection pass
     return performance.now() - t0;
   }
 
@@ -151,10 +158,10 @@ async function boot() {
   const frame = (dt) => {
     walker.update(dt);
     if (mesh.water) { mesh.water.setTime(simTime); withoutRoomFog(fog, () => mesh.water.renderReflection(scene, camera)); }
-    renderer.render(scene, camera);
+    renderMain();
   };
   renderer.shadowMap.needsUpdate = true;
-  renderer.render(scene, camera); // builds the shadow map once, before the reflection pass
+  renderMain(); // builds the shadow map once, before the reflection pass
 
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
