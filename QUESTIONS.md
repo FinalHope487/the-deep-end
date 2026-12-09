@@ -11,7 +11,3 @@ user 答得不清楚時，刪掉原題，把未決的問題點寫成新的問題
 
 ---
 
-## Q50 · 照「抽象程度」分工後，第 1 步先開工哪幾項、Sonnet 用什麼方式跑？
-
-**為什麼有這題**：user 答 Q49 時要求先分工：哪些只有 Opus 做得到，哪些 Sonnet 搭配 ChatGPT 就能完成，判斷標準之一是任務夠不夠抽象。分工結果在 `docs/components-plan.md` 第 2 節的「Who builds」欄。開工仍要 user 在對話裡說（`docs/components-plan.md`）。另一個限制：agents-with-chatgpt 開著時 hook 會擋掉子代理，所以 Sonnet 只能另開一個 session 跑，而開新 session 要 user 主動要求。
-**沒答會怎樣**：第 1 步不開工。
