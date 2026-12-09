@@ -1497,11 +1497,15 @@ const rayHit = (m, o, d, tmax) => {
   // parser: legal numbers
   ok('a stair of 12 steps, 8 a turn (one and a half turns)', [SP()], null, (r) => { const s = r.spiralStairs[0]; return r.spiralStairs.length === 1 && s.q === 3 && s.S === 24 && s.segmentsPerStep === 3 && s.segmentsPerTurn === 24 && s.baseY === 0 && near(s.topY, 2.4, 1e-9) && s.treads.length === 12 && s.ringIn.length === 24 && s.ringOut.length === 24; });
   ok('CCW', [SP({ direction: 'CCW' })]);
-  ok('startAngle 90, -90, 360 and -360', [SP({ startAngle: 90 }), SP({ center: [5.5, 3.5], startAngle: -90 })]);
+  ok('startAngle 90 and -90', [SP({ startAngle: 90 }), SP({ center: [5.5, 3.5], startAngle: -90 })]);
+  { const probe = (a) => { const r2 = rm([SP({ startAngle: a })]), p = at(22.5, 0.5), p2 = at(112.5, 0.5), sd = makeSolid(r2); return [sd(p[0], 0.16, p[1]), sd(p2[0], 0.16, p2[1])].join(); };
+    report('spiral', 'startAngle 360 and -360 load and give the same stair as 0 (first tread solid at 22.5 degrees, free at 112.5)', probe(360) === 'true,false' && probe(-360) === 'true,false' && probe(0) === 'true,false', `${probe(360)} ${probe(-360)}`); }
   ok('one step', [SP({ steps: 1 })], null, (r) => near(r.spiralStairs[0].topY, 0.2, 1e-9));
   ok('four steps to a turn, one turn, and three turns', [SP({ stepsPerTurn: 4, steps: 4 }), SP({ center: [5.5, 3.5], steps: 24, rise: 0.18, thickness: 0.05 })]);
   ok('the default direction (CW) and startAngle (0)', [(() => { const o = SP(); delete o.direction; delete o.startAngle; return o; })()], null, (r) => r.spiralStairs[0].direction === 'CW' && r.spiralStairs[0].startAngle === 0);
-  ok('the top 0.001 m under the ceiling (22 steps, top 4.4)', [SP({ steps: 22 })], null, (r) => near(r.spiralStairs[0].topY, 4.4, 1e-9));
+  ok('a top 0.1 m under the ceiling (22 steps, top 4.4, ceiling 4.5)', [SP({ steps: 22 })], null, (r) => near(r.spiralStairs[0].topY, 4.4, 1e-9));
+  ok('a top exactly 0.001 m under the ceiling (12 steps, top 2.4, ceiling 2.401)', [SP()], (j) => { j.ceiling = 2.401; });
+  bad('a top exactly at the ceiling (12 steps, top 2.4, ceiling 2.4)', [SP()], 0, (j) => { j.ceiling = 2.4; }, '@', 'ceiling');
   ok('on a platform (base 0.9)', [SP(), { type: 'platform', x: [5, 8], z: [5, 8], top: 0.9 }], null, (r) => near(r.spiralStairs[0].baseY, 0.9, 1e-6) && near(r.spiralStairs[0].topY, 3.3, 1e-6));
   ok('on raised floor (floor digit 6 = 0.9)', [SP()], null, (r) => near(r.spiralStairs[0].baseY, 0.9, 1e-6), '6');
   ok('with a ceiling hole above it', [SP(), { type: 'surfaceOpening', surface: 'ceiling', x: [5, 8], z: [5, 8] }]);
@@ -1522,6 +1526,10 @@ const rayHit = (m, o, d, tmax) => {
   bad('a stair of 1e17 height (floor step 1e17: rise and thickness are lost at that size)', [SP()], 0, (j) => { j.floorStep = 1e17; j.ceiling = 1e18; j.grids.floor = j.grids.floor.map((r) => '1'.repeat(r.length)); }, '@', '"rise"');
   bad('a tread whose thickness is lost in rounding (floor step 1e16, rise 4: 0.08 m is under half the 2 m the numbers are apart)', [SP({ rise: 4, thickness: 0.08 })], 0, (j) => { j.floorStep = 1e16; j.ceiling = 1e18; j.grids.floor = j.grids.floor.map((r) => '1'.repeat(r.length)); }, '@', 'under 0.001 m thick');
   bad('a first tread with no gap under it after rounding (floor step 1e15, rise 0.1, thickness 0.08)', [SP({ rise: 0.1, thickness: 0.08 })], 0, (j) => { j.floorStep = 1e15; j.ceiling = 1e18; j.grids.floor = j.grids.floor.map((r) => '1'.repeat(r.length)); }, '@', 'leaves under 0.001 m under it');
+  bad('a core whose second chord collapses in rounding while the first is fine (centre 1e15, core 0.2, start 15 degrees: the numbers are 0.125 m apart)', [SP({ center: [1e15, 1e15], coreRadius: 0.2, startAngle: 15 })], 0, (j) => { j.unit = 1e14; }, '@', 'core chord 1 is under 0.001 m');
+  bad('a ring whose corners are rounded more than half a slice off their angle (centre 1e14, radius 6, core 0.4, start 15 degrees)', [SP({ center: [1e14, 1e14], radius: 6, coreRadius: 0.4, startAngle: 15 })], 0, (j) => { j.unit = 1e13; }, '@', 'half a slice');
+  bad('a core whose real chord is under 0.001 m (coreRadius 0.001: 0.00026 m)', [SP({ coreRadius: 0.001 })], 0, null, '@', 'core chord 0 is under 0.001 m');
+  bad('a footprint that rounds to nothing (centre 7.5e17, cells of 1e17 m): refused before any cell is looked at', [SP({ center: [7.5e17, 7.5e17] })], 0, (j) => { j.unit = 1e17; }, '@', 'under 0.001 m across');
   bad('a ring of 37696 corners (radius 1500 m)', [SP({ center: [7500, 7500], radius: 1500, stepsPerTurn: 64, steps: 2, rise: 0.5, thickness: 0.1 })], 0, (j) => { j.unit = 1000; j.ceiling = 4.5; }, '@', 'slices');
   bad('a stair that needs over 100000 triangles (radius 150 m, 256 steps, 64 a turn)', [SP({ center: [750, 750], radius: 150, stepsPerTurn: 64, steps: 256, rise: 0.0175, thickness: 0.01 })], 0, (j) => { j.unit = 100; }, '@', 'triangles');
   bad('a footprint over a wall cell', [SP()], 0, (j) => setCell(j.grids.plan, 6, 6, '#'), '@', 'not floor');
@@ -1599,6 +1607,31 @@ const rayHit = (m, o, d, tmax) => {
     const o = c(22.5, 0.9);
     const rr = rayHit(M1, [o[0], 0.16, o[1]], [-Math.cos(22.5 * DEG), 0, -Math.sin(22.5 * DEG)], 5), edge = 0.75 * Math.cos(7.5 * DEG); // 22.5 degrees is the middle of the slice 15-30: the chord there is 0.74358 out
     report('spiral', 'mesh: from 0.9 m out at the middle of a slice (22.5 degrees) a ray toward the axis hits the outer chord at 0.9 - 0.74358 = 0.15642 m', nearN(rr, 0.9 - edge), `got ${rr}`); }
+
+  // every attribute of the new vertices, and the CCW mirror
+  { const triStats = (Mx) => {
+      const V = Mx.pos.length / 3, v0 = M0.pos.length / 3, st = { lens: Mx.nor.length === 3 * V && Mx.col.length === 3 * V && Mx.uv.length === 2 * V, nonFinite: 0, nonUnit: 0, notPerp: 0, wrong: 0, area: 0 };
+      for (let k = v0; k < V; k++) {
+        if (![Mx.pos[3 * k], Mx.pos[3 * k + 1], Mx.pos[3 * k + 2], Mx.nor[3 * k], Mx.nor[3 * k + 1], Mx.nor[3 * k + 2], Mx.col[3 * k], Mx.col[3 * k + 1], Mx.col[3 * k + 2], Mx.uv[2 * k], Mx.uv[2 * k + 1]].every(Number.isFinite)) st.nonFinite++;
+        if (Math.abs(Math.hypot(Mx.nor[3 * k], Mx.nor[3 * k + 1], Mx.nor[3 * k + 2]) - 1) > 1e-6) st.nonUnit++;
+      }
+      for (let t = M0.idx.length; t < Mx.idx.length; t += 3) {
+        const [a, b, c] = [Mx.idx[t], Mx.idx[t + 1], Mx.idx[t + 2]], P = (k) => [Mx.pos[3 * k], Mx.pos[3 * k + 1], Mx.pos[3 * k + 2]], A = P(a), B = P(b), C = P(c);
+        const e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]], n = [Mx.nor[3 * a], Mx.nor[3 * a + 1], Mx.nor[3 * a + 2]];
+        const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        st.area += Math.hypot(...cr) / 2;
+        if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] <= 0) st.wrong++;
+        for (const e of [e1, e2]) if (Math.abs(n[0] * e[0] + n[1] * e[1] + n[2] * e[2]) / Math.hypot(...e) > 1e-6) st.notPerp++; // the normal stands square on the real triangle
+      }
+      return st;
+    };
+    const Mc = buildSurfaces(rm([SP({ direction: 'CCW' })]), mat), cw = triStats(M1), ccw = triStats(Mc), dl = (2 * Math.PI) / 24, cR = 2 * 0.75 * Math.sin(dl / 2), cr0 = 2 * 0.15 * Math.sin(dl / 2);
+    const want = 12 * (3 * (0.75 ** 2 - 0.15 ** 2) * Math.sin(dl) + 3 * cR * 0.08 + 2 * (0.75 - 0.15) * 0.08) + 24 * cr0 * 2.4 + (24 / 2) * 0.15 ** 2 * Math.sin(dl) - 12 * 3 * cr0 * 0.08;
+    for (const [name, st] of [['CW', cw], ['CCW', ccw]]) report('spiral', `mesh (${name}): pos, nor, uv and col are all finite and their lengths agree, every new normal is a unit vector standing square on its real triangle, every winding agrees with the normal, and the area is ${want.toFixed(6)} m2`,
+      st.lens && st.nonFinite === 0 && st.nonUnit === 0 && st.notPerp === 0 && st.wrong === 0 && Math.abs(st.area - want) < 1e-6, `lens ${st.lens}, not finite ${st.nonFinite}, not unit ${st.nonUnit}, not square ${st.notPerp}, wrong winding ${st.wrong}, area ${st.area.toFixed(6)}`);
+    const pm = at(-22.5, 0.5), hitC = (y, d, o = pm) => rayHit(Mc, [o[0], y, o[1]], d, 5), s45 = Math.sin(Math.PI / 4), e = 0.5 * Math.sin(22.5 * DEG), nearN = (a, b) => a !== null && near(a, b, 1e-4);
+    report('spiral', 'mesh (CCW): the rays of the CW stair, mirrored in z (first tread at -22.5 degrees): 0.1 down and 1.42 up from y 0.3, 0.1 down and 2.6 up from y 1.9, and both end faces of the first tread 0.19134 away',
+      nearN(hitC(0.3, [0, -1, 0]), 0.1) && nearN(hitC(0.3, [0, 1, 0]), 1.42) && nearN(hitC(1.9, [0, -1, 0]), 0.1) && nearN(hitC(1.9, [0, 1, 0]), 2.6) && nearN(hitC(0.16, [0, 0, 1]), e) && nearN(hitC(0.16, [-s45, 0, -s45]), e), '6 rays'); }
 
   // walking, with the real mover: the circle must never overlap the cylinder (checked with blocked() and with a distance of our own)
   const walk = (rr, x0, z0, yaw, secs, intent = FWD) => {

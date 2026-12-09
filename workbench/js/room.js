@@ -698,6 +698,7 @@ export function parseRoom(text) {
     if (!(s.startAngle >= -360 && s.startAngle <= 360)) fail(`${at}: field "startAngle" must be from -360 to 360 degrees, got ${s.startAngle}`);
     const bb = { x0: cx - R, x1: cx + R, z0: cz - R, z1: cz + R };
     if (![bb.x0, bb.x1, bb.z0, bb.z1].every(Number.isFinite)) fail(`${at}: fields "center" and "radius" do not give a finite footprint`);
+    if (!(bb.x1 - bb.x0 >= 0.001 - EPS) || !(bb.z1 - bb.z0 >= 0.001 - EPS)) fail(`${at}: fields "center" and "radius": the footprint is under 0.001 m across at these coordinates`);
     if (!(bb.x0 >= 0 && bb.x1 <= w * u && bb.z0 >= 0 && bb.z1 <= room.d * u)) fail(`${at}: fields "center" and "radius" reach outside the plan`);
     // the floor under the footprint's box: plain floor of one height (a platform or a flat tread is fine)
     let hi = null, lo = null;
@@ -714,7 +715,7 @@ export function parseRoom(text) {
     if (hi === null) fail(`${at}: fields "center" and "radius" cover no floor cell`);
     if (!(hi - lo <= 1e-6)) fail(`${at}: fields "center" and "radius" cover floor of two heights (${+lo.toFixed(4)} and ${+hi.toFixed(4)})`);
     const baseY = hi, topY = baseY + s.steps * s.rise;
-    if (!Number.isFinite(topY) || !(topY <= room.ceiling - 0.001 + EPS)) fail(`${at}: fields "rise" and "steps" reach the ceiling: floor ${+baseY.toFixed(4)} + ${s.steps} x ${s.rise} must stay 0.001 m under ceiling ${room.ceiling}`);
+    if (!Number.isFinite(topY) || !(room.ceiling - topY >= 0.001 - EPS)) fail(`${at}: fields "rise" and "steps" reach the ceiling: floor ${+baseY.toFixed(4)} + ${s.steps} x ${s.rise} must stay 0.001 m under ceiling ${room.ceiling}`);
     // the neighbours: no overlap (positive area) of the footprint's box with a column's widest section, a railing, a ladder or an earlier spiral (a floor hole is caught by the floor check above)
     const over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > EPS && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > EPS;
     room.columns.forEach((cl, j) => {

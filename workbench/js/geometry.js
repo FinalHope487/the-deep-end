@@ -300,7 +300,8 @@ export function buildSurfaces(room, mat) {
   const hsub = (v) => Math.max(1, Math.ceil(v / STEP));
   for (const s of room.spiralStairs) {
     const { S, q, ringIn, ringOut, treads } = s, lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], K = hsub(s.radius - s.coreRadius);
-    const mid = (j) => { const a = s.a0 + (s.sign * 2 * Math.PI * (j + 0.5)) / S; return [Math.cos(a), Math.sin(a)]; }; // the outward direction of chord j
+    // the outward horizontal unit normal of chord j of a ring, from the chord itself (the one of its two perpendiculars that points away from the centre)
+    const chordN = (ring, j) => { const p = ring[j], q2 = ring[(j + 1) % S], ex = q2[0] - p[0], ez = q2[1] - p[1], l = Math.hypot(ex, ez), nx = ez / l, nz = -ex / l; return nx * ((p[0] + q2[0]) / 2 - s.center[0]) + nz * ((p[1] + q2[1]) / 2 - s.center[1]) > 0 ? [nx, nz] : [-nx, -nz]; };
     treads.forEach((tr, k) => {
       for (let n = 0; n < q; n++) {
         const j = (k * q + n) % S, j2 = (j + 1) % S;
@@ -311,16 +312,16 @@ export function buildSurfaces(room, mat) {
             flatTri(P3(a0), P3(a1), P3(b0), nn); flatTri(P3(b0), P3(a1), P3(b1), nn);
           }
         }
-        const [mx, mz] = mid(j);
+        const [mx, mz] = chordN(ringOut, j);
         quad([ringOut[j][0], tr.y0, ringOut[j][1]], [ringOut[j2][0] - ringOut[j][0], 0, ringOut[j2][1] - ringOut[j][1]], [0, tr.y1 - tr.y0, 0], [mx, 0, mz]);
       }
       for (const [j, sg] of [[(k * q) % S, -1], [(k * q + q) % S, 1]]) { // the two radial end faces; their normal runs along the turn
-        const a = s.a0 + (s.sign * 2 * Math.PI * j) / S, nn = [-Math.sin(a) * s.sign * sg, 0, Math.cos(a) * s.sign * sg];
+        const vx = ringOut[j][0] - ringIn[j][0], vz = ringOut[j][1] - ringIn[j][1], vl = Math.hypot(vx, vz), nn = [-vz / vl * s.sign * sg, 0, vx / vl * s.sign * sg]; // along the turn, from the real radial edge
         quad([ringIn[j][0], tr.y0, ringIn[j][1]], [ringOut[j][0] - ringIn[j][0], 0, ringOut[j][1] - ringIn[j][1]], [0, tr.y1 - tr.y0, 0], nn);
       }
     });
     for (let j = 0; j < S; j++) { // the core's chord walls, cut where a tread is joined
-      const j2 = (j + 1) % S, [mx, mz] = mid(j);
+      const j2 = (j + 1) % S, [mx, mz] = chordN(ringIn, j);
       let y = s.baseY;
       const wall = (ya, yb) => { if (yb - ya > 1e-9) quad([ringIn[j][0], ya, ringIn[j][1]], [ringIn[j2][0] - ringIn[j][0], 0, ringIn[j2][1] - ringIn[j][1]], [0, yb - ya, 0], [mx, 0, mz]); };
       for (const [c0, c1] of spiralCoreCuts(s, j)) { wall(y, c0); y = c1; }

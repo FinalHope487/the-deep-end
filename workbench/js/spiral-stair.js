@@ -36,11 +36,21 @@ export function buildSpiral(s, baseY) {
     ringIn.push([cx + r * c, cz + r * sn]); ringOut.push([cx + R * c, cz + R * sn]);
   }
   for (const p of [...ringIn, ...ringOut]) if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Error('fields "center", "radius" and "coreRadius": a ring corner is not a finite number');
-  // the real sizes after rounding: a chord, the radial width of a slice
-  const chord = (ring) => Math.hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]);
-  if (!(chord(ringOut) >= 0.001 - EPS)) throw new Error('fields "radius" and "stepsPerTurn": an outer chord is under 0.001 m at these coordinates');
-  if (!(chord(ringIn) >= 0.001 - EPS)) throw new Error('fields "coreRadius" and "stepsPerTurn": a chord of the core is under 0.001 m at these coordinates');
-  if (!(Math.hypot(ringOut[0][0] - ringIn[0][0], ringOut[0][1] - ringIn[0][1]) >= 0.001 - EPS)) throw new Error('fields "radius" and "coreRadius": a tread is under 0.001 m wide at these coordinates');
+  // The real shape after rounding, every slice (a corner can round differently from its neighbour at large coordinates): first every size, then every polygon.
+  const minSize = 0.001 - EPS, dist = (p, q2) => Math.hypot(q2[0] - p[0], q2[1] - p[1]);
+  for (let j = 0; j < S; j++) {
+    const j2 = (j + 1) % S;
+    if (!(dist(ringOut[j], ringOut[j2]) >= minSize)) throw new Error(`fields "radius" and "stepsPerTurn": outer chord ${j} is under 0.001 m at these coordinates`);
+    if (!(dist(ringIn[j], ringIn[j2]) >= minSize)) throw new Error(`fields "coreRadius" and "stepsPerTurn": core chord ${j} is under 0.001 m at these coordinates`);
+    if (!(dist(ringIn[j], ringOut[j]) >= minSize)) throw new Error(`fields "radius" and "coreRadius": the tread width at corner ${j} is under 0.001 m at these coordinates`);
+  }
+  // every corner must lie within half a slice of its true angle: spiralContains() finds a slice from the angle and tries only the two next to it. This also keeps every
+  // slice a real quadrilateral and every core slice a real triangle turning the way of the stair (corners that far apart cannot cross over)
+  const wrapAng = (v) => Math.atan2(Math.sin(v), Math.cos(v));
+  for (let j = 0; j < S; j++) {
+    const want = a0 + (sign * 2 * Math.PI * j) / S;
+    for (const ring of [ringIn, ringOut]) if (!(Math.abs(wrapAng(Math.atan2(ring[j][1] - cz, ring[j][0] - cx) - want)) < Math.PI / S)) throw new Error(`fields "center", "radius" and "coreRadius": corner ${j} is more than half a slice off its angle at these coordinates`);
+  }
   const treads = [];
   let prevTop = baseY;
   for (let k = 0; k < T; k++) {
