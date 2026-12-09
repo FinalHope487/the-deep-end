@@ -6,6 +6,7 @@ import { windowContains, mouthKey } from './window-row.js';
 import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
 import { createWorld } from './move/world.js';
 import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
+import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
 
@@ -40,7 +41,8 @@ export function makeSolid(room) {
       if (cs !== undefined && cs.some((c) => columnContains(c, x, y, z))) return true;
       const inBox = (b) => x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1 && y >= b.y0 && y <= b.y1;
       const rs = room.railingCells.get(i), ls = room.ladderCells.get(i); // the posts and bar of a railing, the parts of a ladder; the gaps between them stay free for light
-      return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox));
+      const ss = room.spiralCells.get(i); // a spiral stair: the real treads and core, not its cylinder
+      return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox)) || (ss !== undefined && ss.some((s) => spiralContains(s, x, y, z)));
     }
     if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
     return y < sill[i] || y > head[i];
@@ -291,6 +293,49 @@ export function buildSurfaces(room, mat) {
     });
     for (const b of r.steps) { faceOf(b, dep, toLow); faceOf(b, dep, toWall); faceOf(b, 'y', 1); faceOf(b, 'y', -1); }
     for (const b of r.brackets) { faceOf(b, lat, 1); faceOf(b, lat, -1); faceOf(b, 'y', 1); faceOf(b, 'y', -1); }
+  }
+  // Spiral stairs (item 18). Every tread is a prism over slices of two shared rings: top and bottom (the radial strips give the light samples across a wide tread),
+  // the outer chord wall of each slice, and the two radial end faces. The core shows only the parts of its chord walls that no tread is joined to, and a cap on top.
+  // Item 5 face classes: tread top `floor`, tread underside `soffit`, core, outer and end faces `wall`.
+  const hsub = (v) => Math.max(1, Math.ceil(v / STEP));
+  for (const s of room.spiralStairs) {
+    const { S, q, ringIn, ringOut, treads } = s, lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], K = hsub(s.radius - s.coreRadius);
+    const mid = (j) => { const a = s.a0 + (s.sign * 2 * Math.PI * (j + 0.5)) / S; return [Math.cos(a), Math.sin(a)]; }; // the outward direction of chord j
+    treads.forEach((tr, k) => {
+      for (let n = 0; n < q; n++) {
+        const j = (k * q + n) % S, j2 = (j + 1) % S;
+        for (let m = 0; m < K; m++) { // the top and the underside, in K radial strips
+          const a0 = lerp(ringIn[j], ringOut[j], m / K), a1 = lerp(ringIn[j], ringOut[j], (m + 1) / K), b0 = lerp(ringIn[j2], ringOut[j2], m / K), b1 = lerp(ringIn[j2], ringOut[j2], (m + 1) / K);
+          for (const [y, nn] of [[tr.y1, [0, 1, 0]], [tr.y0, [0, -1, 0]]]) {
+            const P3 = (p) => [p[0], y, p[1]];
+            flatTri(P3(a0), P3(a1), P3(b0), nn); flatTri(P3(b0), P3(a1), P3(b1), nn);
+          }
+        }
+        const [mx, mz] = mid(j);
+        quad([ringOut[j][0], tr.y0, ringOut[j][1]], [ringOut[j2][0] - ringOut[j][0], 0, ringOut[j2][1] - ringOut[j][1]], [0, tr.y1 - tr.y0, 0], [mx, 0, mz]);
+      }
+      for (const [j, sg] of [[(k * q) % S, -1], [(k * q + q) % S, 1]]) { // the two radial end faces; their normal runs along the turn
+        const a = s.a0 + (s.sign * 2 * Math.PI * j) / S, nn = [-Math.sin(a) * s.sign * sg, 0, Math.cos(a) * s.sign * sg];
+        quad([ringIn[j][0], tr.y0, ringIn[j][1]], [ringOut[j][0] - ringIn[j][0], 0, ringOut[j][1] - ringIn[j][1]], [0, tr.y1 - tr.y0, 0], nn);
+      }
+    });
+    for (let j = 0; j < S; j++) { // the core's chord walls, cut where a tread is joined
+      const j2 = (j + 1) % S, [mx, mz] = mid(j);
+      let y = s.baseY;
+      const wall = (ya, yb) => { if (yb - ya > 1e-9) quad([ringIn[j][0], ya, ringIn[j][1]], [ringIn[j2][0] - ringIn[j][0], 0, ringIn[j2][1] - ringIn[j][1]], [0, yb - ya, 0], [mx, 0, mz]); };
+      for (const [c0, c1] of spiralCoreCuts(s, j)) { wall(y, c0); y = c1; }
+      wall(y, s.topY);
+    }
+    const rings = hsub(s.coreRadius), [cx, cz] = s.center, up = [0, 1, 0]; // the cap: concentric copies of the inner ring, so the light has samples across it
+    const at = (j, f) => [cx + (ringIn[j][0] - cx) * f, s.topY, cz + (ringIn[j][1] - cz) * f];
+    for (let j = 0; j < S; j++) {
+      const j2 = (j + 1) % S;
+      for (let i = 0; i < rings; i++) {
+        const f0 = i / rings, f1 = (i + 1) / rings;
+        if (i === 0) flatTri(at(j, 0), at(j, f1), at(j2, f1), up);
+        else { flatTri(at(j, f0), at(j, f1), at(j2, f0), up); flatTri(at(j2, f0), at(j, f1), at(j2, f1), up); }
+      }
+    }
   }
   return { pos, nor, uv, col, idx };
 }

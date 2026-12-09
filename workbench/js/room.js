@@ -5,6 +5,7 @@
 import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
 import { mouthKey } from './window-row.js';
 import { makeArchProfile } from './door-profile.js';
+import { buildSpiral } from './spiral-stair.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
 
@@ -102,6 +103,15 @@ const OBJECTS = {
     fields: { edge: { kind: 'vec2', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, standOff: { kind: 'positive', required: true }, handHeight: { kind: 'positive', required: true }, rungs: { kind: 'int', required: true } },
     build: (o) => ({ edge: o.edge, side: o.side, width: o.width, thickness: o.thickness, standOff: o.standOff, handHeight: o.handHeight, rungs: o.rungs }),
   },
+  // A spiral stair (pictures: the spiral stair at the pool): a central core and `steps` treads that wind round it, stepsPerTurn to a turn (so 12 steps at 8 a turn
+  // are one and a half turns). The first tread's top is rise above the floor it stands on; every tread is `thickness` thick and the gaps between turns are open
+  // (light passes). direction CW turns from +x toward +z, CCW the other way; startAngle (degrees, 0 = +x) is where the first tread begins. radius is to the
+  // outer edge of the treads. It is a shape that blocks a body (a cylinder of `radius` from the floor to the top); it cannot be climbed or walked under.
+  spiralStair: {
+    store: 'spiralStairs',
+    fields: { center: { kind: 'vec2', required: true }, radius: { kind: 'positive', required: true }, coreRadius: { kind: 'positive', required: true }, stepsPerTurn: { kind: 'int', required: true }, steps: { kind: 'int', required: true }, rise: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, startAngle: { kind: 'number', default: 0 }, direction: { kind: 'spiralDirection', default: 'CW' } },
+    build: (o) => ({ center: o.center, radius: o.radius, coreRadius: o.coreRadius, stepsPerTurn: o.stepsPerTurn, steps: o.steps, rise: o.rise, thickness: o.thickness, startAngle: o.startAngle, direction: o.direction }),
+  },
   // A rectangular hole through the ceiling (a skylight: the sky shows through and the sun comes in) or through the floor (no floor there: a body cannot enter it).
   // x and z are cell ranges (inclusive). One object cuts one surface; two objects at the same place cut both. A floor hole sits on plain flat floor with one cell of the
   // same floor all round it, and nothing is built below it; the water stays one flat plane. It is not a second storey and nobody falls.
@@ -135,10 +145,11 @@ const CHECK = {
   windowMode: (v) => v === 'through' || v === 'niche',
   columnShape: (v) => ['round', 'square', 'funnel'].includes(v),
   surfaceKind: (v) => v === 'ceiling' || v === 'floor',
+  spiralDirection: (v) => v === 'CW' || v === 'CCW',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"' };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"' };
 
 export function parseRoom(text) {
   let src;
@@ -147,7 +158,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -187,7 +198,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], windowRows: [] };
+  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -675,6 +686,52 @@ export function parseRoom(text) {
     }
     const map = floor ? room.floorOpeningCells : room.ceilingOpeningCells;
     for (const k of cells) map.set(k, o);
+  });
+  // spiral stairs: plain numbers first, then the floor under the footprint, the neighbours, and last the generated geometry (which checks its own work before it allocates)
+  room.spiralStairs.forEach((s, i) => {
+    const at = `object ${fileIndex.spiralStairs[i]} (spiralStair)`, u = room.unit, R = s.radius, [cx, cz] = s.center;
+    for (const f of ['radius', 'coreRadius', 'rise', 'thickness']) if (s[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${s[f]}`);
+    if (!(R - s.coreRadius >= 0.001 - EPS)) fail(`${at}: fields "radius" and "coreRadius": the treads would be ${+(R - s.coreRadius).toPrecision(6)} m wide (at least 0.001 m)`);
+    if (!(s.rise - s.thickness >= 0.001 - EPS)) fail(`${at}: fields "rise" and "thickness": the gap between two turns would be ${+(s.rise - s.thickness).toPrecision(6)} m (at least 0.001 m)`);
+    if (!Number.isSafeInteger(s.stepsPerTurn) || s.stepsPerTurn < 4 || s.stepsPerTurn > 64) fail(`${at}: field "stepsPerTurn" must be a whole number from 4 to 64, got ${s.stepsPerTurn}`);
+    if (!Number.isSafeInteger(s.steps) || s.steps < 1 || s.steps > 256) fail(`${at}: field "steps" must be a whole number from 1 to 256, got ${s.steps}`);
+    if (!(s.startAngle >= -360 && s.startAngle <= 360)) fail(`${at}: field "startAngle" must be from -360 to 360 degrees, got ${s.startAngle}`);
+    const bb = { x0: cx - R, x1: cx + R, z0: cz - R, z1: cz + R };
+    if (![bb.x0, bb.x1, bb.z0, bb.z1].every(Number.isFinite)) fail(`${at}: fields "center" and "radius" do not give a finite footprint`);
+    if (!(bb.x0 >= 0 && bb.x1 <= w * u && bb.z0 >= 0 && bb.z1 <= room.d * u)) fail(`${at}: fields "center" and "radius" reach outside the plan`);
+    // the floor under the footprint's box: plain floor of one height (a platform or a flat tread is fine)
+    let hi = null, lo = null;
+    const [x0, x1] = cellSpan(bb.x0, bb.x1, w), [z0, z1] = cellSpan(bb.z0, bb.z1, room.d);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      if (!(Math.min(bb.x1, (x + 1) * u) - Math.max(bb.x0, x * u) > EPS && Math.min(bb.z1, (z + 1) * u) - Math.max(bb.z0, z * u) > EPS)) continue;
+      if (room.plan[z][x] !== '.') fail(`${at}: fields "center" and "radius" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
+      if (room.doorHeights.has(z * w + x) || room.archCells.has(z * w + x)) fail(`${at}: fields "center" and "radius" cover a doorway or arch cell (x=${x} z=${z})`);
+      if (onRampCell(x, z)) fail(`${at}: fields "center" and "radius" cover a ramp cell (x=${x} z=${z})`);
+      if (room.floorOpeningCells.has(z * w + x)) fail(`${at}: fields "center" and "radius" cover a floor opening (x=${x} z=${z})`);
+      const fy = room.platformHeights.get(z * w + x) ?? Math.fround(rawFloor(x, z));
+      if (hi === null) { hi = lo = fy; } else { hi = Math.max(hi, fy); lo = Math.min(lo, fy); }
+    }
+    if (hi === null) fail(`${at}: fields "center" and "radius" cover no floor cell`);
+    if (!(hi - lo <= 1e-6)) fail(`${at}: fields "center" and "radius" cover floor of two heights (${+lo.toFixed(4)} and ${+hi.toFixed(4)})`);
+    const baseY = hi, topY = baseY + s.steps * s.rise;
+    if (!Number.isFinite(topY) || !(topY <= room.ceiling - 0.001 + EPS)) fail(`${at}: fields "rise" and "steps" reach the ceiling: floor ${+baseY.toFixed(4)} + ${s.steps} x ${s.rise} must stay 0.001 m under ceiling ${room.ceiling}`);
+    // the neighbours: no overlap (positive area) of the footprint's box with a column's widest section, a railing, a ladder or an earlier spiral (a floor hole is caught by the floor check above)
+    const over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > EPS && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > EPS;
+    room.columns.forEach((cl, j) => {
+      const half = columnMaxHalf(cl), [ox, oz] = cl.center;
+      const hit = cl.shape === 'square' ? Math.min(bb.x1, ox + half) - Math.max(bb.x0, ox - half) > EPS && Math.min(bb.z1, oz + half) - Math.max(bb.z0, oz - half) > EPS
+        : (ox - Math.max(bb.x0, Math.min(bb.x1, ox))) ** 2 + (oz - Math.max(bb.z0, Math.min(bb.z1, oz))) ** 2 < half * half - EPS;
+      if (hit) fail(`${at}: fields "center" and "radius" overlap column object ${fileIndex.columns[j]}`);
+    });
+    room.railings.forEach((o, j) => { if (over(bb, o.bounds)) fail(`${at}: fields "center" and "radius" overlap railing object ${fileIndex.railings[j]}`); });
+    room.ladders.forEach((o, j) => { if (over(bb, o.bounds)) fail(`${at}: fields "center" and "radius" overlap ladder object ${fileIndex.ladders[j]}`); });
+    for (let j = 0; j < i; j++) if (over(bb, room.spiralStairs[j].bounds)) fail(`${at}: fields "center" and "radius" overlap spiralStair object ${fileIndex.spiralStairs[j]}`);
+    // a camera is where a walker starts: not inside the cylinder
+    for (const [name, cam] of Object.entries(room.cameras)) if (Math.hypot(cam.pos[0] - cx, cam.pos[2] - cz) < R) fail(`${at}: fields "center" and "radius" put camera "${name}" inside the stair`);
+    let desc;
+    try { desc = buildSpiral(s, baseY); } catch (e) { fail(`${at}: ${e.message}`); }
+    Object.assign(s, desc);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k2 = z * w + x; (room.spiralCells.get(k2) ?? room.spiralCells.set(k2, []).get(k2)).push(s); } // a generous index: makeSolid tests the real shape
   });
   if (!room.sources.length && !derived.length && room.ceilingOpeningCells.size === 0) fail('no light source (add an object of type "sun" or "opening", or a ceiling surfaceOpening)');
   // every "=" cell must belong to a declared opening object

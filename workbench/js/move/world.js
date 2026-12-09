@@ -115,6 +115,15 @@ export function createWorld(room) {
     return rectContact(x, z, radius, b.x0, b.z0, b.x1, b.z1);
   }
 
+  // Contact of the circle with a spiral stair: a cylinder of the outer radius from the floor to the top (a body cannot slip between the treads, climb them or pass under
+  // a high one). The light sees the real treads (makeSolid); this envelope is deliberately plainer. bodyHeight 0: a pure floor-plan query.
+  function spiralHit(s, x, z, feetY, radius, climb, bodyHeight) {
+    if (bodyHeight > 0) {
+      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      if (feetY >= s.topY || Math.max(feetY, supportY) + bodyHeight <= s.baseY) return null;
+    }
+    return columnContact(s, x, z, radius, s.radius);
+  }
   const holeHit = (o, x, z, radius) => rectContact(x, z, radius, o.bounds.x0, o.bounds.z0, o.bounds.x1, o.bounds.z1);
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
@@ -123,7 +132,7 @@ export function createWorld(room) {
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
     return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
-      || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null);
+      || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.spiralStairs.some((s) => spiralHit(s, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null);
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
@@ -159,6 +168,11 @@ export function createWorld(room) {
       }
       const hit = archContacts(x, z, feetY, radius, climb, bodyHeight)[0]; // arch heads after the columns; one push per pass, then everything is checked again
       if (hit) { x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true; normals.push([hit.nx, hit.nz]); }
+      for (const s of room.spiralStairs) { // spiral stairs after the columns' kin: the same circle against circle
+        const sh = spiralHit(s, x, z, feetY, radius, climb, bodyHeight);
+        if (!sh) continue;
+        x += sh.nx * sh.push; z += sh.nz * sh.push; moved = true; normals.push([sh.nx, sh.nz]);
+      }
       for (const r of [...room.railings, ...room.ladders, ...floorHoles]) { // railings, ladders and floor holes after the arches: the next pass checks the walls again
         const rh = r.surface ? holeHit(r, x, z, radius) : barrierHit(r, x, z, feetY, radius, climb, bodyHeight);
         if (!rh) continue;

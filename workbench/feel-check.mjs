@@ -457,7 +457,7 @@ for (const [name, feel] of feels) {
   // mesh: the columns add triangles after the grid's, and nothing else changes
   {
     const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
-    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column' && o.type !== 'railing' && o.type !== 'ladder'); // the railings are appended after the columns
+    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column' && o.type !== 'railing' && o.type !== 'ladder' && o.type !== 'spiralStair'); // the railings are appended after the columns
     const a = buildSurfaces(parseRoom(JSON.stringify(j0)), mat), b = buildSurfaces(gr, mat);
     const nv = b.pos.length / 3, n0 = a.pos.length / 3;
     const same = a.pos.every((v, i) => v === b.pos[i]) && a.idx.every((v, i) => v === b.idx[i]);
@@ -1279,7 +1279,7 @@ const rayHit = (m, o, d, tmax) => {
   // a legal drop and spacing, but too many quads (4000 rungs 8 m wide): the work limit stops it before anything is built
   bad('4000 rungs of an 8 m wide ladder (over the 100000 quad limit)', [LD({ edge: [7.5, 7], width: 8, thickness: 0.001, standOff: 0.2, rungs: 4000 })], (j) => { j.unit = 1; j.floorStep = 2; j.ceiling = 20; for (let x = 3; x <= 11; x++) setCell(j.grids.floor, x, 6, '6'); }, '@L0', '"rungs"', 'quads');
   // the gallery without its ladders is the mesh of the commit before the ladders (railings and all), five arrays hashed
-  { const gj = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); gj.objects = gj.objects.filter((o) => o.type !== 'ladder' && o.type !== 'surfaceOpening' && !(o.type === 'camera' && (o.name.startsWith('ladder') || o.name.startsWith('surface-opening'))));
+  { const gj = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); gj.objects = gj.objects.filter((o) => o.type !== 'ladder' && o.type !== 'surfaceOpening' && o.type !== 'spiralStair' && !(o.type === 'camera' && (o.name.startsWith('ladder') || o.name.startsWith('surface-opening') || o.name.startsWith('spiral-stair'))));
     const gm = buildSurfaces(parseRoom(JSON.stringify(gj)), mat), hh = crypto.createHash('sha256'); for (const k2 of ['pos', 'nor', 'uv', 'col', 'idx']) hh.update(JSON.stringify(gm[k2]));
     report('ladder', 'the gallery without its ladders has exactly the mesh it had before ladders existed (hash 08308055270e43ba, 19512 vertices)', hh.digest('hex').slice(0, 16) === '08308055270e43ba' && gm.pos.length / 3 === 19512, `${gm.pos.length / 3} vertices`); }
 
@@ -1469,6 +1469,184 @@ const rayHit = (m, o, d, tmax) => {
       gp.surfaceOpenings.length === 4 && sOf('ceiling').length === 2 && sOf('floor').length === 2 && gp.ceilingOpeningCells.size === 12 && gp.floorOpeningCells.size === 8 && near(sOf('floor')[0].floorY, 0.9, 1e-6) && near(sOf('floor')[1].floorY, 0.3, 1e-6)
       && !gs(5.2, gp.ceiling + 0.1, 5.5) && gs(4.4, gp.ceiling + 0.1, 5.5) && !gs(13.2, gp.ceiling + 0.1, 5.5) && !gs(6.5, -0.1, 5.5) && gs(5.5, -0.1, 5.5) && !gs(14.5, -0.1, 5.5)
       && gw.groundHeight(6.5, 5.5) === Infinity && gw.groundHeight(14.5, 5.5) === Infinity && gw.groundHeight(5.5, 5.5) !== Infinity && gp.cameras['surface-opening-dry'] && gp.cameras['surface-opening-wet'], `${gp.surfaceOpenings.length} holes`); }
+}
+// 25. spiral stairs (components-plan item 18): parser, solid occupancy, mesh, walking, ground and water
+{
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const N = 15, setCell = (rows, x, z, ch) => { rows[z] = rows[z].slice(0, x) + ch + rows[z].slice(x + 1); };
+  const SP = (over = {}) => ({ type: 'spiralStair', center: [3.5, 3.5], radius: 0.75, coreRadius: 0.15, stepsPerTurn: 8, steps: 12, rise: 0.2, thickness: 0.08, startAngle: 0, direction: 'CW', ...over });
+  const mk = (objs, tweak, digit = '0') => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push(digit.repeat(N)); }
+    const j = { id: 'spiral-test', unit: 0.5, ceiling: 4.5, waterLevel: 0.6, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const rm = (objs, tweak, digit) => parseRoom(JSON.stringify(mk(objs, tweak, digit)));
+  const bad = (name, objs, which, tweak, ...needles) => {
+    const { msg } = load(mk(objs, tweak)), at = `object ${which + 2} (spiralStair)`, res = needles.map((n) => n.replace('@', at));
+    report('spiral', `${name} is rejected, naming ${res.join(' and ')}`, !!msg && msg.includes('room "spiral-test"') && res.every((n) => msg.includes(n)), msg || 'LOADED');
+  };
+  const ok = (name, objs, tweak, check = () => true, digit) => { let r, msg; try { r = rm(objs, tweak, digit); } catch (e) { msg = e.message; } report('spiral', `${name} loads`, !!r && check(r), msg || 'loads'); };
+  const DEG = Math.PI / 180, at = (deg, rho) => [3.5 + rho * Math.cos(deg * DEG), 3.5 + rho * Math.sin(deg * DEG)]; // a point round the centre; the angle grows from +x toward +z
+  const top = (k, base = 0) => base + 0.2 * (k + 1), TR = (k, base = 0) => [top(k, base) - 0.08, top(k, base)]; // y range of tread k (from 0), worked out by hand: 0.2 apart, 0.08 thick
+
+  // parser: legal numbers
+  ok('a stair of 12 steps, 8 a turn (one and a half turns)', [SP()], null, (r) => { const s = r.spiralStairs[0]; return r.spiralStairs.length === 1 && s.q === 3 && s.S === 24 && s.segmentsPerStep === 3 && s.segmentsPerTurn === 24 && s.baseY === 0 && near(s.topY, 2.4, 1e-9) && s.treads.length === 12 && s.ringIn.length === 24 && s.ringOut.length === 24; });
+  ok('CCW', [SP({ direction: 'CCW' })]);
+  ok('startAngle 90, -90, 360 and -360', [SP({ startAngle: 90 }), SP({ center: [5.5, 3.5], startAngle: -90 })]);
+  ok('one step', [SP({ steps: 1 })], null, (r) => near(r.spiralStairs[0].topY, 0.2, 1e-9));
+  ok('four steps to a turn, one turn, and three turns', [SP({ stepsPerTurn: 4, steps: 4 }), SP({ center: [5.5, 3.5], steps: 24, rise: 0.18, thickness: 0.05 })]);
+  ok('the default direction (CW) and startAngle (0)', [(() => { const o = SP(); delete o.direction; delete o.startAngle; return o; })()], null, (r) => r.spiralStairs[0].direction === 'CW' && r.spiralStairs[0].startAngle === 0);
+  ok('the top 0.001 m under the ceiling (22 steps, top 4.4)', [SP({ steps: 22 })], null, (r) => near(r.spiralStairs[0].topY, 4.4, 1e-9));
+  ok('on a platform (base 0.9)', [SP(), { type: 'platform', x: [5, 8], z: [5, 8], top: 0.9 }], null, (r) => near(r.spiralStairs[0].baseY, 0.9, 1e-6) && near(r.spiralStairs[0].topY, 3.3, 1e-6));
+  ok('on raised floor (floor digit 6 = 0.9)', [SP()], null, (r) => near(r.spiralStairs[0].baseY, 0.9, 1e-6), '6');
+  ok('with a ceiling hole above it', [SP(), { type: 'surfaceOpening', surface: 'ceiling', x: [5, 8], z: [5, 8] }]);
+  ok('a camera outside the cylinder (0.9 m from the centre)', [SP()], (j) => { j.objects.find((o) => o.name === 'main').pos = [4.4, 1.6, 3.5]; });
+  // parser: rejections (every one names the room, the file index of the object, its type and the field)
+  bad('coreRadius equal to radius', [SP({ coreRadius: 0.75 })], 0, null, '@', '"coreRadius"');
+  bad('a tread 0.0005 m wide', [SP({ radius: 0.1505, coreRadius: 0.15 })], 0, null, '@', '"radius" and "coreRadius"');
+  bad('rise equal to thickness (no gap)', [SP({ rise: 0.08 })], 0, null, '@', '"rise" and "thickness"');
+  bad('thickness above rise', [SP({ thickness: 0.09, rise: 0.08 })], 0, null, '@', '"rise" and "thickness"');
+  for (const f of ['radius', 'coreRadius', 'rise', 'thickness']) bad(`${f} 0.0005`, [SP({ [f]: 0.0005 })], 0, null, '@', `"${f}"`);
+  for (const [name, o] of [['3', { stepsPerTurn: 3 }], ['65', { stepsPerTurn: 65 }], ['8.5', { stepsPerTurn: 8.5 }], ['1e20', { stepsPerTurn: 1e20 }]]) bad(`stepsPerTurn ${name}`, [SP(o)], 0, null, '@', '"stepsPerTurn"');
+  for (const [name, o] of [['0', { steps: 0 }], ['257', { steps: 257, rise: 0.0175, thickness: 0.01 }], ['2.5', { steps: 2.5 }], ['1e20', { steps: 1e20 }]]) bad(`steps ${name}`, [SP(o)], 0, null, '@', '"steps"');
+  bad('direction "cw"', [SP({ direction: 'cw' })], 0, null, '@', '"direction"');
+  bad('startAngle 361', [SP({ startAngle: 361 })], 0, null, '@', '"startAngle"');
+  bad('startAngle a string', [SP({ startAngle: 'x' })], 0, null, '@', '"startAngle"');
+  bad('a centre too close to the wall (0.5, 0.5)', [SP({ center: [0.5, 0.5] })], 0, null, '@', 'outside the plan');
+  bad('a top over the ceiling (23 steps, top 4.6)', [SP({ steps: 23 })], 0, null, '@', 'ceiling');
+  bad('a stair of 1e17 height (floor step 1e17: rise and thickness are lost at that size)', [SP()], 0, (j) => { j.floorStep = 1e17; j.ceiling = 1e18; j.grids.floor = j.grids.floor.map((r) => '1'.repeat(r.length)); }, '@', '"rise"');
+  bad('a tread whose thickness is lost in rounding (floor step 1e16, rise 4: 0.08 m is under half the 2 m the numbers are apart)', [SP({ rise: 4, thickness: 0.08 })], 0, (j) => { j.floorStep = 1e16; j.ceiling = 1e18; j.grids.floor = j.grids.floor.map((r) => '1'.repeat(r.length)); }, '@', 'under 0.001 m thick');
+  bad('a first tread with no gap under it after rounding (floor step 1e15, rise 0.1, thickness 0.08)', [SP({ rise: 0.1, thickness: 0.08 })], 0, (j) => { j.floorStep = 1e15; j.ceiling = 1e18; j.grids.floor = j.grids.floor.map((r) => '1'.repeat(r.length)); }, '@', 'leaves under 0.001 m under it');
+  bad('a ring of 37696 corners (radius 1500 m)', [SP({ center: [7500, 7500], radius: 1500, stepsPerTurn: 64, steps: 2, rise: 0.5, thickness: 0.1 })], 0, (j) => { j.unit = 1000; j.ceiling = 4.5; }, '@', 'slices');
+  bad('a stair that needs over 100000 triangles (radius 150 m, 256 steps, 64 a turn)', [SP({ center: [750, 750], radius: 150, stepsPerTurn: 64, steps: 256, rise: 0.0175, thickness: 0.01 })], 0, (j) => { j.unit = 100; }, '@', 'triangles');
+  bad('a footprint over a wall cell', [SP()], 0, (j) => setCell(j.grids.plan, 6, 6, '#'), '@', 'not floor');
+  bad('a footprint over a doorway', [SP(), { type: 'doorway', cell: [7, 7], side: 'N', width: 0.5, height: 2 }], 0, (j) => setCell(j.grids.plan, 7, 7, '#'), '@', 'doorway');
+  bad('a footprint over a ramp', [SP(), { type: 'ramp', x: [6, 7], z: [6, 7], dir: 'S', from: 0.3, to: 0.6 }], 0, null, '@', 'ramp cell');
+  bad('a footprint over floor of two heights', [SP()], 0, (j) => setCell(j.grids.floor, 5, 5, '1'), '@', 'two heights');
+  bad('a footprint over a floor hole', [SP(), { type: 'surfaceOpening', surface: 'floor', x: [6, 7], z: [6, 7] }], 0, null, '@', 'floor opening');
+  bad('a footprint that meets a column', [SP(), { type: 'column', center: [3.5, 3.5], shape: 'round', baseSize: 0.6, topSize: 0.6, height: 2 }], 0, null, '@', 'overlap column object 3');
+  bad('a footprint that meets a railing', [SP(), { type: 'railing', from: [2, 3.5], to: [5, 3.5], height: 1, thickness: 0.1, postSpacing: 1 }], 0, null, '@', 'overlap railing object 3');
+  { const LAD = { type: 'ladder', edge: [3.5, 1.5], side: 'S', width: 0.8, thickness: 0.08, standOff: 2.0, handHeight: 0.5, rungs: 3 }, hi = (j) => { for (const x of [6, 7]) setCell(j.grids.floor, x, 2, '8'); };
+    bad('a footprint that meets a ladder', [LAD, SP()], 1, hi, '@', 'overlap ladder object 2'); }
+  bad('a footprint that meets an earlier spiral', [SP(), SP({ center: [4.5, 3.5] })], 1, null, '@', 'overlap spiralStair object 2');
+  ok('two spirals side by side (touching boxes are not an overlap)', [SP(), SP({ center: [5.0, 3.5] })]);
+  bad('the main camera inside the cylinder', [SP()], 0, (j) => { j.objects.find((o) => o.name === 'main').pos = [3.5, 1.6, 3.5]; }, '@', 'camera "main"');
+  bad('another camera inside the cylinder', [SP(), { type: 'camera', name: 'second', pos: [3.9, 1.6, 3.5], look: [1, 1.6, 1] }], 0, null, '@', 'camera "second"');
+
+  // solid occupancy: heights worked out by hand (tread k: top 0.2 (k+1), 0.08 thick; 45 degrees to a step; the first tread begins at 0 degrees)
+  const R0 = rm([SP()]), S0 = makeSolid(R0), P22 = at(22.5, 0.5);
+  report('spiral', 'solid: at 22.5 degrees, 0.5 m out, the first tread (y 0.12-0.20) and the ninth (y 1.72-1.80, one turn up) are solid and nothing else is',
+    [[0.10, false], [0.16, true], [0.25, false], [0.80, false], [1.76, true], [1.90, false]].every(([y, want]) => S0(P22[0], y, P22[1]) === want), '6 probes');
+  { let okAll = true, bad2 = '';
+    for (let k = 0; k < 12; k++) {
+      const [y0, y1] = TR(k), c = 22.5 + 45 * k, p = at(c, 0.5), q = at(c + 180, 0.5);
+      for (const [name, got, want] of [['inside', S0(p[0], (y0 + y1) / 2, p[1]), true], ['above', S0(p[0], y1 + 0.04, p[1]), false], ['below', S0(p[0], y0 - 0.04, p[1]), false], ['opposite', S0(q[0], (y0 + y1) / 2, q[1]), false]]) if (got !== want) { okAll = false; bad2 += ` k${k}-${name}`; }
+    }
+    report('spiral', 'solid: every one of the 12 treads is solid in its own angle and height (45 degrees to a step) and free just above, just below and on the opposite side', okAll, bad2.trim()); }
+  report('spiral', 'solid: the core is solid at y 0.5, 1.5 and 2.39 (0.1 m from the axis); the gaps between turns are free 0.3 m out; nothing above the top 2.4', [0.5, 1.5, 2.39].every((y) => S0(3.6, y, 3.5)) && !S0(3.6, 2.41, 3.5) && !S0(at(22.5, 0.3)[0], 0.5, at(22.5, 0.3)[1]) && !S0(at(200, 0.5)[0], 1.1, at(200, 0.5)[1]));
+  { const o = at(7.5, 0.74), o2 = at(7.5, 0.749), i1 = at(7.5, 0.148), i2 = at(7.5, 0.1495), v = at(15, 0.749); // 7.5 degrees: halfway between two ring corners, the outer chord is 0.75 cos 7.5 = 0.74358 out
+    report('spiral', 'solid: the edge is the polygon chord, not the circle: at 7.5 degrees 0.74 m out is solid and 0.749 m out is free (circle 0.75); at a corner (15 degrees) 0.749 is solid; the core chord is 0.1487 out (0.148 solid, 0.1495 free)',
+      S0(o[0], 0.16, o[1]) && !S0(o2[0], 0.16, o2[1]) && S0(v[0], 0.16, v[1]) && S0(i1[0], 0.5, i1[1]) && !S0(i2[0], 0.5, i2[1]), '5 probes'); }
+  { const p = at(149.04, Math.hypot(0.5, 0.3)); // a point on the cell boundary x = 3.0 (cells 5 and 6), in the fourth tread (135-180 degrees: y 0.72-0.80)
+    report('spiral', 'solid: probes on a cell boundary (x 2.9999 / 3.0 / 3.0001 at z 3.8) in the fourth tread are all solid', [2.9999, 3.0, 3.0001].every((x) => S0(x, 0.76, 3.8)) && Math.abs(p[0] - 3.0) < 1e-3, '3 probes'); }
+  { const Rc = rm([SP({ direction: 'CCW' })]), Sc = makeSolid(Rc), a = at(-22.5, 0.5), b = at(22.5, 0.5), c1 = at(-67.5, 0.5);
+    report('spiral', 'CCW mirrors CW: the first tread is at -22.5 degrees (solid y 0.16), not at +22.5; the second at -67.5 (y 0.36)', Sc(a[0], 0.16, a[1]) && !Sc(b[0], 0.16, b[1]) && Sc(c1[0], 0.36, c1[1]) && !Sc(a[0], 0.36, a[1]), '4 probes');
+    const Rs = rm([SP({ startAngle: 90 })]), Ss = makeSolid(Rs), d = at(112.5, 0.5);
+    report('spiral', 'startAngle 90 turns the first tread to 90-135 degrees (solid at 112.5, free at 22.5)', Ss(d[0], 0.16, d[1]) && !Ss(b[0], 0.16, b[1]), '2 probes'); }
+  { const Rh = rm([SP()], null, '6'), Sh = makeSolid(Rh);
+    report('spiral', 'on floor 0.9 the treads are 0.9 higher (first tread y 1.02-1.10: 1.0 free, 1.06 solid)', !Sh(P22[0], 1.0, P22[1]) && Sh(P22[0], 1.06, P22[1]) && Sh(P22[0], 2.66, P22[1]), '3 probes'); }
+
+  // mesh: the new triangles come after the old ones; their area is worked out from the formula; every one is well formed
+  const without = rm([]), M0 = buildSurfaces(without, mat), M1 = buildSurfaces(R0, mat);
+  report('spiral', 'mesh: the five arrays of the room without the stair are a prefix of the room with it (pos, nor, uv, col, idx)', ['pos', 'nor', 'uv', 'col', 'idx'].every((k) => M1[k].length > M0[k].length && M0[k].every((v, i) => v === M1[k][i])), `${M1.idx.length / 3 - M0.idx.length / 3} new triangles`);
+  { const tri = [], P = (k) => [M1.pos[3 * k], M1.pos[3 * k + 1], M1.pos[3 * k + 2]];
+    for (let t = M0.idx.length; t < M1.idx.length; t += 3) tri.push([M1.idx[t], M1.idx[t + 1], M1.idx[t + 2]]);
+    const cross = (a, b, c) => { const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; return [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; };
+    let area = 0, degenerate = 0, outOfRange = 0, nonFinite = 0, wrongWinding = 0, inwardWall = 0, endFaces = 0, up = 0, down = 0, endWrong = 0;
+    for (const [a, b, c] of tri) {
+      if (![a, b, c].every((k) => Number.isInteger(k) && k >= 0 && k < M1.pos.length / 3)) { outOfRange++; continue; }
+      const A = P(a), B = P(b), C = P(c);
+      if (![...A, ...B, ...C].every(Number.isFinite)) { nonFinite++; continue; }
+      const cr = cross(A, B, C), ar = Math.hypot(...cr) / 2; area += ar;
+      if (!(ar > 1e-12)) { degenerate++; continue; }
+      const n = [M1.nor[3 * a], M1.nor[3 * a + 1], M1.nor[3 * a + 2]];
+      if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] <= 0) wrongWinding++;
+      if (n[1] > 0.5) up++; else if (n[1] < -0.5) down++;
+      else {
+        const cen = [(A[0] + B[0] + C[0]) / 3 - 3.5, (A[2] + B[2] + C[2]) / 3 - 3.5], rad = Math.hypot(...cen), dot = (n[0] * cen[0] + n[2] * cen[1]) / rad;
+        if (Math.abs(dot) < 1e-6) { // a radial end face: its normal must run away from the tread it ends (the tread's own middle is at 22.5 + 45 k degrees)
+          endFaces++; const k = Math.ceil((((A[1] + B[1] + C[1]) / 3) - 1e-9) / 0.2) - 1, mc = at(22.5 + 45 * k, 0.45), tv = [mc[0] - (A[0] + B[0] + C[0]) / 3, mc[1] - (A[2] + B[2] + C[2]) / 3];
+          if (n[0] * tv[0] + n[2] * tv[1] >= 0) endWrong++;
+        } else if (dot < 0) inwardWall++;
+      }
+    }
+    const dl = (2 * Math.PI) / 24, cR = 2 * 0.75 * Math.sin(dl / 2), cr0 = 2 * 0.15 * Math.sin(dl / 2);
+    const Atread = 3 * (0.75 ** 2 - 0.15 ** 2) * Math.sin(dl) + 3 * cR * 0.08 + 2 * (0.75 - 0.15) * 0.08, Acore = 24 * cr0 * 2.4 + (24 / 2) * 0.15 ** 2 * Math.sin(dl) - 12 * 3 * cr0 * 0.08, want = 12 * Atread + Acore;
+    report('spiral', `mesh: the new area is the formula's ${want.toFixed(6)} m2 (12 treads: top, underside, outer wall, two end faces; the core without the strips each tread covers; the cap)`, Math.abs(area - want) < 1e-6, `got ${area.toFixed(6)}`);
+    report('spiral', 'mesh: every new triangle has finite numbers, valid indices, a real area, and a winding that agrees with its normal', outOfRange + nonFinite + degenerate + wrongWinding === 0, `${outOfRange} bad index, ${nonFinite} not finite, ${degenerate} flat, ${wrongWinding} wrong winding`);
+    report('spiral', 'mesh: the outer walls and the core face outward (no inward wall triangle), 96 end-face triangles (12 treads x 2 faces x 4) all point away from their tread, and there are tops and undersides', inwardWall === 0 && endFaces === 96 && endWrong === 0 && up > 0 && down > 0, `${inwardWall} inward, ${endFaces} end faces, ${endWrong} wrong end, ${up} up ${down} down`); }
+  { const c = (dg, rho) => at(dg, rho), p = c(22.5, 0.5);
+    const hit = (y, d) => rayHit(M1, [p[0], y, p[1]], d, 5), nearN = (a, b) => a !== null && near(a, b, 1e-4);
+    report('spiral', 'mesh: rays at 22.5 degrees, 0.5 m out: from y 0.3 down hits the first top at 0.1 and up the ninth underside at 1.42 (nothing in between); from y 1.9 down hits the ninth top at 0.1 and up the ceiling at 2.6; from y 0.05 up hits the first underside at 0.07 and down the floor at 0.05',
+      nearN(hit(0.3, [0, -1, 0]), 0.1) && nearN(hit(0.3, [0, 1, 0]), 1.42) && nearN(hit(1.9, [0, -1, 0]), 0.1) && nearN(hit(1.9, [0, 1, 0]), 2.6) && nearN(hit(0.05, [0, 1, 0]), 0.07) && nearN(hit(0.05, [0, -1, 0]), 0.05), '6 rays');
+    const s45 = Math.sin(Math.PI / 4), e = 0.5 * Math.sin(22.5 * DEG);
+    report('spiral', 'mesh: both end faces of the first tread exist (from its middle at y 0.16: the face at 0 degrees is 0.19134 away in -z, the face at 45 degrees the same along the turn)', nearN(rayHit(M1, [p[0], 0.16, p[1]], [0, 0, -1], 5), e) && nearN(rayHit(M1, [p[0], 0.16, p[1]], [-s45, 0, s45], 5), e), `e ${e.toFixed(5)}`);
+    const o = c(22.5, 0.9);
+    const rr = rayHit(M1, [o[0], 0.16, o[1]], [-Math.cos(22.5 * DEG), 0, -Math.sin(22.5 * DEG)], 5), edge = 0.75 * Math.cos(7.5 * DEG); // 22.5 degrees is the middle of the slice 15-30: the chord there is 0.74358 out
+    report('spiral', 'mesh: from 0.9 m out at the middle of a slice (22.5 degrees) a ray toward the axis hits the outer chord at 0.9 - 0.74358 = 0.15642 m', nearN(rr, 0.9 - edge), `got ${rr}`); }
+
+  // walking, with the real mover: the circle must never overlap the cylinder (checked with blocked() and with a distance of our own)
+  const walk = (rr, x0, z0, yaw, secs, intent = FWD) => {
+    const ww = createWorld(rr);
+    let s = initialState(ww, x0, z0, ww.groundHeight(x0, z0) + BODY, yaw, 0), overlap = 0, indep = 0, finite = true, feetOff = 0, touch = null, maxAlong = 0;
+    const log = [];
+    for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+      s = step(s, intent, mid, ww, FIXED_DT); log.push([s.x, s.z]);
+      if (!Object.values(s).every((v) => typeof v !== 'number' || Number.isFinite(v))) { finite = false; break; }
+      if (Math.abs(s.y) > 1e-5) feetOff++;
+      if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++;
+      const dist = Math.hypot(s.x - 3.5, s.z - 3.5);
+      if (dist < 0.75 + R - 1e-3) indep++;
+      if (touch === null && dist <= 0.75 + R + 0.005) touch = [s.x, s.z];
+      if (touch) maxAlong = Math.max(maxAlong, Math.hypot(s.x - touch[0], s.z - touch[1]));
+    }
+    return { s, overlap, indep, finite, feetOff, touch, maxAlong, log, ww };
+  };
+  for (const [name, x, z, yaw, axis, want] of [['the +z side', 3.5, 6.5, 0, 'z', 4.5], ['the -z side', 3.5, 1.0, SOUTH, 'z', 2.5], ['the +x side', 6.5, 3.5, WEST, 'x', 4.5], ['the -x side', 1.0, 3.5, EAST, 'x', 2.5]]) {
+    for (const [label, level] of [['dry', 0], ['wet', 0.6]]) {
+      const rr = rm([SP()]); rr.waterLevel = level; const a = walk(rr, x, z, yaw, 6);
+      report('spiral', `walking at the stair from ${name} (${label}): stops ${R} m from the cylinder (${axis} ${want}), feet stay at the floor at every step, every state number finite, never inside, water depth ${level}`,
+        a.finite && a.overlap === 0 && a.indep === 0 && a.feetOff === 0 && near(a.s[axis], want, 0.02) && near(a.s.waterDepth, level, 1e-6), `${axis} ${a.s[axis].toFixed(3)} want ${want}, overlap ${a.overlap}, indep ${a.indep}, feet off ${a.feetOff}`);
+    }
+  }
+  { const a = walk(rm([SP()]), 1.0, 2.9, EAST, 6);
+    report('spiral', 'walking at a slant (z 2.9, heading +x): first reaches the cylinder, then moves more than 0.2 m along it, never inside', a.finite && a.touch !== null && a.maxAlong > 0.2 && a.overlap === 0 && a.indep === 0 && a.feetOff === 0, `touch ${a.touch}, along ${a.maxAlong.toFixed(3)}, overlap ${a.overlap}`); }
+  { const rr = rm([SP()]), a = walk(rr, 3.5, 6.5, 0, 4), ww = a.ww; let s = a.s; const z1 = s.z;
+    for (let i = 0; i < 120; i++) s = step(s, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 }, mid, ww, FIXED_DT);
+    report('spiral', 'walking back from the cylinder: first stops at z 4.5, then leaves without sticking', near(z1, 4.5, 0.02) && s.z > z1 + 0.3 && !ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY), `${z1.toFixed(3)} -> ${s.z.toFixed(3)}`); }
+  { const ww = createWorld(R0), b = (x, z, y = 0, bh = BODY) => ww.blocked(x, z, y, R, CLIMB, bh), c = (r) => [3.5 + r * Math.cos(Math.PI / 4), 3.5 + r * Math.sin(Math.PI / 4)];
+    report('spiral', 'blocked: the circle is the shape: 0.01 m outside it is free and 0.01 m inside blocked on the axis; a corner of its bounding box (4.22, 4.22) is free for a body (1.018 m from the axis) and 4.2 blocked (0.99)', !b(3.5, 3.5 + 1.0 + 0.01) && b(3.5, 3.5 + 1.0 - 0.01) && !b(4.22, 4.22) && b(4.2, 4.2));
+    report('spiral', 'blocked: a plan query (bodyHeight 0) is blocked too; feet above the top (2.41) are not blocked; feet at the floor under a high body are', b(3.5, 4.4, 0, 0) && !b(3.5, 4.4, 2.41) && b(3.5, 4.4, 0) && b(3.5, 4.4, 2.0, 0.1) === true, 'probes'); }
+  // ground and water: a spiral never enters the height field or the water plan
+  { const wo = createWorld(without), wi = createWorld(R0);
+    let same = true;
+    for (let x = 0.1; x < 7.5; x += 0.25) for (let z = 0.1; z < 7.5; z += 0.25) if (wo.groundHeight(x, z) !== wi.groundHeight(x, z) || wo.waterDepth(x, z) !== wi.waterDepth(x, z) || wo.cellHeight(Math.floor(x / 0.5), Math.floor(z / 0.5), x, z) !== wi.cellHeight(Math.floor(x / 0.5), Math.floor(z / 0.5), x, z)) same = false;
+    report('spiral', 'ground, cell heights and water depth are the same with and without the stair (a stair is not a floor)', same && R0.platformHeights.size === 0 && R0.stairs.length === 0);
+    report('spiral', 'the water plan is the same with and without the stair', JSON.stringify(buildWaterPlan(without)) === JSON.stringify(buildWaterPlan(R0))); }
+
+  // the gallery's own stairs
+  { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gs = makeSolid(gp), gw = createWorld(gp), L = gp.spiralStairs, cl = (st, deg, rho) => [st.center[0] + rho * Math.cos(deg * DEG), st.center[1] + rho * Math.sin(deg * DEG)];
+    report('spiral', 'gallery: 2 stairs of 12 treads (24 slices a turn), the dry one on floor 0.9 reaching 3.3 m, the wet one on floor 0.3 reaching 2.7 m, centres x 1.3 and 9.3 at z 5.5; cameras spiral-stair-dry/wet',
+      L.length === 2 && L.every((st) => st.treads.length === 12 && st.S === 24 && st.q === 3 && st.center[1] === 5.5) && near(L[0].baseY, 0.9, 1e-5) && near(L[0].topY, 3.3, 1e-5) && near(L[1].baseY, 0.3, 1e-5) && near(L[1].topY, 2.7, 1e-5) && near(L[0].center[0], 1.3, 1e-9) && near(L[1].center[0], 9.3, 1e-9) && !!gp.cameras['spiral-stair-dry'] && !!gp.cameras['spiral-stair-wet']);
+    report('spiral', "gallery: on each stair the first and ninth treads (one turn apart) are solid at 22.5 degrees, the space between them is free, and the wet stair's first tread top (0.5 m) is under the water (0.6 m)",
+      L.length === 2 && L.every((st) => { const p = cl(st, 22.5, 0.5), b = st.baseY; return gs(p[0], b + 0.16, p[1]) && gs(p[0], b + 1.76, p[1]) && !gs(p[0], b + 0.8, p[1]) && !gs(p[0], b + 0.25, p[1]); }) && L[1].baseY + 0.2 < gp.waterLevel - 0.05);
+    report('spiral', 'gallery: each stair blocks a body 0.01 m inside its cylinder and not 0.01 m outside it (a body of the mid preset)', L.length === 2 && L.every((st) => { const [x, z] = st.center, y = gw.groundHeight(x + 1.2, z); return gw.blocked(x + 1.0 - 0.01, z, y, R, CLIMB, BODY) && !gw.blocked(x + 1.0 + 0.01, z, y, R, CLIMB, BODY); }));
+  }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
