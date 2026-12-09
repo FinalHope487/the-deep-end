@@ -42,7 +42,8 @@ export function makeSolid(room) {
       const inBox = (b) => x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1 && y >= b.y0 && y <= b.y1;
       const rs = room.railingCells.get(i), ls = room.ladderCells.get(i); // the posts and bar of a railing, the parts of a ladder; the gaps between them stay free for light
       const ss = room.spiralCells.get(i); // a spiral stair: the real treads and core, not its cylinder
-      return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox)) || (ss !== undefined && ss.some((s) => spiralContains(s, x, y, z)));
+      const ps = room.propCells.get(i); // a prop: its real boxes (the slats of a grille, not its envelope)
+      return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox)) || (ss !== undefined && ss.some((s) => spiralContains(s, x, y, z))) || (ps !== undefined && ps.some(inBox));
     }
     if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
     return y < sill[i] || y > head[i];
@@ -337,6 +338,16 @@ export function buildSurfaces(room, mat) {
         else { flatTri(at(j, f0), at(j, f1), at(j2, f0), up); flatTri(at(j2, f0), at(j, f1), at(j2, f1), up); }
       }
     }
+  }
+  // Small props (item 20): every part is one box. A block has no underside (it stands on the floor); a grille has none for its lowest slat when it sits on the floor, and no face on
+  // the wall it is fixed to. Item 5 face classes: sides and front `wall`, tops `floor`, exposed undersides `soffit`.
+  for (const p of room.props) {
+    const grille = p.kind === 'grille', backAx = p.ns ? 'z' : 'x';
+    p.parts.forEach((b, k) => {
+      for (const ax of ['x', 'z']) for (const sg of [-1, 1]) { if (grille && ax === backAx && sg === -p.sgn) continue; faceOf(b, ax, sg); }
+      faceOf(b, 'y', 1);
+      if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1);
+    });
   }
   return { pos, nor, uv, col, idx };
 }

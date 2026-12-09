@@ -120,6 +120,16 @@ const OBJECTS = {
     fields: { surface: { kind: 'surfaceKind', required: true }, x: { kind: 'range', required: true }, z: { kind: 'range', required: true } },
     build: (o) => ({ surface: o.surface, x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1] }),
   },
+  // A small fixed prop (item 20), one of two kinds. block: a solid box standing on flat floor, any size in metres (not a platform: it never becomes floor). width is along x, depth
+  // along z, height up, `center` the middle of its footprint. grille: horizontal slats fixed to a solid wall (a wall vent, not a hole: the wall stays whole). `side` is the way from
+  // the wall into the room (N E S W); center[1-axis] is the wall plane (on a cell boundary) and the other coordinate the middle along the wall; width runs along the wall, depth is how
+  // far it stands out; the slats are `slats` bars of `thickness` m spread over `height` m (first at the bottom, last at the top), the bottom `lift` m above the floor. Both are solid
+  // to the light as the real boxes; a body is blocked by the whole envelope. They cannot be pushed, climbed or stood on.
+  prop: {
+    store: 'props',
+    fields: { kind: { kind: 'propKind', required: true }, center: { kind: 'vec2', required: true }, width: { kind: 'positive', required: true }, depth: { kind: 'positive', required: true }, height: { kind: 'positive', required: true }, side: { kind: 'wall', default: null }, lift: { kind: 'number', default: null }, slats: { kind: 'int', default: null }, thickness: { kind: 'positive', default: null } },
+    build: (o) => ({ ...o }),
+  },
   // A row of `count` rectangular openings cut into a wall (pictures: window rows, niches). The wall stays `#` in the plan; nobody can walk in.
   // `cell` is the first wall cell and `side` the face of it that you look at (its neighbour on that side is floor), as for `doorway`.
   // mode "through": the openings run through the whole wall (to the floor on the far side, or to the outside).
@@ -146,10 +156,11 @@ const CHECK = {
   columnShape: (v) => ['round', 'square', 'funnel'].includes(v),
   surfaceKind: (v) => v === 'ceiling' || v === 'floor',
   spiralDirection: (v) => v === 'CW' || v === 'CCW',
+  propKind: (v) => v === 'block' || v === 'grille',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"' };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"' };
 
 export function parseRoom(text) {
   let src;
@@ -158,7 +169,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -198,7 +209,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], windowRows: [] };
+  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -733,6 +744,102 @@ export function parseRoom(text) {
     try { desc = buildSpiral(s, baseY); } catch (e) { fail(`${at}: ${e.message}`); }
     Object.assign(s, desc);
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k2 = z * w + x; (room.spiralCells.get(k2) ?? room.spiralCells.set(k2, []).get(k2)).push(s); } // a generous index: makeSolid tests the real shape
+  });
+  // small props (item 20): checked last, after every other component is known. A block or a grille is a few AABBs (parts) that mesh, light and collision all share.
+  const PROP_MAX_SLATS = 64, GAP = 0.001;
+  room.props.forEach((p, i) => {
+    const at = `object ${fileIndex.props[i]} (prop)`, u = room.unit, grille = p.kind === 'grille', [cx, cz] = p.center;
+    for (const f of ['side', 'lift', 'slats', 'thickness']) {
+      if (grille && p[f] === null) fail(`${at}: field "${f}" is necessary for a grille`);
+      if (!grille && p[f] !== null) fail(`${at}: field "${f}" is for a grille; a block has only center, width, depth and height`);
+    }
+    for (const f of ['width', 'depth', 'height']) if (p[f] < GAP) fail(`${at}: field "${f}" must be at least 0.001 m, got ${p[f]}`);
+    let gap = 0;
+    if (grille) {
+      if (p.thickness < GAP) fail(`${at}: field "thickness" must be at least 0.001 m, got ${p.thickness}`);
+      if (!(p.lift >= 0)) fail(`${at}: field "lift" must be 0 or more, got ${p.lift}`);
+      if (!Number.isSafeInteger(p.slats) || p.slats < 2 || p.slats > PROP_MAX_SLATS) fail(`${at}: field "slats" must be a whole number from 2 to ${PROP_MAX_SLATS}, got ${p.slats}`);
+      gap = (p.height - p.slats * p.thickness) / (p.slats - 1);
+      if (!(Number.isFinite(gap) && gap >= GAP - EPS)) fail(`${at}: fields "height", "slats" and "thickness": the gaps between slats would be ${+gap.toPrecision(6)} m (at least 0.001 m)`);
+    }
+    // the footprint: a block is centred on `center`; a grille has its back on the wall plane and stands out by depth
+    const ns = p.side === 'N' || p.side === 'S', sgn = p.side === 'S' || p.side === 'E' ? 1 : -1; // ns: the wall runs along x; sgn: the sign, on the axis across the wall, of the way into the room
+    let bb, plane = null;
+    if (grille) {
+      const nc = ns ? cz : cx, ac = ns ? cx : cz, cells = ns ? room.d : w, k = Math.round(nc / u);
+      if (!(k >= 1 && k <= cells - 1) || !(Math.abs(nc - k * u) <= EPS)) fail(`${at}: field "center" must put the wall plane (${ns ? 'z' : 'x'}) on a cell boundary between 1 and ${cells - 1} cells, got ${nc}`);
+      plane = k * u;
+      const n0 = sgn > 0 ? plane : plane - p.depth, n1 = sgn > 0 ? plane + p.depth : plane;
+      bb = ns ? { x0: ac - p.width / 2, x1: ac + p.width / 2, z0: n0, z1: n1 } : { x0: n0, x1: n1, z0: ac - p.width / 2, z1: ac + p.width / 2 };
+    } else bb = { x0: cx - p.width / 2, x1: cx + p.width / 2, z0: cz - p.depth / 2, z1: cz + p.depth / 2 };
+    if (![bb.x0, bb.x1, bb.z0, bb.z1].every(Number.isFinite)) fail(`${at}: fields "center", "width" and "depth" do not give a finite footprint`);
+    if (!(bb.x0 >= 0 && bb.x1 <= w * u && bb.z0 >= 0 && bb.z1 <= room.d * u)) fail(`${at}: fields "center", "width" and "depth" reach outside the plan`);
+    if (!(bb.x1 - bb.x0 >= 0.001 - EPS) || !(bb.z1 - bb.z0 >= 0.001 - EPS)) fail(`${at}: fields "center", "width" and "depth": the footprint is ${+(bb.x1 - bb.x0).toPrecision(6)} x ${+(bb.z1 - bb.z0).toPrecision(6)} m at these coordinates, under 0.001 m`);
+    const sub = (v) => Math.max(1, Math.ceil(v / 0.5)), quads = (a, b2, c2) => 2 * (sub(a) * sub(b2) + sub(a) * sub(c2) + sub(b2) * sub(c2));
+    const budget = grille ? p.slats * quads(bb.x1 - bb.x0, p.thickness, bb.z1 - bb.z0) : quads(bb.x1 - bb.x0, p.height, bb.z1 - bb.z0);
+    if (!(budget <= RAIL_MAX_QUADS)) fail(`${at}: fields "width", "depth" and "height": the prop would need about ${budget} quads (at most ${RAIL_MAX_QUADS})`);
+    // the rectangle that must stand on plain floor: a block keeps 0.001 m from walls and risers; a grille keeps it at the sides and the front, and touches its wall at the back
+    const gx = 0.001, sup = grille ? (ns ? { x0: bb.x0 - gx, x1: bb.x1 + gx, z0: sgn > 0 ? bb.z0 : bb.z0 - gx, z1: sgn > 0 ? bb.z1 + gx : bb.z1 } : { x0: sgn > 0 ? bb.x0 : bb.x0 - gx, x1: sgn > 0 ? bb.x1 + gx : bb.x1, z0: bb.z0 - gx, z1: bb.z1 + gx }) : { x0: bb.x0 - gx, x1: bb.x1 + gx, z0: bb.z0 - gx, z1: bb.z1 + gx };
+    let hi = null, lo = null;
+    const [x0, x1] = cellSpan(sup.x0, sup.x1, w), [z0, z1] = cellSpan(sup.z0, sup.z1, room.d);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      if (!(Math.min(sup.x1, (x + 1) * u) - Math.max(sup.x0, x * u) > EPS && Math.min(sup.z1, (z + 1) * u) - Math.max(sup.z0, z * u) > EPS)) continue;
+      const k2 = z * w + x, where = `x=${x} z=${z}`;
+      if (room.plan[z][x] !== '.') fail(`${at}: fields "center", "width" and "depth" cover a cell that is not floor (${where}, plan symbol "${room.plan[z][x]}")`);
+      if (room.doorHeights.has(k2) || room.archCells.has(k2)) fail(`${at}: fields "center", "width" and "depth" cover a doorway or arch cell (${where})`);
+      if (onRampCell(x, z)) fail(`${at}: fields "center", "width" and "depth" cover a ramp cell (${where})`);
+      if (room.floorOpeningCells.has(k2)) fail(`${at}: fields "center", "width" and "depth" cover a floor opening (${where})`);
+      const fy = room.platformHeights.get(k2) ?? Math.fround(rawFloor(x, z));
+      if (hi === null) { hi = lo = fy; } else { hi = Math.max(hi, fy); lo = Math.min(lo, fy); }
+    }
+    if (hi === null) fail(`${at}: fields "center", "width" and "depth" cover no floor cell`);
+    if (!(hi - lo <= 1e-6)) fail(`${at}: fields "center", "width" and "depth" cover floor of two heights (${+lo.toFixed(4)} and ${+hi.toFixed(4)})`);
+    const baseY = hi;
+    if (grille) { // the whole wall behind it is solid wall that no doorway, arch or window opens
+      const [ix, iz] = ns ? [0, sgn] : [sgn, 0], k = Math.round(plane / u), wn = sgn > 0 ? k - 1 : k, rn = sgn > 0 ? k : k - 1;
+      const [a0, a1] = ns ? [bb.x0, bb.x1] : [bb.z0, bb.z1], [c0, c1] = cellSpan(a0, a1, ns ? w : room.d);
+      for (let a = c0; a <= c1; a++) {
+        if (!(Math.min(a1, (a + 1) * u) - Math.max(a0, a * u) > EPS)) continue;
+        const [wx, wz] = ns ? [a, wn] : [wn, a], [rx, rz] = ns ? [a, rn] : [rn, a], wi = wz * w + wx;
+        if (room.plan[wz][wx] !== '#' || room.plan[rz][rx] !== '.') fail(`${at}: fields "center", "side" and "width": the grille's back is not on a solid wall facing the room at cell (${wx},${wz})`);
+        if (room.windowMouths.has(mouthKey(wi, ix, iz)) || room.windowMouths.has(mouthKey(wi, -ix, -iz)) || room.windowCells.has(wi)) fail(`${at}: fields "center", "side" and "width": the wall behind the grille has a window opening at cell (${wx},${wz})`);
+      }
+    }
+    const parts = [];
+    let lowY = baseY, highY = baseY + p.height;
+    if (grille) {
+      lowY = baseY + p.lift; highY = lowY + p.height;
+      if (p.lift > 0 && !(lowY > baseY)) fail(`${at}: field "lift" is lost against the floor height at these coordinates`);
+      const pitch = p.thickness + gap;
+      for (let k = 0; k < p.slats; k++) {
+        const y0 = k === p.slats - 1 ? highY - p.thickness : lowY + k * pitch, y1 = k === p.slats - 1 ? highY : y0 + p.thickness;
+        parts.push({ ...bb, y0, y1 });
+      }
+    } else parts.push({ ...bb, y0: baseY, y1: highY });
+    const sizeOf = (b) => [b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0];
+    if (!Number.isFinite(highY) || !(highY - lowY >= GAP - EPS)) fail(`${at}: fields "height" and "lift": the prop is under 0.001 m high at these heights (${+lowY.toPrecision(8)} to ${+highY.toPrecision(8)})`);
+    if (!(room.ceiling - highY >= GAP - EPS)) fail(`${at}: fields "height" and "lift" reach the ceiling: top ${+highY.toFixed(4)} must stay 0.001 m under ceiling ${room.ceiling}`);
+    for (const b of parts) if (![b.x0, b.x1, b.y0, b.y1, b.z0, b.z1].every(Number.isFinite) || !sizeOf(b).every((v) => v >= GAP - EPS)) fail(`${at}: fields "height", "slats" and "thickness": a part of the prop is thinner than 0.001 m at these coordinates`);
+    for (let k = 0; k + 1 < parts.length; k++) if (!(parts[k + 1].y0 - parts[k].y1 >= GAP - EPS)) fail(`${at}: fields "height", "slats" and "thickness": two slats leave less than 0.001 m between them at these heights`);
+    Object.assign(p, { ns, sgn, baseY, lowY, topY: highY, bounds: { ...bb, y0: lowY, y1: highY }, parts });
+    // the neighbours: no overlap (positive area) of the rectangle with a column's widest section, a railing, a ladder, a spiral stair or an earlier prop
+    const over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > EPS && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > EPS;
+    room.columns.forEach((cl, j) => {
+      const half = columnMaxHalf(cl), [ox, oz] = cl.center;
+      const hit = cl.shape === 'square' ? over(sup, { x0: ox - half, x1: ox + half, z0: oz - half, z1: oz + half })
+        : (ox - Math.max(sup.x0, Math.min(sup.x1, ox))) ** 2 + (oz - Math.max(sup.z0, Math.min(sup.z1, oz))) ** 2 < half * half - EPS;
+      if (hit) fail(`${at}: fields "center", "width" and "depth" overlap column object ${fileIndex.columns[j]}`);
+    });
+    room.railings.forEach((o, j) => { if (over(sup, o.bounds)) fail(`${at}: fields "center", "width" and "depth" overlap railing object ${fileIndex.railings[j]}`); });
+    room.ladders.forEach((o, j) => { if (over(sup, o.bounds)) fail(`${at}: fields "center", "width" and "depth" overlap ladder object ${fileIndex.ladders[j]}`); });
+    room.spiralStairs.forEach((o, j) => { if (over(sup, o.bounds)) fail(`${at}: fields "center", "width" and "depth" overlap spiralStair object ${fileIndex.spiralStairs[j]}`); });
+    for (let j = 0; j < i; j++) if (over(sup, room.props[j].bounds)) fail(`${at}: fields "center", "width" and "depth" overlap prop object ${fileIndex.props[j]}`);
+    // a camera is where a walker starts: not inside the footprint
+    for (const [name, cam] of Object.entries(room.cameras)) if (cam.pos[0] >= bb.x0 && cam.pos[0] <= bb.x1 && cam.pos[2] >= bb.z0 && cam.pos[2] <= bb.z1) fail(`${at}: fields "center", "width" and "depth" put camera "${name}" inside the prop`);
+    for (const b of parts) { // a generous index: makeSolid tests the real box
+      const [px0, px1] = cellSpan(b.x0, b.x1, w), [pz0, pz1] = cellSpan(b.z0, b.z1, room.d);
+      for (let z = pz0; z <= pz1; z++) for (let x = px0; x <= px1; x++) { const k2 = z * w + x; (room.propCells.get(k2) ?? room.propCells.set(k2, []).get(k2)).push(b); }
+    }
   });
   if (!room.sources.length && !derived.length && room.ceilingOpeningCells.size === 0) fail('no light source (add an object of type "sun" or "opening", or a ceiling surfaceOpening)');
   // every "=" cell must belong to a declared opening object

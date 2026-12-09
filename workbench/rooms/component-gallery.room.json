@@ -1,6 +1,6 @@
 {
   "id": "component-gallery",
-  "note": "Evidence room for the shape components (components-plan items 6 to 15, 17 and 18). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Arches (item 10): a wall at z 16-17 m with two round and two shallow arches per zone. Platforms (item 11): a low platform (rise 0.32 m, walkable) and a high island (rise 0.82 m, a step too tall) at z 0.5-2 m in each zone; in the wet zone the low one is under water and the island shows 0.22 m above it. Stairs (item 13): three steps at z 8-9.5 m rising 0.15 m each toward +z, dry 0.9 to 1.35 m, wet 0.3 to 0.75 m, so the wet flight climbs out of the water. Spiral stairs (item 18): 12 treads, one and a half turns, centre z 5.5 m at x 1.3 (dry, base 0.9, top 3.3 m) and x 9.3 (wet, base 0.3, top 2.7 m); solid treads round a core, a shape that blocks a body, not climbable. Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
+  "note": "Evidence room for the shape components (components-plan items 6 to 15, 17 and 18). Left zone x 1-15 is dry (floor 0.6 m, water 0.6 m), right zone x 17-31 is in water (floor 0 m). Every component is placed twice, 16 cells apart, and has a camera pair <name>-dry / <name>-wet. Columns (item 8) stand at z 12-14 m; the back wall (z 20-21.5 m) holds the window rows and niches (item 9). Arches (item 10): a wall at z 16-17 m with two round and two shallow arches per zone. Platforms (item 11): a low platform (rise 0.32 m, walkable) and a high island (rise 0.82 m, a step too tall) at z 0.5-2 m in each zone; in the wet zone the low one is under water and the island shows 0.22 m above it. Stairs (item 13): three steps at z 8-9.5 m rising 0.15 m each toward +z, dry 0.9 to 1.35 m, wet 0.3 to 0.75 m, so the wet flight climbs out of the water. Spiral stairs (item 18): 12 treads, one and a half turns, centre z 5.5 m at x 1.3 (dry, base 0.9, top 3.3 m) and x 9.3 (wet, base 0.3, top 2.7 m); solid treads round a core, a shape that blocks a body, not climbable. Small props (item 20): a block and a wall grille per zone at z 11.5-12 m, west of the columns (grille on the dry west wall at x 0.5 m and on the wet zone's separating wall at x 8.5 m). Add a component: one object per zone, one camera pair, one check in feel-check.mjs.",
   "unit": 0.5,
   "ceiling": 4.5,
   "waterLevel": 0.6,
@@ -168,6 +168,12 @@
     {"type": "spiralStair", "center": [1.3, 5.5], "radius": 0.75, "coreRadius": 0.15, "stepsPerTurn": 8, "steps": 12, "rise": 0.2, "thickness": 0.08, "startAngle": 0, "direction": "CW"},
     {"type": "spiralStair", "center": [9.3, 5.5], "radius": 0.75, "coreRadius": 0.15, "stepsPerTurn": 8, "steps": 12, "rise": 0.2, "thickness": 0.08, "startAngle": 0, "direction": "CW"},
     {"type": "camera", "name": "spiral-stair-dry", "pos": [3.8, 2.6, 5.7], "look": [1.3, 2.1, 5.5]},
-    {"type": "camera", "name": "spiral-stair-wet", "pos": [11.8, 2.0, 5.7], "look": [9.3, 1.5, 5.5]}
+    {"type": "camera", "name": "spiral-stair-wet", "pos": [11.8, 2.0, 5.7], "look": [9.3, 1.5, 5.5]},
+    {"type": "prop", "kind": "block", "center": [1.1, 11.75], "width": 0.4, "depth": 0.5, "height": 0.65},
+    {"type": "prop", "kind": "grille", "center": [0.5, 11.8], "side": "E", "width": 0.5, "depth": 0.12, "height": 0.6, "lift": 0.2, "slats": 4, "thickness": 0.06},
+    {"type": "prop", "kind": "block", "center": [9.1, 11.75], "width": 0.4, "depth": 0.5, "height": 0.65},
+    {"type": "prop", "kind": "grille", "center": [8.5, 11.8], "side": "E", "width": 0.5, "depth": 0.12, "height": 0.6, "lift": 0.2, "slats": 4, "thickness": 0.06},
+    {"type": "camera", "name": "props-dry", "pos": [3.0, 2.6, 10.8], "look": [0.85, 1.4, 11.8]},
+    {"type": "camera", "name": "props-wet", "pos": [11.0, 2.0, 10.8], "look": [8.85, 0.8, 11.8]}
   ]
 }
