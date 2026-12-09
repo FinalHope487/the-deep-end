@@ -24,6 +24,7 @@ void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz;
 
 const FRAG = /* glsl */`
 uniform sampler2D tRefl; uniform mat4 texMat;
+uniform sampler2D tWet; uniform vec2 wetSize; uniform mat3 uvToPlane; // where the water is (1 per cell), and reflection uv -> water-plane x, z
 uniform vec3 tint, bodyLight, sunCol, sunToward;
 uniform int rStyle;
 uniform float absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, glint, glintSize, tintWeight, haze, ambientTint;
@@ -99,7 +100,18 @@ void main(){
   F = clamp(F*reflStrength + (reflStrength-1.0)*0.0, 0.0, 1.0);
   vec4 tc = texMat * vec4(vW,1.0);
   vec2 uv = tc.xy/tc.w + N.xz*distort;
-  vec3 refl = texture2D(tRefl, uv).rgb;
+  // the rippled sample reflects another point of the water plane; if that point is not over water (inside a wall), the mirror pass saw through
+  // the wall cut away by the clip plane (sky, the next room): take the undistorted sample instead
+  // (a rippled uv outside the reflection texture, or a plane point outside the room, also falls back)
+  float wet = 0.0;
+  if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+    vec3 q = uvToPlane * vec3(uv, 1.0);
+    if (q.z > 0.0) {
+      vec2 pc = q.xy / q.z / wetSize;
+      if (all(greaterThanEqual(pc, vec2(0.0))) && all(lessThan(pc, vec2(1.0)))) wet = texture2D(tWet, pc).r;
+    }
+  }
+  vec3 refl = texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;
   float path = depth / max(V.y, 0.06);
   float T = exp(-absorb*path) * (1.0 - haze);                 // light from the floor that survives the water
   float bodyA = (1.0-F)*(1.0-T);               // water body colour weight; alpha = 1-(1-F)*T
@@ -127,7 +139,10 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
+const CLIP_SKIRT = 0.03;
 export function createWater(room, plan, preset, light, renderer, size, fog = null, localLight = null) {
+  const maxTex = renderer.capabilities.maxTextureSize;
+  if (room.w > maxTex || room.d > maxTex) throw new Error(`room "${room.id}": water mask ${room.w} x ${room.d} is larger than this device's texture limit ${maxTex}`);
   if (localLight !== null) { // RGBA per vertex from buildLocalIndirect().sampleWater: finite RGB >= 0, sun visibility 0 or 1
     const m = plan.pos.length / 3; let ok = localLight instanceof Float32Array && localLight.length === m * 4;
     for (let i = 0; ok && i < m; i++) ok = [0, 1, 2].every((k) => Number.isFinite(localLight[i * 4 + k]) && localLight[i * 4 + k] >= 0) && (localLight[i * 4 + 3] === 0 || localLight[i * 4 + 3] === 1);
@@ -150,14 +165,19 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: 0 });
   rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
   const lin = (c) => { const k = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return new THREE.Vector3(k.r, k.g, k.b); };
-  const texMat = new THREE.Matrix4();
+  const texMat = new THREE.Matrix4(), uvToPlane = new THREE.Matrix3();
+  // one texel per cell, 255 where a water quad has its centre (outside the grid: no water, clamped to the edge cells, which are walls)
+  const wet = new Uint8Array(room.w * room.d);
+  for (let q = 0; q < plan.pos.length / 3; q += 4) { const cx = Math.floor((plan.pos[q * 3] + plan.pos[(q + 3) * 3]) / 2 / room.unit), cz = Math.floor((plan.pos[q * 3 + 2] + plan.pos[(q + 3) * 3 + 2]) / 2 / room.unit); if (cx >= 0 && cx < room.w && cz >= 0 && cz < room.d) wet[cz * room.w + cx] = 255; }
+  const wetTex = new THREE.DataTexture(wet, room.w, room.d, THREE.RedFormat, THREE.UnsignedByteType, THREE.UVMapping, THREE.ClampToEdgeWrapping, THREE.ClampToEdgeWrapping, THREE.NearestFilter, THREE.NearestFilter);
+  wetTex.colorSpace = THREE.NoColorSpace; wetTex.generateMipmaps = false; wetTex.needsUpdate = true;
   const mat = new THREE.ShaderMaterial({
     ...(deep || localLight !== null ? { defines: { ...(deep ? { DEEP_TINT: 1 } : {}), ...(localLight !== null ? { LOCAL_WATER_LIGHT: 1 } : {}) } } : {}),
     vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     uniforms: {
-      tRefl: { value: rt.texture }, texMat: { value: texMat },
+      tRefl: { value: rt.texture }, texMat: { value: texMat }, tWet: { value: wetTex }, wetSize: { value: new THREE.Vector2(room.w * room.unit, room.d * room.unit) }, uvToPlane: { value: uvToPlane },
       tint: { value: lin(preset.tint) },
       bodyLight: { value: new THREE.Vector3(...lin(light.skyHorizon).lerp(lin(light.skyTop), preset.skyMix).toArray().map((c) => c * 0.5 * light.skyStrength + light.ambientFloor)) },
       sunCol: { value: lin(light.sunColor).multiplyScalar(light.sunStrength) },
@@ -175,7 +195,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   mesh.renderOrder = 5;
   mesh.frustumCulled = false;
 
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -room.waterLevel);
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(room.waterLevel - CLIP_SKIRT)); // keeps 3 cm of wall under the waterline in the mirror, so filtering at a wall's foot does not pick up what lies behind it
   const virt = new THREE.PerspectiveCamera();
   const rp = new THREE.Vector3(0, room.waterLevel, 0), nrm = new THREE.Vector3(0, 1, 0);
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
@@ -194,6 +214,10 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
     virt.fov = camera.fov; virt.aspect = camera.aspect; virt.near = camera.near; virt.far = camera.far;
     virt.updateProjectionMatrix(); virt.updateMatrixWorld();
     texMat.copy(bias).multiply(virt.projectionMatrix).multiply(virt.matrixWorldInverse);
+    { // on the plane y = waterLevel: (u w, v w, w) = H (x, z, 1); uvToPlane = H^-1
+      const e = texMat.elements, y = room.waterLevel, row = (i) => [e[i], e[8 + i], e[4 + i] * y + e[12 + i]];
+      uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();
+    }
     mesh.visible = false;
     const prevT = renderer.getRenderTarget();
     const prevClip = renderer.clippingPlanes;
@@ -206,5 +230,5 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
     mesh.visible = true;
   }
 
-  return { mesh, renderReflection, setTime(t) { mat.uniforms.time.value = t; }, dispose() { rt.dispose(); mat.dispose(); geo.dispose(); } };
+  return { mesh, renderReflection, setTime(t) { mat.uniforms.time.value = t; }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
 }
