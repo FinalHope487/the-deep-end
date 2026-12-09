@@ -128,7 +128,7 @@ async function boot() {
     }
     if ((lightChanged || kinds.has('water')) && at('water')) {
       if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); }
-      mesh.water = createWater(room, buildWaterPlan(room), waterP, light, renderer, size, fog);
+      mesh.water = createWater(room, buildWaterPlan(room, waterP.deepStrength > 0), waterP, light, renderer, size, fog);
       scene.add(mesh.water.mesh);
     }
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change

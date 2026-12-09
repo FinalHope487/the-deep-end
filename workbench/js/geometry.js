@@ -353,17 +353,21 @@ export function buildSurfaces(room, mat) {
 }
 
 // Water covers every floor cell that has some floor below the water level.
-export function buildWaterPlan(room) {
+// With includeDepth (item 22) it also returns the signed vertical water depth at each vertex, from the floor height of the quad's own
+// cell: negative at the dry corner of a ramp that rises out of the water, so the shader can interpolate first and clamp per fragment.
+export function buildWaterPlan(room, includeDepth = false) {
   const world = createWorld(room);
   const u = room.unit, y = room.waterLevel, pos = [], idx = [];
+  const depth = includeDepth ? [] : null;
   for (let cz = 0; cz < room.d; cz++) {
     for (let cx = 0; cx < room.w; cx++) {
       if (room.plan[cz][cx] !== '.') continue;
       if (Math.min(world.cellHeight(cx, cz, cx * u, cz * u), world.cellHeight(cx, cz, (cx + 1) * u, (cz + 1) * u)) >= room.waterLevel) continue;
       const b = pos.length / 3, x0 = cx * u, z0 = cz * u;
       pos.push(x0, y, z0, x0 + u, y, z0, x0, y, z0 + u, x0 + u, y, z0 + u);
+      if (depth !== null) { const d = (x, z) => y - world.cellHeight(cx, cz, x, z); depth.push(d(x0, z0), d(x0 + u, z0), d(x0, z0 + u), d(x0 + u, z0 + u)); }
       idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
     }
   }
-  return { pos, idx };
+  return includeDepth ? { pos, idx, depth } : { pos, idx };
 }

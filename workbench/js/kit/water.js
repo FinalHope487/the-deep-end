@@ -5,7 +5,15 @@ import { applyRoomFog } from './fog.js';
 
 const VERT = /* glsl */`
 varying vec3 vW;
-void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+#ifdef DEEP_TINT
+attribute float aDepth;
+varying float vDepth;
+#endif
+void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz;
+#ifdef DEEP_TINT
+  vDepth = aDepth; // signed: interpolated first, clamped per fragment
+#endif
+  gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 const FRAG = /* glsl */`
 uniform sampler2D tRefl; uniform mat4 texMat;
@@ -13,6 +21,11 @@ uniform vec3 tint, bodyLight, sunCol, sunToward;
 uniform int rStyle;
 uniform float absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, glint, glintSize, tintWeight, haze, ambientTint;
 varying vec3 vW;
+#ifdef DEEP_TINT
+uniform vec3 deepTint;
+uniform float deepStrength, deepDepth;
+varying float vDepth;
+#endif
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // 2D value noise: returns vec3(value, d/dx, d/dy), quintic smoothing, one hash fetch of 4 corners
 vec3 vnoise(vec2 p){
@@ -82,6 +95,11 @@ void main(){
   float bodyA = (1.0-F)*(1.0-T);               // water body colour weight; alpha = 1-(1-F)*T
   vec3 bl = mix(vec3(dot(bodyLight, vec3(0.2126,0.7152,0.0722))), bodyLight, ambientTint);
   vec3 body = mix(bl, bl*tint, tintWeight);
+#ifdef DEEP_TINT
+  // item 22: tint by the vertical depth to the floor; absorption, alpha and reflection keep the constant depth
+  float deepK = deepStrength * smoothstep(0.0, deepDepth, max(vDepth, 0.0));
+  body = mix(body, bl*deepTint, deepK);
+#endif
   vec3 R = reflect(-sunToward, N);
   float sp = pow(max(dot(R, V), 0.0), glintSize) * glint;
   vec3 prem = refl*F + body*bodyA + sunCol*sp;
@@ -92,8 +110,13 @@ void main(){
 }`;
 
 export function createWater(room, plan, preset, light, renderer, size, fog = null) {
+  const deep = preset.deepStrength > 0; // off: no define, no attribute, no uniforms, the shader is the same as before item 22
+  if (deep && (!Array.isArray(plan.depth) || plan.depth.length !== plan.pos.length / 3 || !plan.depth.every((v) => Number.isFinite(Math.fround(v))))) {
+    throw new Error(`room "${room.id}": deep tint needs one finite Float32 depth per water vertex`);
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(plan.pos, 3));
+  if (deep) geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(plan.depth, 1));
   geo.setIndex(plan.idx);
   const sun = room.sources.find((s) => s.type === 'sun');
   const sd = sun ? new THREE.Vector3(...sun.dir).normalize() : new THREE.Vector3(0, -1, 0);
@@ -103,6 +126,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   const lin = (c) => { const k = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return new THREE.Vector3(k.r, k.g, k.b); };
   const texMat = new THREE.Matrix4();
   const mat = new THREE.ShaderMaterial({
+    ...(deep ? { defines: { DEEP_TINT: 1 } } : {}),
     vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
@@ -117,6 +141,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
       depth: { value: room.waterLevel }, time: { value: 0 },
       rScale: { value: preset.rippleScale }, rSpeed: { value: preset.rippleSpeed }, rAmp: { value: preset.rippleAmp },
       distort: { value: preset.distort }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
+      ...(deep ? { deepTint: { value: lin(preset.deepTint) }, deepStrength: { value: preset.deepStrength }, deepDepth: { value: preset.deepDepth } } : {}),
     },
   });
   applyRoomFog(mat, fog, 'gl_Position = projectionMatrix * viewMatrix * w;', '(viewMatrix * w).xyz'); // no-op without fog

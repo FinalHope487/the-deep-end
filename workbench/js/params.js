@@ -26,6 +26,9 @@ export const PARAMS = {
   water: [
     c('tint', 'Tint colour', 'colour', [0.8, 0.9, 1]),
     r('tintWeight', 'Tint weight', 'colour', 0, 1, 0.01, 1),
+    c('deepTint', 'Deep water tint', 'deep water', [0.1, 0.24, 0.6]),
+    r('deepStrength', 'Deep tint strength', 'deep water', 0, 1, 0.01, 0),
+    r('deepDepth', 'Full tint depth (m)', 'deep water', 0.1, 10, 0.1, 2),
     r('ambientTint', 'Ambient tint', 'colour', 0, 1, 0.01, 1, 'advanced'),
     r('skyMix', 'Sky mix', 'colour', 0, 1, 0.01, 0, 'advanced'),
     r('absorption', 'Absorption', 'clarity', 0, 40, 0.1, 1),

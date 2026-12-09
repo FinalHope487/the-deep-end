@@ -1921,5 +1921,72 @@ const rayHit = (m, o, d, tmax) => {
     const cg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), fg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'fog-gallery.room.json'), 'utf8'));
     report('finish', 'the component gallery still has 36 views and the fog gallery its dry/wet pair', Object.keys(cg.cameras).filter((n) => /-(dry|wet)$/.test(n)).length === 36 && !!fg.cameras['fog-dry'] && !!fg.cameras['fog-wet']); }
 }
+// ---- 29: deep water tint (item 22) ----
+{
+  const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
+  const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
+  const eq = (a, b) => a.length === b.length && a.every((v, i) => near(v, b[i], 1e-6));
+  // a small room: interior x 1..w-2, z 1..d-2; floor digits per row (one string per row)
+  const mk = (floorRows, { waterLevel = 0.6, floorStep = 0.15, objects = [] } = {}) => {
+    const w = floorRows[0].length, d = floorRows.length;
+    const plan = Array.from({ length: d }, (_, z) => (z === 0 || z === d - 1) ? '#'.repeat(w) : '#' + '.'.repeat(w - 2) + '#');
+    return parseRoom(JSON.stringify({ id: 'deep-test', unit: 1, ceiling: 4, waterLevel, floorStep, grids: { plan, floor: floorRows }, objects: [{ type: 'sun', dir: [0.8, -0.25, 0.35] }, { type: 'camera', name: 'main', pos: [1.5, 1.6, 1.5], look: [2.5, 1.6, 2.5] }, ...objects] }));
+  };
+  // depth of the quad of cell (cx, cz): the 4 values in the plan's vertex order (x0z0, x1z0, x0z1, x1z1); null when the cell has no water
+  const quad = (plan, cx, cz) => { for (let v = 0; v < plan.pos.length / 3; v += 4) if (plan.pos[v * 3] === cx && plan.pos[v * 3 + 2] === cz) return plan.depth.slice(v, v + 4); return null; };
+
+  { const pl = buildWaterPlan(mk(['00000', '00000', '00000', '00000', '00000']), true);
+    report('deep', 'flat floor 0 under 0.6 m of water: 9 wet cells, 36 depths, all 0.6', pl.depth.length === 36 && pl.pos.length === 108 && pl.depth.every((v) => near(v, 0.6, 1e-9))); }
+  { const pl = buildWaterPlan(mk(['000000', '000220', '000220', '000220', '000000'], { floorStep: 0.15 }), true);
+    const a = quad(pl, 2, 2), b = quad(pl, 3, 2);
+    report('deep', 'neighbour cells at 0 and 0.3 m: depths 0.6 and 0.3, and the shared edge has two depths (vertices are not merged)', !!a && !!b && eq(a, [0.6, 0.6, 0.6, 0.6]) && eq(b, [0.3, 0.3, 0.3, 0.3])); }
+  { const pl = buildWaterPlan(mk(['00000', '00000', '00000', '00000', '00000'], { objects: [{ type: 'platform', x: [2, 2], z: [2, 2], top: 0.45 }] }), true);
+    report('deep', 'a platform with top 0.45 m under 0.6 m of water: depth 0.15 at its four corners, 0.6 beside it', eq(quad(pl, 2, 2) || [], [0.15, 0.15, 0.15, 0.15]) && eq(quad(pl, 1, 1) || [], [0.6, 0.6, 0.6, 0.6])); }
+  { const pl = buildWaterPlan(mk(['00000', '00000', '00000', '00000', '00000', '33333', '33333', '00000'].map((r, z) => z === 7 ? '00000' : r), { objects: [{ type: 'stairs', x: [1, 3], z: [2, 4], dir: 'S', from: 0, to: 0.45, steps: 3 }] }), true);
+    report('deep', 'three stair treads from 0 to 0.45 m: depths 0.45, 0.3, 0.15; the high landing (0.45 m) 0.15; the low landing 0.6', eq(quad(pl, 2, 2) || [], [0.45, 0.45, 0.45, 0.45]) && eq(quad(pl, 2, 3) || [], [0.3, 0.3, 0.3, 0.3]) && eq(quad(pl, 2, 4) || [], [0.15, 0.15, 0.15, 0.15]) && eq(quad(pl, 2, 5) || [], [0.15, 0.15, 0.15, 0.15]) && eq(quad(pl, 2, 1) || [], [0.6, 0.6, 0.6, 0.6])); }
+  for (const [dir, want] of [['E', [0.4, -0.4, 0.4, -0.4]], ['W', [-0.4, 0.4, -0.4, 0.4]], ['S', [0.4, 0.4, -0.4, -0.4]], ['N', [-0.4, -0.4, 0.4, 0.4]]]) {
+    const pl = buildWaterPlan(mk(['00000', '00000', '00000', '00000', '00000'], { objects: [{ type: 'ramp', x: [2, 2], z: [2, 2], dir, from: 0.2, to: 1.0 }] }), true);
+    report('deep', `a ramp ${dir} from 0.2 to 1.0 m that rises out of 0.6 m of water: signed corner depths ${JSON.stringify(want)} (the dry corners stay negative)`, eq(quad(pl, 2, 2) || [], want), JSON.stringify(quad(pl, 2, 2)));
+  }
+  { const dry = buildWaterPlan(mk(['00000', '00000', '00000', '00000', '00000'], { waterLevel: 0 }), true), high = buildWaterPlan(mk(['00000', '05550', '05550', '05550', '00000']), true);
+    report('deep', 'a room without water has no vertices and an empty depth list; cells above the water get no quad', dry.pos.length === 0 && Array.isArray(dry.depth) && dry.depth.length === 0 && high.pos.length === 0 && high.depth.length === 0); }
+  { const bad = [];
+    for (const f of fs.readdirSync(path.join(here, 'rooms')).filter((n) => n.endsWith('.room.json'))) {
+      const r = parseRoom(fs.readFileSync(path.join(here, 'rooms', f), 'utf8')), off = buildWaterPlan(r), on = buildWaterPlan(r, true);
+      if (Object.keys(off).join() !== 'pos,idx') bad.push(`${f}: off keys ${Object.keys(off)}`);
+      if (JSON.stringify(off.pos) !== JSON.stringify(on.pos) || JSON.stringify(off.idx) !== JSON.stringify(on.idx)) bad.push(`${f}: pos or idx differ`);
+      if (on.depth.length !== on.pos.length / 3 || !on.depth.every(Number.isFinite)) bad.push(`${f}: depth length or value`);
+    }
+    report('deep', 'every room file: the plan without depth is {pos, idx} only; with depth, pos and idx are the same and there is one finite depth per vertex', bad.length === 0, bad.join('; ')); }
+
+  // parameters and presets
+  const ent = (k) => P.water.find((e) => e.key === k);
+  report('deep', 'water table: deepTint colour default [0.1,0.24,0.6]; deepStrength 0..1 default 0; deepDepth 0.1..10 default 2', !!ent('deepTint') && ent('deepTint').kind === 'colour' && JSON.stringify(ent('deepTint').default) === '[0.1,0.24,0.6]' && !!ent('deepStrength') && ent('deepStrength').min === 0 && ent('deepStrength').max === 1 && ent('deepStrength').default === 0 && !!ent('deepDepth') && ent('deepDepth').min === 0.1 && ent('deepDepth').max === 10 && ent('deepDepth').default === 2);
+  { const files = fs.readdirSync(path.join(here, 'looks', 'water')).filter((n) => n.endsWith('.json') && n !== 'deep-demo.json');
+    report('deep', `every other water preset (${files.length}) is filled with deepStrength 0, so its picture is unchanged`, files.length > 0 && files.every((n) => fill('water', readJson(`looks/water/${n}`)).deepStrength === 0)); }
+  { const demo = readJson('looks/water/deep-demo.json'), eh = readJson('looks/water/env-haze.json'), rest = { ...demo }; delete rest.deepTint; delete rest.deepStrength; delete rest.deepDepth;
+    report('deep', 'deep-demo is valid and is env-haze plus deepTint, deepStrength 0.8, deepDepth 2', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(eh) && demo.deepStrength === 0.8 && demo.deepDepth === 2 && JSON.stringify(demo.deepTint) === '[0.1,0.24,0.6]'); }
+  for (const [key, lo, hi] of [['deepStrength', 0, 1], ['deepDepth', 0.1, 10]]) {
+    const named = (v) => chk('water', { [key]: v }).some((m) => m.startsWith(key));
+    report('deep', `${key}: ${lo} and ${hi} are valid; below, above, text, null, NaN and Infinity are rejected naming the key`, chk('water', { [key]: lo }).length === 0 && chk('water', { [key]: hi }).length === 0 && [lo - 0.01, hi + 0.01, String(hi), null, NaN, Infinity].every(named));
+  }
+  { const named = (v) => chk('water', { deepTint: v }).some((m) => m.startsWith('deepTint'));
+    report('deep', 'deepTint: [0,1,0.5] is valid; 2 components, a text component, NaN, below 0 and above 1 are rejected naming the key', chk('water', { deepTint: [0, 1, 0.5] }).length === 0 && [[1, 1], [1, '1', 1], [NaN, 1, 1], [-0.01, 1, 1], [1, 1.01, 1], 'blue', null].every(named)); }
+
+  // shader and wiring text: off = no define, no attribute, no uniforms; the depth is interpolated signed and clamped per fragment
+  { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+    const outside = src.replace(/#ifdef DEEP_TINT[\s\S]*?#endif/g, '');
+    const vert = src.slice(src.indexOf('const VERT'), src.indexOf('const FRAG'));
+    report('deep', 'every deep-tint line of the shaders is inside #ifdef DEEP_TINT; the vertex shader passes aDepth without max(); the fragment clamps with max(vDepth, 0.0) and multiplies by bl', !/aDepth|vDepth|deepTint|deepStrength|deepDepth/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && vert.includes('vDepth = aDepth;') && !vert.includes('max(') && src.includes('smoothstep(0.0, deepDepth, max(vDepth, 0.0))') && src.includes('mix(body, bl*deepTint, deepK)'));
+    report('deep', 'createWater adds the define, the attribute and the uniforms only when deepStrength > 0, converts deepTint with lin(), and rejects a plan without one finite depth per vertex; main.js asks for depth only then', src.includes('const deep = preset.deepStrength > 0;') && src.includes("...(deep ? { defines: { DEEP_TINT: 1 } } : {})") && src.includes("if (deep) geo.setAttribute('aDepth'") && src.includes('deepTint: { value: lin(preset.deepTint) }') && src.includes('plan.depth.length !== plan.pos.length / 3') && mainSrc.includes('buildWaterPlan(room, waterP.deepStrength > 0)')); }
+
+  // the evidence room
+  { const dg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'deep-gallery.room.json'), 'utf8')), gw = createWorld(dg), d = dg.cameras['deep-dry'], wt = dg.cameras['deep-wet'];
+    const pl = buildWaterPlan(dg, true), mx = Math.max(...pl.depth);
+    report('deep', 'deep gallery: water 2.4 m over a floor that steps from 0 to 2.7 m; the deepest water is 2.4 m and the shallowest wet row 0.3 m', dg.waterLevel === 2.4 && near(mx, 2.4, 1e-6) && near(Math.min(...pl.depth), 0.3, 1e-6));
+    report('deep', 'deep gallery cameras: deep-dry stands 1.6 m above a dry 2.7 m floor, deep-wet 1.6 m above a 2.1 m floor in 0.3 m of water; neither is blocked and both heads are below the ceiling', !!d && !!wt && near(gw.groundHeight(d.pos[0], d.pos[2]), 2.7, 1e-6) && near(d.pos[1] - 2.7, 1.6, 1e-6) && near(gw.waterDepth(d.pos[0], d.pos[2]), 0, 1e-9) && near(gw.groundHeight(wt.pos[0], wt.pos[2]), 2.1, 1e-6) && near(wt.pos[1] - 2.1, 1.6, 1e-6) && near(gw.waterDepth(wt.pos[0], wt.pos[2]), 0.3, 1e-6) && !gw.blocked(d.pos[0], d.pos[2], 2.7, 0.25, 0.3, 1.6) && !gw.blocked(wt.pos[0], wt.pos[2], 2.1, 0.25, 0.3, 1.6) && d.pos[1] < dg.ceiling && wt.pos[1] < dg.ceiling);
+    const a = readJson('sheets/deep-gallery.json'), b = readJson('sheets/deep-gallery-demo.json');
+    report('deep', 'the two deep gallery sheets differ only by water: env-haze and deep-demo', a.water === 'env-haze' && b.water === 'deep-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
