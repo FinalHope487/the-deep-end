@@ -35,7 +35,9 @@ export function makeSolid(room) {
       if (arch) { if (y > arch.baseY + archHeadAt(arch.profile, archLateral(arch, x, z))) return true; } // the curved head, not its crown
       else if (dh.has(i) && y > ground(x, z) + dh.get(i)) return true;
       const cs = columnsAt.get(i);
-      return cs !== undefined && cs.some((c) => columnContains(c, x, y, z));
+      if (cs !== undefined && cs.some((c) => columnContains(c, x, y, z))) return true;
+      const rs = room.railingCells.get(i); // the posts and the bar of a railing; the gaps between them stay free for light
+      return rs !== undefined && rs.some((b) => x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1 && y >= b.y0 && y <= b.y1);
     }
     if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
     return y < sill[i] || y > head[i];
@@ -238,6 +240,25 @@ export function buildSurfaces(room, mat) {
         }
         prev = row;
       }
+    }
+  }
+  // Railings (item 14). Posts show four sides (the foot is on the floor, the head is under the bar); the bar shows its four sides, its top and
+  // the underside between the posts. Item 5 face classes: sides `wall`, bar top `floor`, bar underside `soffit`.
+  const boxSides = (b) => {
+    const dx = b.x1 - b.x0, dy = b.y1 - b.y0, dz = b.z1 - b.z0;
+    quad([b.x1, b.y0, b.z0], [0, 0, dz], [0, dy, 0], [1, 0, 0]);
+    quad([b.x0, b.y0, b.z0], [0, 0, dz], [0, dy, 0], [-1, 0, 0]);
+    quad([b.x0, b.y0, b.z1], [dx, 0, 0], [0, dy, 0], [0, 0, 1]);
+    quad([b.x0, b.y0, b.z0], [dx, 0, 0], [0, dy, 0], [0, 0, -1]);
+  };
+  for (const r of room.railings) {
+    for (const p of r.posts) boxSides(p);
+    boxSides(r.bar);
+    const bar = r.bar;
+    quad([bar.x0, bar.y1, bar.z0], [bar.x1 - bar.x0, 0, 0], [0, 0, bar.z1 - bar.z0], [0, 1, 0]);
+    for (let k = 0; k + 1 < r.posts.length; k++) { // the open underside between two posts
+      const a = r.posts[k], b = r.posts[k + 1], x0 = r.axis === 'x' ? a.x1 : bar.x0, x1 = r.axis === 'x' ? b.x0 : bar.x1, z0 = r.axis === 'x' ? bar.z0 : a.z1, z1 = r.axis === 'x' ? bar.z1 : b.z0;
+      quad([x0, bar.y0, z0], [x1 - x0, 0, 0], [0, 0, z1 - z0], [0, -1, 0]);
     }
   }
   return { pos, nor, uv, col, idx };

@@ -102,13 +102,25 @@ export function createWorld(room) {
     return out;
   }
 
+  // Contact of the circle with a railing, or null. The whole bar-high rectangle blocks (not just the posts: a body cannot slip between them).
+  // bodyHeight 0: a pure floor-plan query. Else it blocks while the body (its head rises with the ground it is about to step onto) overlaps the rail's height range.
+  function railingHit(r, x, z, feetY, radius, climb, bodyHeight) {
+    const b = r.bounds;
+    if (bodyHeight > 0) {
+      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      if (feetY >= b.y1 || Math.max(feetY, supportY) + bodyHeight <= b.y0) return null;
+    }
+    return rectContact(x, z, radius, b.x0, b.z0, b.x1, b.z1);
+  }
+
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
       if (!cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)) continue;
       const [qx, qz] = closest(cx, cz, x, z);
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
-    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0;
+    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
+      || room.railings.some((r) => railingHit(r, x, z, feetY, radius, climb, bodyHeight) !== null);
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
@@ -144,6 +156,11 @@ export function createWorld(room) {
       }
       const hit = archContacts(x, z, feetY, radius, climb, bodyHeight)[0]; // arch heads after the columns; one push per pass, then everything is checked again
       if (hit) { x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true; normals.push([hit.nx, hit.nz]); }
+      for (const r of room.railings) { // railings after the arches: the next pass checks the walls again
+        const rh = railingHit(r, x, z, feetY, radius, climb, bodyHeight);
+        if (!rh) continue;
+        x += rh.nx * rh.push; z += rh.nz * rh.push; moved = true; normals.push([rh.nx, rh.nz]);
+      }
       if (!moved) break;
     }
     return { x, z, normals };

@@ -454,7 +454,7 @@ for (const [name, feel] of feels) {
   // mesh: the columns add triangles after the grid's, and nothing else changes
   {
     const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
-    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column');
+    const j0 = gal(); j0.objects = j0.objects.filter((o) => o.type !== 'column' && o.type !== 'railing'); // the railings are appended after the columns
     const a = buildSurfaces(parseRoom(JSON.stringify(j0)), mat), b = buildSurfaces(gr, mat);
     const nv = b.pos.length / 3, n0 = a.pos.length / 3;
     const same = a.pos.every((v, i) => v === b.pos[i]) && a.idx.every((v, i) => v === b.idx[i]);
@@ -1096,6 +1096,111 @@ const rayHit = (m, o, d, tmax) => {
   { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gwd = createWorld(gp);
     const zs = [7.75, 8.25, 8.75, 9.25, 9.75], dry = [0.9, 1.05, 1.2, 1.35, 1.35], wet = [0.3, 0.45, 0.6, 0.75, 0.75], dep = [0.3, 0.15, 0, 0, 0];
     report('stairs', 'gallery: 2 stairs of 9 cells each (46 cells of lifted floor with the 4 platforms), dry treads 0.9 to 1.35 m, wet treads 0.3 to 0.75 m with water depths 0.3 / 0.15 / 0 / 0 / 0, and the cameras stairs-dry/wet', gp.stairs.length === 2 && gp.stairs.reduce((n, q) => n + (q.x1 - q.x0 + 1) * (q.z1 - q.z0 + 1), 0) === 18 && gp.platformHeights.size === 46 && zs.every((z, i) => near(gwd.groundHeight(4.75, z), dry[i], 1e-6) && near(gwd.groundHeight(12.75, z), wet[i], 1e-6) && near(gwd.waterDepth(12.75, z), dep[i], 1e-6)) && gp.cameras['stairs-dry'] && gp.cameras['stairs-wet'], `${gp.stairs.length} stairs, ${gp.platformHeights.size} cells`); }
+}
+// 22. railings (components-plan item 14): parser, solid (light passes between posts), mesh (ray probes, area), continuous walking collision,
+// raised floors, gallery. Fixtures are in-memory.
+{
+  const mid = feels.find(([n]) => n === 'mid')[1];
+  const R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+  const load = (json) => { try { return { room: parseRoom(JSON.stringify(json)) }; } catch (e) { return { msg: e.message }; } };
+  const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const N = 15, setCell = (rows, x, z, ch) => { rows[z] = rows[z].slice(0, x) + ch + rows[z].slice(x + 1); };
+  const RL = (extra = {}) => ({ type: 'railing', from: [2.0, 3.5], to: [5.0, 3.5], height: 1.0, thickness: 0.1, postSpacing: 1.0, ...extra });
+  const mk = (objs = [RL()], tweak) => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push('0'.repeat(N)); }
+    const j = { id: 'rail', unit: 0.5, ceiling: 4, waterLevel: 0.6, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1, 1.6, 0.8], look: [2.5, 1.6, 3] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const bad = (name, objs, tweak, ...needles) => {
+    const { msg } = load(mk(objs, tweak)), res = needles.map((n) => n.replace('@R0', `object ${objs.findIndex((o) => o.type === 'railing') + 2} (railing)`).replace('@R1', `object ${objs.findIndex((o, k) => o.type === 'railing' && k > objs.findIndex((q) => q.type === 'railing')) + 2} (railing)`));
+    report('rail', `${name} is rejected, naming ${res.join(' and ')}`, !!msg && res.every((n) => msg.includes(n)), msg || 'LOADED');
+  };
+  const ok = (name, objs, tweak, check = () => true) => { const { room: rm, msg } = load(mk(objs, tweak)); report('rail', `${name} loads`, !!rm && check(rm), msg || 'loads'); };
+  const walk = (rr, x, z0, yaw, secs, intent = FWD, stop) => { const ww = createWorld(rr); let s = initialState(ww, x, z0, ww.groundHeight(x, z0) + BODY, yaw, 0), overlap = 0, finite = true; for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { s = step(s, intent, mid, ww, FIXED_DT); if (![s.x, s.y, s.z].every(Number.isFinite)) { finite = false; break; } if (ww.blocked(s.x, s.z, s.y, R - 1e-4, CLIMB, BODY)) overlap++; if (stop && stop(s)) break; } return { s, overlap, finite, ww }; };
+  const rm = parseRoom(JSON.stringify(mk())), r0 = rm.railings[0], solid = makeSolid(rm), ww = createWorld(rm);
+
+  // parser: what loads, and the descriptors it builds (expected numbers from the fixture, not from the code)
+  const centres = [2.05, 2.05 + 2.9 / 3, 2.05 + 2 * 2.9 / 3, 4.95];
+  report('rail', 'descriptors: along x, 4 posts of 0.1 m with centres 2.05 / 3.0167 / 3.9833 / 4.95, bar y 0.9-1.0, envelope x 2-5, z 3.45-3.55, y 0-1', r0.axis === 'x' && r0.posts.length === 4 && r0.posts.every((p, i) => near((p.x0 + p.x1) / 2, centres[i], 1e-9) && near(p.x1 - p.x0, 0.1, 1e-9) && near(p.z0, 3.45, 1e-9) && near(p.z1, 3.55, 1e-9) && p.y0 === 0 && near(p.y1, 0.9, 1e-9)) && near(r0.bar.y0, 0.9, 1e-9) && near(r0.bar.y1, 1.0, 1e-9) && near(r0.bounds.x0, 2, 1e-9) && near(r0.bounds.x1, 5, 1e-9) && near(r0.bounds.y1, 1, 1e-9), `${r0.posts.length} posts`);
+  const rz = parseRoom(JSON.stringify(mk([RL({ from: [3.5, 2.0], to: [3.5, 5.0] })]))).railings[0], rr2 = parseRoom(JSON.stringify(mk([RL({ from: [5.0, 3.5], to: [2.0, 3.5] })]))).railings[0];
+  report('rail', 'a rail along z mirrors the one along x (swapped axes), and reversed end points give exactly the same boxes', rz.axis === 'z' && rz.posts.every((p, i) => near((p.z0 + p.z1) / 2, centres[i], 1e-9) && near(p.x0, 3.45, 1e-9) && near(p.x1, 3.55, 1e-9)) && JSON.stringify(rr2.posts) === JSON.stringify(r0.posts) && JSON.stringify(rr2.bar) === JSON.stringify(r0.bar));
+  ok('a rail next to the walls (ends 0.5 m from the outer wall, so on floor)', [RL({ from: [0.5, 3.5], to: [7.0, 3.5] })]);
+  ok('a rail on a platform at 0.82 m: it stands at 0.82', [{ type: 'platform', x: [2, 10], z: [5, 9], top: 0.82 }, RL({ from: [2.0, 3.0], to: [4.0, 3.0] })], null, (r) => r.railings[0].baseY === 0.82 && near(r.railings[0].topY, 1.82, 1e-12));
+  const ST = (extra = {}) => ({ type: 'stairs', x: [5, 8], z: [5, 7], dir: 'S', from: 0, to: 0.9, steps: 3, ...extra }), LP = { type: 'platform', x: [5, 8], z: [8, 9], top: 0.9 };
+  ok('a short rail on the middle tread of stairs: it stands at 0.6', [ST(), LP, RL({ from: [2.6, 3.25], to: [3.1, 3.25] })], null, (r) => near(r.railings[0].baseY, 0.6, 1e-9));
+  bad('diagonal end points', [RL({ to: [5.0, 4.5] })], null, '@R0', '"from" and "to"', 'exactly one coordinate');
+  bad('identical end points', [RL({ to: [2.0, 3.5] })], null, '@R0', 'exactly one coordinate');
+  bad('an end point at 1e20 (before any count)', [RL({ to: [1e20, 3.5] })], null, '@R0', 'outside the plan');
+  bad('a rail whose thickness leaves the plan', [RL({ from: [2.0, 0.05], to: [5.0, 0.05], thickness: 0.2 })], null, '@R0', '"thickness"', 'outside the plan');
+  bad('height under 0.001 m', [RL({ height: 0.0005 })], null, '@R0', '"height"');
+  bad('thickness under 0.001 m', [RL({ thickness: 0.0005 })], null, '@R0', '"thickness"');
+  bad('postSpacing under 0.001 m', [RL({ postSpacing: 0.0005 })], null, '@R0', '"postSpacing"');
+  bad('a height that leaves no post under the bar', [RL({ height: 0.1 })], null, '@R0', '"height"', 'post');
+  bad('a rail too short for two posts', [RL({ to: [2.15, 3.5] })], null, '@R0', 'between posts');
+  bad('posts that would touch (0.2 m rail of 0.1 m posts)', [RL({ to: [2.2, 3.5] })], null, '@R0', 'between posts');
+  bad('more than 4096 posts (before any array is built)', [RL({ from: [0.5, 3.5], to: [7.0, 3.5], thickness: 0.001, postSpacing: 0.001 })], null, '@R0', '4096');
+  bad('under 4096 posts but over the mesh budget', [RL({ from: [2, 3], to: [11, 3], thickness: 0.001, postSpacing: 0.0023, height: 3.9 })], (j) => { j.unit = 2; }, '@R0', 'quads');
+  bad('a footprint over a wall cell', [RL({ from: [0.2, 3.5], to: [3.0, 3.5] })], null, '@R0', 'not floor');
+  bad('a footprint over a doorway cell', [RL()], (j) => { for (let z = 1; z < N - 1; z++) { j.grids.plan[z] = j.grids.plan[z].slice(0, 7) + '#' + j.grids.plan[z].slice(8); } j.objects.push({ type: 'doorway', cell: [7, 6], side: 'W', width: 0.5, height: 2 }); }, '@R0', 'doorway cell');
+  bad('a footprint over a ramp cell', [{ type: 'ramp', x: [5, 8], z: [5, 8], dir: 'S', from: 0, to: 0.3 }, RL({ from: [3.0, 3.5], to: [4.0, 3.5] })], (j) => { j.objects[2].z = [6, 8]; }, '@R0', 'ramp cell');
+  bad('floor of two heights under the rail', [RL()], (j) => setCell(j.grids.floor, 6, 6, '2'), '@R0', 'two heights');
+  bad('a rail across two stair treads', [ST(), LP, RL({ from: [3.5, 2.75], to: [3.5, 3.75] })], null, '@R0', 'two heights');
+  bad('a top above the ceiling', [RL({ height: 4.5 })], null, '@R0', '"height"', 'ceiling');
+  bad('two rails that overlap', [RL(), RL({ from: [4.0, 3.5], to: [6.0, 3.5] })], null, '@R1', 'overlap railing object 2');
+  for (const [shape, top] of [['square', 0.6], ['round', 0.6], ['funnel', 1.0]]) bad(`a rail through a ${shape} column`, [RL(), { type: 'column', center: [3.5, 3.5], shape, baseSize: 0.6, topSize: top, height: 2 }], null, '@R0', 'overlap column object 3');
+  ok('a rail that only touches a square column (end to end)', [RL(), { type: 'column', center: [5.25, 3.5], shape: 'square', baseSize: 0.5, topSize: 0.5, height: 2 }]);
+
+  // solid: the posts and the bar block light, the gaps do not
+  { const P = (x, y, z) => solid(x, y, z), mids = [0.5, 1.5, 2.5].map((k) => 2.05 + (k - 0.5) * 2.9 / 3 + 1.45 / 3);
+    report('rail', 'solid: every post, the bar, and not the gap, the space above, the outside of a post', centres.every((c) => P(c, 0.5, 3.5)) && !P(2.5, 0.5, 3.5) && mids.every((m) => !P(m, 0.5, 3.5)) && P(2.5, 0.95, 3.5) && !P(2.5, 1.05, 3.5) && !P(2.05, 0.5, 3.44) && !P(2.05, 0.5, 3.56) && P(2.05, 0.5, 3.46) && !P(1.99, 0.5, 3.5) && !P(5.01, 0.95, 3.5), 'posts / bar / gaps'); }
+
+  // mesh: ray probes with distances worked out from the fixture
+  { const m = buildSurfaces(rm, mat), none = buildSurfaces(parseRoom(JSON.stringify(mk([]))), mat), ray = (x, y, z, d, t = 2) => rayHit(m, [x, y, z], d, t);
+    const hits = [ray(2.05, 0.5, 2.0, [0, 0, 1]), ray(2.5, 0.5, 2.0, [0, 0, 1]), ray(2.5, 0.95, 2.0, [0, 0, 1]), ray(2.5, 1.05, 2.0, [0, 0, 1]), ray(2.5, 2.0, 3.5, [0, -1, 0]), ray(2.5, 0.5, 3.5, [0, 1, 0], 1)];
+    report('rail', 'mesh: rays hit a post (1.45 m), pass through the gap, hit the bar (1.45 m), pass over it, hit its top at y 1 (1.0 m), hit its underside at y 0.9 (0.4 m)', near(hits[0], 1.45, 1e-3) && hits[1] === null && near(hits[2], 1.45, 1e-3) && hits[3] === null && near(hits[4], 1.0, 1e-3) && near(hits[5], 0.4, 1e-3), hits.map((h) => (h === null ? '-' : h.toFixed(3))).join(' '));
+    let area = 0, bad2 = 0; const P = (k) => m.pos.slice(3 * k, 3 * k + 3);
+    for (let t = none.idx.length; t < m.idx.length; t += 3) { const a = P(m.idx[t]), b = P(m.idx[t + 1]), c = P(m.idx[t + 2]), e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]); const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], A = Math.hypot(...cr) / 2; if (!(A > 1e-9)) bad2++; area += A; }
+    const prefix = none.pos.every((v, i) => v === m.pos[i]) && none.idx.every((v, i) => v === m.idx[i]);
+    report('rail', 'mesh: the railing adds exactly 2.62 m2 after the grid\'s triangles (post sides 1.44, bar sides 0.62, top 0.30, underside 0.26), no degenerate triangle, the old mesh unchanged', prefix && near(area, 2.62, 1e-6) && bad2 === 0 && m.pos.every(Number.isFinite) && m.nor.every(Number.isFinite) && m.uv.every(Number.isFinite), `area ${area.toFixed(6)}, ${bad2} degenerate`);
+    // outward winding: every added triangle's normal agrees with its vertex normal
+    let inward = 0; for (let t = none.idx.length; t < m.idx.length; t += 3) { const a = P(m.idx[t]), b = P(m.idx[t + 1]), c = P(m.idx[t + 2]), e1 = b.map((v, i) => v - a[i]), e2 = c.map((v, i) => v - a[i]), n = m.nor.slice(3 * m.idx[t], 3 * m.idx[t] + 3); if (((e1[1] * e2[2] - e1[2] * e2[1]) * n[0] + (e1[2] * e2[0] - e1[0] * e2[2]) * n[1] + (e1[0] * e2[1] - e1[1] * e2[0]) * n[2]) <= 0) inward++; }
+    report('rail', 'mesh: every added triangle faces outward', inward === 0, `${inward} inward`); }
+
+  // collision: the whole bar-high rectangle blocks, so the gaps between the posts do not let a body through
+  { const b = (x, z, y = 0, bh = BODY) => ww.blocked(x, z, y, R, CLIMB, bh), z0 = 3.45 - R;
+    report('rail', 'blocked: 0.01 m in front free, 0.01 m closer blocked; at a post and in a gap alike; from the other side the same', !b(2.05, z0 - 0.01) && b(2.05, z0 + 0.01) && !b(3.5, z0 - 0.01) && b(3.5, z0 + 0.01) && !b(3.5, 3.55 + R + 0.01) && b(3.5, 3.55 + R - 0.01));
+    report('rail', 'blocked: the end is a real corner (a circle 0.8 R off both ends is free), and a body standing above the top (feet at 1.01) or a plan query (bodyHeight 0) behave as specified', !b(5 + 0.8 * R, 3.45 - 0.8 * R) && b(5 + 0.5 * R, 3.45 - 0.5 * R) && !b(3.5, 3.5, 1.01) && b(3.5, 3.5, 0, 0) && b(3.5, 3.5, 0, BODY), 'corner / above / plan');
+    report('rail', 'ground and water are the same with and without the railing', [[3.5, 3.5], [2.05, 3.5], [1.2, 1.2]].every(([x, z]) => { const w0 = createWorld(parseRoom(JSON.stringify(mk([])))); return w0.groundHeight(x, z) === ww.groundHeight(x, z) && w0.waterDepth(x, z) === ww.waterDepth(x, z); }) && (() => { const a = buildWaterPlan(parseRoom(JSON.stringify(mk([])))), c = buildWaterPlan(rm); return JSON.stringify(a) === JSON.stringify(c); })()); }
+
+  // walking, with the real mover: the circle must never overlap the envelope (checked with blocked() and with a distance of our own)
+  { const clear = (s) => { const qx = Math.max(2.0, Math.min(5.0, s.x)), qz = Math.max(3.45, Math.min(3.55, s.z)); return Math.hypot(s.x - qx, s.z - qz) >= R - 1e-3; };
+    for (const [name, x, z, yaw, intent, want] of [['north of a gap', 3.5, 1.5, SOUTH, FWD, 3.45 - R], ['north of a post', 2.05, 1.5, SOUTH, FWD, 3.45 - R], ['south of a gap', 3.5, 5.5, 0, FWD, 3.55 + R]]) {
+      const a = walk(rm, x, z, yaw, 6, intent);
+      report('rail', `walking straight at the rail from ${name}: stops ${R} m from its face`, a.finite && a.overlap === 0 && clear(a.s) && near(a.s.z, want, 0.02), `z ${a.s.z.toFixed(3)} want ${want.toFixed(3)} overlap ${a.overlap}`);
+    }
+    for (const sgn of [1, -1]) { const a = walk(rm, 3.5, 1.5, SOUTH + sgn * 0.6, 1.2);
+      report('rail', `walking at a slant (${sgn > 0 ? '+' : '-'}0.6 rad) slides along the rail: x moves by more than 0.4 m, z stays R from the face`, a.finite && a.overlap === 0 && clear(a.s) && Math.abs(a.s.x - 3.5) > 0.4 && near(a.s.z, 3.45 - R, 0.03), `x ${a.s.x.toFixed(3)} z ${a.s.z.toFixed(3)}`); }
+    { const a = walk(rm, 5.2, 1.5, SOUTH, 6, FWD, (s) => s.z > 4.6);
+      report('rail', 'walking past the end of the rail: a body 0.2 m beside the end gets round the corner and on to the far side', a.finite && a.overlap === 0 && a.s.z > 4.6, `z ${a.s.z.toFixed(3)} x ${a.s.x.toFixed(3)}`); }
+    { const a = walk(rm, 3.5, 1.5, SOUTH, 2, FWD), c = walk(rm, a.s.x, a.s.z, SOUTH, 2, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 });
+      report('rail', 'walking back from the rail: no sticking, the body leaves it', c.finite && c.overlap === 0 && c.s.z < a.s.z - 1.0, `from z ${a.s.z.toFixed(3)} to ${c.s.z.toFixed(3)}`); }
+    { const rz2 = parseRoom(JSON.stringify(mk([RL({ from: [3.5, 2.0], to: [3.5, 5.0] })]))), a = walk(rz2, 1.5, 3.5, EAST, 6);
+      report('rail', 'a rail along z blocks the same way (from the west, at a gap): stops R from its face', a.finite && a.overlap === 0 && near(a.s.x, 3.45 - R, 0.02), `x ${a.s.x.toFixed(3)}`); }
+    { const wet = parseRoom(JSON.stringify(mk([RL()], (j) => { j.waterLevel = 5; }))), a = walk(wet, 3.5, 1.5, SOUTH, 6);
+      report('rail', 'the same rail in water (water level 5 m) blocks the same: stops R from the face', a.finite && a.overlap === 0 && near(a.s.z, 3.45 - R, 0.02) && a.ww.waterDepth(a.s.x, a.s.z) > 0, `z ${a.s.z.toFixed(3)}`); } }
+
+  // raised floors
+  { const rp = parseRoom(JSON.stringify(mk([{ type: 'platform', x: [2, 10], z: [5, 9], top: 0.82 }, RL({ from: [2.0, 3.0], to: [4.0, 3.0] })]))), sp = makeSolid(rp), a = walk(rp, 3.0, 4.6, 0, 4);
+    report('rail', 'on a platform at 0.82 m: posts and bar at the right height (post at y 0.83, gap free at 1.0, bar at 1.75), and a body on the platform stops R from the rail', sp(2.05, 0.83, 3.0) && !sp(2.5, 1.0, 3.0) && sp(2.5, 1.75, 3.0) && !sp(2.5, 1.9, 3.0) && a.finite && a.overlap === 0 && near(a.s.y, 0.82, 1e-6) && near(a.s.z, 3.05 + R, 0.02), `z ${a.s.z.toFixed(3)} y ${a.s.y}`); }
+  { const rs = parseRoom(JSON.stringify(mk([ST(), LP, RL({ from: [2.6, 3.25], to: [3.1, 3.25] })]))), up = walk(rs, 3.5, 1.5, SOUTH, 8, FWD, (s) => s.z > 4.6), side = walk(rs, 2.85, 1.5, SOUTH, 8);
+    report('rail', 'on stairs: a rail at the side of the middle tread stands at 0.6; up the middle of the flight the body gets by to the landing (feet 0.9); at the rail\'s side it is stopped before the rail', up.finite && up.overlap === 0 && up.s.z > 4.6 && near(up.s.y, 0.9, 1e-6) && side.finite && side.overlap === 0 && side.s.z < 3.0 && near(side.s.y, 0.3, 1e-6), `up z ${up.s.z.toFixed(2)} y ${up.s.y}; side z ${side.s.z.toFixed(3)} y ${side.s.y}`); }
+
+  // the gallery's own railings
+  { const gp = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gs = makeSolid(gp), gw = createWorld(gp);
+    const dry = gp.railings[0], wet = gp.railings[1], mx = (b) => (b.x0 + b.x1) / 2;
+    report('rail', 'gallery: 2 railings of 4 posts, dry on 0.9 m floor (top 1.9), wet on 0.3 m floor (top 1.3) with water 0.3 m deep at the foot, solid at post and bar and free in the gap, and the cameras railing-dry/wet', gp.railings.length === 2 && gp.railings.every((r) => r.posts.length === 4) && near(dry.baseY, 0.9, 1e-6) && near(wet.baseY, 0.3, 1e-6) && near(gw.waterDepth(mx(wet.bar), 18.5), 0.3, 1e-6) && [dry, wet].every((r) => { const p = r.posts[1], g = (p.z1 + r.posts[2].z0) / 2, x = mx(r.bar); return gs(x, r.baseY + 0.3, (p.z0 + p.z1) / 2) && !gs(x, r.baseY + 0.3, g) && gs(x, r.topY - 0.04, g); }) && gp.cameras['railing-dry'] && gp.cameras['railing-wet'], `${gp.railings.length} railings`); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

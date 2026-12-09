@@ -83,6 +83,15 @@ const OBJECTS = {
     fields: { center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
     build: (o) => ({ center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
   },
+  // A straight open railing (pictures: iron rails along stairs, balconies and pool edges): a top bar on square posts. `from` and `to` are the two
+  // outer end faces [x, z] in metres and must differ in exactly one coordinate (the rail runs along x or along z). height is above the local
+  // floor to the top of the bar; thickness is the square section of both bar and posts; postSpacing is the most the post centres may be apart.
+  // Light passes between the posts, a body does not: walking collision is the whole bar-high envelope. It stands on one flat height of floor.
+  railing: {
+    store: 'railings',
+    fields: { from: { kind: 'vec2', required: true }, to: { kind: 'vec2', required: true }, height: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, postSpacing: { kind: 'positive', required: true } },
+    build: (o) => ({ from: o.from, to: o.to, height: o.height, thickness: o.thickness, postSpacing: o.postSpacing }),
+  },
   // A row of `count` rectangular openings cut into a wall (pictures: window rows, niches). The wall stays `#` in the plan; nobody can walk in.
   // `cell` is the first wall cell and `side` the face of it that you look at (its neighbour on that side is floor), as for `doorway`.
   // mode "through": the openings run through the whole wall (to the floor on the far side, or to the outside).
@@ -119,7 +128,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -159,7 +168,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], windowRows: [] };
+  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -376,6 +385,65 @@ export function parseRoom(text) {
     c.baseY = floorY;
     if (floorY + c.height > room.ceiling + 1e-6) fail(`${at}: field "height" reaches above the ceiling: floor ${+floorY.toFixed(3)} + height ${c.height} > ceiling ${room.ceiling}`);
     for (let j = 0; j < i; j++) if (columnsOverlap(c, room.columns[j])) fail(`${at}: field "center" overlaps column object ${fileIndex.columns[j]}`);
+  });
+  // railings: validated and expanded into a top bar and posts (boxes), standing on one flat height of floor, clear of walls, doorways, ramps, columns and each other
+  const RAIL_MAX_POSTS = 4096, RAIL_MAX_QUADS = 100000, EPS = 1e-9;
+  const cellSpan = (a0, a1) => [Math.floor(a0 / room.unit + EPS), Math.ceil(a1 / room.unit - EPS) - 1];
+  room.railings.forEach((r, i) => {
+    const at = `object ${fileIndex.railings[i]} (railing)`, u = room.unit, t = r.thickness;
+    // work bounds first: sizes, direction and the plan limits are checked before any count or cell loop
+    for (const f of ['height', 'thickness', 'postSpacing']) if (r[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${r[f]}`);
+    const [fx, fz] = r.from, [tx, tz] = r.to;
+    if ((fx === tx) === (fz === tz)) fail(`${at}: fields "from" and "to" must differ in exactly one coordinate (the rail runs along x or along z), got ${JSON.stringify(r.from)} and ${JSON.stringify(r.to)}`);
+    const axis = fz === tz ? 'x' : 'z', lo = axis === 'x' ? Math.min(fx, tx) : Math.min(fz, tz), hi = axis === 'x' ? Math.max(fx, tx) : Math.max(fz, tz), mid = axis === 'x' ? fz : fx, len = hi - lo;
+    const along = [lo, hi], across = [mid - t / 2, mid + t / 2], lim = axis === 'x' ? [w * u, room.d * u] : [room.d * u, w * u];
+    if (!(lo >= 0 && hi <= lim[0] && across[0] >= 0 && across[1] <= lim[1])) fail(`${at}: fields "from", "to" and "thickness" reach outside the plan (the rail with its thickness covers ${axis === 'x' ? 'x' : 'z'} ${lo}..${hi}, ${axis === 'x' ? 'z' : 'x'} ${+across[0].toFixed(6)}..${+across[1].toFixed(6)}, plan ${w * u} x ${room.d * u} m)`);
+    if (!(r.height - t >= 0.001)) fail(`${at}: fields "height" and "thickness": the height ${r.height} leaves less than 0.001 m of post under a bar ${t} thick`);
+    const span = len - t, intervals = Math.max(1, Math.ceil(span / r.postSpacing - EPS)), spacing = span / intervals, postCount = intervals + 1;
+    if (!(span > 0) || !Number.isSafeInteger(intervals) || postCount > RAIL_MAX_POSTS) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": the rail would need ${Number.isSafeInteger(intervals) ? postCount : 'too many'} posts (at most ${RAIL_MAX_POSTS}), or is not longer than its own thickness`);
+    if (!(spacing - t >= 0.001)) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": posts would be ${+spacing.toFixed(6)} m apart centre to centre, leaving under 0.001 m between posts of ${t} m`);
+    const sub = (v) => Math.max(1, Math.ceil(v / 0.5)), quads = (a, b, c) => 2 * (sub(a) * sub(b) + sub(a) * sub(c) + sub(b) * sub(c));
+    const budget = quads(len, t, t) + postCount * (quads(t, r.height - t, t) + sub(t));
+    if (!(budget <= RAIL_MAX_QUADS)) fail(`${at}: fields "from", "to" and "height": the rail would need about ${budget} quads (at most ${RAIL_MAX_QUADS})`);
+    // the floor under the whole footprint: plain floor, no doorway, no ramp, one height
+    const [ca0, ca1] = cellSpan(...(axis === 'x' ? [lo, hi] : across)), [cb0, cb1] = cellSpan(...(axis === 'x' ? across : [lo, hi]));
+    let baseY = null, lowY = null;
+    for (let z = cb0; z <= cb1; z++) for (let x = ca0; x <= ca1; x++) {
+      if (room.plan[z][x] !== '.') fail(`${at}: fields "from", "to" and "thickness" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
+      if (room.doorHeights.has(z * w + x)) fail(`${at}: fields "from" and "to" cover a doorway cell (x=${x} z=${z})`);
+      if (onRampCell(x, z)) fail(`${at}: fields "from" and "to" cover a ramp cell (x=${x} z=${z}); a railing stands on flat floor`);
+      const fy = room.platformHeights.get(z * w + x) ?? Math.fround(rawFloor(x, z)); // the height the world stands on
+      if (baseY === null) { baseY = lowY = fy; } else { baseY = Math.max(baseY, fy); lowY = Math.min(lowY, fy); }
+    }
+    if (baseY === null || !(baseY - lowY <= 1e-6)) fail(`${at}: fields "from", "to" and "thickness" cover floor of two heights (${+lowY.toFixed(4)} and ${+baseY.toFixed(4)}); a railing stands on one flat floor`);
+    const topY = baseY + r.height, barY = topY - t;
+    if (!(Number.isFinite(topY) && topY > barY && barY > baseY) || topY > room.ceiling - 0.001) fail(`${at}: field "height" reaches the ceiling: floor ${+baseY.toFixed(4)} + height ${r.height} must stay 0.001 m under ceiling ${room.ceiling}`);
+    const box = (a0, a1, b0, b1, y0, y1) => (axis === 'x' ? { x0: a0, x1: a1, z0: b0, z1: b1, y0, y1 } : { x0: b0, x1: b1, z0: a0, z1: a1, y0, y1 });
+    const posts = [];
+    for (let k = 0; k < postCount; k++) {
+      const a0 = k === 0 ? lo : k === postCount - 1 ? hi - t : lo + t / 2 + k * spacing - t / 2;
+      posts.push(box(a0, a0 + t, across[0], across[1], baseY, barY));
+    }
+    r.axis = axis; r.baseY = baseY; r.topY = topY; r.barY = barY; r.postCount = postCount;
+    r.bounds = box(lo, hi, across[0], across[1], baseY, topY);
+    r.bar = box(lo, hi, across[0], across[1], barY, topY);
+    r.posts = posts;
+    // no overlap with an earlier railing or with a column's widest section (positive area only; touching is fine)
+    for (let j = 0; j < i; j++) {
+      const o = room.railings[j].bounds;
+      if (Math.min(r.bounds.x1, o.x1) - Math.max(r.bounds.x0, o.x0) > EPS && Math.min(r.bounds.z1, o.z1) - Math.max(r.bounds.z0, o.z0) > EPS) fail(`${at}: fields "from" and "to" overlap railing object ${fileIndex.railings[j]}`);
+    }
+    room.columns.forEach((c, j) => {
+      const half = columnMaxHalf(c), b = r.bounds, [cx, cz] = c.center;
+      const hit = c.shape === 'square' ? Math.min(b.x1, cx + half) - Math.max(b.x0, cx - half) > EPS && Math.min(b.z1, cz + half) - Math.max(b.z0, cz - half) > EPS
+        : (cx - Math.max(b.x0, Math.min(b.x1, cx))) ** 2 + (cz - Math.max(b.z0, Math.min(b.z1, cz))) ** 2 < half * half - EPS;
+      if (hit) fail(`${at}: fields "from" and "to" overlap column object ${fileIndex.columns[j]}`);
+    });
+    // light: every post and the bar are registered per cell they cover; the gaps stay free
+    for (const b of [r.bar, ...posts]) {
+      const [x0, x1] = cellSpan(b.x0, b.x1), [z0, z1] = cellSpan(b.z0, b.z1);
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k = z * w + x; (room.railingCells.get(k) ?? room.railingCells.set(k, []).get(k)).push(b); }
+    }
   });
   // window rows: resolve each opening into a cavity box and register its wall cells and its mouths (faces that look at a floor cell)
   const WIN = { N: [0, 1, 1, 0], S: [0, -1, 1, 0], E: [-1, 0, 0, 1], W: [1, 0, 0, 1] }; // [inward x, inward z, across x, across z]
