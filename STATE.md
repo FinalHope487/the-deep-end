@@ -26,6 +26,7 @@
 ## 下一步
 
 - user 2026-12-09 要求：照 `docs/components-plan.md` 的順序，逐項做標給 Sonnet＋ChatGPT 的項目（Sonnet 規劃、ChatGPT 審查）。做完一項就在 `ROADMAP.md`〈已做完，等 user 驗收〉標記並更新相關文件，再做下一項。已做完：6、7、8、9、10、11、13、14、15、17、18、31。
+- 第 20 項（小道具）做到一半：功能已 commit（`144f6d4`）；ChatGPT 第一輪審查要求的修正（實際工作量檢查、滑行與逐步走路測試、梯子與相鄰方塊 fixtures）已寫進 `workbench/js/room.js`、`workbench/feel-check.mjs`，feel-check 697/697，**尚未 commit**。還沒做：mutation M17（移除實際工作量檢查）與 M18（移除梯子重疊檢查）、重新釋出精簡執行紀錄、把修正送 ChatGPT 審查（task `c2c_c20s`，iteration 2，已 record 之前）、通過後才在 `ROADMAP.md` 標記完成。額度 5 小時窗在 2026-12-09T13:20Z 重設。
 - 其餘項目開工要 user 在對話中說。
 - 項目與順序：`docs/components-plan.md`。待辦：`ROADMAP.md`。
 - Fable 可先寫光照設計的基礎（user 2026-11-17）。

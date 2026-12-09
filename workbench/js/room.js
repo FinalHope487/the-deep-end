@@ -821,6 +821,8 @@ export function parseRoom(text) {
     if (!(room.ceiling - highY >= GAP - EPS)) fail(`${at}: fields "height" and "lift" reach the ceiling: top ${+highY.toFixed(4)} must stay 0.001 m under ceiling ${room.ceiling}`);
     for (const b of parts) if (![b.x0, b.x1, b.y0, b.y1, b.z0, b.z1].every(Number.isFinite) || !sizeOf(b).every((v) => v >= GAP - EPS)) fail(`${at}: fields "height", "slats" and "thickness": a part of the prop is thinner than 0.001 m at these coordinates`);
     for (let k = 0; k + 1 < parts.length; k++) if (!(parts[k + 1].y0 - parts[k].y1 >= GAP - EPS)) fail(`${at}: fields "height", "slats" and "thickness": two slats leave less than 0.001 m between them at these heights`);
+    const actualBudget = parts.reduce((sum, b) => sum + quads(...sizeOf(b)), 0); // the work the rounded boxes really need (the first check used the numbers as typed)
+    if (!Number.isFinite(actualBudget) || actualBudget > RAIL_MAX_QUADS) fail(`${at}: fields "width", "depth" and "height": the generated prop would need ${actualBudget} quads (at most ${RAIL_MAX_QUADS})`);
     Object.assign(p, { ns, sgn, baseY, lowY, topY: highY, bounds: { ...bb, y0: lowY, y1: highY }, parts });
     // the neighbours: no overlap (positive area) of the rectangle with a column's widest section, a railing, a ladder, a spiral stair or an earlier prop
     const over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > EPS && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > EPS;
