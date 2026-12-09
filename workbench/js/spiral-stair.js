@@ -44,12 +44,20 @@ export function buildSpiral(s, baseY) {
     if (!(dist(ringIn[j], ringIn[j2]) >= minSize)) throw new Error(`fields "coreRadius" and "stepsPerTurn": core chord ${j} is under 0.001 m at these coordinates`);
     if (!(dist(ringIn[j], ringOut[j]) >= minSize)) throw new Error(`fields "radius" and "coreRadius": the tread width at corner ${j} is under 0.001 m at these coordinates`);
   }
-  // every corner must lie within half a slice of its true angle: spiralContains() finds a slice from the angle and tries only the two next to it. This also keeps every
-  // slice a real quadrilateral and every core slice a real triangle turning the way of the stair (corners that far apart cannot cross over)
+  // every corner must lie within half a slice of its true angle: spiralContains() finds a slice from the angle and tries only the two next to it
   const wrapAng = (v) => Math.atan2(Math.sin(v), Math.cos(v));
   for (let j = 0; j < S; j++) {
     const want = a0 + (sign * 2 * Math.PI * j) / S;
     for (const ring of [ringIn, ringOut]) if (!(Math.abs(wrapAng(Math.atan2(ring[j][1] - cz, ring[j][0] - cx) - want)) < Math.PI / S)) throw new Error(`fields "center", "radius" and "coreRadius": corner ${j} is more than half a slice off its angle at these coordinates`);
+  }
+  // the angle limit does not make a slice a real quadrilateral (rounded corners can still line up three in a row), so every slice must be strictly convex turning the way of
+  // the stair, and every core slice a real triangle: the tread triangles, the normals and the solid test all need that
+  const turn = (p, q2, r2) => (q2[0] - p[0]) * (r2[1] - q2[1]) - (q2[1] - p[1]) * (r2[0] - q2[0]);
+  for (let j = 0; j < S; j++) {
+    const j2 = (j + 1) % S, quad = [ringIn[j], ringOut[j], ringOut[j2], ringIn[j2]];
+    for (let n = 0; n < 4; n++) { const cr = turn(quad[n], quad[(n + 1) % 4], quad[(n + 2) % 4]); if (!Number.isFinite(cr) || !(cr * sign > 0)) throw new Error(`fields "center", "radius" and "coreRadius": slice ${j} is degenerate or not strictly convex at these coordinates`); }
+    const ct = turn([cx, cz], ringIn[j], ringIn[j2]);
+    if (!Number.isFinite(ct) || !(ct * sign > 0)) throw new Error(`fields "center" and "coreRadius": core triangle ${j} is degenerate or reversed at these coordinates`);
   }
   const treads = [];
   let prevTop = baseY;
