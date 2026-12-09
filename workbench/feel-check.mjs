@@ -541,6 +541,25 @@ for (const [name, feel] of feels) {
   { const j = gal(); j.grids.plan[41] = j.grids.plan[41].slice(0, 3) + '.' + j.grids.plan[41].slice(4); const { msg } = load(j); report('window', 'a wall that is thicker behind one cell of an opening is rejected', !!msg && msg.includes('equally thick') && msg.includes('(windowRow)'), msg || 'no error'); }
   { const j = gal(); j.objects = [...wrows(j), ...j.objects.filter((o) => o.type !== 'windowRow')].reverse(); const { room: rm, msg } = load(j); report('window', 'the order of the objects does not change the result', !!rm && rm.windowApertures.length === 8, msg || 'loads'); }
 
+  // review fixes: smallest depth, ramps at the mouths, light sources of openings that lead outside
+  bad('niche depth 1e-20 is rejected', 1, (o) => { o.depth = 1e-20; }, 'depth', '0.001');
+  { const j = gal(); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'niche', count: 1, width: 1.0, sill: 1.05, head: 3.15, depth: 0.001 }); const { msg } = load(j); report('window', 'a niche exactly 0.001 m deep loads', !msg, msg || 'loads'); }
+  { const j = gal(); const r = j.objects.find((o) => o.type === 'ramp'); r.z = [9, 12]; j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 }); const { msg } = load(j); report('window', 'an opening with a ramp cell in front of it is rejected', !!msg && msg.includes('(windowRow)') && msg.includes('ramp'), msg || 'no error'); }
+  { const j = gal(); const r = j.objects.find((o) => o.type === 'ramp'); r.z = [15, 16]; j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 }); const { msg } = load(j); report('window', 'an opening through an inner wall that ends on a ramp is rejected', !!msg && msg.includes('(windowRow)') && msg.includes('ramp'), msg || 'no error'); }
+  { const j = gal(); j.grids.floor[15] = j.grids.floor[15].slice(0, 3) + '99' + j.grids.floor[15].slice(5); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'niche', count: 1, width: 1.0, sill: 1.05, head: 3.15, depth: 0.3 }); const { msg } = load(j); report('window', 'a niche in an inner wall may have higher floor behind it (it has no far mouth)', !msg, msg || 'loads'); }
+  {
+    const ext = gr.sources.filter((s) => s.type === 'opening' && s.wall === 'S');
+    report('window', 'each through opening that leads outside declares an opening of the far wall (gallery: four, S wall, cells 2-4, 5-7, 18-20, 21-23)', ext.length === 4 && ext[0].from === 2 && ext[0].to === 4 && ext[1].from === 5 && ext[1].to === 7 && ext[2].from === 18 && ext[3].to === 23 && ext[0].sill === 1.05 && ext[0].head === 3.15 && gr.sources.length === gal().objects.filter((o) => o.type === 'sun' || o.type === 'opening').length + 4, `${ext.length} derived`);
+    const j = gal(); j.objects.push({ type: 'windowRow', cell: [3, 13], side: 'N', mode: 'through', count: 1, width: 1.0, sill: 1.05, head: 3.15 });
+    report('window', 'niches and openings through an inner wall declare no opening', parseRoom(JSON.stringify(j)).sources.length === gr.sources.length && gr.sources.filter((s) => s.wall === 'S').length === 4, '');
+    const N = 17, rows = [];
+    for (let z = 0; z < N; z++) rows.push(Array.from({ length: N }, (_, x) => (x >= 3 && x <= 13 && z >= 3 && z <= 13 ? '.' : '#')).join(''));
+    const wr = (side, cell) => ({ type: 'windowRow', cell, side, mode: 'through', count: 1, width: 1.0, sill: 1.0, head: 2.0 });
+    const only = parseRoom(JSON.stringify({ id: 'lit-by-windows', unit: 0.5, ceiling: 4, grids: { plan: rows }, objects: [{ type: 'camera', name: 'main', pos: [4, 1.6, 4], look: [8, 1.6, 8] }, wr('S', [6, 2]), wr('N', [6, 14]), wr('E', [2, 6]), wr('W', [14, 6])] }));
+    const got = only.sources.map((s) => `${s.wall}${s.from}-${s.to}`).sort().join(' ');
+    report('window', 'a room lit only by its windows loads, with an opening on the far wall of each (N, S, E, W; cells 6-8)', got === 'E6-8 N6-8 S6-8 W6-8' && only.sources.every((s) => s.type === 'opening'), got);
+  }
+
   // solid query
   const free = (x, y, z) => !solid(x, y, z);
   report('window', 'solid: the cavity of a dry through opening is free along the whole wall, and the sill, the head wall and the post are solid', free(1.5, 2, 20.1) && free(1.5, 2, 21.4) && !free(1.5, 1.0, 20.7) && !free(1.5, 3.3, 20.7) && !free(2.25, 2, 20.7), '');

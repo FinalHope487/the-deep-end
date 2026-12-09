@@ -131,7 +131,7 @@ export function buildSurfaces(room, mat) {
       }
     }
   }
-  // Window and niche cavities (item 9). Face classes (item 5): sill, soffit and reveals are `reveal`-like, the back wall is `wall`.
+  // Window and niche cavities (item 9). Face classes (item 5): sill and side reveals `reveal`, the cavity ceiling `soffit`, the back wall and the wall pieces above and below a mouth `wall`.
   for (const a of room.windowApertures) {
     const h = a.head - a.sill, dx = a.x1 - a.x0, dz = a.z1 - a.z0;
     quad([a.x0, a.sill, a.z0], [dx, 0, 0], [0, 0, dz], [0, 1, 0]); // sill

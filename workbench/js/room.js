@@ -226,8 +226,9 @@ export function parseRoom(text) {
   });
   // window rows: resolve each opening into a cavity box and register its wall cells and its mouths (faces that look at a floor cell)
   const WIN = { N: [0, 1, 1, 0], S: [0, -1, 1, 0], E: [-1, 0, 0, 1], W: [1, 0, 0, 1] }; // [inward x, inward z, across x, across z]
-  const claimed = new Map(), laterals = [];
+  const claimed = new Map(), laterals = [], derived = [];
   const inPlan = (x, z) => x >= 0 && z >= 0 && x < w && z < room.d;
+  const onRamp = (x, z) => room.ramps.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
   const floorAt = (x, z) => (room.floor ? Number(room.floor[z][x]) * room.floorStep : 0);
   room.windowRows.forEach((row, i) => {
     const at = `object ${fileIndex.windowRows[i]} (windowRow)`, u = room.unit;
@@ -239,15 +240,17 @@ export function parseRoom(text) {
     if (row.gap < 0) fail(`${at}: field "gap" must not be negative`);
     const gc = row.count > 1 ? toCells(row.gap, 'gap') : 0;
     if (wc < 1) fail(`${at}: field "width" must be at least one cell`);
-    if (row.count > 1 && gc < 1) fail(`${at}: field "gap" must be at least one cell when count is above 1 (a solid post between openings)`);
+    if (row.count > 1 && (gc < 1 || row.gap < 0.001)) fail(`${at}: field "gap" must be at least one cell when count is above 1 (a solid post between openings)`);
     if (!(row.sill >= 0) || !(row.head - row.sill >= 0.001)) fail(`${at}: fields "sill" and "head" must satisfy 0 <= sill and head - sill >= 0.001 (sill ${row.sill}, head ${row.head})`);
     if (row.head > room.ceiling + 1e-6) fail(`${at}: field "head" reaches above the ceiling (${row.head} > ${room.ceiling})`);
     if (row.mode === 'through' && row.depth !== null) fail(`${at}: field "depth" is for a niche; a through opening runs through the whole wall`);
     if (row.mode === 'niche' && row.depth === null) fail(`${at}: field "depth" is necessary for a niche`);
+    if (row.mode === 'niche' && row.depth < 0.001) fail(`${at}: field "depth" must be at least 0.001 m, got ${row.depth}`);
     if (!Number.isSafeInteger(row.cell[0]) || !Number.isSafeInteger(row.cell[1]) || !inPlan(row.cell[0], row.cell[1])) fail(`${at}: field "cell" lies outside the plan`);
     const span = row.count * wc + (row.count - 1) * gc;
-    if (!(span <= Math.max(w, room.d))) fail(`${at}: the row (${span} cells) is longer than the plan`);
     const [ix, iz, ax, az] = WIN[row.side];
+    const room_left = ax === 1 ? w - row.cell[0] : room.d - row.cell[1]; // cells from the first wall cell to the end of the plan along the row
+    if (!(span <= room_left)) fail(`${at}: fields "cell", "count", "width" and "gap" make a row of ${span} cells but the plan has ${room_left} cells left along it`);
     for (let j = 0; j < row.count; j++) {
       const k = j * (wc + gc), runs = [];
       let exterior = false, exitFloor = false;
@@ -256,17 +259,21 @@ export function parseRoom(text) {
         if (!inPlan(ex, ez) || room.plan[ez][ex] !== '#') fail(`${at}: field "cell" or "width" covers a cell that is not wall (x=${ex} z=${ez})`);
         const fx = ex - ix, fz = ez - iz;
         if (!inPlan(fx, fz) || room.plan[fz][fx] !== '.' || room.doorHeights.has(fz * w + fx)) fail(`${at}: the cell on side "${row.side}" of (${ex},${ez}) is not plain floor`);
+        if (onRamp(fx, fz)) fail(`${at}: field "cell" has a ramp cell in front of the opening (x=${fx} z=${fz}); the floor in front of an opening is flat`);
         if (floorAt(fx, fz) > row.sill + 1e-6) fail(`${at}: field "sill" is below the floor at the opening (floor ${+floorAt(fx, fz).toFixed(3)}, sill ${row.sill})`);
         let x = ex, z = ez, run = 0;
         while (inPlan(x, z) && room.plan[z][x] === '#') { x += ix; z += iz; run++; }
         if (inPlan(x, z)) {
-          if (room.plan[z][x] !== '.' || room.doorHeights.has(z * w + x)) fail(`${at}: the wall run from (${ex},${ez}) ends in a cell that is not plain floor (x=${x} z=${z})`);
-          if (floorAt(x, z) > row.sill + 1e-6) fail(`${at}: field "sill" is below the floor on the far side (floor ${+floorAt(x, z).toFixed(3)}, sill ${row.sill})`);
+          if (room.plan[z][x] !== '.' || room.doorHeights.has(z * w + x)) fail(`${at}: the wall run from (${ex},${ez}) ends in a cell that is not plain floor (x=${x} z=${z}); check fields "cell" and "side"`);
+          if (row.mode === 'through') { // a niche has no far mouth
+            if (onRamp(x, z)) fail(`${at}: field "cell" has a ramp cell on the far side of the wall (x=${x} z=${z}); the floor at a mouth is flat`);
+            if (floorAt(x, z) > row.sill + 1e-6) fail(`${at}: field "sill" is below the floor on the far side (floor ${+floorAt(x, z).toFixed(3)}, sill ${row.sill})`);
+          }
           exitFloor = true;
         } else exterior = true;
         runs.push(run);
       }
-      if (runs.some((r) => r !== runs[0]) ) fail(`${at}: the wall is not equally thick behind the opening (runs ${runs.join(', ')} cells)`);
+      if (runs.some((r) => r !== runs[0]) ) fail(`${at}: fields "cell" and "width": the wall is not equally thick behind the opening (runs ${runs.join(', ')} cells)`);
       const run = runs[0], thick = run * u;
       let depth = thick;
       if (row.mode === 'niche') {
@@ -291,6 +298,10 @@ export function parseRoom(text) {
       }
       for (let r = 0; r < run; r++) for (const s of [-1, wc]) laterals.push([e0[0] + ax * s + ix * r, e0[1] + az * s + iz * r, ap, fileIndex.windowRows[i]]);
       room.windowApertures.push(ap);
+      if (row.mode === 'through' && exterior) { // light comes in through it: declare it as an opening of the outer wall it leaves by
+        const from = ax === 1 ? e0[0] : e0[1];
+        derived.push({ type: 'opening', wall: ix === 1 ? 'E' : ix === -1 ? 'W' : iz === 1 ? 'S' : 'N', from, to: from + wc, sill: row.sill, head: row.head });
+      }
     }
   });
   // each opening has a solid post on both sides (after all rows are known, so the order of objects does not matter)
@@ -298,7 +309,7 @@ export function parseRoom(text) {
     if (!inPlan(x, z) || room.plan[z][x] !== '#') fail(`object ${obj} (windowRow): an opening has no solid wall beside it at (${x},${z})`);
     if (claimed.has(z * w + x)) fail(`object ${obj} (windowRow): an opening touches another opening at (${x},${z}); leave a solid post`);
   }
-  if (!room.sources.length) fail('no light source (add an object of type "sun" or "opening")');
+  if (!room.sources.length && !derived.length) fail('no light source (add an object of type "sun" or "opening")');
   // every "=" cell must belong to a declared opening object
   room.openings = new Map();
   for (let z = 0; z < room.d; z++) {
@@ -310,6 +321,7 @@ export function parseRoom(text) {
       room.openings.set(z * w + x, op);
     }
   }
+  room.sources.push(...derived); // after the "=" cells are matched, so a derived opening never takes part in that
   return room;
 }
 
