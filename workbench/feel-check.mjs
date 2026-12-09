@@ -234,6 +234,14 @@ for (const [name, feel] of feels) {
   report('params', 'checkPreset accepts a water preset that leaves keys out (defaults fill them)', !part.length, part.join('; '));
   const typo = ok ? checkPreset('water', { rippleAmp: 0.1, rippleAmpp: 0.2 }) : [];
   report('params', 'checkPreset names a key that is not in the table (same rule as the preset-file check)', typo.some((m) => m.includes('rippleAmpp')), typo.join('; '));
+  const styles = ['noise', 'waves', 'mixed', 'warped', 'warped-low'];
+  const bad = ok ? styles.filter((s) => checkPreset('water', { rippleStyle: s }).length) : styles;
+  report('params', 'checkPreset accepts every ripple style, old and new', !bad.length, bad.join(', '));
+  const badStyle = ok ? checkPreset('water', { rippleStyle: 'wavy' }) : [];
+  report('params', 'checkPreset names an unknown ripple style', badStyle.some((m) => m.includes('rippleStyle')), badStyle.join('; '));
+  const { fillDefaults } = await import('./js/params.js');
+  const filled = fillDefaults('water', {}).rippleStyle;
+  report('params', 'a water preset without rippleStyle defaults to noise', filled === 'noise', `got ${filled}`);
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

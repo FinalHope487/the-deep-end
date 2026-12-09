@@ -31,9 +31,30 @@ float wh(vec2 p, float t){
   a += sin(dot(p, vec2( 0.6, 0.7))*rScale*6.1 + t*2.70) * 0.18;
   return a;
 }
+// one sine of the warped style: phase = dot(q,k) + w*t + b*(n-0.5); slope = a*cos(phase)*(k + b*dn/dq)
+vec2 wv(vec2 q, vec2 k, float w, float t, float a, float b, vec3 n){
+  return a * cos(dot(q, k) + w*t + b*(n.x - 0.5)) * (k + b*n.yz);
+}
+// warped (3) and warped-low (4): the sines of wh() with their phase bent by two slow noise fields, analytic slope.
+// low keeps the 3 largest sines and the same bending.
+vec2 warpedSlope(vec2 q, float t, bool low){
+  vec3 n1 = vnoise(q * 0.55 + vec2( 0.13, -0.21) * t);       n1.yz *= 0.55; // chain rule of the noise scale
+  vec3 n2 = vnoise(q * 0.8  + vec2(-0.17,  0.11) * t + 31.0); n2.yz *= 0.8;
+  vec2 g = wv(q, vec2( 0.9, 0.4)*1.0, 1.00, t, 1.0, 3.0, n1)
+         + wv(q, vec2(-0.5, 0.8)*1.7, 1.31, t, 0.7, 2.5, n2)
+         + wv(q, vec2( 0.2,-1.0)*2.9, 1.77, t, 0.5, 3.5, n1);
+  if (!low) {
+    g += wv(q, vec2(-0.8,-0.3)*4.3, 2.13, t, 0.3,  2.0, n2)
+       + wv(q, vec2( 0.6, 0.7)*6.1, 2.70, t, 0.18, 4.0, n1);
+  }
+  return g;
+}
 void main(){
   float t = time * rSpeed;
   vec2 g = vec2(0.0);
+  if (rStyle == 3 || rStyle == 4) {
+    g = warpedSlope(vW.xz * rScale, t, rStyle == 4) * rScale;
+  } else {
   if (rStyle != 1) { // noise (0) and the fine detail of mixed (2)
     vec2 q = vW.xz * rScale;
     // two layers: different frequency, direction and drift; small, broken, multi-directional
@@ -45,6 +66,7 @@ void main(){
   if (rStyle != 0) { // waves (1) and the base of mixed (2): 5 summed sines, finite-difference slope
     float e = 0.04; float h0 = wh(vW.xz, t);
     g += vec2(wh(vW.xz+vec2(e,0.0), t)-h0, wh(vW.xz+vec2(0.0,e), t)-h0) / e;
+  }
   }
   vec3 N = normalize(vec3(-g.x*rAmp, 1.0, -g.y*rAmp));
   vec3 V = normalize(cameraPosition - vW);
@@ -89,7 +111,7 @@ export function createWater(room, plan, preset, light, renderer, size) {
       bodyLight: { value: new THREE.Vector3(...lin(light.skyHorizon).lerp(lin(light.skyTop), preset.skyMix).toArray().map((c) => c * 0.5 * light.skyStrength + light.ambientFloor)) },
       sunCol: { value: lin(light.sunColor).multiplyScalar(light.sunStrength) },
       sunToward: { value: sd.clone().negate() },
-      rStyle: { value: { noise: 0, waves: 1, mixed: 2 }[preset.rippleStyle] ?? 0 },
+      rStyle: { value: { noise: 0, waves: 1, mixed: 2, warped: 3, 'warped-low': 4 }[preset.rippleStyle] ?? 0 },
       absorb: { value: preset.absorption }, tintWeight: { value: preset.tintWeight }, haze: { value: preset.haze }, ambientTint: { value: preset.ambientTint }, reflStrength: { value: preset.reflection }, f0: { value: preset.f0 },
       depth: { value: room.waterLevel }, time: { value: 0 },
       rScale: { value: preset.rippleScale }, rSpeed: { value: preset.rippleSpeed }, rAmp: { value: preset.rippleAmp },
