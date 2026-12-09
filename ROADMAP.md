@@ -52,13 +52,13 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [next] Foundations to build directly: face class tags, gallery room, review advisory items (items 5 to 7, tier A)
 **具體細節**：The gallery room is the evidence place for each component. The advisory items: doorway top collision, ramp below a lintel, doorway higher than the ceiling.
-**怎麼做**：One builder round.
+**怎麼做**：One builder round. Item 5 design: `docs/handoff/item-05-face-classes-2026-12-09.md`.
 **會改變什麼**：`workbench/js/room.js`, `workbench/js/geometry.js`, one new room and sheet.
 **做後回退代價**：`git revert` the round.
 
 ### [next] Connection ports, the two-room light scene, and the joined-rooms walk (items 33 to 35)
 **具體細節**：The user wants the player to walk from room to room without end, and judges connections by flow, not by a fixed ratio (`DECISIONS.md`, 2026-11-17). The room file has no ports. The light test has no scene with two rooms in view.
-**怎麼做**：Fable designs item 33 with the format changes of items 3 and 4. Item 34 is a scene for item 2. Item 35 follows item 30.
+**怎麼做**：Item 33 design, with items 3 and 4: `docs/handoff/room-format-2-items-3-4-33-2026-12-09.md`. Item 34 is a scene for item 2. Item 35 follows item 30.
 **會改變什麼**：The room file format (`workbench/js/room.js`), one test scene, one joined set of rooms.
 **做後回退代價**：Ports are added keys; remove them and `git revert` the round. No stored data depends on them.
 
@@ -82,19 +82,19 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [blocked] Light system test and choice (item 2, tier C)
 **具體細節**：Light is the largest gap to the pictures: flat grey-green against strong directional light. There is no design. Each method must have a low-cost form that still shows light against dark.
-**怎麼做**：Fable writes a test of 2 or 3 methods in one room; the builder builds them; the user chooses from pictures.
+**怎麼做**：Test design: `docs/handoff/item-02-light-test-2026-12-09.md` (three methods, four views). The builder builds them; the user chooses from pictures.
 **會改變什麼**：`workbench/js/kit/`, light presets. Items 25 to 27 follow this choice.
 **做後回退代價**：`git revert` the test commits; delete the test presets.
 
 ### [next] Foundations that need a design: material for each surface, more than one water body (items 3, 4, tier C)
-**具體細節**：One material covers all surfaces. One water level covers the room. Fable has not written the designs. The room file has no version field.
-**怎麼做**：Fable writes each design; the builder builds; water bodies get a test room. Add a version field to the room file in the same change.
+**具體細節**：One material covers all surfaces. One water level covers the room. Design: `docs/handoff/room-format-2-items-3-4-33-2026-12-09.md`; it needs item 5 built first. The room file has no version field.
+**怎麼做**：The builder builds from the design; water bodies get a test room. Add a version field to the room file in the same change.
 **會改變什麼**：Room format in `workbench/js/room.js`, `workbench/rooms/*.room.json`. A format change needs a line in `DECISIONS.md`.
 **做後回退代價**：`git revert`; rooms in the new format must be changed back by hand.
 
 ### [next] Shape components (items 8 to 20, tiers A and B)
 **具體細節**：Columns, window rows, arch, platforms, sunken pool, stairs into water, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
-**怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.
+**怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Item 16 design: `docs/handoff/item-16-wall-paths-2026-12-09.md`. Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.
 **會改變什麼**：The `OBJECTS` table in `workbench/js/room.js`, geometry and collision.
 **做後回退代價**：`git revert` each round; rooms that use a removed type do not load.
 
