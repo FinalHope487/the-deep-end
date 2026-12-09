@@ -73,7 +73,7 @@ async function boot() {
 
   // build(kinds): (re)builds what depends on the preset kinds in `kinds`.
   //   light: sky, room light, sun, water. material: room surfaces and light. water: water.
-  const mesh = { sky: null, room: null, sun: null, water: null, tile: null, vertices: 0 };
+  const mesh = { sky: null, room: null, shell: null, sun: null, water: null, tile: null, vertices: 0 };
   let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
   function build(kinds) {
     const lightChanged = kinds.has('light'), matChanged = kinds.has('material');
@@ -124,6 +124,19 @@ async function boot() {
       mesh.room = new THREE.Mesh(geo, tile);
       mesh.room.castShadow = mesh.room.receiveShadow = true;
       scene.add(mesh.room);
+      // shadow-only shell: every surface again, pushed back along its normal into the solid behind it. The shadow map holds only the room's
+      // inner surfaces, so the soft-shadow filter next to a wall almost parallel to the sun sampled the empty space behind it and lit a strip
+      // along the corner (a bright line in the dark). The shell fills that space; it keeps the openings' holes, and the push stays inside a
+      // one-cell wall. Drawn into the shadow map only, like the sun's lid.
+      const push = Math.min(0.3, room.unit * 0.45), shellPos = new Float32Array(surf.pos.length);
+      for (let i = 0; i < shellPos.length; i++) shellPos[i] = surf.pos[i] - surf.nor[i] * push;
+      // ceilings are left out: above them the lid already fills the shadow map, and a pushed-up ceiling would make a skylight a thick shaft
+      const shellIdx = []; for (let k = 0; k < surf.idx.length; k += 3) if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(surf.idx[k], surf.idx[k + 1], surf.idx[k + 2]);
+      const shellGeo = new THREE.BufferGeometry(); shellGeo.setAttribute('position', new THREE.BufferAttribute(shellPos, 3)); shellGeo.setIndex(shellIdx);
+      if (mesh.shell) { scene.remove(mesh.shell); mesh.shell.geometry.dispose(); mesh.shell.material.dispose(); }
+      mesh.shell = new THREE.Mesh(shellGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+      mesh.shell.castShadow = true; mesh.shell.receiveShadow = false; mesh.shell.renderOrder = -2;
+      scene.add(mesh.shell);
     }
     if (lightChanged && at('sun')) {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
