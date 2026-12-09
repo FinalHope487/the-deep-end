@@ -40,13 +40,14 @@ function insertAfter(source, anchor, code) {
   return source.slice(0, end) + '\n' + code + '\n' + source.slice(end);
 }
 
+// Depth is interpolated signed (a triangle may cross the camera plane) and clamped per fragment.
 // `shader` exposes vertexShader, fragmentShader and uniforms (onBeforeCompile's object, or a ShaderMaterial).
 export function applyRoomFog(shader, fog, vertexAnchor, viewExpression) {
   if (fog === null) return;
   const radial = fog.mode === 'radial';
   const varying = radial ? 'varying vec3 vRoomFogView;' : 'varying float vRoomFogDepth;';
-  const vertexAssign = radial ? `vRoomFogView = ${viewExpression};` : `vRoomFogDepth = max(-(${viewExpression}).z, 0.0);`;
-  const distance = radial ? 'length(vRoomFogView)' : 'vRoomFogDepth';
+  const vertexAssign = radial ? `vRoomFogView = ${viewExpression};` : `vRoomFogDepth = -(${viewExpression}).z;`;
+  const distance = radial ? 'length(vRoomFogView)' : 'max(vRoomFogDepth, 0.0)';
   const fragmentDecl = `\n${varying}\nuniform vec3 uRoomFogColor;\nuniform float uRoomFogNear;\nuniform float uRoomFogFar;\nuniform float uRoomFogStrength;\n`;
   const fragmentApply = `\nif (uRoomFogStrength > 0.0) {\n  float roomFogDistance = ${distance};\n  float roomFogAmount = uRoomFogStrength * clamp((roomFogDistance - uRoomFogNear) / (uRoomFogFar - uRoomFogNear), 0.0, 1.0);\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, uRoomFogColor * gl_FragColor.a, roomFogAmount);\n}\n`;
   // both anchors are checked before the shader is touched

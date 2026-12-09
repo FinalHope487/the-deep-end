@@ -1834,10 +1834,11 @@ const rayHit = (m, o, d, tmax) => {
   const badRoom = (name, raw, ...needles) => { let msg = null; try { parseRoom(raw); } catch (e) { msg = e.message; } report('fog', `${name} is rejected, naming the room and "${needles.join('", "')}"`, msg !== null && msg.startsWith('room "fog-test"') && needles.every((n) => msg.includes(n)), msg || 'LOADED'); };
   const F = (patch) => ({ ...FOG, ...patch }), without = (k) => { const f = { ...FOG }; delete f[k]; return f; };
   okRoom('a room without fog', undefined, (r) => r.fog === null);
-  okRoom('a complete fog block keeps every value', FOG, (r) => JSON.stringify(r.fog) === JSON.stringify(FOG));
-  okRoom('a fog block without mode defaults to radial', without('mode'), (r) => r.fog.mode === 'radial');
-  okRoom('mode depth', F({ mode: 'depth' }), (r) => r.fog.mode === 'depth');
-  okRoom('strength 0 (valid, the runtime is off)', F({ strength: 0 }), (r) => r.fog.strength === 0 && createRoomFog(r.fog) === null);
+  const hasFog = (r, f) => r.fog !== null && f(r.fog);
+  okRoom('a complete fog block keeps every value', FOG, (r) => hasFog(r, (f) => JSON.stringify(f) === JSON.stringify(FOG)));
+  okRoom('a fog block without mode defaults to radial', without('mode'), (r) => hasFog(r, (f) => f.mode === 'radial'));
+  okRoom('mode depth', F({ mode: 'depth' }), (r) => hasFog(r, (f) => f.mode === 'depth'));
+  okRoom('strength 0 (valid, the runtime is off)', F({ strength: 0 }), (r) => hasFog(r, (f) => f.strength === 0) && createRoomFog(r.fog) === null);
   okRoom('strength 1', F({ strength: 1 }));
   okRoom('near 0', F({ near: 0 }));
   okRoom('far 500', F({ far: 500 }));
@@ -1869,7 +1870,7 @@ const rayHit = (m, o, d, tmax) => {
     report('fog', 'radial fog uses the length of a view vector, the mix comes after the colour space chunk, every old chunk and uniform stays', m.fragmentShader.includes('length(vRoomFogView)') && !m.vertexShader.includes('vRoomFogDepth') && ci >= 0 && fi > ci && m.fragmentShader.includes('#include <tonemapping_fragment>') && m.vertexShader.includes('#include <project_vertex>') && m.uniforms.existing.value === 123 && m.uniforms.uRoomFogStrength === rad.uniforms.uRoomFogStrength);
     report('fog', 'the fog mix is premultiplied: the colour is scaled by the fragment alpha', m.fragmentShader.includes('uRoomFogColor * gl_FragColor.a')); }
   { const m = mock(); applyRoomFog(m, dep, '#include <project_vertex>', 'mvPosition.xyz');
-    report('fog', 'depth fog uses a scalar varying and no length()', m.fragmentShader.includes('vRoomFogDepth') && !m.fragmentShader.includes('length(') && !m.vertexShader.includes('vRoomFogView') && m.vertexShader.includes('max(-(mvPosition.xyz).z, 0.0)')); }
+    report('fog', 'depth fog uses a scalar varying interpolated signed (no max in the vertex shader), clamps it per fragment and has no length()', m.fragmentShader.includes('max(vRoomFogDepth, 0.0)') && !m.fragmentShader.includes('length(') && !m.vertexShader.includes('vRoomFogView') && m.vertexShader.includes('vRoomFogDepth = -(mvPosition.xyz).z;') && !m.vertexShader.includes('max(')); }
   { const a = mock(), b = mock(); applyRoomFog(a, rad, '#include <project_vertex>', 'mvPosition.xyz'); applyRoomFog(b, rad, '#include <project_vertex>', 'x');
     report('fog', 'two materials share one strength uniform object', a.uniforms.uRoomFogStrength === b.uniforms.uRoomFogStrength); }
   for (const [name, mut] of [['a missing vertex anchor', (m) => { m.vertexShader = 'void main() {}'; }], ['a duplicated vertex anchor', (m) => { m.vertexShader += '\n#include <project_vertex>'; }], ['a missing fragment anchor', (m) => { m.fragmentShader = 'void main() {}'; }], ['a duplicated fragment anchor', (m) => { m.fragmentShader += '\n#include <colorspace_fragment>'; }]]) {
@@ -1883,15 +1884,15 @@ const rayHit = (m, o, d, tmax) => {
 
   // geometry, water, ground and light do not change with fog
   { const j = base(); j.id = 'fog-test'; const plain = parseRoom(JSON.stringify(j)); const mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
-    const sig = (r) => { const m = buildSurfaces(r, mat), wp = buildWaterPlan(r), sd = makeSolid(r), w = createWorld(r); const probes = []; for (let x = 0.5; x < 12; x += 1.5) for (let z = 0.5; z < 12; z += 1.5) probes.push([sd(x, 1.0, z) ? 1 : 0, w.groundHeight(x, z), w.waterDepth ? w.waterDepth(x, z) : 0, w.blocked(x, z, 0, 0.25, 0.3, 1.6) ? 1 : 0]); return crypto.createHash('sha256').update(JSON.stringify([m.pos, m.nor, m.uv, m.col, m.idx, wp, probes])).digest('hex'); };
+    const sig = (r) => { const m = buildSurfaces(r, mat), wp = buildWaterPlan(r), sd = makeSolid(r), w = createWorld(r); const probes = []; for (let x = 0.5; x < 12; x += 1.5) for (let z = 0.5; z < 12; z += 1.5) probes.push([sd(x, 1.0, z) ? 1 : 0, w.groundHeight(x, z), w.waterDepth(x, z), w.blocked(x, z, 0, 0.25, 0.3, 1.6) ? 1 : 0, w.resolve(x + 0.1, z + 0.1, 0, 0.25, 0.3, 1.6)]); const li = { sunColor: [1, 0.9, 0.8], sunStrength: 2, skyTop: [0.5, 0.7, 1], skyHorizon: [0.8, 0.9, 1], skyStrength: 1, ambientFloor: 0.05, bounceGain: 1 }, ind = Array.from(computeIndirect(r, sd, { pos: [3.5, 0.5, 3.5, 6.5, 1.2, 4.5], nor: [0, 1, 0, 0, 0, 1] }, li, mat)); return crypto.createHash('sha256').update(JSON.stringify([m.pos, m.nor, m.uv, m.col, m.idx, wp, probes, ind])).digest('hex'); };
     const h0 = sig(plain);
-    for (const [name, f] of [['radial fog', FOG], ['depth fog', F({ mode: 'depth' })], ['a fog block with strength 0', F({ strength: 0 })]]) { j.fog = f; report('fog', `${name}: surfaces, water plan, solid, ground, water depth and collision are the same as without fog`, sig(parseRoom(JSON.stringify(j))) === h0); } }
+    for (const [name, f] of [['radial fog', FOG], ['depth fog', F({ mode: 'depth' })], ['a fog block with strength 0', F({ strength: 0 })]]) { j.fog = f; report('fog', `${name}: surfaces, water plan, solid, ground, water depth, collision, resolve and indirect light are the same as without fog`, sig(parseRoom(JSON.stringify(j))) === h0); } }
 
   // the gallery
   { const fg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'fog-gallery.room.json'), 'utf8')), cg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), gw = createWorld(fg);
     const d = fg.cameras['fog-dry'], w = fg.cameras['fog-wet'];
-    report('fog', 'the fog gallery has radial fog and the camera pair fog-dry / fog-wet, 8 m apart in x and 0.6 m apart in height, with the same view direction', !!fg.fog && fg.fog.mode === 'radial' && fg.fog.strength > 0 && !!d && !!w && near(w.pos[0] - d.pos[0], 8, 1e-9) && near(w.pos[1] - d.pos[1], -0.6, 1e-9) && near(w.look[0] - d.look[0], 8, 1e-9) && near(w.look[1] - d.look[1], -0.6, 1e-9) && w.pos[2] === d.pos[2] && w.look[2] === d.look[2]);
-    report('fog', 'both fog cameras stand on a legal floor 1.6 m up (dry floor 0.6 and no water, wet floor 0 and 0.6 m of water); the fog range spans the columns (3 to 20 m)', !!d && !!w && near(d.pos[1] - gw.groundHeight(d.pos[0], d.pos[2]), 1.6, 1e-6) && near(w.pos[1] - gw.groundHeight(w.pos[0], w.pos[2]), 1.6, 1e-6) && near(gw.groundHeight(d.pos[0], d.pos[2]), 0.6, 1e-6) && near(gw.groundHeight(w.pos[0], w.pos[2]), 0, 1e-6) && fg.columns.length === 6 && fg.fog.near <= 3 && fg.fog.far >= 20);
+    report('fog', 'the fog gallery has radial fog and the camera pair fog-dry / fog-wet, 8 m apart in x and 0.6 m apart in height, with the same view direction', fg.fog !== null && fg.fog.mode === 'radial' && fg.fog.strength > 0 && !!d && !!w && near(w.pos[0] - d.pos[0], 8, 1e-9) && near(w.pos[1] - d.pos[1], -0.6, 1e-9) && near(w.look[0] - d.look[0], 8, 1e-9) && near(w.look[1] - d.look[1], -0.6, 1e-9) && w.pos[2] === d.pos[2] && w.look[2] === d.look[2]);
+    report('fog', 'both fog cameras stand on a legal floor 1.6 m up (dry floor 0.6 and no water, wet floor 0 and 0.6 m of water); the fog range spans the columns (3 to 20 m)', !!d && !!w && near(d.pos[1] - gw.groundHeight(d.pos[0], d.pos[2]), 1.6, 1e-6) && near(w.pos[1] - gw.groundHeight(w.pos[0], w.pos[2]), 1.6, 1e-6) && near(gw.groundHeight(d.pos[0], d.pos[2]), 0.6, 1e-6) && near(gw.groundHeight(w.pos[0], w.pos[2]), 0, 1e-6) && near(gw.waterDepth(d.pos[0], d.pos[2]), 0, 1e-9) && near(gw.waterDepth(w.pos[0], w.pos[2]), 0.6, 1e-9) && !gw.blocked(d.pos[0], d.pos[2], gw.groundHeight(d.pos[0], d.pos[2]), 0.25, 0.3, 1.6) && !gw.blocked(w.pos[0], w.pos[2], gw.groundHeight(w.pos[0], w.pos[2]), 0.25, 0.3, 1.6) && fg.columns.length === 6 && fg.fog !== null && fg.fog.near <= 3 && fg.fog.far >= 20);
     report('fog', 'the component gallery and the three older rooms have no fog', cg.fog === null && room.fog === null && ['pool15', 'pool15-doorways'].every((n) => parseRoom(fs.readFileSync(path.join(here, 'rooms', `${n}.room.json`), 'utf8')).fog === null) && Object.keys(cg.cameras).length === 37); }
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
