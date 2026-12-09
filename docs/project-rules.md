@@ -45,3 +45,4 @@
 ## 授權
 
 - push `main` 放行（user 2026-11-20：「允許直推 main」）。push `main` 會立刻發布 GitHub Pages。force push 仍要先問。
+- 冷審查可用 ChatGPT（user 2026-12-09：「授權 ChatGPT」）：透過 agents-with-chatgpt 連接器，只讀，每次新開一個 ChatGPT 對話、審完刪除；用 user 的 ChatGPT 訂閱，不另設上限。它看不到已 commit 的 diff，所以在 commit 前送審（`git_diff` 讀工作區）。
