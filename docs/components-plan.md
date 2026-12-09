@@ -22,48 +22,54 @@ Rules for this file:
 
 Each shape component is one object type: a coordinate plus parameters (reference, not a firm rule).
 
-| # | Item | Tier | Who decides |
-|---|---|---|---|
-| | **Foundations** | | |
-| 1 | Phone frame time measurement. Not a gate from 2026-11-17: the user can measure at any time, and no item waits for it. | C | User measures |
-| 2 | Light system: a test of 2 or 3 methods for light against dark and local bright areas | C | Fable tests, user chooses |
-| 3 | Material for each surface (wall, floor, ceiling, pool) | C | Fable designs |
-| 4 | More than one water body, each with its own level | C | Fable designs, then a test |
-| 5 | Face class tag on each component (for materials and layer views) | A | |
-| 6 | Component gallery room and its contact sheet | A | |
-| 7 | The advisory items of the reviews: doorway top collision, ramp below a lintel, doorway higher than the ceiling | A | |
-| | **Shape components** | | |
-| 8 | Columns: round, square, funnel | A | |
-| 9 | Window rows and niches | A | |
-| 10 | Arch opening | A | |
-| 11 | Platforms and islands | A | |
-| 12 | Sunken pool | B | |
-| 13 | Stairs into water | A | |
-| 14 | Railings | A | |
-| 15 | Pool ladder | A | |
-| 16 | Curved and slanted walls | B | |
-| 17 | Ceiling and floor openings | A | |
-| 18 | Spiral stair | B | |
-| 19 | Water shaft | B | |
-| 20 | Small props | B | |
-| | **Water** | | |
-| 21 | Ripple styles (the current `waves` style is too regular) | B | |
-| 22 | Deep water tint | B | |
-| 23 | Caustics | B | |
-| 24 | Final water look, tuned with the sidebar | C | User |
-| | **Light, after item 2** | | |
-| 25 | Glowing panels, local lamps, contact shade | C, then B | Follows the choice of item 2 |
-| 26 | Fog | B | |
-| 27 | Exposure, colour grade, anti-aliasing | B | |
-| | **Tools and assembly** | | |
-| 28 | Layer views (show which factor makes an effect) | B | |
-| 29 | Rebuild the pictures with the components | B | User judges each result |
-| 30 | Early assembly of one simple picture. It tests the component vocabulary and the room format. No look tuning. (User, 2026-11-17) | B | Fable chooses the picture |
-| 31 | Document check script and the pre-commit hook that runs it (`ROADMAP.md`) | A | |
-| 32 | Analyse `pool12` and `pool20` for components and format needs that are not in this list | C | Fable |
-| 33 | Connection ports and room footprint in the room file. A port records facts only: position, size, direction, floor level, water level. The view through a connection is computed from these facts and is not stored as a type. (User, 2026-11-17) | C | Fable designs |
-| 34 | A light test scene: two joined rooms with a view from one room into the other. Item 2 uses this scene. (User, 2026-11-17) | C | Part of item 2 |
-| 35 | Join two or three pre-made rooms and walk through them. It tests if pre-made rooms alone are sufficient. (User, 2026-11-17) | B | User judges |
+Who builds (user, 2026-12-09: split by how abstract the work is):
+
+- Opus: the work still has open design choices that other items depend on, or it must be judged against the reference pictures. ChatGPT reads images through the connector as metadata only, so it cannot judge a picture.
+- Sonnet + ChatGPT: the inputs and the check are already written (an object type with parameters, a collision test, a named effect). ChatGPT writes the plan; Sonnet builds and runs the checks.
+- While agents-with-chatgpt is on, a hook blocks subagents, so Sonnet runs in its own session. The user starts that session.
+
+| # | Item | Tier | Who decides | Who builds |
+|---|---|---|---|---|
+| | **Foundations** | | | |
+| 1 | Phone frame time measurement. Not a gate from 2026-11-17: the user can measure at any time, and no item waits for it. | C | User measures | — (user measures) |
+| 2 | Light system: a test of 2 or 3 methods for light against dark and local bright areas | C | Fable tests, user chooses | Opus |
+| 3 | Material for each surface (wall, floor, ceiling, pool) | C | Fable designs | Opus |
+| 4 | More than one water body, each with its own level | C | Fable designs, then a test | Opus |
+| 5 | Face class tag on each component (for materials and layer views) | A | | Opus sets the classes, then Sonnet + ChatGPT |
+| 6 | Component gallery room and its contact sheet | A | | Sonnet + ChatGPT |
+| 7 | The advisory items of the reviews: doorway top collision, ramp below a lintel, doorway higher than the ceiling | A | | Sonnet + ChatGPT |
+| | **Shape components** | | | |
+| 8 | Columns: round, square, funnel | A | | Sonnet + ChatGPT |
+| 9 | Window rows and niches | A | | Sonnet + ChatGPT |
+| 10 | Arch opening | A | | Sonnet + ChatGPT |
+| 11 | Platforms and islands | A | | Sonnet + ChatGPT |
+| 12 | Sunken pool | B | | Sonnet + ChatGPT (after 4) |
+| 13 | Stairs into water | A | | Sonnet + ChatGPT |
+| 14 | Railings | A | | Sonnet + ChatGPT |
+| 15 | Pool ladder | A | | Sonnet + ChatGPT |
+| 16 | Curved and slanted walls | B | | Opus |
+| 17 | Ceiling and floor openings | A | | Sonnet + ChatGPT |
+| 18 | Spiral stair | B | | Sonnet + ChatGPT |
+| 19 | Water shaft | B | | Sonnet + ChatGPT (after 4) |
+| 20 | Small props | B | | Sonnet + ChatGPT |
+| | **Water** | | | |
+| 21 | Ripple styles (the current `waves` style is too regular) | B | | Sonnet + ChatGPT |
+| 22 | Deep water tint | B | | Sonnet + ChatGPT |
+| 23 | Caustics | B | | Opus |
+| 24 | Final water look, tuned with the sidebar | C | User | — (user) |
+| | **Light, after item 2** | | | |
+| 25 | Glowing panels, local lamps, contact shade | C, then B | Follows the choice of item 2 | Opus designs, then Sonnet + ChatGPT |
+| 26 | Fog | B | | Sonnet + ChatGPT |
+| 27 | Exposure, colour grade, anti-aliasing | B | | Sonnet + ChatGPT |
+| | **Tools and assembly** | | | |
+| 28 | Layer views (show which factor makes an effect) | B | | Sonnet + ChatGPT (after 5) |
+| 29 | Rebuild the pictures with the components | B | User judges each result | Opus |
+| 30 | Early assembly of one simple picture. It tests the component vocabulary and the room format. No look tuning. (User, 2026-11-17) | B | Fable chooses the picture | Opus |
+| 31 | Document check script and the pre-commit hook that runs it (`ROADMAP.md`) | A | | Sonnet + ChatGPT |
+| 32 | Analyse `pool12` and `pool20` for components and format needs that are not in this list | C | Fable | Opus |
+| 33 | Connection ports and room footprint in the room file. A port records facts only: position, size, direction, floor level, water level. The view through a connection is computed from these facts and is not stored as a type. (User, 2026-11-17) | C | Fable designs | Opus |
+| 34 | A light test scene: two joined rooms with a view from one room into the other. Item 2 uses this scene. (User, 2026-11-17) | C | Part of item 2 | Sonnet + ChatGPT (after 2 is designed) |
+| 35 | Join two or three pre-made rooms and walk through them. It tests if pre-made rooms alone are sufficient. (User, 2026-11-17) | B | User judges | Sonnet + ChatGPT |
 
 Only items 2, 24 and 35 need the user in person.
 
@@ -73,16 +79,16 @@ Items in one step can run in one round or in parallel.
 
 | Step | Items | Why here |
 |---|---|---|
-| 1 | 5, 6, 7, 31 | They do not depend on the light. The gallery room holds the evidence for each later component. |
-| 2 | 28 | Layer views need the face tags (5). The user uses them to choose the light and to judge water. (User, 2026-11-17) |
-| 3 | 2, 34, 32 | The light choice. Water colour depends on it. The light must also hold across two joined rooms (34). |
-| 4 | 3, 4, 33 | They change the room format. Do them before components that touch water. |
-| 5 | 8, 9, 10, 11 | Dry shape components. They can start after step 1. |
-| 6 | 30, then 35 | The first check that the vocabulary and the format can make a picture. Then the first check of joined rooms. |
-| 7 | 12 to 20 | The other shape components. |
-| 8 | 25, 26, 27, then 21, 22, 23 | Light details, then water. |
-| 9 | 24 | The user tunes the final water look. |
-| 10 | 29 | All pictures. |
+| 1 | 5, 6, 7, 31 | They do not depend on the light. The gallery room holds the evidence for each later component. | — (user measures) |
+| 2 | 28 | Layer views need the face tags (5). The user uses them to choose the light and to judge water. (User, 2026-11-17) | Opus |
+| 3 | 2, 34, 32 | The light choice. Water colour depends on it. The light must also hold across two joined rooms (34). | Opus |
+| 4 | 3, 4, 33 | They change the room format. Do them before components that touch water. | Opus |
+| 5 | 8, 9, 10, 11 | Dry shape components. They can start after step 1. | Opus sets the classes, then Sonnet + ChatGPT |
+| 6 | 30, then 35 | The first check that the vocabulary and the format can make a picture. Then the first check of joined rooms. | Sonnet + ChatGPT |
+| 7 | 12 to 20 | The other shape components. | Sonnet + ChatGPT |
+| 8 | 25, 26, 27, then 21, 22, 23 | Light details, then water. | Sonnet + ChatGPT |
+| 9 | 24 | The user tunes the final water look. | Sonnet + ChatGPT |
+| 10 | 29 | All pictures. | Sonnet + ChatGPT |
 
 Parked: movement feel, K13, K14, reuse in the game.
 
