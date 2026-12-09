@@ -23,6 +23,12 @@ One room is one JSON file: `workbench/rooms/<id>.room.json`. Scalars (`unit`, `c
 The list of object types is the table `OBJECTS` in `workbench/js/room.js`. A broken file fails with the room, the object index and the field in the message.
 Format and surface address: `docs/handoff/sample-room-workbench-blueprint-2026-11-11.md` section 5.
 
+## Component gallery
+`rooms/component-gallery.room.json` (sheet `component-gallery`) is the evidence room for each shape component: the left zone is dry, the right zone is in water, and every component stands in both, 16 cells apart.
+- Walk in it: `?sheet=component-gallery`. Open one view: add `&camera=ramp-wet` (any named camera of the room; an unknown name is an error that lists the known ones).
+- Contact sheet: `node workbench/shots.mjs component-gallery --gallery --stage=final --out=component-gallery` writes `workbench/out/component-gallery.png`, one row per camera pair, dry left, wet right. The row names come from the camera names.
+- A new component needs three things: one object in each zone, a camera pair `<name>-dry` and `<name>-wet`, and a check in `feel-check.mjs` (section "component gallery").
+
 ## Feel test room (M2)
 Three sheets use the test room with one feel preset each: `m2-feel-heavy`, `m2-feel-mid`, `m2-feel-light`.
 The room has a 0.15 m step, a 0.45 m block, a ramp, a 0.75 m door, a pool edge and pools 0.3, 0.6 and 0.9 m deep.

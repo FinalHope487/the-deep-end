@@ -1,4 +1,5 @@
-// Viewer entry. Reads ?sheet=<name>[&shot=1][&stage=tile|sun|water|indirect|final]. Everything else comes from data files.
+// Viewer entry. Reads ?sheet=<name>[&shot=1][&stage=tile|sun|water|indirect|final][&camera=<name>]. Everything else comes from data files.
+// camera: a named camera of the room (default "main").
 import * as THREE from 'three';
 import { parseRoom } from './room.js';
 import { buildSurfaces, buildWaterPlan, makeSolid } from './geometry.js';
@@ -133,7 +134,9 @@ async function boot() {
   }
 
   const walker = createWalker(camera, renderer.domElement, room, look.feel);
-  const cam = room.cameras.main;
+  const cameraName = q.get('camera') ?? 'main';
+  if (!Object.hasOwn(room.cameras, cameraName)) throw new Error(`room "${room.id}": unknown camera "${cameraName}" (known: ${Object.keys(room.cameras).join(', ')})`);
+  const cam = room.cameras[cameraName];
   walker.lookFrom(cam.pos, cam.look);
   if (!SHOT && at('final')) walker.enable();
 

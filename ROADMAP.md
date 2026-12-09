@@ -50,10 +50,10 @@
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
-### [next] Foundations to build directly: face class tags, gallery room, review advisory items (items 5 to 7, tier A)
-**具體細節**：The gallery room is the evidence place for each component. The advisory items: doorway top collision, ramp below a lintel, doorway higher than the ceiling.
+### [next] Foundations to build directly: face class tags, review advisory items (items 5 and 7, tier A)
+**具體細節**：The advisory items: doorway top collision, ramp below a lintel, doorway higher than the ceiling. (Item 6, the gallery room, is built: `workbench/rooms/component-gallery.room.json`; the user has not judged it.)
 **怎麼做**：One builder round. Item 5 design: `docs/handoff/item-05-face-classes-2026-12-09.md`.
-**會改變什麼**：`workbench/js/room.js`, `workbench/js/geometry.js`, one new room and sheet.
+**會改變什麼**：`workbench/js/room.js`, `workbench/js/geometry.js`.
 **做後回退代價**：`git revert` the round.
 
 ### [next] Connection ports, the two-room light scene, and the joined-rooms walk (items 33 to 35)

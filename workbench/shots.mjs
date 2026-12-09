@@ -1,5 +1,6 @@
 // The one command that makes workbench pictures.
-//   node workbench/shots.mjs <sheet> [--stage=tile|sun|water|indirect|final] [--out=<name>] [--serve]
+//   node workbench/shots.mjs <sheet> [--stage=tile|sun|water|indirect|final] [--out=<name>] [--serve] [--gallery]
+// --gallery makes one contact sheet of every camera pair <name>-dry / <name>-wet of the room (one row per component, dry left, wet right).
 // --serve keeps the local server running and prints the walk URL (first-person walk in the viewer).
 import http from 'node:http';
 import fs from 'node:fs';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { parseRoom } from './js/room.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -45,8 +47,57 @@ const hash = (git('rev-parse --short HEAD') || 'nogit') + (git('status --porcela
 const { server, base } = await startServer();
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// Camera pairs of a room: `<name>-dry` with `<name>-wet`. Anything else (e.g. "main") is ignored; a lone half is an error.
+function galleryPairs(cameras) {
+  const names = Object.keys(cameras).filter((n) => /-(dry|wet)$/.test(n));
+  const bases = [...new Set(names.map((n) => n.replace(/-(dry|wet)$/, '')))];
+  const lone = names.filter((n) => !(names.includes(`${n.replace(/-(dry|wet)$/, '')}-dry`) && names.includes(`${n.replace(/-(dry|wet)$/, '')}-wet`)));
+  if (lone.length) throw new Error(`gallery: camera without its pair: ${lone.join(', ')}`);
+  if (!bases.length) throw new Error('gallery: the room has no camera pair <name>-dry / <name>-wet');
+  return bases;
+}
+
 if (args.includes('--serve')) {
   console.log(`walk in the room: ${base}/index.html?sheet=${sheet}\n(press Ctrl+C to stop)`);
+} else if (args.includes('--gallery')) {
+  const sheetJson = JSON.parse(fs.readFileSync(path.join(here, 'sheets', `${sheet}.json`), 'utf8'));
+  const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', `${sheetJson.room}.room.json`), 'utf8'));
+  const bases = galleryPairs(room.cameras);
+  const browser = await chromium.launch({ headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-webgl'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 888, height: 900 }, deviceScaleFactor: 1 });
+    page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(`[page ${m.type()}]`, m.text()); });
+    page.on('pageerror', (e) => console.log('[page exception]', e.message));
+    const shots = {};
+    for (const cam of bases.flatMap((b) => [`${b}-dry`, `${b}-wet`])) {
+      await page.goto(`${base}/index.html?sheet=${sheet}&shot=1&stage=${stage}&camera=${cam}`);
+      await page.waitForFunction(() => window.__wb && (window.__wb.ready || window.__wb.error), null, { timeout: 120000 });
+      const err = await page.evaluate(() => window.__wb.error);
+      if (err) throw new Error(`viewer error (camera ${cam}): ${err}`);
+      const roomId = await page.evaluate(() => window.__wb.room.id);
+      if (roomId !== room.id) throw new Error(`camera ${cam}: viewer loaded room "${roomId}", expected "${room.id}"`);
+      shots[cam] = await page.evaluate(() => window.__wb.still(4.0));
+      console.log(`captured ${cam}`);
+    }
+    const ids = `${sheetJson.room} | light ${sheetJson.light} | water ${sheetJson.water} | material ${sheetJson.material}`;
+    const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    const cell = (cam) => `<div style="width:444px"><img src="${shots[cam]}" style="width:444px;height:450px;display:block"><div style="padding:2px 6px;height:20px">${esc(cam)}</div></div>`;
+    const rowsHtml = bases.map((b) => `<div style="display:flex">${cell(`${b}-dry`)}${cell(`${b}-wet`)}</div>`).join('');
+    const sheetPage = await browser.newPage({ viewport: { width: 888, height: 600 }, deviceScaleFactor: 1 });
+    await sheetPage.setContent(`<!doctype html><body style="margin:0;background:#111"><div id="gallery" style="width:888px;background:#111;color:#fff;font:15px/20px monospace">
+      <div style="display:flex;padding:6px 6px 2px"><div style="width:444px">DRY</div><div style="width:444px">WET</div></div>${rowsHtml}
+      <div style="padding:8px 12px;height:44px">${esc(sheetJson.room)} gallery | commit ${esc(hash)} | ${esc(when)} | stage ${esc(stage)}<br>${esc(ids)}</div></div></body>`);
+    await sheetPage.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
+    fs.mkdirSync(path.join(here, 'out'), { recursive: true });
+    const outPath = path.join(here, 'out', `${outName}.png`);
+    await sheetPage.locator('#gallery').screenshot({ path: outPath });
+    const size = await sheetPage.evaluate(() => { const b = document.getElementById('gallery').getBoundingClientRect(); return `${Math.round(b.width)}x${Math.round(b.height)}`; });
+    console.log(`contact sheet: ${outPath} (${size}, ${bases.length * 2} views: ${bases.join(', ')})`);
+    console.log(`commit ${hash} | ${when} | ${ids} | stage ${stage}`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 } else {
   const browser = await chromium.launch({ headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-webgl'] });
   try {

@@ -243,5 +243,52 @@ for (const [name, feel] of feels) {
   const filled = fillDefaults('water', {}).rippleStyle;
   report('params', 'a water preset without rippleStyle defaults to noise', filled === 'noise', `got ${filled}`);
 }
+// 15. component gallery (components-plan item 6): the evidence room behaves the same dry and in water
+{
+  let gr = null, err = '';
+  try { gr = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); } catch (e) { err = e.message; }
+  report('gallery', 'the component-gallery room loads', !!gr, err || `${gr.w}x${gr.d}`);
+  if (gr) {
+    const gw = createWorld(gr);
+    const mid = feels.find(([n]) => n === 'mid')[1];
+    const NORTH = 0;
+    const walk = (x, z, yaw, seconds, stop) => { let s = initialState(gw, x, z, gw.groundHeight(x, z) + 1.6, yaw, 0); const n = Math.round(seconds / FIXED_DT); for (let i = 0; i < n; i++) { s = step(s, FWD, mid, gw, FIXED_DT); if (stop && stop(s)) break; } return s; };
+    const dx = 8; // the wet zone is the dry zone shifted by 16 cells = 8 m
+    const names = Object.keys(gr.cameras).filter((n) => n !== 'main');
+    const bases = [...new Set(names.map((n) => n.replace(/-(dry|wet)$/, '')))];
+    const paired = bases.every((b) => gr.cameras[`${b}-dry`] && gr.cameras[`${b}-wet`]) && names.every((n) => /-(dry|wet)$/.test(n));
+    report('gallery', 'every component camera has a dry and a wet half (opening, ramp, doorway)', paired && ['opening', 'ramp', 'doorway'].every((b) => bases.includes(b)), `pairs: ${bases.join(', ')}`);
+
+    const bad = Object.entries(gr.cameras).filter(([, c]) => {
+      const [x, z] = [c.pos[0], c.pos[2]], g = gw.groundHeight(x, z);
+      return !Number.isFinite(g) || !c.pos.every(Number.isFinite) || gw.blocked(x, z, g, mid.radius, mid.stepHeight) || c.pos[1] < g + 1.0 || c.pos[1] > gr.ceiling - 0.3;
+    }).map(([n]) => n);
+    report('gallery', 'every camera stands on floor, clear of walls, 1 m or more above the floor and below the ceiling', !bad.length, bad.join(', ') || `${Object.keys(gr.cameras).length} cameras`);
+
+    const dry = gr.cameras['opening-dry'].pos, wet = gr.cameras['opening-wet'].pos;
+    const dDry = gw.waterDepth(dry[0], dry[2]), dWet = gw.waterDepth(wet[0], wet[2]);
+    report('gallery', 'dry camera cell has no water, wet camera cell has water', dDry === 0 && dWet > 0, `dry depth ${dDry.toFixed(2)} m, wet depth ${dWet.toFixed(2)} m`);
+
+    for (const [side, x0, top] of [['dry', 4.0, 0.9], ['wet', 4.0 + dx, 0.3]]) {
+      const s = walk(x0, 1.2, SOUTH, 6, (t) => t.z >= 5.0);
+      report('gallery', `ramp ${side}: walking south climbs the ramp to the ${top} m platform`, s.z >= 5.0 && near(s.y, top, 5e-3), `z ${s.z.toFixed(2)} y ${s.y.toFixed(3)}`);
+    }
+    for (const [side, x0] of [['dry', 4.25], ['wet', 4.25 + dx]]) {
+      const through = walk(x0, 5.5, SOUTH, 3, (t) => t.z >= 8.2);
+      report('gallery', `doorway ${side}: walking through the opening passes the 1 m thick wall`, through.z >= 8.2, `end z ${through.z.toFixed(2)} (wall z 6.5 to 7.5)`);
+    }
+    for (const [side, x0] of [['dry', 3.25], ['wet', 3.25 + dx]]) {
+      const z0 = 5.5, jamb = walk(x0, z0, SOUTH, 4, null);
+      report('gallery', `jamb ${side}: walking into the wall beside the doorway stops at the wall`, jamb.z - z0 > 0.5 && jamb.z <= 6.5 - mid.radius + 1e-3, `end z ${jamb.z.toFixed(2)} (wall starts at z 6.5)`);
+    }
+    for (const [side, x0] of [['dry', 3.0], ['wet', 3.0 + dx]]) {
+      const z0 = 2.0, o = walk(x0, z0, NORTH, 4, null);
+      report('gallery', `opening ${side}: the window wall cannot be walked through`, z0 - o.z > 0.5 && o.z >= 0.5 + mid.radius - 1e-3, `end z ${o.z.toFixed(2)} (wall to z 0.5)`);
+    }
+    const there = walk(6.0, 10.75, -Math.PI / 2, 6, (t) => t.x >= 10.0);
+    const back = (() => { let s = initialState(gw, there.x, there.z, gw.groundHeight(there.x, there.z) + 1.6, Math.PI / 2, 0); for (let i = 0; i < 6 * 120; i++) { s = step(s, FWD, mid, gw, FIXED_DT); if (s.x <= 6.0) break; } return s; })();
+    report('gallery', 'the stepped passage joins dry and wet zones in both directions', there.x >= 10.0 && near(there.y, 0.3, 5e-3) && back.x <= 6.0 && near(back.y, 0.9, 5e-3), `dry to wet: x ${there.x.toFixed(2)} y ${there.y.toFixed(2)}; back: x ${back.x.toFixed(2)} y ${back.y.toFixed(2)}`);
+  }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
