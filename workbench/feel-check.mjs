@@ -265,9 +265,17 @@ for (const [name, feel] of feels) {
     }).map(([n]) => n);
     report('gallery', 'every camera stands on floor, clear of walls, 1 m or more above the floor and below the ceiling', !bad.length, bad.join(', ') || `${Object.keys(gr.cameras).length} cameras`);
 
-    const dry = gr.cameras['opening-dry'].pos, wet = gr.cameras['opening-wet'].pos;
-    const dDry = gw.waterDepth(dry[0], dry[2]), dWet = gw.waterDepth(wet[0], wet[2]);
-    report('gallery', 'dry camera cell has no water, wet camera cell has water', dDry === 0 && dWet > 0, `dry depth ${dDry.toFixed(2)} m, wet depth ${dWet.toFixed(2)} m`);
+    const depthOf = (n) => gw.waterDepth(gr.cameras[n].pos[0], gr.cameras[n].pos[2]);
+    const wrongDepth = bases.filter((b) => depthOf(`${b}-dry`) > 1e-4 || depthOf(`${b}-wet`) <= 1e-4);
+    report('gallery', 'every dry camera cell has no water and every wet camera cell has water', !wrongDepth.length, wrongDepth.join(', ') || bases.map((b) => `${b} ${depthOf(`${b}-dry`).toFixed(2)}/${depthOf(`${b}-wet`).toFixed(2)}`).join(', '));
+
+    // the components exist (a test that only checks where the walker ends would pass without them: the ramp is lower than stepHeight)
+    const rampMid = [gw.groundHeight(4.0, 3.5), gw.groundHeight(4.0 + dx, 3.5)];
+    report('gallery', 'ramp objects exist: height at the middle of each ramp is the average of its ends', near(rampMid[0], 0.75, 1e-4) && near(rampMid[1], 0.15, 1e-4), `dry ${rampMid[0].toFixed(3)} (0.75), wet ${rampMid[1].toFixed(3)} (0.15)`);
+    report('gallery', 'opening objects exist: 8 "=" cells, all lit by an opening', gr.openings.size === 8 && gr.plan[0][4] === '=' && gr.plan[0][20] === '=', `${gr.openings.size} opening cells`);
+    report('gallery', 'doorway objects exist: 12 carved cells, each 2.5 m high', gr.doorHeights.size === 12 && [...gr.doorHeights.values()].every((h) => h === 2.5) && gr.plan[13][7] === '.' && gr.plan[13][23] === '.', `${gr.doorHeights.size} cells`);
+    const tilt = bases.filter((b) => { const d = gr.cameras[`${b}-dry`], w = gr.cameras[`${b}-wet`]; return !near(d.look[1] - d.pos[1], w.look[1] - w.pos[1], 1e-6) || !near(w.pos[0] - d.pos[0], dx, 1e-6) || !near(w.look[0] - d.look[0], dx, 1e-6) || !near(w.pos[2], d.pos[2], 1e-6) || !near(w.look[2], d.look[2], 1e-6); });
+    report('gallery', 'each wet camera sees the same view as its dry camera (shifted 8 m, same pitch)', !tilt.length, tilt.join(', ') || `${bases.length} pairs`);
 
     for (const [side, x0, top] of [['dry', 4.0, 0.9], ['wet', 4.0 + dx, 0.3]]) {
       const s = walk(x0, 1.2, SOUTH, 6, (t) => t.z >= 5.0);

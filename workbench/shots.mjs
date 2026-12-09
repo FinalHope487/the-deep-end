@@ -15,7 +15,7 @@ const repo = path.resolve(here, '..');
 const args = process.argv.slice(2);
 const sheet = args.find((a) => !a.startsWith('--'));
 const opt = (k, d) => (args.find((a) => a.startsWith(`--${k}=`)) || '').slice(k.length + 3) || d;
-if (!sheet) { console.error('usage: node workbench/shots.mjs <sheet> [--stage=...] [--out=name] [--serve]'); process.exit(2); }
+if (!sheet) { console.error('usage: node workbench/shots.mjs <sheet> [--stage=...] [--out=name] [--serve] [--gallery]'); process.exit(2); }
 const stage = opt('stage', 'final');
 const outName = opt('out', `${sheet}-${stage}`);
 if (!/^[\w.-]+$/.test(sheet) || !/^[\w.-]+$/.test(outName)) { console.error('bad sheet or out name'); process.exit(2); }
@@ -70,7 +70,7 @@ if (args.includes('--serve')) {
     page.on('pageerror', (e) => console.log('[page exception]', e.message));
     const shots = {};
     for (const cam of bases.flatMap((b) => [`${b}-dry`, `${b}-wet`])) {
-      await page.goto(`${base}/index.html?sheet=${sheet}&shot=1&stage=${stage}&camera=${cam}`);
+      await page.goto(`${base}/index.html?sheet=${sheet}&shot=1&stage=${stage}&camera=${encodeURIComponent(cam)}`);
       await page.waitForFunction(() => window.__wb && (window.__wb.ready || window.__wb.error), null, { timeout: 120000 });
       const err = await page.evaluate(() => window.__wb.error);
       if (err) throw new Error(`viewer error (camera ${cam}): ${err}`);

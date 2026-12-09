@@ -70,10 +70,10 @@
     {"type": "doorway", "cell": [23, 13], "side": "N", "width": 1.5, "height": 2.5},
     {"type": "camera", "name": "main", "pos": [2.0, 2.2, 1.5], "look": [6.0, 1.6, 4.0]},
     {"type": "camera", "name": "opening-dry", "pos": [3.0, 2.5, 5.5], "look": [3.0, 2.2, 0.0]},
-    {"type": "camera", "name": "opening-wet", "pos": [11.0, 1.9, 5.5], "look": [11.0, 2.0, 0.0]},
+    {"type": "camera", "name": "opening-wet", "pos": [11.0, 1.9, 5.5], "look": [11.0, 1.6, 0.0]},
     {"type": "camera", "name": "ramp-dry", "pos": [1.0, 2.0, 2.0], "look": [6.0, 1.1, 4.0]},
     {"type": "camera", "name": "ramp-wet", "pos": [9.0, 1.4, 2.0], "look": [14.0, 0.5, 4.0]},
     {"type": "camera", "name": "doorway-dry", "pos": [4.25, 2.5, 4.9], "look": [4.25, 1.8, 8.5]},
-    {"type": "camera", "name": "doorway-wet", "pos": [12.25, 1.9, 4.9], "look": [12.25, 1.5, 8.5]}
+    {"type": "camera", "name": "doorway-wet", "pos": [12.25, 1.9, 4.9], "look": [12.25, 1.2, 8.5]}
   ]
 }
