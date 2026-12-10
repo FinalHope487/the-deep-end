@@ -82,6 +82,7 @@
 | 37 元件材質（欄杆、池梯、格柵＝金屬，螺旋梯＝素色，柱與方塊仍是牆磁磚；磁磚／素色／石材／金屬四種；preset `componentFinish` 與格式 2 物件 `finish` 可覆寫；前後對照 `workbench/out/item37-before-after.png`，本機） | 2026-12-10 | `c794baa` | feel-check 921/921；沒有這些元件的房間畫面逐像素不變，有的（展示廊、`pool1`）外觀改變；ChatGPT 審查三輪後 PASS；金屬在暗房間裡看起來接近黑色，要調改 preset；光澤等第 36 項 |
 | 38 池梯扶手彎回池岸（`ladder` 鍵 `grab`，預設關）；39 截圖比例與視角（sheet 鍵 `view.aspect`／`view.fov`，預設 888×900、70°）。看：`node workbench/shots.mjs pool1-grab`（`pool1` 的 16:9 版） | 2026-12-10 | `5b5a946` | feel-check 925/925；現有房間與 sheet 不變；ChatGPT 審查三輪後 PASS |
 | 2 光照三方法測試圖＋34 兩房場景（方法 1 頂點反射光＋即時燈、方法 2 光照貼圖、方法 3 全即時光；各有低成本版；沒有逐圖調整，也沒有代選）。看：`workbench/out/light-test/index.html`，重產 `node workbench/light-test.mjs`；單看某一種：工作臺網址 `?sheet=light-test-a&method=m2` | 2026-12-10 | `4720236` | feel-check 935/935；原有 33 張畫面逐像素不變；方法 1、2、3 各經 ChatGPT 審查後 PASS；數字量自本機無頭 Chromium，未量手機；方法 3 除太陽外沒有遮擋，光會穿牆 |
+| 35 接合預做房間（sheet 的 `assembly`：房間檔依 port 對接成一間；示範三間：大廳、水池、藝廊）。走看看：`node workbench/serve.mjs`，網址 `index.html?sheet=joined-demo&panel=1`。要看的是只用預做房間夠不夠有流動性 | 2026-12-10 | `e7dac38` | feel-check 945/945（含模擬身體來回走過兩個門洞）；原有 33 張畫面逐像素不變；ChatGPT 審查後 PASS；沒有用鍵盤實機走過；示範載入約 11 秒（光照方法 1；方法 2 約 7 秒、方法 3 約 1.5 秒） |
 
 ## 待辦項目
 
