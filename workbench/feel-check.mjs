@@ -206,7 +206,7 @@ for (const [name, feel] of feels) {
 {
   const { PARAMS, DIAGNOSTICS, checkValue, fillDefaults } = await import('./js/params.js');
   const entries = [...Object.entries(PARAMS).flatMap(([k, t]) => t.map((e) => [k, e])), ...DIAGNOSTICS.map((e) => ['diagnostics', e])];
-  const badEntry = entries.filter(([, e]) => !e.key || !e.label || !e.group || !['range', 'colour', 'select', 'toggle'].includes(e.kind) || !['common', 'advanced'].includes(e.level) ||
+  const badEntry = entries.filter(([, e]) => !e.key || !e.label || !e.group || !['range', 'colour', 'select', 'toggle', 'finishes'].includes(e.kind) || !['common', 'advanced'].includes(e.level) ||
     e.default === undefined || checkValue(e, e.default).length || (e.kind === 'range' && !(e.min < e.max && e.step > 0)) || (e.kind === 'select' && !e.options?.length));
   report('params', 'every table entry has key, label, group, kind, level and a valid default', !badEntry.length, badEntry.map(([k, e]) => `${k}.${e.key}`).join(', ') || `${entries.length} entries`);
   const dup = entries.map(([k, e]) => `${k}.${e.key}`).filter((v, i, a) => a.indexOf(v) !== i);
@@ -2323,8 +2323,83 @@ const rayHit = (m, o, d, tmax) => {
   const mesh = buildSurfaces(r, { tileSize: 0.25, wall: [1, 1, 1], ceiling: [1, 1, 1], floor: [1, 1, 1] });
   const slope = (dir, from, to) => { const s = parseRoom(make((x) => { x.waterLevel = 0.5; x.objects = x.objects.filter((o) => o.type !== 'port'); x.objects.push({ type: 'ramp', x: [2, 3], z: [1, 2], dir, from, to }); })); return [2, 3].map((cx) => waterLevelAt(s, cx + 0.5, 1.5) === 0.5); };
   report('port', 'a ramp cell is wet only when its own lower edge is under the water (both slope directions)', JSON.stringify([slope('E', 0, 2), slope('E', 2, 0), slope('W', 0, 2)]) === '[[true,false],[false,true],[false,true]]', '');
+  const over = parseRoom(make((x) => { x.waterLevel = 0.5; x.objects = x.objects.filter((o) => o.type !== 'port'); x.objects.push({ type: 'ramp', x: [2, 3], z: [1, 2], dir: 'E', from: 1, to: 2 }, { type: 'ramp', x: [2, 3], z: [1, 2], dir: 'E', from: 0, to: 0.4 }); }));
+  report('port', 'where ramps overlap the water level follows the later one, as the floor does', waterLevelAt(over, 2.5, 1.5) === 0.5, '');
   report('port', 'portsMatch: water levels 9 mm apart do not join', !portsMatch(a, { ...b, water: 0.309 }).ok, '');
   report('port', 'a port room builds finite surfaces and the world answers at the mouth', mesh.pos.every(Number.isFinite) && Number.isFinite(world.groundHeight(0.1, 1.5)), `${mesh.pos.length / 3} vertices`);
+}
+// item 3 (room format 2): material per surface
+{
+  const { FACE_NAMES } = await import('./js/room.js');
+  const { resolveFinishes } = await import('./js/finishes.js');
+  const { checkPreset } = await import('./js/params.js');
+  report('surface', 'room.js lists the face class names in the order of FACE', JSON.stringify(FACE_NAMES) === JSON.stringify(Object.keys(FACE)), '');
+  const src = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'finish-demo.room.json'), 'utf8'));
+  const mat = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'material', 'finish-demo.json'), 'utf8'));
+  const msg = (edit) => { const r = JSON.parse(JSON.stringify(src)); edit(r); try { parseRoom(JSON.stringify(r)); return ''; } catch (e) { return e.message; } };
+  const cases = [['needs format 2', (r) => { delete r.format; }], ['a non-empty list of face classes', (r) => { r.objects[2].classes = ['walls']; }], ['outside the plan', (r) => { r.objects[2].x = [1, 12]; }], ['"from" < "to"', (r) => { r.objects[3].to = 0; }], ['a number above 0', (r) => { r.objects[4].width = 0; }]];
+  const bad = cases.filter(([needle, edit]) => !msg(edit).includes(needle));
+  report('surface', 'finish, band and rim need format 2; a bad class, range, band or width is an error', bad.length === 0, bad.map(([n]) => n).join(', '));
+  report('surface', 'the material preset: finishes are optional and a half-filled one is an error', checkPreset('material', mat).length === 0 && checkPreset('material', { finishes: { base: { colour: [1, 1, 1] } } }).length === 1, checkPreset('material', mat).join('; '));
+  const f = resolveFinishes({ tileSize: 0.3, wall: [1, 0, 0], ceiling: [0, 1, 0], floor: [0, 0, 1] });
+  report('surface', 'without finishes the old keys fill wall, floor and ceiling, and pool is the floor', f.wall.colour[0] === 1 && f.ceiling.colour[1] === 1 && f.floor.colour[2] === 1 && f.pool === f.floor, '');
+  const room3 = parseRoom(JSON.stringify(src));
+  const s3 = buildSurfaces(room3, { ...mat, finishes: mat.finishes });
+  const tris = [];
+  for (let t = 0; t < s3.idx.length; t += 3) {
+    const v = [s3.idx[t], s3.idx[t + 1], s3.idx[t + 2]];
+    const P = (k) => [0, 1, 2].map((j) => s3.pos[3 * k + j]);
+    tris.push({ v, p: v.map(P), c: [0, 1, 2].map((j) => v.reduce((a, k) => a + s3.pos[3 * k + j], 0) / 3), n: [0, 1, 2].map((j) => s3.nor[3 * v[0] + j]), name: s3.finish[v[0]], cls: s3.cls[v[0]] });
+  }
+  const n = s3.pos.length / 3;
+  report('surface', 'every vertex has a finish, grout width and colour; each triangle has one finish and one class; all values finite', s3.finish.length === n && s3.grout.length === n && s3.groutCol.length === 3 * n && s3.uv.length === 2 * n && [s3.pos, s3.uv, s3.col].every((a) => a.every(Number.isFinite)) && tris.every((t) => t.v.every((k) => s3.finish[k] === t.name && s3.cls[k] === t.cls)), `${n} vertices, ${tris.length} triangles`);
+  const names = new Set(tris.map((t) => t.name));
+  report('surface', 'the demo room shows base, border, accent, pool and the three class finishes', ['base', 'border', 'accent', 'pool', 'wall', 'floor', 'ceiling'].every((x) => names.has(x)), [...names].join(' '));
+  const crosses = (t, axis, at) => t.p.some((p) => p[axis] < at - 1e-4) && t.p.some((p) => p[axis] > at + 1e-4);
+  const wall = tris.filter((t) => t.cls === FACE.wall || t.cls === FACE.riser);
+  report('surface', 'band and water heights cut the triangles: none crosses 1.1 m (band top on the deck) or the water level', !wall.some((t) => crosses(t, 1, 1.1) || crosses(t, 1, 0.45)), '');
+  report('surface', 'pool is exactly what lies under the water: no pool triangle above 0.45 m, nothing else below it (band and rim apart)', tris.every((t) => (t.name === 'pool' ? t.c[1] < 0.45 : t.name === 'base' || t.name === 'border' || t.c[1] > 0.45 - 1e-6)), '');
+  const rim = tris.filter((t) => t.name === 'border');
+  const distPool = (x, z) => Math.hypot(Math.max(3 - x, 0, x - 9), Math.max(3 - z, 0, z - 7));
+  report('surface', 'the rim is deck floor within 0.3 m of the pool (corners included), 0.6 m high', rim.length > 0 && rim.every((t) => t.cls === FACE.floor && Math.abs(t.c[1] - 0.6) < 1e-6 && Math.max(Math.max(3 - t.c[0], 0, t.c[0] - 9), Math.max(3 - t.c[2], 0, t.c[2] - 7)) <= 0.3) && rim.some((t) => t.c[0] < 3 && t.c[2] < 3 && distPool(t.c[0], t.c[2]) > 0), `${rim.length} triangles`);
+  const area = (t) => { const [a, b, c] = t.p, e = [0, 1, 2].map((j) => b[j] - a[j]), g = [0, 1, 2].map((j) => c[j] - a[j]); return Math.hypot(e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]) / 2; };
+  const plain = JSON.parse(JSON.stringify(src)); delete plain.format; plain.objects = plain.objects.filter((o) => !['finish', 'band', 'rim'].includes(o.type));
+  const s1 = buildSurfaces(parseRoom(JSON.stringify(plain)), mat);
+  let a1 = 0; for (let t = 0; t < s1.idx.length; t += 3) a1 += area({ p: [0, 1, 2].map((i) => [0, 1, 2].map((j) => s1.pos[3 * s1.idx[t + i] + j])) });
+  const a2 = tris.reduce((a, t) => a + area(t), 0);
+  report('surface', 'cutting keeps the surface area: nothing lost, nothing doubled', Math.abs(a1 - a2) < 1e-3, `${a1.toFixed(3)} ${a2.toFixed(3)}`);
+  const build = (edit, m = mat) => { const r = JSON.parse(JSON.stringify(src)); edit(r); return buildSurfaces(parseRoom(JSON.stringify(r)), m); };
+  const each = (s, f) => { for (let t = 0; t < s.idx.length; t += 3) { const v = [s.idx[t], s.idx[t + 1], s.idx[t + 2]]; f([0, 1, 2].map((j) => v.reduce((a, k) => a + s.pos[3 * k + j], 0) / 3), s.finish[v[0]], s.cls[v[0]], v); } };
+  let far = 0;
+  each(build((r) => { r.objects[4].width = 1.5; }), (c, name, cls) => { if (cls === FACE.floor && name === 'border' && c[0] < 3 - 1.2) far++; });
+  report('surface', 'a rim wider than one cell reaches the second row of the deck', far > 0, `${far} triangles`);
+  const ramp = build((r) => { r.waterLevel = 0; r.objects = r.objects.filter((o) => o.type !== 'rim'); r.grids.floor = r.grids.floor.map((x) => x.replace(/4/g, '0')); r.objects.push({ type: 'ramp', x: [1, 4], z: [1, 2], dir: 'E', from: 0, to: 1.2 }); });
+  const wrong = []; let sloped = 0;
+  each(ramp, (c, name, cls) => { if (cls !== FACE.wall || c[0] < 1 || c[0] > 5 || Math.abs(c[2] - 1) > 1e-6) return; const h = c[1] - 1.2 * (c[0] - 1) / 4; sloped++; if ((h > 1e-4 && h < 0.5 - 1e-4) !== (name === 'base')) wrong.push(+h.toFixed(3)); });
+  report('surface', 'a band follows the ramp: base exactly within 0.5 m above the sloped floor', sloped > 0 && wrong.length === 0, `${sloped} triangles, ${wrong.length} wrong`);
+  const col = build((r) => { r.objects.push({ type: 'column', shape: 'round', center: [2, 6], height: 2, baseSize: 0.7, topSize: 0.7 }); r.objects.push({ type: 'finish', x: [1, 2], z: [5, 6], classes: ['column'], name: 'pool' }); });
+  let maxU = 0; for (let i = 0; i < col.cls.length; i++) if (col.cls[i] === FACE.column && col.finish[i] === 'pool' && Math.abs(col.nor[3 * i + 1]) < 0.5) maxU = Math.max(maxU, col.uv[2 * i]);
+  report('surface', 'a column with another tile size keeps a whole number of tiles around its seam', maxU > 1 && Math.abs(maxU - Math.round(maxU)) < 1e-6, `${maxU}`);
+  const walled = build((r) => { r.objects[4].width = 3; r.grids.plan[7] = '##########.#'; r.grids.plan[8] = r.grids.plan[8]; });
+  let beyond = 0, near = 0;
+  each(walled, (c, name, cls) => { if (cls !== FACE.floor || name !== 'border') return; if (c[2] > 8) beyond++; else near++; });
+  report('surface', 'a wide rim does not pass through a wall to the deck behind it', beyond === 0 && near > 0, `${beyond} beyond, ${near} on the pool side`);
+  const flat = build((r) => { r.waterLevel = 0; r.grids.floor = r.grids.floor.map((x) => x.replace(/4/g, '0')); r.objects.push({ type: 'ramp', x: [1, 4], z: [1, 2], dir: 'E', from: 0, to: 1.2 }); });
+  let onFlat = 0;
+  each(flat, (c, name, cls) => { if (cls === FACE.floor && name === 'border' && c[2] > 3.4) onFlat++; });
+  report('surface', 'a ramp that rises from the floor makes no rim on the flat floor beside it', onFlat === 0, `${onFlat}`);
+  // deck 0.6 m, beside it a ramp rising 0 to 1.2 m along the shared edge: a rim only where the ramp is still lower (x < 3)
+  const part = build((r) => { r.waterLevel = 0.45; r.grids.floor = r.grids.floor.map((x) => x.replace(/./g, '4')); r.objects.push({ type: 'ramp', x: [1, 4], z: [1, 2], dir: 'E', from: 0, to: 1.2 }); });
+  const xs = []; each(part, (c, name, cls) => { if (cls === FACE.floor && name === 'border' && c[2] > 2.99 && c[2] < 3.31) xs.push(c[0]); });
+  report('surface', 'beside a ramp the rim runs only along the part of the edge where the ramp is lower', xs.some((v) => v < 2.9) && xs.every((v) => v < 3.31), `${xs.length} triangles, max x ${Math.max(...xs).toFixed(2)}`);
+  const seenWarn = [], keep = console.warn; console.warn = (m) => seenWarn.push(m);
+  const unknown = build((r) => { r.objects[3].name = 'no-such-finish'; });
+  build((r) => { r.objects[3].name = 'no-such-finish'; });
+  console.warn = keep;
+  report('surface', 'an unknown finish name falls back to wall, with one warning', !unknown.finish.includes('no-such-finish') && seenWarn.length === 1 && seenWarn[0].includes('no-such-finish'), `${seenWarn.length} warnings`);
+  const base = tris.find((t) => t.name === 'accent' && Math.abs(t.n[2]) > 0.5);
+  const du = base && (s3.uv[2 * base.v[0]] - base.p[0][0] / 0.6);
+  report('surface', 'uv counts tiles of the triangle\'s own finish', !!base && Math.abs(du) < 1e-4 && Math.abs(s3.grout[base.v[0]] - 0.02 / 0.6) < 1e-6, `${du}`);
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

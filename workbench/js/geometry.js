@@ -4,6 +4,7 @@ import { cellAt } from './room.js';
 import { tileUV } from './kit/tile-uv.js';
 import { windowContains, mouthKey } from './window-row.js';
 import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
+import { applyFinishes } from './finishes.js';
 import { createWorld } from './move/world.js';
 import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
 import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
@@ -56,7 +57,7 @@ export function makeSolid(room) {
 
 export function buildSurfaces(room, mat) {
   const u = room.unit, H = room.ceiling;
-  const pos = [], nor = [], uv = [], col = [], idx = [], cls = [];
+  const pos = [], nor = [], uv = [], col = [], idx = [], cls = [], wraps = []; // wraps: [first vertex, end, tiles around] of each wrapped surface
   const world = createWorld(room);
   // top of the room in cell (cx,cz): the ceiling, or the lintel for a doorway cell
   const topAt = (cx, cz) => { const h = room.doorHeights.get(cz * room.w + cx); return h === undefined ? H : Math.min(H, world.cellHeight(cx, cz, (cx + 0.5) * u, (cz + 0.5) * u) + h); };
@@ -225,6 +226,7 @@ export function buildSurfaces(room, mat) {
     const R = columnMaxHalf(c), S = Math.max(24, Math.ceil(Math.PI * 2 * R / 0.25)); // arc segments of at most 0.25 m on the widest ring
     const rings = Math.max(1, Math.ceil(Math.hypot(h1 - h0, c.height) / STEP));
     const tiles = Math.max(1, Math.round(2 * Math.PI * ((h0 + h1) / 2) / mat.tileSize)); // whole tiles around, so the seam matches
+    const first = pos.length / 3;
     const slope = (h1 - h0) / c.height;
     const ringAt = [];
     for (let j = 0; j <= rings; j++) {
@@ -235,6 +237,7 @@ export function buildSurfaces(room, mat) {
       }
       ringAt.push(row);
     }
+    wraps.push([first, pos.length / 3, tiles]);
     for (let j = 0; j < rings; j++) {
       for (let k = 0; k < S; k++) {
         const n = normalize([Math.cos(((k + 0.5) / S) * 2 * Math.PI), -slope, Math.sin(((k + 0.5) / S) * 2 * Math.PI)]);
@@ -354,7 +357,8 @@ export function buildSurfaces(room, mat) {
       if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1, FACE.prop);
     });
   }
-  return { pos, nor, uv, col, idx, cls };
+  const surf = { pos, nor, uv, col, idx, cls };
+  return room.format === 2 ? applyFinishes(room, { ...surf, wraps }, mat) : surf; // item 3
 }
 
 // Water covers every floor cell that has some floor below the water level.

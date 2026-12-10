@@ -61,6 +61,8 @@ export const PARAMS = {
     r('groutWidth', 'Grout width (m)', 'tile', 0, 0.05, 0.001, 0.012),
     r('roughness', 'Roughness', 'surface', 0, 1, 0.01, 0.5),
     r('bump', 'Grout depth', 'surface', 0, 3, 0.05, 1, 'advanced'),
+    // item 3: name -> { colour, tileSize, groutWidth, groutColour }, used by format 2 rooms; edited in the preset file
+    { key: 'finishes', label: 'Finishes', group: 'finishes', kind: 'finishes', default: {}, level: 'common' },
   ],
   finish: [
     r('gradeStrength', 'Grade strength', 'colour grade', 0, 1, 0.01, 0),
@@ -117,5 +119,12 @@ export function checkValue(e, v) {
   if (e.kind === 'colour') return Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && x >= 0 && x <= 1) ? [] : [`${e.key} must be [r, g, b] with 0..1`];
   if (e.kind === 'select') return e.options.includes(v) ? [] : [`${e.key} = ${v} is not one of ${e.options.join(', ')}`];
   if (e.kind === 'toggle') return typeof v === 'boolean' ? [] : [`${e.key} must be true or false`];
+  if (e.kind === 'finishes') {
+    const colour = (c) => Array.isArray(c) && c.length === 3 && c.every((x) => typeof x === 'number' && x >= 0 && x <= 1);
+    const size = (n, lo, hi) => typeof n === 'number' && n >= lo && n <= hi;
+    const ok = (f) => !!f && typeof f === 'object' && Object.keys(f).sort().join() === 'colour,groutColour,groutWidth,tileSize' && colour(f.colour) && colour(f.groutColour) && size(f.tileSize, 0.1, 1) && size(f.groutWidth, 0, 0.05);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return [`${e.key} must be an object of finishes`];
+    return Object.entries(v).filter(([, f]) => !ok(f)).map(([n]) => `${e.key}.${n} must be { colour, tileSize 0.1..1, groutWidth 0..0.05, groutColour }`);
+  }
   return [`${e.key}: unknown kind "${e.kind}"`];
 }

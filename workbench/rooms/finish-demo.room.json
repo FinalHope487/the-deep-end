@@ -1,0 +1,42 @@
+{
+ "id": "finish-demo",
+ "note": "Item 3 (room format 2): a pool hall with a wall base band, a pool rim, a tiled end wall and pool tiles of another size.",
+ "format": 2,
+ "ceiling": 3.6,
+ "waterLevel": 0.45,
+ "floorStep": 0.15,
+ "grids": {
+  "plan": [
+   "############",
+   "#..........#",
+   "#..........#",
+   "#..........#",
+   "#..........#",
+   "#..........#",
+   "#..........#",
+   "#..........#",
+   "#..........#",
+   "############"
+  ],
+  "floor": [
+   "000000000000",
+   "044444444440",
+   "044444444440",
+   "044000000440",
+   "044000000440",
+   "044000000440",
+   "044000000440",
+   "044444444440",
+   "044444444440",
+   "000000000000"
+  ]
+ },
+ "objects": [
+  { "type": "surfaceOpening", "surface": "ceiling", "x": [4, 7], "z": [3, 5] },
+  { "type": "sun", "dir": [0.35, -0.85, -0.4] },
+  { "type": "finish", "x": [1, 10], "z": [1, 1], "classes": ["wall"], "name": "accent" },
+  { "type": "band", "classes": ["wall"], "from": 0, "to": 0.5, "name": "base" },
+  { "type": "rim", "width": 0.3, "name": "border" },
+  { "type": "camera", "name": "main", "pos": [6, 2.2, 8.5], "look": [5.8, 0.4, 3] }
+ ]
+}

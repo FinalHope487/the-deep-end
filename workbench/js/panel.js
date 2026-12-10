@@ -81,6 +81,10 @@ export function createPanel(hooks) {
       inp.addEventListener('input', () => put(e.options[Number(inp.value)]));
       return { node: inp, set: (v) => { inp.value = String(e.options.indexOf(v)); } };
     }
+    if (e.kind === 'finishes') { // read only: edit the preset file
+      const out = el('span', { className: 'val' });
+      return { node: out, set: (v) => { out.textContent = Object.keys(v).join(', ') || '(none)'; } };
+    }
     const inp = el('input', { type: 'checkbox' });
     inp.addEventListener('input', () => put(inp.checked));
     return { node: inp, set: (v) => { inp.checked = !!v; } };

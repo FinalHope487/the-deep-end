@@ -1,7 +1,14 @@
 // K1: tile material. World-metre UVs so the grout grid lines up across surfaces.
 import * as THREE from 'three';
 
-export function createTileMaterial(p) {
+// perFace (room format 2): no textures; patchGrout draws the grout from the vertex attributes
+export function createTileMaterial(p, perFace = false) {
+  if (perFace) {
+    const flat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: p.roughness, metalness: 0 });
+    flat.defines = { USE_UV: '' };
+    flat.shadowSide = THREE.DoubleSide;
+    return flat;
+  }
   const N = 256;
   const c = document.createElement('canvas');
   c.width = c.height = N;
@@ -27,6 +34,28 @@ export function createTileMaterial(p) {
   });
   mat.shadowSide = THREE.DoubleSide;
   return mat;
+}
+
+// vUv counts tiles, so the grout line is where its fraction is near 0 or 1. Far away the lines are thinner than a pixel and the
+// mask turns into its mean. The same mask is the height of the grout relief (bump as in the textured material).
+export function patchGrout(sh, bump) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGrout; attribute vec3 aGroutCol; varying float vGrout; varying vec3 vGroutCol;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrout = aGrout; vGroutCol = aGroutCol;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying float vGrout; varying vec3 vGroutCol;
+float tileMask(vec2 uv, float width) {
+  float h = max(width, 2.0 / 256.0) * 0.5;
+  vec2 fw = max(fwidth(uv), vec2(1e-5)), d = 0.5 - abs(fract(uv) - 0.5);
+  vec2 line = smoothstep(vec2(h) - fw * 0.5, vec2(h) + fw * 0.5, d);
+  vec2 m = mix(line, vec2(1.0 - 2.0 * h), clamp(fw - 0.5, 0.0, 1.0));
+  return m.x * m.y;
+}`)
+    .replace('#include <color_fragment>', '#include <color_fragment>\nfloat tileM = tileMask(vUv, vGrout);\ndiffuseColor.rgb *= mix(vGroutCol, vec3(1.0), tileM);')
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{ vec2 dH = vec2(dFdx(tileM), dFdy(tileM)) * ${bump.toFixed(3)};
+  vec3 sx = normalize(dFdx(-vViewPosition)), sy = normalize(dFdy(-vViewPosition)), r1 = cross(sy, normal), r2 = cross(normal, sx);
+  float det = dot(sx, r1);
+  normal = normalize(abs(det) * normal - sign(det) * (dH.x * r1 + dH.y * r2)); }`);
 }
 
 export { tileUV } from './tile-uv.js';

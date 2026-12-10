@@ -9,6 +9,8 @@ import { makeArchProfile } from './door-profile.js';
 import { buildSpiral } from './spiral-stair.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
+// names of the face classes, in the order of FACE in geometry.js (checked in feel-check)
+export const FACE_NAMES = ['floor', 'ramp', 'wall', 'ceiling', 'riser', 'soffit', 'lintel', 'reveal', 'column', 'railing', 'ladder', 'spiralStair', 'prop'];
 
 // Top-level scalars: key -> { kind, required, default }. A key that is not here (and is not `grids` or `objects`) is an error.
 const SCALARS = {
@@ -145,6 +147,25 @@ const OBJECTS = {
     fields: { name: { kind: 'name', required: true }, wall: { kind: 'wall', required: true }, from: { kind: 'int', required: true }, to: { kind: 'int', required: true }, height: { kind: 'positive', required: true } },
     build: (o) => ({ ...o }),
   },
+  // Format 2, item 3: where a finish goes (the material preset says what it looks like). Later objects win; band and rim win over finish.
+  finish: {
+    store: 'finishRules',
+    format: 2,
+    fields: { x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, classes: { kind: 'classes', required: true }, name: { kind: 'name', required: true } },
+    build: (o) => ({ type: 'finish', x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], classes: o.classes, name: o.name }),
+  },
+  band: {
+    store: 'finishRules',
+    format: 2,
+    fields: { classes: { kind: 'classes', required: true }, from: { kind: 'number', required: true }, to: { kind: 'number', required: true }, name: { kind: 'name', required: true } },
+    build: (o) => ({ type: 'band', classes: o.classes, from: o.from, to: o.to, name: o.name }),
+  },
+  rim: {
+    store: 'finishRules',
+    format: 2,
+    fields: { width: { kind: 'positive', required: true }, name: { kind: 'name', required: true } },
+    build: (o) => ({ type: 'rim', width: o.width, name: o.name }),
+  },
   windowRow: {
     store: 'windowRows',
     fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
@@ -170,8 +191,9 @@ const CHECK = {
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
   format: (v) => v === 1 || v === 2,
+  classes: (v) => Array.isArray(v) && v.length > 0 && v.every((n) => FACE_NAMES.includes(n)),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2' };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
 
 export function parseRoom(text) {
   let src;
@@ -180,7 +202,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { format: 1, ports: [], fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, ports: [], finishRules: [], fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -351,6 +373,10 @@ export function parseRoom(text) {
       }
     });
     room.plan = rows.map((r) => r.join(''));
+  }
+  for (const r of room.finishRules) {
+    if (r.type === 'finish' && (r.x0 < 0 || r.z0 < 0 || r.x1 >= w || r.z1 >= room.d)) fail(`a finish object reaches outside the plan (x ${r.x0}..${r.x1}, z ${r.z0}..${r.z1})`);
+    if (r.type === 'band' && !(r.from >= 0 && r.from < r.to)) fail(`a band object needs 0 <= "from" < "to", got ${r.from} and ${r.to}`);
   }
   // rules across the room
   if (!room.cameras.main) fail('no object of type "camera" with name "main"');
@@ -912,7 +938,7 @@ export function parseRoom(text) {
 }
 
 // floor height of a flat cell (platforms and stair treads override the floor grid)
-function floorHeight(room, x, z) {
+export function floorHeight(room, x, z) {
   return room.platformHeights.get(z * room.w + x) ?? (room.floor ? Number(room.floor[z][x]) * room.floorStep : 0);
 }
 
@@ -920,7 +946,7 @@ function floorHeight(room, x, z) {
 export function waterLevelAt(room, x, z) {
   const cx = Math.floor(x / room.unit), cz = Math.floor(z / room.unit);
   if (cellAt(room, cx, cz) !== '.') return -Infinity;
-  const ramp = room.ramps.find((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1);
+  const ramp = room.ramps.findLast((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1); // the last one wins, as in world.js
   let low = ramp ? 0 : floorHeight(room, cx, cz);
   if (ramp) { // the lower of the two edges of this cell along the slope
     const x = ramp.dir === 'E' || ramp.dir === 'W', n = x ? ramp.x1 - ramp.x0 + 1 : ramp.z1 - ramp.z0 + 1;
@@ -937,7 +963,7 @@ export function portsMatch(a, b) {
   if (!near(a.height, b.height)) reasons.push(`height ${a.height} and ${b.height}`);
   if (!near(a.floor, b.floor)) reasons.push(`floor ${a.floor} and ${b.floor}`);
   if (a.dir[0] !== -b.dir[0] || a.dir[1] !== -b.dir[1]) reasons.push(`walls ${a.wall} and ${b.wall} do not face each other`);
-  if (!(a.water === null && b.water === null) && !(a.water !== null && b.water !== null && Math.abs(a.water - b.water) < 1e-9)) reasons.push(`water ${a.water} and ${b.water}`);
+  if (!(a.water === null && b.water === null) && !(a.water !== null && b.water !== null && a.water === b.water)) reasons.push(`water ${a.water} and ${b.water}`);
   return { ok: reasons.length === 0, reasons };
 }
 
