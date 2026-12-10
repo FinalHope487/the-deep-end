@@ -154,11 +154,17 @@ export function createPanel(hooks) {
   function diagBlock() {
     const d = el('details', {});
     d.append(el('summary', { textContent: 'diagnostics' }));
+    // colour key of the face view
+    const key = el('div', {}, ...(hooks.legend || []).map(([name, c]) => { const row = el('div', {}, el('span', { textContent: '■ ' }), el('span', { textContent: name })); row.firstChild.style.color = hex(c); return row; }));
+    const showKey = () => { key.hidden = hooks.diag.view !== 'faces'; };
     for (const e of DIAGNOSTICS) {
-      const r = entryRow(e, null, (v) => { hooks.diag[e.key] = v; hooks.onDiag(e.key, v); }, () => {});
-      r.set(hooks.diag[e.key] ?? e.default);
+      if (!(e.key in hooks.diag)) continue; // the viewer does not offer it here
+      const r = entryRow(e, null, (v) => { hooks.diag[e.key] = v; hooks.onDiag(e.key, v); showKey(); }, () => {});
+      r.set(hooks.diag[e.key]);
       d.append(r.row);
     }
+    showKey();
+    d.append(key);
     return d;
   }
 

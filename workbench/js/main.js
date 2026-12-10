@@ -1,4 +1,4 @@
-// Viewer entry. Reads ?sheet=<name>[&shot=1][&stage=tile|sun|water|indirect|final][&camera=<name>]. Everything else comes from data files.
+// Viewer entry. Reads ?sheet=<name>[&shot=1][&stage=tile|sun|water|indirect|final][&camera=<name>][&view=<layer view>]. Everything else comes from data files.
 // camera: a named camera of the room (default "main").
 import * as THREE from 'three';
 import { parseRoom } from './room.js';
@@ -12,7 +12,8 @@ import { createCaustics } from './kit/caustics.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { computeIndirect, buildLocalIndirect } from './kit/indirect.js';
-import { fillDefaults, checkPreset } from './params.js';
+import { fillDefaults, checkPreset, checkValue, DIAGNOSTICS } from './params.js';
+import { patchLayerView, surfaceView, FACE_COLORS } from './layer-views.js';
 
 const q = new URLSearchParams(location.search);
 const SHOT = q.has('shot');
@@ -36,6 +37,14 @@ function fail(e) {
 }
 
 async function boot() {
+  const viewEntry = DIAGNOSTICS.find((e) => e.key === 'view');
+  const checkView = (v) => {
+    const bad = checkValue(viewEntry, v);
+    if (bad.length) throw new Error(bad[0]);
+    if (v !== 'final' && !at('final')) throw new Error(`a layer view needs stage=final, not stage=${STAGE}`);
+  };
+  let view = q.get('view') ?? 'final';
+  checkView(view);
   const sheet = await getJSON(`/sheets/${encodeURIComponent(q.get('sheet'))}.json`);
   const room = parseRoom(await getText(`/rooms/${encodeURIComponent(sheet.room)}.room.json`));
   const fog = createRoomFog(room.fog); // null keeps every shader as it was
@@ -122,9 +131,10 @@ async function boot() {
         Object.assign(sh.uniforms, caustics.uniforms);
         if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin);
         if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
+        patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}`;
+      tile.customProgramCacheKey = () => `${baseKey}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map.dispose(); mesh.tile.bumpMap.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert;
       mesh.room = new THREE.Mesh(geo, tile);
@@ -159,7 +169,27 @@ async function boot() {
   build(new Set(['light', 'water', 'material']));
   // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
   const finish = createFinish(renderer);
-  function renderMain() { renderer.render(scene, camera); finish.render(look.finish); }
+  function renderMain() {
+    const bare = surfaceView(view) !== null; // room surfaces only
+    const off = bare ? [mesh.sky, mesh.water?.mesh] : view === 'no-water' ? [mesh.water?.mesh] : [];
+    const hidden = off.filter((m) => m && m.visible);
+    for (const m of hidden) m.visible = false;
+    try {
+      if (bare || view === 'no-fog') withoutRoomFog(fog, () => renderer.render(scene, camera)); else renderer.render(scene, camera);
+      if (!bare && view !== 'no-finish') finish.render(look.finish);
+    } finally {
+      for (const m of hidden) m.visible = true;
+    }
+  }
+  function setView(next) {
+    checkView(next);
+    const recompile = surfaceView(view) !== surfaceView(next);
+    view = next;
+    if (recompile && mesh.tile) mesh.tile.needsUpdate = true;
+    const url = new URL(location.href);
+    url.searchParams.set('view', view);
+    history.replaceState(null, '', url);
+  }
 
   // One entry for the panel: apply the preset kinds in `look`. Feel and finish need nothing: the walker and renderMain read the live objects.
   function apply(kinds) {
@@ -184,7 +214,7 @@ async function boot() {
   const frame = (dt) => {
     walker.update(dt);
     caustics.uniforms.uCausticTime.value = simTime;
-    if (mesh.water) { mesh.water.setTime(simTime); withoutRoomFog(fog, () => mesh.water.renderReflection(scene, camera)); }
+    if (mesh.water) { mesh.water.setTime(simTime); if (surfaceView(view) === null && view !== 'no-water') withoutRoomFog(fog, () => mesh.water.renderReflection(scene, camera)); }
     renderMain();
   };
   renderer.shadowMap.needsUpdate = true;
@@ -196,7 +226,7 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
 
   Object.assign(wb, {
-    room, sheet, stage: STAGE, get vertices() { return mesh.vertices; }, camera, look, apply, ids, loadPreset,
+    room, sheet, stage: STAGE, get vertices() { return mesh.vertices; }, camera, look, apply, ids, loadPreset, setView, get view() { return view; },
     glRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     // render cost per frame, measured back to back with a GPU sync (not capped by the display refresh)
     measure(n = 300, warm = 30) {
@@ -222,7 +252,8 @@ async function boot() {
       await createPanel({
         look, ids, apply, loadPreset,
         listPresets: () => getJSON('/presets.json'),
-        diag: { stats: stats.visible }, onDiag: (key, v) => { if (key === 'stats') stats.setVisible(v); },
+        diag: { stats: stats.visible, ...(at('final') ? { view } : {}) }, onDiag: (key, v) => { if (key === 'stats') stats.setVisible(v); else if (key === 'view') setView(v); },
+        legend: Object.entries(FACE_COLORS),
         setActive: (on) => { if (walkWanted) (on ? walker.enable() : walker.disable()); },
       });
     }

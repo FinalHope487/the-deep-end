@@ -75,6 +75,7 @@
 | 32 分析 `pool12`、`pool20`（含 `ppool12`）缺什麼（第二輪）：新增第 40 項磁磚逐片色差、第 41 項 bloom（排在步驟 4）、第 42 項底片顆粒／邊緣色差／暗角（不排進順序，第 29 項後再決定）；第 4 項設計補上低於水位的窗洞水面規則 | 2026-12-10 | `58b8814` | ChatGPT 審查 DONE（四輪；它只讀得到圖片的中繼資料，圖片比對是 Opus 看圖做的）；`tools/hooks/doc_check.py` 通過 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 | 5 面分類標籤（每個頂點帶一個固定的面類別 `aFace`，供之後的材質與圖層檢視使用；畫面不變） | 2026-12-10 | `f06c19c` | feel-check 867/867（新增 12 項）；八個房間的舊網格資料雜湊不變；26 張畫面前後逐像素相同；13 個 mutation 各自讓檢查失敗；ChatGPT 審查 DONE |
+| 28 圖層檢視（網址 `&view=` 或側邊欄 diagnostics：面分類、表面顏色、直射光、間接光、關水面、關霧、關成像處理；預設畫面不變） | 2026-12-10 | `COMMIT` | feel-check 874/874（新增 7 項）；31 張畫面前後逐像素相同；7 個 mutation 各自讓檢查失敗；真實 Chromium 切換八種視圖後回到原畫面零差異；ChatGPT 審查 PASS（建議級兩項：程式入口 `__wb.setView` 不會同步側邊欄選單；`feel-check` 不涵蓋繪製分支，只由瀏覽器探測驗過） |
 
 ## 待辦項目
 
@@ -93,12 +94,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **怎麼做**：The blueprint is `docs/handoff/keep-walking-trials-2026-11-17.md`. Each trial has one question that the user answers after a walk. The pull of the next room uses item 35.
 **會改變什麼**：Trial rooms and small workbench parts (a sound layer, a photo capture, a water movement preset). The game body stays paused.
 **做後回退代價**：`git revert` each trial. Trials are separate rooms and parts.
-
-### [next] Layer views (item 28, tier B)
-**具體細節**：Moved before the light test by the user on 2026-11-17. A layer view shows which factor makes an effect. It needs the face class tags (item 5).
-**怎麼做**：ChatGPT plan, then one builder round.
-**會改變什麼**：`workbench/js/kit/`, the viewer. Tool code only: the room, component and collision code must not need it.
-**做後回退代價**：`git revert` the round.
 
 ### [blocked] Light system test and choice (item 2, tier C)
 **具體細節**：Light is the largest gap to the pictures: flat grey-green against strong directional light. There is no design. Each method must have a low-cost form that still shows light against dark.

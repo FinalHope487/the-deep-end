@@ -2267,5 +2267,29 @@ const rayHit = (m, o, d, tmax) => {
   }
   report('face', 'main.js puts the classes on the room geometry as aFace', fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8').includes("geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));"), '');
 }
+// item 28: layer views
+{
+  const VIEWS = ['final', 'faces', 'surface', 'direct', 'indirect', 'no-water', 'no-fog', 'no-finish'];
+  const { FACE_COLORS, patchLayerView, surfaceView } = await import('./js/layer-views.js');
+  const { DIAGNOSTICS, PARAMS, checkValue } = await import('./js/params.js');
+  const e = DIAGNOSTICS.find((d) => d.key === 'view');
+  report('view', 'the diagnostics entry offers exactly the eight views, default final, and rejects another name; no preset has a view key', !!e && JSON.stringify(e.options) === JSON.stringify(VIEWS) && VIEWS.length === 8 && e.default === 'final' && checkValue(e, 'nope').length > 0 && !Object.values(PARAMS).some((t) => t.some((x) => x.key === 'view')), '');
+  const cols = Object.values(FACE_COLORS).map((c) => c.join());
+  report('view', 'one distinct colour in 0..1 for each of the face classes', JSON.stringify(Object.keys(FACE_COLORS)) === JSON.stringify(Object.keys(FACE)) && new Set(cols).size === cols.length && Object.values(FACE_COLORS).every((c) => c.every((x) => x >= 0 && x <= 1)), `${cols.length} colours`);
+  const make = () => ({ vertexShader: '#include <common>\n#include <begin_vertex>\n', fragmentShader: '#include <common>\n#include <opaque_fragment>\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n' });
+  const run = (v) => { const sh = make(); patchLayerView(sh, v); return sh; };
+  const same = ['final', 'no-water', 'no-fog', 'no-finish'].every((v) => surfaceView(v) === null && JSON.stringify(run(v)) === JSON.stringify(make()));
+  report('view', 'final and the switch views leave the shader as it was', same, '');
+  const d = run('direct').fragmentShader, i = run('indirect').fragmentShader, u = run('surface').fragmentShader;
+  const before = (f, term) => f.indexOf(term) >= 0 && f.indexOf(term) < f.indexOf('#include <opaque_fragment>');
+  report('view', 'direct and indirect write their own light term before the output; surface writes the colour and drops tone mapping', before(d, 'reflectedLight.directDiffuse') && !d.includes('indirectDiffuse') && before(i, 'reflectedLight.indirectDiffuse') && !i.includes('.directDiffuse') && before(u, 'outgoingLight = diffuseColor.rgb') && !u.includes('tonemapping') && d.includes('tonemapping') && i.includes('tonemapping'), '');
+  const f = run('faces');
+  const picks = Object.entries(FACE).every(([n, id]) => f.fragmentShader.includes(`abs(vLayerFace - ${id}.0) < 0.5) faceCol = vec3(${FACE_COLORS[n].map((c) => c.toFixed(2)).join(', ')});`));
+  report('view', 'faces reads aFace and picks every class colour after the colour space conversion', picks && f.vertexShader.includes('vLayerFace = aFace;') && f.fragmentShader.indexOf('gl_FragColor = vec4(faceCol') > f.fragmentShader.indexOf('#include <colorspace_fragment>'), '');
+  const threw = (sh) => { try { patchLayerView(sh, 'direct'); return false; } catch (err) { return /direct/.test(err.message) && /opaque_fragment/.test(err.message); } };
+  report('view', 'a missing or repeated shader anchor is an error that names the view and the anchor', threw({ vertexShader: '', fragmentShader: '' }) && threw({ vertexShader: '', fragmentShader: '#include <opaque_fragment>#include <opaque_fragment>' }), '');
+  const m = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+  report('view', 'main.js: the shader patch runs, the cache key names a surface view, and neither rooms nor components import the module', m.includes('patchLayerView(sh, view);') && m.includes("${surfaceView(view) ? `|layer:${view}` : ''}") && ['room.js', 'geometry.js'].every((n) => !fs.readFileSync(path.join(here, 'js', n), 'utf8').includes('layer-views')), '');
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

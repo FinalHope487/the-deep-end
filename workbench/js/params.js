@@ -86,6 +86,7 @@ export const PARAMS = {
 // Not a preset: switches of the viewer itself. Shown in the panel group "diagnostics".
 export const DIAGNOSTICS = [
   { key: 'stats', label: 'Frame time (mean, p99)', group: 'diagnostics', kind: 'toggle', default: false, level: 'common' },
+  s('view', 'Layer view', 'diagnostics', ['final', 'faces', 'surface', 'direct', 'indirect', 'no-water', 'no-fog', 'no-finish'], 'final'),
 ];
 
 // Kinds that must name every key in the file (a missing key is an error, not a default). M2 architecture section 4.

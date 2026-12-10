@@ -64,6 +64,23 @@ The room has a 0.15 m step, a 0.45 m block, a ramp, a 0.75 m door, a pool edge a
 - Check without a browser: `node workbench/feel-check.mjs` (prints PASS or FAIL per rule and preset).
 - Design: `docs/handoff/m2-movement-architecture-2026-11-11.md`.
 
+## Layer views
+
+`&view=<name>` (or the panel, diagnostics > Layer view) shows one factor of the picture. It needs `stage=final`. It changes no preset and does not recompute the light.
+
+| view | shows |
+|---|---|
+| `final` | the picture (default) |
+| `faces` | room surfaces coloured by face class (colour key in the panel) |
+| `surface` | surface colour and tiles, no light, no exposure |
+| `direct` | the direct light the shader computes (sun with shadows and caustics) |
+| `indirect` | the indirect light: sky, bounce and ambient floor together |
+| `no-water` | the picture without the water surface and its reflection (caustics stay) |
+| `no-fog` | the picture without room fog |
+| `no-finish` | the picture without the finish pass |
+
+`faces`, `surface`, `direct` and `indirect` draw only the room surfaces. `direct` and `indirect` are shaded contributions; their pixels do not add up to the final colour.
+
 ## Parameter panel
 Open `http://127.0.0.1:8080/index.html?sheet=m1-pool15-e5&panel=1` (add `&panel=1` to any sheet URL). A button at the top right (or the key P) opens the side panel. On a phone it is a drawer; touch walk and look are off while it is open.
 
