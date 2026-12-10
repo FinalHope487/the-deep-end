@@ -91,7 +91,7 @@
 | 項目 | 看哪裡 | 基準 | 要看的 |
 |---|---|---|---|
 | 26 霧 | `?sheet=fog-gallery`，相機 `fog-dry`、`fog-wet`；本機圖 `item26-fog.png`、`item26-fog-off.png`、`item26-fog-depth.png` | 參考圖遠處的霧感 | 遠處漸漸被霧吃掉、近處清楚；水面倒影不加霧 |
-| 27 畫面後製 | `?sheet=fog-gallery-finish&panel=1`，側邊欄 finish 群組 | 調色、對比、飽和、邊緣平滑能調 | 滑桿能用、按住 A/B 能比較、能匯出 JSON |
+| 27 畫面後製 | `?sheet=fog-gallery-finish&panel=1`，側邊欄 finish 群組 | 調色、對比、飽和、邊緣平滑能調 | 滑桿能用、按住 A/B 能比較、能用 save all 存回 |
 | 40 磁磚逐片色差 | `?sheet=tilevar-demo` | `pool12` 每片磁磚顏色略不同 | 色差自然、走動時不閃 |
 | 41 泛光 | `?sheet=bloom-demo&camera=lamps-wet&panel=1` | 亮的燈板周圍有光暈 | 預設很淡，用側邊欄 `bloomStrength` 調大看是否像樣 |
 | 36 磁磚光澤 | `?sheet=gloss-demo&camera=gloss-dry&panel=1`、`?sheet=gloss-strong&camera=gloss-wet`；本機圖 `item36-strong-vs-ppool12.png` | `ppool12` 天花板磁磚上窗戶的反光條 | 磁磚上看得到窗、天窗的亮反光；已知柱子擋不住反光 |

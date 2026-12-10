@@ -42,7 +42,7 @@ const ITEMS = [
   ['水', '23', '焦散', cams('pool1-caustics', ['main']), [], null, '池底受光處有會動的亮紋（截圖是靜止的，要點開看動）；看起來淡是已知。'],
   ['水', '遠處倒影', '波紋扭曲不隨距離縮小', [], ['dist-compare.png'], null, '0.25、0.5 時遠處窗戶倒影較完整、近處波紋還在。'],
   ['效果', '26', '霧', cams('fog-gallery', ['fog-dry', 'fog-wet']), ['item26-fog-off.png'], null, '遠處漸漸被霧吃掉、近處清楚；水面倒影不加霧。'],
-  ['效果', '27', '畫面後製', cams('fog-gallery-finish', ['main']), [], null, '點開後用側邊欄 finish 群組：滑桿能用、按住 A/B 能比較、能匯出 JSON。'],
+  ['效果', '27', '畫面後製', cams('fog-gallery-finish', ['main']), [], null, '點開後用側邊欄 finish 群組：滑桿能用、按住 A/B 能比較、能用 save all 存回。'],
   ['效果', '40', '磁磚逐片色差', cams('tilevar-demo', ['main']), [], 'pool12.jpg', '色差自然、走動時不閃。'],
   ['效果', '41', '泛光', cams('bloom-demo', ['lamps-wet']), [], 'pool20.jpg', '預設很淡；點開用側邊欄 bloomStrength 調大看是否像樣。'],
   ['效果', '36', '磁磚光澤', [...cams('gloss-demo', ['gloss-dry']), ...cams('gloss-strong', ['gloss-wet'])], ['item36-strong-vs-ppool12.png'], 'ppool12.jpg', '磁磚上看得到窗、天窗的亮反光；已知柱子擋不住反光。'],

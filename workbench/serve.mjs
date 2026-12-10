@@ -25,7 +25,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(out));
     return;
   }
-  if (url === '/save-look') { saveLook(req, res); return; }
+  if (url.startsWith('/looks-api/')) { looksApi(url.slice(11), req, res); return; }
   for (const [prefix, dir] of roots) {
     if (!url.startsWith(prefix)) continue;
     const f = path.resolve(dir, url === '/' ? 'index.html' : url.slice(prefix.length));
@@ -38,29 +38,81 @@ const server = http.createServer((req, res) => {
   }
   res.writeHead(404); res.end('not found');
 });
-// POST /save-look?kind=<kind>&id=<id>, body: the preset JSON -> writes looks/<kind>/<id>.json (the panel's "save" button).
-// Refused with --lan (anyone on the Wi-Fi could write). The preset must pass the same check the viewer uses when it loads one.
-function saveLook(req, res) {
-  const reply = (code, text) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(text); };
-  if (req.method !== 'POST') return reply(405, 'POST only');
-  if (lan) return reply(403, 'saving is off with --lan: run node workbench/serve.mjs without --lan');
+// The panel's preset manager (local only; every call is refused with --lan, where anyone on the Wi-Fi could reach it).
+//   GET  /looks-api/index                       -> { kind: [{ id, sheets: [sheet ids], fixed: bool }] }
+//   POST /looks-api/save?kind=&id=   body JSON  -> writes looks/<kind>/<id>.json (new or in place); checked like a loaded preset
+//   POST /looks-api/rename?kind=&id=&to=        -> renames the file and rewrites every sheet that names it
+//   POST /looks-api/delete?kind=&id=            -> deletes the file; refused while a sheet or code names it
+// A preset is "fixed" (no rename, no delete) when code names it: a default (neutral, mid) or a test.
+const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const presetFile = (kind, id) => path.join(here, 'looks', kind, `${id}.json`);
+function sheetUse() { // kind -> id -> [sheet ids]
+  const use = {};
+  for (const kind of Object.keys(PARAMS)) use[kind] = {};
+  for (const n of fs.readdirSync(path.join(here, 'sheets')).filter((f) => f.endsWith('.json'))) {
+    let sheet;
+    try { sheet = JSON.parse(fs.readFileSync(path.join(here, 'sheets', n), 'utf8')); } catch { continue; }
+    for (const kind of Object.keys(PARAMS)) if (typeof sheet[kind] === 'string') (use[kind][sheet[kind]] ||= []).push(n.slice(0, -5));
+  }
+  return use;
+}
+let codeText = null;
+function namedInCode(id) { // a quoted id in the workbench code (defaults, tests, picture scripts)
+  if (codeText === null) {
+    const files = [...fs.readdirSync(here).filter((f) => f.endsWith('.mjs')).map((f) => path.join(here, f)), ...fs.readdirSync(path.join(here, 'js'), { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => path.join(here, 'js', f))];
+    codeText = files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  }
+  return codeText.includes(`'${id}'`) || codeText.includes(`"${id}"`);
+}
+function looksApi(op, req, res) {
+  const reply = (code, body) => { res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'cache-control': 'no-store' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+  if (lan) return reply(403, 'the preset manager is off with --lan: run node workbench/serve.mjs without --lan');
   const q = new URL(req.url, 'http://x').searchParams, kind = q.get('kind') || '', id = q.get('id') || '';
+  if (op === 'index') {
+    const use = sheetUse(), out = {};
+    for (const k of Object.keys(PARAMS)) out[k] = fs.readdirSync(path.join(here, 'looks', k)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort()
+      .map((i) => ({ id: i, sheets: (use[k][i] || []).sort(), fixed: namedInCode(i) }));
+    return reply(200, out);
+  }
+  if (req.method !== 'POST') return reply(405, 'POST only');
   if (!Object.hasOwn(PARAMS, kind)) return reply(400, `unknown preset kind "${kind}"`);
-  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) return reply(400, 'name: lower-case letters, digits and "-" only (at most 64), not starting with "-"');
-  let body = '', size = 0;
-  req.setEncoding('utf8');
-  req.on('data', (chunk) => { size += chunk.length; if (size > 65536) { reply(413, 'too large'); req.destroy(); } else body += chunk; });
-  req.on('end', () => {
-    if (res.headersSent) return;
-    let preset;
-    try { preset = JSON.parse(body); } catch { return reply(400, 'body is not JSON'); }
-    if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return reply(400, 'body must be a JSON object');
-    const bad = checkPreset(kind, preset);
-    if (bad.length) return reply(400, bad.slice(0, 3).join('; '));
-    const file = path.join(here, 'looks', kind, `${id}.json`);
-    try { fs.writeFileSync(file, JSON.stringify(preset, null, 1) + '\n'); } catch (err) { return reply(500, String(err.message || err)); }
-    reply(200, `workbench/looks/${kind}/${id}.json`);
-  });
+  if (!ID.test(id)) return reply(400, 'name: lower-case letters, digits and "-" only (at most 64), not starting with "-"');
+  if (op === 'save') {
+    let body = '', size = 0;
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { size += chunk.length; if (size > 65536) { reply(413, 'too large'); req.destroy(); } else body += chunk; });
+    req.on('end', () => {
+      if (res.headersSent) return;
+      let preset;
+      try { preset = JSON.parse(body); } catch { return reply(400, 'body is not JSON'); }
+      if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return reply(400, 'body must be a JSON object');
+      const bad = checkPreset(kind, preset);
+      if (bad.length) return reply(400, bad.slice(0, 3).join('; '));
+      try { fs.writeFileSync(presetFile(kind, id), JSON.stringify(preset, null, 1) + '\n'); } catch (err) { return reply(500, String(err.message || err)); }
+      reply(200, `workbench/looks/${kind}/${id}.json`);
+    });
+    return;
+  }
+  if (!fs.existsSync(presetFile(kind, id))) return reply(404, `no ${kind} preset "${id}"`);
+  if (namedInCode(id)) return reply(409, `"${id}" is named in the workbench code (a default or a test); it cannot be renamed or deleted`);
+  const sheets = sheetUse()[kind][id] || [];
+  if (op === 'delete') {
+    if (sheets.length) return reply(409, `"${id}" is used by ${sheets.length} sheet(s): ${sheets.slice(0, 5).join(', ')}${sheets.length > 5 ? ', ...' : ''}`);
+    fs.unlinkSync(presetFile(kind, id));
+    return reply(200, `deleted workbench/looks/${kind}/${id}.json`);
+  }
+  if (op === 'rename') {
+    const to = q.get('to') || '';
+    if (!ID.test(to)) return reply(400, 'new name: lower-case letters, digits and "-" only (at most 64), not starting with "-"');
+    if (fs.existsSync(presetFile(kind, to))) return reply(409, `"${to}" already exists`);
+    fs.renameSync(presetFile(kind, id), presetFile(kind, to));
+    for (const s of sheets) { // rewrite only the one key; the rest of the file keeps its text
+      const f = path.join(here, 'sheets', `${s}.json`), text = fs.readFileSync(f, 'utf8');
+      fs.writeFileSync(f, text.replace(new RegExp(`("${kind}"\\s*:\\s*)"${id}"`), `$1"${to}"`));
+    }
+    return reply(200, `renamed to ${to}; ${sheets.length} sheet(s) updated`);
+  }
+  reply(404, 'unknown operation');
 }
 
 server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => {

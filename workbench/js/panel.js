@@ -32,6 +32,18 @@ const CSS = `
 #wbp .rng .val{width:46px;flex:none;text-align:right;overflow:hidden;border-bottom:1px solid transparent}
 #wbp .rng .val:hover{border-bottom-color:#fff4}
 #wbp .msg.ok{color:#8f8}
+#wbp .save{font-weight:bold;padding:0 14px}
+#wbp .mgr .lkk{border:0;border-top:1px solid #fff2;border-radius:0;margin:0;padding:2px 0}
+#wbp .mgr .lkk summary{text-transform:none;font-weight:normal}
+#wbp .mgr .lkn{font-size:11px;color:#999;margin:2px 0}
+#wbp .mgr .lk{display:flex;align-items:center;gap:6px;min-height:28px;border-bottom:1px solid #fff1}
+#wbp .mgr .nm{flex:1;min-width:0;text-align:left;background:none;border:0;color:#ddd;cursor:pointer;padding:0;min-height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wbp .mgr .nm:hover{color:#fff;text-decoration:underline}
+#wbp .mgr .nm.cur{color:#9cf;font-weight:bold;cursor:default;text-decoration:none}
+#wbp .mgr .use{font:11px monospace;color:#999;min-width:22px;text-align:right}
+#wbp .mgr .ed{font-size:11px;color:#fc6}
+#wbp .mgr .ops{display:flex;gap:2px;width:58px;justify-content:flex-end}
+#wbp .ic{width:28px;min-height:26px;padding:0}
 #wbp .bar{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
 #wbp .rst{width:32px;visibility:hidden}
 #wbp .row.changed .rst{visibility:visible}
@@ -69,7 +81,9 @@ export function createPanel(hooks) {
     const run = () => { try { cost[kind] = hooks.apply(new Set([kind])); say(''); } catch (err) { say(String(err.message || err)); } };
     if ((cost[kind] || 0) > 100) timers[kind] = setTimeout(run, 250); else run();
   }
-  function setValue(kind, e, v) { look[kind][e.key] = v; refreshRow(kind, e); schedule(kind); }
+  function setValue(kind, e, v) { look[kind][e.key] = v; refreshRow(kind, e); schedule(kind); markEdited(); }
+  let markTimer = 0;
+  const markEdited = () => { clearTimeout(markTimer); markTimer = setTimeout(drawManager, 300); };
 
   function widget(kind, e, get, put) {
     if (e.kind === 'range') {
@@ -121,39 +135,86 @@ export function createPanel(hooks) {
 
   function groupsOf(table) { const g = new Map(); for (const e of table) { if (!g.has(e.group)) g.set(e.group, []); g.get(e.group).push(e); } return g; }
 
-  function exportBar(kind) {
-    const text = () => JSON.stringify(look[kind], null, 1);
-    const name = () => `${ids[kind]}-edit.json`;
-    const copy = el('button', { textContent: 'copy JSON' });
-    copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(text()); say(`${kind}: copied`); } catch {
-        const ta = el('textarea', { value: text() }); document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); say(`${kind}: copied`);
+  // Saving and the preset manager: the preset files in workbench/looks/ are the store, changed in place through serve.mjs (/looks-api/).
+  const api = async (op, params, body) => {
+    const r = await fetch(`/looks-api/${op}?${new URLSearchParams(params)}`, body === undefined ? (op === 'index' ? {} : { method: 'POST' }) : { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    const text = await r.text();
+    if (!r.ok) throw new Error(r.status === 404 && !text.startsWith('no ') ? 'this server cannot save (use node workbench/serve.mjs)' : text);
+    return op === 'index' ? JSON.parse(text) : text;
+  };
+  const edited = (kind) => !same(look[kind], loaded[kind]);
+  let index = null, manager = null;
+  const openKinds = new Set();
+  function setOptions(kind) { // the preset <select> of a kind follows the files
+    const sel = selects[kind];
+    sel.replaceChildren(...index[kind].map((p) => el('option', { value: p.id, textContent: p.id })));
+    sel.value = ids[kind];
+  }
+  async function reload() {
+    index = await api('index', {});
+    for (const kind of Object.keys(PARAMS)) if (selects[kind]) setOptions(kind);
+    drawManager();
+  }
+  async function saveAll() {
+    const kinds = Object.keys(PARAMS).filter(edited);
+    if (!kinds.length) { say('nothing changed'); return; }
+    try { index = await api('index', {}); } catch (err) { say(`not saved: ${err.message}`); return; }
+    const lines = kinds.map((k) => { const n = (index[k].find((p) => p.id === ids[k])?.sheets || []).length; return `${k}: ${ids[k]}  (used by ${n} sheet${n === 1 ? '' : 's'})`; });
+    if (!confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
+    try {
+      for (const k of kinds) { await api('save', { kind: k, id: ids[k] }, JSON.stringify(look[k])); loaded[k] = clone(look[k]); refreshKind(k); }
+      say(`saved: ${kinds.map((k) => `${k} ${ids[k]}`).join(', ')}`, true);
+    } catch (err) { say(`not saved: ${err.message}`); }
+    drawManager();
+  }
+  const pick = (kind, id) => { const sel = selects[kind]; sel.value = id; sel.dispatchEvent(new Event('change')); };
+  async function saveAs(kind) {
+    const id = prompt(`${kind}: save the current values as a new preset named`, `${ids[kind]}-2`);
+    if (id === null) return;
+    const name = id.trim();
+    if (index[kind].some((p) => p.id === name)) { say(`"${name}" already exists`); return; }
+    try {
+      await api('save', { kind, id: name }, JSON.stringify(look[kind]));
+      ids[kind] = name; loaded[kind] = clone(look[kind]); refreshKind(kind);
+      await reload(); say(`${kind}: saved as ${name}`, true);
+    } catch (err) { say(`not saved: ${err.message}`); }
+  }
+  async function rename(kind, id) {
+    const to = prompt(`${kind}: new name for ${id} (sheets that use it are changed too)`, id);
+    if (to === null || to.trim() === id) return;
+    try { const m = await api('rename', { kind, id, to: to.trim() }); if (ids[kind] === id) ids[kind] = to.trim(); await reload(); say(`${kind} ${id}: ${m}`, true); } catch (err) { say(err.message); }
+  }
+  async function remove(kind, id) {
+    if (!confirm(`Delete the ${kind} preset "${id}"? No sheet uses it.`)) return;
+    try { const m = await api('delete', { kind, id }); await reload(); say(m, true); } catch (err) { say(err.message); }
+  }
+  function drawManager() {
+    if (!manager || !index) return;
+    const body = [];
+    for (const kind of Object.keys(PARAMS)) {
+      const add = el('button', { textContent: '+ save as new' });
+      add.addEventListener('click', () => saveAs(kind));
+      const box = el('details', { className: 'lkk', open: openKinds.has(kind) });
+      box.addEventListener('toggle', () => { if (box.open) openKinds.add(kind); else openKinds.delete(kind); });
+      box.append(el('summary', {}, `${kind}: `, el('b', { textContent: ids[kind] }), ...(edited(kind) ? [el('span', { className: 'ed', textContent: ' edited' })] : [])), el('div', { className: 'bar' }, add));
+      body.push(box);
+      for (const p of index[kind]) {
+        const cur = p.id === ids[kind];
+        const nm = el('button', { className: 'nm' + (cur ? ' cur' : ''), textContent: p.id });
+        nm.addEventListener('click', () => { if (!cur) pick(kind, p.id); });
+        const tags = [el('span', { className: 'use', textContent: String(p.sheets.length), title: p.sheets.join(', ') || 'no sheet' })];
+        if (cur && edited(kind)) tags.unshift(el('span', { className: 'ed', textContent: 'edited' }));
+        const ops = [];
+        if (!p.fixed) {
+          const rn = el('button', { className: 'ic', textContent: '✎', title: 'rename' });
+          rn.addEventListener('click', () => rename(kind, p.id));
+          ops.push(rn);
+          if (!p.sheets.length && !cur) { const del = el('button', { className: 'ic', textContent: '✕', title: 'delete' }); del.addEventListener('click', () => remove(kind, p.id)); ops.push(del); }
+        }
+        box.append(el('div', { className: 'lk' }, nm, ...tags, el('span', { className: 'ops' }, ...ops)));
       }
-    });
-    const dl = el('button', { textContent: 'download JSON' });
-    dl.addEventListener('click', () => {
-      const a = el('a', { href: URL.createObjectURL(new Blob([text()], { type: 'application/json' })), download: name() });
-      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      say(`${kind}: saved as ${name()}; put it in workbench/looks/${kind}/`);
-    });
-    const save = el('button', { textContent: 'save', title: 'write the current values to workbench/looks/' + kind + '/<name>.json' });
-    save.addEventListener('click', async () => {
-      const id = prompt(`${kind}: save as (workbench/looks/${kind}/<name>.json)`, ids[kind]);
-      if (id === null) return;
-      const name = id.trim();
-      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) { say('name: lower-case letters, digits and "-" only'); return; }
-      const sel = selects[kind], exists = [...sel.options].some((o) => o.value === name);
-      if (exists && !confirm(`${name} already exists. Overwrite it? (every sheet that uses ${name} will change)`)) return;
-      try {
-        const r = await fetch(`/save-look?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text() });
-        const msg = await r.text();
-        if (!r.ok) { say(`${kind}: not saved: ${r.status === 404 ? 'this server cannot save (use node workbench/serve.mjs)' : msg}`); return; }
-        if (!exists) sel.append(el('option', { value: name, textContent: name }));
-        ids[kind] = name; sel.value = name; loaded[kind] = clone(look[kind]); refreshKind(kind);
-        say(`${kind}: saved to ${msg}. A sheet uses it with "${kind}": "${name}".`, true);
-      } catch (err) { say(`${kind}: not saved: ${err.message || err}`); }
-    });
-    return [save, copy, dl];
+    }
+    manager.replaceChildren(el('summary', { textContent: 'saved looks' }), el('div', { className: 'lkn', textContent: 'name · sheets that use it' }), ...body);
   }
 
   function kindBlock(kind, presetIds) {
@@ -170,7 +231,7 @@ export function createPanel(hooks) {
         if (mine !== seq[kind]) return;
         clearTimeout(timers[kind]);
         ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p);
-        hooks.apply(new Set([kind])); refreshKind(kind); say('');
+        hooks.apply(new Set([kind])); refreshKind(kind); say(''); drawManager();
       } catch (err) {
         if (mine !== seq[kind]) return;
         // a bad file or a preset that does not fit the room: put the old values back
@@ -180,8 +241,8 @@ export function createPanel(hooks) {
       }
     });
     const resetAll = el('button', { textContent: 'reset all' });
-    resetAll.addEventListener('click', () => { replaceIn(look[kind], loaded[kind]); refreshKind(kind); schedule(kind); });
-    d.append(el('div', { className: 'bar' }, sel, resetAll, ...exportBar(kind)));
+    resetAll.addEventListener('click', () => { replaceIn(look[kind], loaded[kind]); refreshKind(kind); schedule(kind); drawManager(); });
+    d.append(el('div', { className: 'bar' }, sel, resetAll));
     for (const c of (hooks.choices || []).filter((x) => x.kind === kind)) { // a setting of the viewer, not a preset value
       const pick = el('select', {}, ...c.options.map(([value, text]) => el('option', { value, textContent: text })));
       pick.value = c.get();
@@ -258,13 +319,17 @@ export function createPanel(hooks) {
     status = el('div', { className: 'msg' });
     const adv = el('input', { type: 'checkbox' });
     adv.addEventListener('input', () => root.classList.toggle('adv', adv.checked));
-    root.append(el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('span', { textContent: '(P: open / close)' })), abBar(), status);
+    const saveBtn = el('button', { className: 'save', textContent: 'save all' });
+    saveBtn.addEventListener('click', saveAll);
+    manager = el('details', { className: 'mgr' });
+    root.append(el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('span', { textContent: '(P: open / close)' })), el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
     for (const kind of Object.keys(PARAMS)) {
       loaded[kind] = clone(look[kind]);
       root.append(kindBlock(kind, index[kind] || [ids[kind]]));
       refreshKind(kind);
     }
     root.append(diagBlock());
+    try { await reload(); } catch (err) { manager.replaceChildren(el('summary', { textContent: 'saved looks' }), el('div', { className: 'msg', textContent: err.message })); }
   }
 
   function toggle(on) {
