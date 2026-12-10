@@ -71,6 +71,8 @@ Who builds (user, 2026-12-09: split by how abstract the work is):
 | 34 | A light test scene: two joined rooms with a view from one room into the other. Item 2 uses this scene. (User, 2026-11-17) | C | Part of item 2 | Sonnet + ChatGPT (after 2 is designed) |
 | 35 | Join two or three pre-made rooms and walk through them. It tests if pre-made rooms alone are sufficient. (User, 2026-11-17) | B | User judges | Sonnet + ChatGPT |
 | 36 | Gloss on tiled walls and ceilings: they reflect bright openings (`ppool12`: the window row in the ceiling). Today only water reflects. | C | | Opus |
+| 38 | Pool ladder grab rails that curve over the pool edge (`pool1`). Today's `ladder` has straight uprights that stop at `handHeight`. Found by item 30. | A | | Sonnet + ChatGPT |
+| 39 | Screenshot framing: `shots.mjs` renders 888 × 900, so a 16:9 picture (`pool1`) cannot be framed the same. Add a sheet or camera key for the aspect and the field of view. Found by item 30. | A | | Sonnet + ChatGPT |
 | 37 | Material for component meshes (`spiralStair`, `railing`, `ladder`, `stairs`, `prop`): today they take the room's tile look, so a spiral stair is all tile. Each component type gets a default finish (stone, metal, wood, plain colour without grout) that a room can override. Item 3 covers only grid faces by class; this item extends it to the component meshes. (User, 2026-12-09) | C | Part of item 3 | Opus designs, then Sonnet + ChatGPT |
 
 Only items 2, 24 and 35 need the user in person.
@@ -87,7 +89,7 @@ Items in one step can run in one round or in parallel.
 | 4 | 3, 4, 33 | They change the room format. Do them before components that touch water. |
 | 5 | 8, 9, 10, 11 | Dry shape components. They can start after step 1. |
 | 6 | 30, then 35 | The first check that the vocabulary and the format can make a picture. Then the first check of joined rooms. |
-| 7 | 12 to 20 | The other shape components. |
+| 7 | 12 to 20, 38, 39 | The other shape components, and the gaps found by item 30. |
 | 8 | 25, 26, 27, 36, then 21, 22, 23 | Light details, then water. Gloss (36) needs the light and the material (3). |
 | 9 | 24 | The user tunes the final water look. |
 | 10 | 29 | All pictures. |

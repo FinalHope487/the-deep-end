@@ -2133,5 +2133,43 @@ const rayHit = (m, o, d, tmax) => {
     report('distfalloff', 'fragment shader: uvDistort starts as distort, is divided by max(1.0, camera distance x distortFalloff) only when distortFalloff > 0, feeds the uv, and all of it comes before the wet-mask sampling', bad.length === 0, bad.join(', ') || 'all in order'); }
   report('distfalloff', 'the old offset line is gone, the normal N, V and the reflection fetch are untouched, and the uniform is wired with ?? 0', !frag.includes('vec2 uv = tc.xy/tc.w + N.xz*distort;') && frag.includes('vec3 N = normalize(vec3(-g.x*rAmp, 1.0, -g.y*rAmp));') && frag.includes('vec3 V = normalize(cameraPosition - vW);') && frag.includes('texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb') && src.includes('distortFalloff: { value: preset.distortFalloff ?? 0 }'));
 }
+// ---- 23: caustics (docs/handoff/item-23-caustics-2026-12-10.md) and 30: early assembly of pool1 ----
+{
+  const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
+  const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
+  const { createCaustics, causticMean, causticPattern } = await import('./js/kit/caustics.js');
+  const { ShaderChunk } = await import(new URL('../tools/vendor/three-0.170.0.module.min.js', import.meta.url).href);
+  const ent = (k) => P.water.find((e) => e.key === k);
+  const SPEC = [['caustics', 0, 1, 0], ['causticScale', 0.2, 3, 0.9], ['causticSpeed', 0, 2, 0.35], ['causticFade', 0.2, 10, 2.5]];
+  report('caustics', 'water table: caustics 0..1 default 0, causticScale 0.2..3 default 0.9, causticSpeed 0..2 default 0.35, causticFade 0.2..10 default 2.5', SPEC.every(([k, lo, hi, d]) => !!ent(k) && ent(k).kind === 'range' && ent(k).min === lo && ent(k).max === hi && ent(k).default === d));
+  report('caustics', 'each key: its two ends are valid; below, above, text, null, NaN and Infinity are rejected naming the key', SPEC.every(([k, lo, hi]) => chk('water', { [k]: lo }).length === 0 && chk('water', { [k]: hi }).length === 0 && [lo - 0.01, hi + 0.01, String(hi), null, NaN, Infinity].every((v) => chk('water', { [k]: v }).some((m) => m.startsWith(k)))));
+  { const presets = fs.readdirSync(path.join(here, 'looks', 'water')).filter((n) => n.endsWith('.json')).map((n) => readJson(`looks/water/${n}`)), omitted = presets.filter((p) => !Object.hasOwn(p, 'caustics'));
+    report('caustics', `every water preset without the key (${omitted.length}) is filled with caustics 0 (off: the tile shader has no caustic code, the pictures are unchanged)`, omitted.length > 0 && omitted.every((p) => fill('water', p).caustics === 0)); }
+  { const demo = readJson('looks/water/caustics-demo.json'), base = readJson('looks/water/h3-teal-light.json'), rest = { ...demo }; for (const k of ['caustics', 'causticScale', 'absorption', 'haze']) delete rest[k];
+    const baseRest = { ...base }; delete baseRest.absorption; delete baseRest.haze;
+    report('caustics', 'caustics-demo is valid and is h3-teal-light with caustics 1, causticScale 0.55, and clearer water (absorption 0.2, haze 0.05) so the floor shows', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(baseRest) && demo.caustics === 1 && demo.causticScale === 0.55 && demo.absorption === 0.2 && demo.haze === 0.05); }
+  { const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'pool1.room.json'), 'utf8')), c = createCaustics(room);
+    const on = { caustics: 0.8, causticScale: 0.5, causticSpeed: 0.3, causticFade: 2 }, off = { ...on, caustics: 0 };
+    const t1 = c.set(off), t2 = c.set(on), t3 = c.set({ ...on, causticScale: 0.7 }), scale3 = c.uniforms.uCausticScale.value, t4 = c.set(off);
+    report('caustics', 'set(): true only when caustics turns on or off; other values only change uniforms', t1 === false && t2 === true && t3 === false && t4 === true && scale3 === 0.7);
+    c.set(on);
+    const sh = { uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>\n', fragmentShader: '#include <common>\n#include <lights_fragment_begin>\n' };
+    c.patch(sh, ShaderChunk.lights_fragment_begin);
+    const f = sh.fragmentShader, iDir = f.indexOf('NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), iMul = f.indexOf('directLight.color *= cK;'), iCall = f.indexOf('RE_Direct( directLight', iDir);
+    report('caustics', 'patch(): the sun scale sits exactly once, inside the directional light loop, right before its RE_Direct; point and spot lights are untouched; the vertex shader passes the world position', f.split('directLight.color *= cK;').length === 2 && iDir > 0 && iMul > iDir && iCall > iMul && f.indexOf('NUM_POINT_LIGHTS > 0') < iDir && f.includes('float cK = causticK(vCWorld);') && sh.vertexShader.includes('vCWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'));
+    let threw = false; try { c.patch({ ...sh, fragmentShader: '' }, 'no lights here'); } catch { threw = true; }
+    report('caustics', 'patch() throws when the directional light loop is not found (a three.js update must not drop the effect silently)', threw);
+    const sunDir = room.sources.find((s) => s.type === 'sun').dir, l = Math.hypot(...sunDir), u = c.uniforms.uCausticSun.value;
+    report('caustics', 'uniforms: water level from the room, sun direction normalised from the room sun, mean from causticMean()', c.uniforms.uCausticLevel.value === room.waterLevel && Math.abs(u.x - sunDir[0] / l) < 1e-12 && Math.abs(u.y - sunDir[1] / l) < 1e-12 && c.uniforms.uCausticMean.value === causticMean()); }
+  { const M = causticMean(); let s = 0, n = 0, seed = 4242; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let i = 0; i < 60000; i++) { s += causticPattern(rnd() * 300 + 700, rnd() * 300, rnd() * 80 + 5) / M; n++; }
+    report('caustics', 'the pattern keeps the mean: c / mean(c) over an independent sample is within 3 % of 1, so k = mix(1, c/mean, a) keeps the sun light on average', Math.abs(s / n - 1) < 0.03, `ratio ${(s / n).toFixed(4)}`); }
+  { const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+    const iT = mainSrc.indexOf('caustics.uniforms.uCausticTime.value = simTime;'), iR = mainSrc.indexOf('mesh.water.renderReflection(scene, camera)');
+    report('caustics', 'main.js: uniforms always in the tile shader, code only while on, the cache key says so, a toggle recompiles, and the time is set before the reflection pass', mainSrc.includes('Object.assign(sh.uniforms, caustics.uniforms);') && mainSrc.includes('if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin);') && mainSrc.includes("${caustics.on ? '|caustics' : ''}") && mainSrc.includes('if (caustics.set(waterP) && mesh.tile) mesh.tile.needsUpdate = true;') && iT > 0 && iT < iR); }
+  { const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'pool1.room.json'), 'utf8')), a = readJson('sheets/pool1.json'), b = readJson('sheets/pool1-caustics.json');
+    report('pool1', 'item 30: room pool1 (ref pictures/pool1.jpg) is made only of built components: 2 round columns, 1 ladder, 1 through window row, 1 platform deck, a sun', room.ref === 'pictures/pool1.jpg' && room.columns.length === 2 && room.columns.every((c) => c.shape === 'round') && room.ladders.length === 1 && room.windowRows.length === 1 && room.windowRows[0].mode === 'through' && room.platforms.length === 1 && room.sources.some((s) => s.type === 'sun'));
+    report('pool1', 'sheet pool1-caustics differs from sheet pool1 only by water: caustics-demo', b.water === 'caustics-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

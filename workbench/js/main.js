@@ -8,6 +8,7 @@ import { createStats } from './stats.js';
 import { createTileMaterial } from './kit/tile.js';
 import { addSun } from './kit/sun.js';
 import { createWater } from './kit/water.js';
+import { createCaustics } from './kit/caustics.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { computeIndirect, buildLocalIndirect } from './kit/indirect.js';
@@ -75,10 +76,12 @@ async function boot() {
   //   light: sky, room light, sun, water. material: room surfaces and light. water: water.
   const mesh = { sky: null, room: null, shell: null, sun: null, water: null, tile: null, vertices: 0 };
   let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
+  const caustics = createCaustics(room); // item 23: its uniforms live across rebuilds of the tile material
   function build(kinds) {
     const lightChanged = kinds.has('light'), matChanged = kinds.has('material');
     const { light, material: matP, water: waterP } = look;
     renderer.toneMappingExposure = light.exposure;
+    if (caustics.set(waterP) && mesh.tile) mesh.tile.needsUpdate = true; // turned on or off: recompile; the other caustic values are uniforms
     if (lightChanged) {
       // sky dome: gradient from the light preset, same radiance the indirect gather assumes
       const skyMat = new THREE.ShaderMaterial({
@@ -113,12 +116,14 @@ async function boot() {
       tile.onBeforeCompile = (sh) => {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aInd; varying vec3 vInd;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvInd = aInd;');
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vInd;').replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * vInd;');
+        // item 23: the code only while the water preset has caustics > 0. The uniforms always: three.js keeps one uniform list per material and
+        // does not call onBeforeCompile again when a toggle goes back to a cached program, so a list without them would leave them unset.
+        Object.assign(sh.uniforms, caustics.uniforms);
+        if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin);
+        if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
       };
-      if (fog !== null) {
-        const indirectOnly = tile.onBeforeCompile, key = tile.customProgramCacheKey();
-        tile.onBeforeCompile = (sh, r) => { indirectOnly(sh, r); applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz'); };
-        tile.customProgramCacheKey = () => `${key}|room-fog:${fog.mode}`;
-      }
+      const baseKey = tile.customProgramCacheKey();
+      tile.customProgramCacheKey = () => `${baseKey}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map.dispose(); mesh.tile.bumpMap.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert;
       mesh.room = new THREE.Mesh(geo, tile);
@@ -177,6 +182,7 @@ async function boot() {
   let simTime = 0;
   const frame = (dt) => {
     walker.update(dt);
+    caustics.uniforms.uCausticTime.value = simTime;
     if (mesh.water) { mesh.water.setTime(simTime); withoutRoomFog(fog, () => mesh.water.renderReflection(scene, camera)); }
     renderMain();
   };
