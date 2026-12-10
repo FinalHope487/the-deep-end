@@ -73,6 +73,9 @@ Who builds (user, 2026-12-09: split by how abstract the work is):
 | 36 | Gloss on tiled walls and ceilings: they reflect bright openings (`ppool12`: the window row in the ceiling). Today only water reflects. | C | | Opus |
 | 38 | Pool ladder grab rails that curve over the pool edge (`pool1`). Today's `ladder` has straight uprights that stop at `handHeight`. Found by item 30. | A | | Sonnet + ChatGPT |
 | 39 | Screenshot framing: `shots.mjs` renders 888 × 900, so a 16:9 picture (`pool1`) cannot be framed the same. Add a sheet or camera key for the aspect and the field of view. Found by item 30. | A | | Sonnet + ChatGPT |
+| 40 | Colour variation per tile in a finish (`pool12`: a mosaic where each tile has its own shade; `pool20`: a slight variation). A key of a named finish in the material preset, for example `tileVariation` 0 to 1, default 0 (the picture does not change). The shade comes from the integer tile coordinate of the UV, so one tile keeps one shade across triangles, camera moves and reflections. Found by item 32. | A | After 3 | Sonnet + ChatGPT |
+| 41 | Bloom: a glow around very bright areas (`ppool12`: the windows and their reflections; `pool20`: the ceiling panels). A post effect with a threshold and a strength, off by default. It uses the post pass of item 27 (`workbench/js/kit/finish.js`), runs on the displayed picture after water and reflections, and adds no pass when off. Found by item 32. | B | After 2 | Sonnet + ChatGPT |
+| 42 | Camera look: film grain, colour fringes at the frame edge, vignette (`pool12`). Post effects, each off by default. Found by item 32. Not in the order: only `pool12` shows it, and it does not serve buildings, water or reflection. Decide after item 29. | B | After 29 | Sonnet + ChatGPT |
 | 37 | Material for component meshes (`spiralStair`, `railing`, `ladder`, `stairs`, `prop`): today they take the room's tile look, so a spiral stair is all tile. Each component type gets a default finish (stone, metal, wood, plain colour without grout) that a room can override. Item 3 covers only grid faces by class; this item extends it to the component meshes. (User, 2026-12-09) | C | Part of item 3 | Opus designs, then Sonnet + ChatGPT |
 
 Only items 2, 24 and 35 need the user in person.
@@ -86,7 +89,7 @@ One step = one owner. The next step starts when the step before it is done. This
 | 1 | Sonnet + ChatGPT | 5; 28; 3, 4, 33 (one format change); 37; 38, 39; the item 2 test (three methods, four views) with the item 34 scene; 35; 12, 19 | Every design exists. 28, 3, 4 and 33 need 5. 37 needs 3. 12 and 19 need 4. 35 needs 33. The light test needs 28 for the layer views. |
 | 2 | User | Choose the light (2); judge the joined rooms (35) | Only the user chooses and accepts. |
 | 3 | Opus | 32; 16; 36; the design of 25 | 16 needs 5. 36 needs 3 and the light. 25 follows the light choice. 32 can also run in parallel with step 1. |
-| 4 | Sonnet + ChatGPT | 25 | Built from the step 3 design. |
+| 4 | Sonnet + ChatGPT | 25; 40, 41 | 25 is built from the step 3 design. 40 needs 3; 41 needs the light choice. |
 | 5 | User | Tune the final water look (24) | The water colour depends on the light and the lamps. |
 | 6 | Opus | 29 | All pictures, with every component. The user judges each one. |
 
@@ -100,6 +103,6 @@ Item 1 (phone frame time) is not in the order: the user measures it at any time.
 
 ## 4. Basis and reverse cost
 
-Basis: Fable made the list on 2026-11-11 from the component counts of the old picture plan (`archive/docs/handoff/picture-scenes-plan-summary.md`) and the gaps seen in the `pool15` rooms. `pool12`, `ppool12` and `pool20` were analysed on 2026-12-09 (item 32): they changed items 2, 3, 16 and 25 and added item 36. Their other parts (arches, square columns, sunken pool, ladder, window row, ceiling panels, a wall vent, a next room at another water level) were already in the list. Section 2a is Fable's order from the user's two changes of 2026-11-17; the user did not approve each step.
+Basis: Fable made the list on 2026-11-11 from the component counts of the old picture plan (`archive/docs/handoff/picture-scenes-plan-summary.md`) and the gaps seen in the `pool15` rooms. `pool12`, `ppool12` and `pool20` were analysed on 2026-12-09 (item 32): they changed items 2, 3, 16 and 25 and added item 36. A second pass on 2026-12-10 added items 40 (tile shade), 41 (bloom) and 42 (camera look), and the water in window openings below the water level to item 4. Their other parts (arches, square columns, sunken pool, ladder, window row, ceiling panels, a wall vent, a next room at another water level) were already in the list. Section 2a is Fable's order from the user's two changes of 2026-11-17; the user did not approve each step.
 
 Reverse: edit this file and `ROADMAP.md`. No code depends on this file.

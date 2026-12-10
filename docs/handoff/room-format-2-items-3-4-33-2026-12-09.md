@@ -57,6 +57,17 @@ Later objects win over earlier ones; `band` and `rim` win over `finish`; `pool` 
 - `buildWaterPlan`: one mesh per body, each at its level.
 - `workbench/js/kit/water.js`: one planar reflection per distinct level. Render reflections for at most 2 levels per frame: the level under the camera, then the level with the most water cells in the view. Other bodies use the low-cost form: tint and ripples, no reflection (the user's example of a low-cost form).
 
+**Window openings below the water level** (format 2 only; format 1 rooms parse as before; left open by item 9; `ppool12` has windows down to the water). Read `L` as the level of a body; a mouth is a floor cell in front of an aperture (`room.js` `windowRows`, `exitFloor` / `exterior`).
+
+- Every mouth cell along one side of an aperture must belong to the same body (or all to none). Otherwise: parse error naming the window.
+- `L` at or below `sill`: no water in the aperture.
+- `L` at or above `head`: the aperture is fully under water; no water quad inside it (it would run through solid wall).
+- `niche`, `sill` < `L` < `head`: a water quad across the niche depth at `L`, part of the body, no seam with the floor cell.
+- `through` to another floor cell inside the room (`exitFloor`): take the level on each side (none = no water). Both at or below `sill`: allowed, no quad. Either above `sill`: both mouths must be in the same body, otherwise parse error naming the window; then the `head` rule above decides, and the quad belongs to that one body. The check is the same whichever side the window is declared from.
+- `through` to the outside (`exterior`), `sill` < `L`: parse error naming the window (the water would end in a cliff at the outer face).
+
+Checks: a niche with its sill 0.2 m below the level gets water flush with the room's water; a sill equal to the level parses with no aperture water; a niche with `head` below the level has no aperture quad; an inside through window between two cells of one body joins them; the same window between bodies at 0.3 m and 1.1 m fails, and so does one with water above the sill on one side only; declaring that window from the other side gives the same result; an outside through window with its sill below the level fails; mouths of one aperture in two bodies fail; a format 1 room with a low sill parses as today.
+
 **Checks.** A test room with two bodies at 0.3 m and 1.1 m, a doorway between them, sill above 1.1 m. The player is wet in each body at its own depth (`feel-check`). A room that breaks the cross-room rule fails to parse with the two cell positions in the message. Screenshot with both bodies in view. Frame time in the built-in browser before and after.
 
 ## Item 33: ports and footprint
