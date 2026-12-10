@@ -12,6 +12,7 @@ export function createIntent(canvas) {
   const DRAG_MIN = 4; // px: a press that moves less than this is a click (asks for pointer lock)
   const locked = () => document.pointerLockElement === canvas;
   const kd = (e) => keys.add(e.code), ku = (e) => keys.delete(e.code);
+  const blur = () => keys.clear(); // a key let go while the page has no focus sends no keyup here
   // pointer lock: plain mouse moves look while the lock holds
   const mm = (e) => { if (locked()) { lookX += e.movementX * 0.0022; lookY += e.movementY * 0.0022; } };
   // drag: hold the left button on the picture and drag to look (touch has its own handlers below)
@@ -62,12 +63,12 @@ export function createIntent(canvas) {
   const TOUCH = [['touchstart', tStart], ['touchmove', tMove], ['touchend', tEnd], ['touchcancel', tEnd]];
   return {
     enable() {
-      enabled = true; addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('mousemove', mm);
+      enabled = true; addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('blur', blur); addEventListener('mousemove', mm);
       for (const [n, f] of MOUSE_EV) canvas.addEventListener(n, f);
       for (const [n, f] of TOUCH) canvas.addEventListener(n, f, TO);
     },
     disable() {
-      enabled = false; removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('mousemove', mm);
+      enabled = false; removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('blur', blur); removeEventListener('mousemove', mm);
       for (const [n, f] of MOUSE_EV) canvas.removeEventListener(n, f);
       for (const [n, f] of TOUCH) canvas.removeEventListener(n, f, TO);
       keys.clear(); stick = look = drag = null; sx = sy = 0; lookX = lookY = 0;

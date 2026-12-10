@@ -2726,5 +2726,18 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
     report(name, 'Shift runs at 1.8 times the walk speed', near(Math.hypot(run.vx, run.vz), 1.8 * feel.walkSpeed, 1e-6), Math.hypot(run.vx, run.vz).toFixed(2));
   }
 }
+// a key held when the page loses focus is let go (its keyup goes elsewhere)
+{
+  const { createIntent } = await import('./js/move/intent.js');
+  const bus = new EventTarget(), keep = [globalThis.addEventListener, globalThis.removeEventListener];
+  globalThis.addEventListener = bus.addEventListener.bind(bus); globalThis.removeEventListener = bus.removeEventListener.bind(bus);
+  const intent = createIntent({ addEventListener() {}, removeEventListener() {} });
+  intent.enable();
+  bus.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyW' }));
+  const held = intent.read().moveZ;
+  bus.dispatchEvent(new Event('blur'));
+  report('walk', 'a held key is let go when the page loses focus', held === 1 && intent.read().moveZ === 0, `held ${held}`);
+  intent.disable(); [globalThis.addEventListener, globalThis.removeEventListener] = keep;
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
