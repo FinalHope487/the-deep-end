@@ -76,6 +76,8 @@
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
 | 5 面分類標籤（每個頂點帶一個固定的面類別 `aFace`，供之後的材質與圖層檢視使用；畫面不變） | 2026-12-10 | `f06c19c` | feel-check 867/867（新增 12 項）；八個房間的舊網格資料雜湊不變；26 張畫面前後逐像素相同；13 個 mutation 各自讓檢查失敗；ChatGPT 審查 DONE |
 | 28 圖層檢視（網址 `&view=` 或側邊欄 diagnostics：面分類、表面顏色、直射光、間接光、關水面、關霧、關成像處理；預設畫面不變） | 2026-12-10 | `699fdb6` | feel-check 874/874（新增 7 項）；31 張畫面前後逐像素相同；7 個 mutation 各自讓檢查失敗；真實 Chromium 切換八種視圖後回到原畫面零差異；ChatGPT 審查 PASS（建議級兩項：程式入口 `__wb.setView` 不會同步側邊欄選單；`feel-check` 不涵蓋繪製分支，只由瀏覽器探測驗過） |
+| 33 接口與外框（房間格式 2：外牆開口 `port`，解析時算出中心、寬、朝向、地板高與水位；`footprint`；`portsMatch` 判斷兩接口能否接合；接房間是第 35 項） | 2026-12-10 | `2d290a3` | feel-check 882/882；format 1 網格雜湊不變；ChatGPT 審查四個阻擋意見已修（修正於下一輪複查未再提出） |
+| 3 每面材質（格式 2：`finish`、牆腳帶 `band`、池邊 `rim`，水面下用池磚；外觀在 material 預設的 `finishes`；展示 `?sheet=finish-demo`） | 2026-12-10 | `234d65e` | feel-check 901/901；format 1 網格雜湊與 31 張畫面不變；ChatGPT 審查五輪後 PASS；已知：曲面上區域邊界最多偏 0.1 mm |
 
 ## 待辦項目
 
