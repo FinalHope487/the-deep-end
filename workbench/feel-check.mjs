@@ -2713,5 +2713,18 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   const du = base && (s3.uv[2 * base.v[0]] - base.p[0][0] / 0.6);
   report('surface', 'uv counts tiles of the triangle\'s own finish', !!base && Math.abs(du) < 1e-4 && Math.abs(s3.grout[base.v[0]] - 0.02 / 0.6) < 1e-6, `${du}`);
 }
+// walking in the joined demo's hall pool (0.6 m deep, a 0.3 m step along its west and east sides), and running
+{
+  const hall = createWorld(parseRoom(fs.readFileSync(path.join(here, 'rooms', 'join-hall.room.json'), 'utf8')));
+  const go = (feel, x, z, yaw, secs, intent) => { let s = initialState(hall, x, z, hall.groundHeight(x, z) + 1.6, yaw, 0); for (let i = 0; i < Math.round(secs / FIXED_DT); i++) s = step(s, intent, feel, hall, FIXED_DT); return s; };
+  for (const [name, feel] of feels) {
+    if (feel.stepHeight >= 0.3) { // the steps rise 0.3 m, the same as the pool room's stairs; the heavy preset (0.25 m) climbs neither
+      const out = [Math.PI / 2, -Math.PI / 2].map((yaw) => go(feel, 3.5, 5.5, yaw, 3, FWD).y);
+      report(name, 'a body in the hall pool walks out over the west and the east step', out.every((y) => near(y, 0.6, 1e-6)), out.map((y) => y.toFixed(2)).join(' '));
+    }
+    const run = go(feel, 1.5, 1.5, -Math.PI / 2, 1, { ...FWD, run: true });
+    report(name, 'Shift runs at 1.8 times the walk speed', near(Math.hypot(run.vx, run.vz), 1.8 * feel.walkSpeed, 1e-6), Math.hypot(run.vx, run.vz).toFixed(2));
+  }
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

@@ -1,4 +1,4 @@
-// Layer 3 (shell): keyboard, mouse and touch become one intent {moveX, moveZ, lookDX, lookDY}.
+// Layer 3 (shell): keyboard, mouse and touch become one intent {moveX, moveZ, lookDX, lookDY, run} (run: a Shift key is held).
 // moveX +1 = right, moveZ +1 = forward; look in radians (+x = turn right, +y = look down), summed until read.
 // Mouse look has two ways: a click without a drag asks for pointer lock (then plain mouse moves look; Esc ends it),
 // and a left-button drag looks without the lock. The built-in browser of the Claude app refuses pointer lock,
@@ -78,7 +78,7 @@ export function createIntent(canvas) {
       let moveZ = k('KeyW', 'KeyS') + k('ArrowUp', 'ArrowDown') - sy, moveX = k('KeyD', 'KeyA') + k('ArrowRight', 'ArrowLeft') + sx;
       moveZ = Math.max(-1, Math.min(1, moveZ)); moveX = Math.max(-1, Math.min(1, moveX));
       if (Math.abs(moveZ) < 0.15 && Math.abs(moveX) < 0.15) { moveZ = 0; moveX = 0; }
-      const out = { moveX, moveZ, lookDX: lookX, lookDY: lookY };
+      const out = { moveX, moveZ, lookDX: lookX, lookDY: lookY, run: keys.has('ShiftLeft') || keys.has('ShiftRight') };
       lookX = 0; lookY = 0;
       return out;
     },

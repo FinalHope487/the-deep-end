@@ -3,6 +3,7 @@
 export const FIXED_DT = 1 / 120;
 const G = 9.8, PITCH_MAX = 1.45;
 const WET = 1e-4; // m; floor heights are Float32, so dry ground can show a depth of about 1e-8
+const RUN = 1.8; // walk speed factor while running (Shift)
 export const FEEL_KEYS = ['walkSpeed', 'accel', 'decel', 'radius', 'eyeHeight', 'stepHeight', 'stepSmooth', 'lookSensitivity', 'bobAmp', 'bobFreq'];
 
 export function checkFeel(feel) {
@@ -27,7 +28,7 @@ export function step(s, intent, feel, world, dt) {
   const ml = Math.hypot(mx, mz);
   if (ml > 1) { mx /= ml; mz /= ml; }
   const sy = Math.sin(yaw), cy = Math.cos(yaw);
-  const sp = feel.walkSpeed * speedScale(s.waterDepth, feel);
+  const sp = feel.walkSpeed * speedScale(s.waterDepth, feel) * (intent.run ? RUN : 1);
   const wx = (-sy * mz + cy * mx) * sp, wz = (-cy * mz - sy * mx) * sp;
   // accelerate toward the wish, or brake when there is none
   let vx = s.vx, vz = s.vz;
@@ -69,7 +70,7 @@ export function advance(sim, intent, feel, world, frameDt) {
   const depthBefore = sim.state.waterDepth;
   let wet = depthBefore > WET, enteredWater = false, leftWater = false, steps = 0;
   while (sim.acc >= FIXED_DT) {
-    sim.state = step(sim.state, { moveX: intent.moveX, moveZ: intent.moveZ, lookDX: steps ? 0 : intent.lookDX, lookDY: steps ? 0 : intent.lookDY }, feel, world, FIXED_DT);
+    sim.state = step(sim.state, { moveX: intent.moveX, moveZ: intent.moveZ, lookDX: steps ? 0 : intent.lookDX, lookDY: steps ? 0 : intent.lookDY, run: intent.run }, feel, world, FIXED_DT);
     sim.acc -= FIXED_DT; steps++;
     const nowWet = sim.state.waterDepth > WET;
     if (nowWet && !wet) enteredWater = true;
