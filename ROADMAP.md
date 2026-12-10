@@ -84,6 +84,7 @@
 | 40 磁磚逐片色差（磁磚飾面鍵 `tileVariation` 0 到 1，預設關；只在格式 2 房間。看：`?sheet=tilevar-demo`） | 2026-12-10 | `913add0` | feel-check 966/966；舊畫面 33 張逐像素不變；走動閃爍量測與關閉時相同；ChatGPT 審查 DONE |
 | 25 前半 房間檔裡的燈與發光點（格式 2 物件 `lamp`；`lights: false` 只發亮不照明。看：`?sheet=lamp-gallery&camera=lamps-wet`） | 2026-12-10 | `d533d8f` | feel-check 974/974；舊畫面 33 張不變；紅點亮度由設計的 6 改 2（6 會洗成白色）；展示房一扇窗台墊高到 0.65 m；ChatGPT 審查 DONE |
 | 41 泛光（完成後畫面鍵 `bloomStrength`、`bloomThreshold`、`bloomRadius`，預設關。看：`?sheet=bloom-demo&camera=lamps-wet&panel=1`） | 2026-12-10 | `e868d5f` | feel-check 980/980；舊畫面 33 張不變；示範改用燈板展示房（設計指定的房間沒有亮窗）；預設數值下光暈很淡；幀時間中位數（無頭桌面 Chromium、888×900、含讀回）full 關 31.4／開 34.3 ms，low 關 27.7／開 22.5 ms（差距在雜訊內），手機未量；ChatGPT 審查 DONE |
+| 2 光照：保留方法 1、2，側邊欄 Light 下的 `light method` 切換（對照 `workbench/out/m12/index.html`，本機） | 2026-12-10 | `0b21d59` | feel-check 982/982；舊畫面 33 張不變；6 視角×高低畫質，切換後畫面與直接載入差最多 1 階；高畫質每幀 方法 1 2.5–3.2、方法 2 1.8–2.7 ms，載入 5.8–25.9／3.2–15.3 s（無頭桌面瀏覽器，手機未量）；低畫質方法 1 不亮即時燈，燈板房明顯變暗；ChatGPT 審查 DONE |
 | 2 光照三方法測試圖＋34 兩房場景（方法 1 頂點反射光＋即時燈、方法 2 光照貼圖、方法 3 全即時光；各有低成本版；沒有逐圖調整，也沒有代選）。看：`workbench/out/light-test/index.html`，重產 `node workbench/light-test.mjs`；單看某一種：工作臺網址 `?sheet=light-test-a&method=m2` | 2026-12-10 | `4720236` | feel-check 935/935；原有 33 張畫面逐像素不變；方法 1、2、3 各經 ChatGPT 審查後 PASS；數字量自本機無頭 Chromium，未量手機；方法 3 除太陽外沒有遮擋，光會穿牆 |
 | 35 接合預做房間（sheet 的 `assembly`：房間檔依 port 對接成一間；示範三間：大廳、水池、藝廊）。走看看：`node workbench/serve.mjs`，網址 `index.html?sheet=joined-demo&panel=1`。要看的是只用預做房間夠不夠有流動性 | 2026-12-10 | `e7dac38` | feel-check 945/945（含模擬身體來回走過兩個門洞）；原有 33 張畫面逐像素不變；ChatGPT 審查後 PASS；沒有用鍵盤實機走過；示範載入約 11 秒（光照方法 1；方法 2 約 7 秒、方法 3 約 1.5 秒） |
 | 12 下沉泳池＋19 水井（泳池不需新物件：高台、較低的第二水體、樓梯；水井是地板洞加 `depth`，格式 2，最深 20 m）。看：`?sheet=pool-shaft`，鏡頭 `pool-dry`、`pool-wet`、`shaft-dry`、`shaft-wet` | 2026-12-10 | `553b553` | feel-check 956/956；原有 33 張畫面逐像素不變；ChatGPT 三輪審查後 PASS；示範房放在新房間（不改元件展示房）、0.5 m 格；載入約 17 秒（光照方法 1） |
@@ -105,12 +106,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **怎麼做**：The blueprint is `docs/handoff/keep-walking-trials-2026-11-17.md`. Each trial has one question that the user answers after a walk. The pull of the next room uses item 35.
 **會改變什麼**：Trial rooms and small workbench parts (a sound layer, a photo capture, a water movement preset). The game body stays paused.
 **做後回退代價**：`git revert` each trial. Trials are separate rooms and parts.
-
-### [blocked] Light system choice (item 2, tier C)
-**具體細節**：The three methods are built and their pictures are made (see the item 2 row under done). Only the user chooses.
-**怎麼做**：The user looks at `workbench/out/light-test/index.html` and names one method (or none). Then items 25 to 27 and 36 follow it.
-**會改變什麼**：The chosen method becomes the default for new work; the other two may be removed.
-**做後回退代價**：`git revert`; the old method stays as `legacy`.
 
 ### [next] Shape components (items 12, 16, 19, tiers A and B)
 **具體細節**：Sunken pool, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
