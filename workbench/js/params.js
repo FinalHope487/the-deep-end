@@ -70,6 +70,9 @@ export const PARAMS = {
     r('gradeContrast', 'Contrast', 'colour grade', 0, 2, 0.01, 1),
     r('gradeSaturation', 'Saturation', 'colour grade', 0, 2, 0.01, 1),
     c('gradeTint', 'Grade tint', 'colour grade', [1, 1, 1]),
+    r('bloomStrength', 'Bloom strength', 'bloom', 0, 2, 0.01, 0), // item 41; 0 = off
+    r('bloomThreshold', 'Bloom threshold', 'bloom', 0, 1, 0.01, 0.9),
+    r('bloomRadius', 'Bloom radius', 'bloom', 0, 1, 0.01, 0.5),
     s('postAA', 'Additional anti-aliasing', 'anti-aliasing', ['off', 'edge'], 'off'),
   ],
   feel: [

@@ -1,1 +1,1 @@
-{"gradeStrength": 0, "gradeContrast": 1, "gradeSaturation": 1, "gradeTint": [1, 1, 1], "postAA": "off"}
+{"gradeStrength": 0, "gradeContrast": 1, "gradeSaturation": 1, "gradeTint": [1, 1, 1], "bloomStrength": 0, "bloomThreshold": 0.9, "bloomRadius": 0.5, "postAA": "off"}

@@ -246,7 +246,8 @@ async function boot() {
     try {
       mesh.corner?.render();
       if (bare || view === 'no-fog') withoutRoomFog(fog, () => renderer.render(scene, camera)); else renderer.render(scene, camera);
-      if (!bare && view !== 'no-finish') finish.render(look.finish);
+      if (!bare && view !== 'no-finish') finish.render(look.finish, quality);
+      else finish.dispose();
     } finally {
       for (const m of hidden) m.visible = true;
     }

@@ -1898,17 +1898,17 @@ const rayHit = (m, o, d, tmax) => {
 // ---- 28: image finish (item 27) ----
 {
   const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
-  const NEUTRAL = { gradeStrength: 0, gradeContrast: 1, gradeSaturation: 1, gradeTint: [1, 1, 1], postAA: 'off' };
+  const NEUTRAL = { gradeStrength: 0, gradeContrast: 1, gradeSaturation: 1, gradeTint: [1, 1, 1], bloomStrength: 0, bloomThreshold: 0.9, bloomRadius: 0.5, postAA: 'off' };
   const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
   const FIN = P.finish, keys = FIN ? FIN.map((e) => e.key) : [];
-  report('finish', 'PARAMS.finish has the five keys, each once', !!FIN && keys.length === 5 && new Set(keys).size === 5 && ['gradeStrength', 'gradeContrast', 'gradeSaturation', 'gradeTint', 'postAA'].every((k) => keys.includes(k)));
+  report('finish', 'PARAMS.finish has the eight keys, each once', !!FIN && keys.length === 8 && new Set(keys).size === 8 && ['gradeStrength', 'gradeContrast', 'gradeSaturation', 'gradeTint', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'postAA'].every((k) => keys.includes(k)));
   report('finish', 'an empty finish preset is valid and fillDefaults gives the neutral values; the input is not changed', !!FIN && chk('finish', {}).length === 0 && JSON.stringify(fill('finish', {})) === JSON.stringify(NEUTRAL) && (() => { const i = {}; fill('finish', i); return Object.keys(i).length === 0; })());
   report('finish', 'neutral.json equals the defaults; demo.json is valid', JSON.stringify(readJson('looks/finish/neutral.json')) === JSON.stringify(NEUTRAL) && chk('finish', readJson('looks/finish/demo.json')).length === 0);
   report('finish', 'a partial preset keeps the given value and gets the neutral defaults for the rest', (() => { const f = fill('finish', { gradeContrast: 1.3 }); return f.gradeContrast === 1.3 && Object.keys(NEUTRAL).every((k) => k === 'gradeContrast' || JSON.stringify(f[k]) === JSON.stringify(NEUTRAL[k])); })());
   report('finish', 'the light preset keeps its exposure entry (0.2 to 3, default 1) and e5-aqua-glass still has 1.1', (() => { const e = P.light.find((x) => x.key === 'exposure'); return !!e && e.min === 0.2 && e.max === 3 && e.default === 1; })() && readJson('looks/light/e5-aqua-glass.json').exposure === 1.1);
   for (const [name, v] of [['null', null], ['an array', []], ['a string', 'neutral'], ['a number', 3]]) { let got; try { got = chk('finish', v).join(';'); } catch (e) { got = 'threw ' + e.message; } report('finish', `${name} as a preset is rejected: "finish preset must be an object"`, got === 'finish preset must be an object', got); }
   report('finish', 'an unknown key is rejected and named', chk('finish', { fxaa: 1 }).some((m) => m.includes('"fxaa"')));
-  for (const [key, lo, hi] of [['gradeStrength', 0, 1], ['gradeContrast', 0, 2], ['gradeSaturation', 0, 2]]) {
+  for (const [key, lo, hi] of [['gradeStrength', 0, 1], ['gradeContrast', 0, 2], ['gradeSaturation', 0, 2], ['bloomStrength', 0, 2], ['bloomThreshold', 0, 1], ['bloomRadius', 0, 1]]) {
     const named = (v) => chk('finish', { [key]: v }).some((m) => m.startsWith(key));
     report('finish', `${key}: ${lo} and ${hi} are valid; below, above, text, null, NaN and Infinity are rejected naming the key`, chk('finish', { [key]: lo }).length === 0 && chk('finish', { [key]: hi }).length === 0 && [lo - 0.01, hi + 0.01, String(hi), null, NaN, Infinity, -Infinity].every(named));
   }
@@ -1920,6 +1920,18 @@ const rayHit = (m, o, d, tmax) => {
     report('finish', 'the fog gallery sheet has no finish; the finish sheet differs only by finish demo', a.finish === undefined && b.finish === 'demo' && ['room', 'light', 'water', 'material', 'feel'].every((k) => a[k] === b[k]) && Object.keys(b).length === Object.keys(a).length + 1);
     const cg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), fg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'fog-gallery.room.json'), 'utf8'));
     report('finish', 'the component gallery still has 36 views and the fog gallery its dry/wet pair', Object.keys(cg.cameras).filter((n) => /-(dry|wet)$/.test(n)).length === 36 && !!fg.cameras['fog-dry'] && !!fg.cameras['fog-wet']); }
+}
+// ---- item 41: bloom ----
+{
+  const { bloomEnabled, bloomSize } = await import('./js/kit/finish.js');
+  const p = { bloomStrength: 0.6, bloomThreshold: 0.85 };
+  report('bloom', 'off at strength 0 and at threshold 1, on otherwise', bloomEnabled(p) && !bloomEnabled({ ...p, bloomStrength: 0 }) && !bloomEnabled({ ...p, bloomThreshold: 1 }), '');
+  report('bloom', 'level sizes are floor(size / 2^k) and never below 1', JSON.stringify([bloomSize(887, 901, 1), bloomSize(887, 901, 3), bloomSize(3, 1, 3)]) === '[[443,450],[110,112],[1,1]]', '');
+}
+{
+  // the bloom passes leave another texture unit active, and three does not switch back for an unchanged binding
+  const src = fs.readFileSync(path.join(here, 'js', 'kit', 'finish.js'), 'utf8');
+  report('bloom', 'the frame copy selects texture unit 0 first', /state\.activeTexture\(renderer\.getContext\(\)\.TEXTURE0\);\s*renderer\.copyFramebufferToTexture/.test(src), '');
 }
 // ---- 29: deep water tint (item 22) ----
 {
