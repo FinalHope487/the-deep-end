@@ -766,7 +766,7 @@ export function parseRoom(text) {
       room.windowApertures.push(ap);
       if (row.mode === 'through' && exterior) { // light comes in through it: declare it as an opening of the outer wall it leaves by
         const from = ax === 1 ? e0[0] : e0[1];
-        derived.push({ type: 'opening', wall: ix === 1 ? 'E' : ix === -1 ? 'W' : iz === 1 ? 'S' : 'N', from, to: from + wc, sill: row.sill, head: row.head });
+        derived.push({ type: 'opening', wall: ix === 1 ? 'E' : ix === -1 ? 'W' : iz === 1 ? 'S' : 'N', from, to: from + wc, sill: row.sill, head: row.head, derived: true }); // derived: no "=" cells (item 36 tells it from a declared opening)
       }
     }
   });

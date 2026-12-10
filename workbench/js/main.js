@@ -7,6 +7,7 @@ import { createWaters } from './kit/waters.js';
 import { createWalker } from './walk.js';
 import { createStats } from './stats.js';
 import { createTileMaterial, patchGrout, patchComponent } from './kit/tile.js';
+import { glossRects, glossPatch, GLOSS_MAX, GLOSS_LOW } from './kit/gloss.js';
 import { COMPONENT_DEFAULTS } from './component-finishes.js';
 import { addSun } from './kit/sun.js';
 import { createWater } from './kit/water.js';
@@ -126,7 +127,7 @@ async function boot() {
     if (lightChanged || matChanged) {
       // room surfaces (K1) + indirect (K5)
       const matLin = { tileSize: matP.tileSize, wall: lin(matP.wall), ceiling: lin(matP.ceiling), floor: lin(matP.floor), groutWidth: matP.groutWidth, groutColor: lin(matP.groutColor),
-        componentFinish: matP.componentFinish,
+        componentFinish: matP.componentFinish, gloss: matP.gloss, glossRoughness: matP.glossRoughness,
         finishes: Object.fromEntries(Object.entries({ ...COMPONENT_DEFAULTS, ...matP.finishes }).map(([n, f]) => [n, { ...f, colour: lin(f.colour), ...(f.groutColour ? { groutColour: lin(f.groutColour) } : null) }])) };
       const surf = buildSurfaces(room, matLin);
       const solid = makeSolid(room);
@@ -161,6 +162,9 @@ async function boot() {
       if (painted) for (const [a, v] of [['aRough', surf.rough], ['aMottle', surf.mottle], ['aMottleSize', surf.mottleSize]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       const varied = !!surf.tileVar?.some((v) => v > 0); // item 40: a shade per tile
       if (varied) for (const [a, v] of [['aTileVar', surf.tileVar], ['aTileSeed', surf.tileSeed]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
+      // item 36: glazed tiles reflect the bright openings; no shader code while every gloss is 0 or the sky is off
+      const rects = perFace && at('indirect') && surf.gloss?.some((g) => g > 0) ? glossRects(room, light, lin, quality === 'low' ? GLOSS_LOW : GLOSS_MAX) : [];
+      if (rects.length) for (const [a, v] of [['aGloss', surf.gloss], ['aGlossRough', surf.glossRough]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       geo.setIndex(surf.idx);
       let lightTex = null;
       if (lightmap) { // method 2: every triangle corner gets its own place in the light texture
@@ -194,12 +198,13 @@ async function boot() {
         if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin, perFace);
         if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
         if (perFace) patchGrout(sh, matP.bump);
+        if (rects.length) glossPatch(sh, rects, quality !== 'low', THREE);
         if (painted) patchComponent(sh);
         if (corner) corner.patch(sh);
         patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}`;
+      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}${rects.length ? `|gloss:${rects.length}:${quality}` : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.lightTex?.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert; mesh.lightTex = lightTex;
       mesh.room = new THREE.Mesh(geo, tile);

@@ -180,6 +180,8 @@
     {"type": "lamp", "kind": "rect", "pos": [12.2, 4.49, 5.8], "colour": [1, 0.93, 0.7], "strength": 9, "range": 9, "dir": [0, -1, 0], "size": [1.2, 0.8]},
     {"type": "lamp", "kind": "point", "pos": [4, 2.2, 6.46], "colour": [1, 0.05, 0.03], "strength": 1, "range": 4, "size": [0.05], "glow": 2, "lights": false},
     {"type": "camera", "name": "lamps-dry", "pos": [7, 2.1, 1.2], "look": [3, 1.4, 6]},
-    {"type": "camera", "name": "lamps-wet", "pos": [15, 2.1, 1.2], "look": [11, 1.0, 6]}
+    {"type": "camera", "name": "lamps-wet", "pos": [15, 2.1, 1.2], "look": [11, 1.0, 6]},
+    {"type": "camera", "name": "gloss-dry", "pos": [2.25, 1.5, 17.3], "look": [2.25, 3.6, 20]},
+    {"type": "camera", "name": "gloss-wet", "pos": [10.25, 1.2, 17.3], "look": [10.25, 3.6, 20]}
   ]
 }

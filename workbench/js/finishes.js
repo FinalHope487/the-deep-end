@@ -5,6 +5,7 @@ import { createWorld } from './move/world.js';
 import { COMPONENT_DEFAULTS, isTile, surfaceOf } from './component-finishes.js';
 
 const EPS = 1e-6;
+const COMPONENT_CLASSES = new Set(['column', 'railing', 'ladder', 'spiralStair', 'prop']);
 const warned = new Set(); // unknown finish names, one warning each
 
 // The finishes of a material (colours already linear). wall, floor and ceiling come from the old keys when absent; pool from floor.
@@ -165,6 +166,10 @@ export function applyFinishes(room, surf, mat) {
     const [r, m, s] = surfaceOf(f); out.rough.push(r); out.mottle.push(m); out.mottleSize.push(s); out.finish.push(name); out.water.push(level);
     if (vary > 0 && !out.tileVar) { out.tileVar = new Array(i).fill(0); out.tileSeed = new Array(i).fill(0); } // only a varied finish makes the arrays
     if (out.tileVar) { out.tileVar.push(vary); out.tileSeed.push(vary > 0 ? seed : 0); }
+    // item 36: grid surfaces only (component meshes are out of scope); the finish's own value wins, also an explicit 0
+    const gloss = room.format === 2 && tile && !COMPONENT_CLASSES.has(FACE_NAMES[cls]) ? f.gloss ?? mat.gloss ?? 0 : 0;
+    if (gloss > 0 && !out.gloss) { out.gloss = new Array(i).fill(0); out.glossRough = new Array(i).fill(0.08); }
+    if (out.gloss) { out.gloss.push(gloss); out.glossRough.push(f.glossRoughness ?? mat.glossRoughness ?? 0.08); }
     seen.set(key, i);
     return i;
   };
