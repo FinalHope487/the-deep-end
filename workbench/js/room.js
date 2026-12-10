@@ -9,6 +9,7 @@ import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js
 import { mouthKey } from './window-row.js';
 import { makeArchProfile } from './door-profile.js';
 import { buildSpiral } from './spiral-stair.js';
+import { preparePath, pathShape, pathCells, footprintContains, footprintProblem, pathSampleCount, MAX_TURN, ARC_TURN, MAX_SAMPLES } from './wall-path.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
 // names of the face classes, in the order of FACE in geometry.js (checked in feel-check)
@@ -184,6 +185,27 @@ export const OBJECTS = {
     check: roomLampProblem,
     build: roomLamp,
   },
+  // Format 2, item 16: a wall with an exact shape standing on floor cells (a slanted wall, a curved wall, a ring, a rounded wall end).
+  // `points` [[x, z], ...] in metres is the centre line; `bulge` one number per segment, tan(arc angle / 4), 0 straight, a positive value
+  // turns the path to the left seen from above, at most 1 (a half circle); `thickness` m; `height` m above the floor under it (default up
+  // to the ceiling); `caps` "flat" or "round" for the two ends. The first point repeated as the last closes a ring, which has no caps.
+  wallPath: {
+    store: 'wallPaths',
+    format: 2,
+    fields: { points: { kind: 'points', required: true }, bulge: { kind: 'numbers', default: null }, thickness: { kind: 'positive', required: true }, height: { kind: 'positive', default: null }, caps: { kind: 'capKind', default: null } },
+    check: (o) => {
+      const segs = o.points.length - 1, closed = o.points.length > 2 && o.points[0][0] === o.points[segs][0] && o.points[0][1] === o.points[segs][1];
+      if (o.bulge !== null && o.bulge.length !== segs) return `field "bulge" must have one number per segment (${segs}), got ${o.bulge.length}`;
+      if (o.bulge !== null && o.bulge.some((b) => Math.abs(b) > 1)) return 'field "bulge": every number must be from -1 to 1 (1 is a half circle)';
+      if (closed && o.caps !== null) return 'field "caps": a closed ring (first point = last point) has no ends';
+      if (!(o.thickness >= 0.01)) return `field "thickness" must be at least 0.01 m, got ${o.thickness}`;
+      return null;
+    },
+    build: (o) => {
+      const segs = o.points.length - 1, closed = o.points.length > 2 && o.points[0][0] === o.points[segs][0] && o.points[0][1] === o.points[segs][1];
+      return { points: o.points, bulge: o.bulge ?? new Array(segs).fill(0), thickness: o.thickness, height: o.height, caps: o.caps ?? 'flat', closed };
+    },
+  },
   windowRow: {
     store: 'windowRows',
     fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
@@ -209,13 +231,16 @@ const CHECK = {
   colour: (v) => Array.isArray(v) && v.length === 3 && v.every((c) => isNum(c) && c >= 0 && c <= 1),
   lampSize: (v) => Array.isArray(v) && (v.length === 1 || v.length === 2) && v.every(isNum),
   boolean: (v) => typeof v === 'boolean',
+  points: (v) => Array.isArray(v) && v.length >= 2 && v.length <= 256 && v.every((p) => Array.isArray(p) && p.length === 2 && p.every(isNum)),
+  numbers: (v) => Array.isArray(v) && v.every(isNum),
+  capKind: (v) => v === 'flat' || v === 'round',
   propKind: (v) => v === 'block' || v === 'grille',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
   format: (v) => v === 1 || v === 2,
   classes: (v) => Array.isArray(v) && v.length > 0 && v.every((n) => FACE_NAMES.includes(n)),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', points: 'a list of 2 to 256 points [x, z]', numbers: 'a list of numbers', capKind: 'one of "flat", "round"', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
 
 export function parseRoom(text) {
   let src;
@@ -224,7 +249,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), wallPaths: [], wallPathCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -271,7 +296,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [] };
+  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [], wallPaths: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -974,6 +999,38 @@ export function parseRoom(text) {
       const [px0, px1] = cellSpan(b.x0, b.x1, w), [pz0, pz1] = cellSpan(b.z0, b.z1, room.d);
       for (let z = pz0; z <= pz1; z++) for (let x = px0; x <= px1; x++) { const k2 = z * w + x; (room.propCells.get(k2) ?? room.propCells.set(k2, []).get(k2)).push(b); }
     }
+  });
+  // wall paths (item 16): exact shapes on flat floor of one height, inside the plan, no camera inside
+  room.wallPaths.forEach((p, i) => {
+    const at = `object ${fileIndex.wallPaths[i]} (wallPath)`, u = room.unit, W = w * u, D = room.d * u;
+    for (const [x, z] of p.points) if (!(x > 0 && x < W && z > 0 && z < D)) fail(`${at}: field "points": (${x}, ${z}) is outside the plan (0..${W} x 0..${D} m)`);
+    const shape = pathShape(p);
+    if (!(shape.shortest >= 0.001)) fail(`${at}: field "points": two neighbouring points are less than 0.001 m apart`);
+    if (shape.turn > MAX_TURN + 1e-9) fail(`${at}: fields "points" and "bulge": the path turns by ${+(shape.turn * 180 / Math.PI).toFixed(1)} degrees at a joint (at most 150)`);
+    const minR = p.thickness / 2 / Math.cos(ARC_TURN / 2) + 0.001; // the inner mitre of one arc step stays short of the centre
+    if (!(shape.radius >= minR)) fail(`${at}: fields "bulge" and "thickness": an arc of radius ${+shape.radius.toPrecision(6)} m is too tight for a wall ${p.thickness} m thick (radius at least ${+minR.toFixed(4)} m)`);
+    if (!(p.thickness < Math.min(W, D))) fail(`${at}: field "thickness": ${p.thickness} m does not fit in the plan`);
+    const samples = pathSampleCount(p); // counted before any point is made
+    if (!(samples <= MAX_SAMPLES)) fail(`${at}: fields "points", "bulge" and "caps": the path would need ${samples} samples (at most ${MAX_SAMPLES})`);
+    const prep = preparePath(p);
+    if (![prep.box.x0, prep.box.x1, prep.box.z0, prep.box.z1].every(Number.isFinite) || prep.box.x0 <= 0 || prep.box.z0 <= 0 || prep.box.x1 >= W || prep.box.z1 >= D) fail(`${at}: fields "points" and "thickness": the wall reaches outside the plan`);
+    const wrongShape = footprintProblem(prep);
+    if (wrongShape) fail(`${at}: fields "points", "bulge" and "thickness": ${wrongShape}`);
+    let baseY = null;
+    for (const [cx, cz] of pathCells(prep, u)) {
+      const k = cz * w + cx, where = `x=${cx} z=${cz}`;
+      if (room.plan[cz]?.[cx] !== '.') fail(`${at}: the wall stands on a cell that is not floor (${where}, plan symbol "${room.plan[cz]?.[cx]}")`);
+      if (onRampCell(cx, cz)) fail(`${at}: the wall stands on a ramp cell (${where})`);
+      if (room.floorOpeningCells.has(k)) fail(`${at}: the wall stands on a floor opening (${where})`);
+      if (room.doorHeights.has(k) || room.archCells.has(k)) fail(`${at}: the wall stands in a doorway or arch cell (${where})`);
+      const fy = room.platformHeights.get(k) ?? rawFloor(cx, cz);
+      if (baseY === null) baseY = fy; else if (Math.abs(fy - baseY) > 1e-9) fail(`${at}: the wall stands on floor of two heights (${+baseY.toFixed(4)} and ${+fy.toFixed(4)} at ${where}); it needs one flat floor`);
+      (room.wallPathCells.get(k) ?? room.wallPathCells.set(k, []).get(k)).push(p);
+    }
+    const topY = p.height === null ? room.ceiling : baseY + p.height;
+    if (topY > room.ceiling + 1e-9) fail(`${at}: field "height": the top ${+topY.toFixed(4)} m is above the ceiling ${room.ceiling} m`);
+    for (const [name, cam] of Object.entries(room.cameras)) if (cam.pos[1] > baseY && cam.pos[1] < topY && footprintContains(prep, cam.pos[0], cam.pos[2])) fail(`${at}: camera "${name}" is inside the wall`);
+    Object.assign(p, { prep, baseY, topY });
   });
   if (!room.sources.length && !derived.length && room.ceilingOpeningCells.size === 0) fail('no light source (add an object of type "sun" or "opening", or a ceiling surfaceOpening)');
   // every "=" cell must belong to a declared opening object

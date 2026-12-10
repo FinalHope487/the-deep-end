@@ -9,6 +9,7 @@ import { componentFinishes, paintComponents, isTile } from './component-finishes
 import { createWorld } from './move/world.js';
 import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
 import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
+import { footprintContains, capPoints } from './wall-path.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
 
@@ -50,6 +51,8 @@ export function makeSolid(room) {
       const rs = room.railingCells.get(i), ls = room.ladderCells.get(i); // the posts and bar of a railing, the parts of a ladder; the gaps between them stay free for light
       const ss = room.spiralCells.get(i); // a spiral stair: the real treads and core, not its cylinder
       const ps = room.propCells.get(i); // a prop: its real boxes (the slats of a grille, not its envelope)
+      const wp = room.wallPathCells?.get(i); // a wall path (item 16): its exact footprint
+      if (wp !== undefined && wp.some((p) => y >= p.baseY && y <= p.topY && footprintContains(p.prep, x, z))) return true;
       return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox)) || (ss !== undefined && ss.some((s) => spiralContains(s, x, y, z))) || (ps !== undefined && ps.some(inBox));
     }
     if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
@@ -379,6 +382,59 @@ export function buildSurfaces(room, mat) {
       faceOf(b, 'y', 1, FACE.prop);
       if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1, FACE.prop);
     });
+  }
+  // Wall paths (item 16): two sides offset by thickness / 2, the end caps, and a top when the wall stops under the ceiling. Sides and caps are
+  // class `wall`, the top `floor`. Side normals are smooth along arcs and straight runs; a joint that turns by more than 20 degrees gets a
+  // crease. Tiles run along the centre line (a ring has a whole number of them round, so its seam matches).
+  for (const p of room.wallPaths ?? []) {
+    const o = p.prep.o, y0 = p.baseY, y1 = p.topY, ts = mat.tileSize, m = o.line.length;
+    const rows = Math.max(1, Math.ceil((y1 - y0) / STEP));
+    const tiles = o.closed ? Math.max(1, Math.round(o.total / ts)) : 0;
+    const uOf = (sAt) => (o.closed ? (sAt / o.total) * tiles : sAt / ts);
+    const leftOf = (d) => [d[1], -d[0]];
+    const wallStrip = (cols) => { // cols: { P: [x, z], n: [nx, nz], s, cut } in order; a column with cut starts a new strip at the same place
+      const grid = cols.map((c) => { const out = []; for (let j = 0; j <= rows; j++) { const y = y0 + ((y1 - y0) * j) / rows; out.push(vert([c.P[0], y, c.P[1]], [c.n[0], 0, c.n[1]], mat.wall, [uOf(c.s), y / ts], FACE.wall)); } return out; });
+      for (let i = 0; i + 1 < cols.length; i++) {
+        if (cols[i + 1].cut) continue;
+        const n = normalize([cols[i].n[0] + cols[i + 1].n[0], 0, cols[i].n[1] + cols[i + 1].n[1]]);
+        for (let j = 0; j < rows; j++) { tri(grid[i][j], grid[i + 1][j], grid[i][j + 1], n); tri(grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1], n); }
+      }
+    };
+    for (const sign of [1, -1]) { // the left side, then the right one
+      const pts = sign > 0 ? o.lefts : o.rights, cols = [], first = pos.length / 3;
+      const count = o.closed ? m + 1 : m;
+      for (let i = 0; i < count; i++) {
+        const k = i % m, sAt = i === m ? o.total : o.line[k].s, P = pts[k];
+        const dIn = o.closed ? o.dirs[(k - 1 + m) % m] : o.dirs[Math.max(0, k - 1)], dOut = o.dirs[k];
+        const crease = o.line[k].corner && dIn[0] * dOut[0] + dIn[1] * dOut[1] < Math.cos(Math.PI / 9) && i > 0 && i < count - 1;
+        const nIn = leftOf(dIn), nOut = leftOf(dOut);
+        if (crease) { cols.push({ P, n: [nIn[0] * sign, nIn[1] * sign], s: sAt }); cols.push({ P, n: [nOut[0] * sign, nOut[1] * sign], s: sAt, cut: true }); }
+        else { const nn = i === 0 && !o.closed ? nOut : i === count - 1 && !o.closed ? nIn : o.normals[k]; cols.push({ P, n: [nn[0] * sign, nn[1] * sign], s: sAt }); }
+      }
+      wallStrip(cols);
+      if (o.closed) wraps.push([first, pos.length / 3, tiles]);
+    }
+    const caps = capPoints(p, o);
+    for (const [list, centre, d, sAt, dir] of [[caps.end, o.line[m - 1].p, o.dirs[m - 1], o.total, 1], [caps.start, o.line[0].p, [-o.dirs[0][0], -o.dirs[0][1]], 0, -1]]) {
+      if (!list.length) continue;
+      let run = 0;
+      const cols = list.map((P, k) => {
+        if (k) run += Math.hypot(P[0] - list[k - 1][0], P[1] - list[k - 1][1]);
+        const r = Math.hypot(P[0] - centre[0], P[1] - centre[1]);
+        const n = p.caps === 'round' && r > 1e-9 ? [(P[0] - centre[0]) / r, (P[1] - centre[1]) / r] : d;
+        return { P, n, s: sAt + dir * run };
+      });
+      wallStrip(cols);
+    }
+    if (y1 < H - 1e-6) { // the top: quads between the two offsets, fans over round caps
+      const up = [0, 1, 0], tv = (P) => vert([P[0], y1, P[1]], up, mat.floor, tileUV(P[0], y1, P[1], 1, ts), FACE.floor);
+      const L = o.lefts.map(tv), R = o.rights.map(tv);
+      for (let i = 0; i < (o.closed ? m : m - 1); i++) { const j = (i + 1) % m; tri(L[i], R[i], L[j], up); tri(L[j], R[i], R[j], up); }
+      if (p.caps === 'round') for (const [list, centre] of [[caps.end, o.line[m - 1].p], [caps.start, o.line[0].p]]) {
+        const c = tv(centre), ring = list.map(tv);
+        for (let k = 0; k + 1 < ring.length; k++) tri(c, ring[k], ring[k + 1], up);
+      }
+    }
   }
   const surf = { pos, nor, uv, col, idx, cls };
   const finishes = resolveFinishes(mat), own = componentFinishes(marks, pos.length / 3, mat, finishes); // item 37

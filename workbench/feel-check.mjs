@@ -2640,6 +2640,102 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   report('tile', 'a format 1 room with a component tile finish gets no variation', !!s1.grout && s1.finish.includes('big') && !s1.tileVar, '');
 }
 
+// item 16: wall paths (slanted, curved and ring walls, rounded wall ends)
+{
+  const { preparePath, pathContact, footprintContains, segmentArc } = await import('./js/wall-path.js');
+  const N = 20, mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.5 };
+  const mk = (objs, tweak) => {
+    const plan = [], floor = [];
+    for (let z = 0; z < N; z++) { plan.push(z === 0 || z === N - 1 ? '#'.repeat(N) : '#' + '.'.repeat(N - 2) + '#'); floor.push('0'.repeat(N)); }
+    const j = { id: 'path-test', format: 2, unit: 0.5, ceiling: 4, waterLevel: 0, grids: { plan, floor }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [0.8, 1.6, 0.8], look: [5, 1.6, 5] }, ...objs] };
+    if (tweak) tweak(j);
+    return j;
+  };
+  const load = (objs, tweak) => { try { return { room: parseRoom(JSON.stringify(mk(objs, tweak))) }; } catch (e) { return { msg: e.message }; } };
+  const SL = { type: 'wallPath', points: [[2, 2], [7, 6]], thickness: 0.3, height: 2.5 }; // slanted, flat ends
+  const ARC = { type: 'wallPath', points: [[2, 8], [6, 8]], bulge: [Math.tan(Math.PI / 8)], thickness: 0.3, caps: 'round' }; // a quarter arc turning left, so it bulges toward +z
+  const RING = { type: 'wallPath', points: [[4, 5], [6, 5], [4, 5]], bulge: [1, 1], thickness: 0.25 }; // a ring of radius 1 round (5, 5)
+  const bad = (name, objs, needle, tweak) => { const { msg } = load(objs, tweak); report('wallPath', `${name} is rejected, naming ${needle}`, !!msg && msg.includes('room "path-test"') && msg.includes('(wallPath)') && msg.includes(needle), msg || 'LOADED'); };
+
+  const a = segmentArc([0, 0], [2, 0], 1);
+  report('wallPath', 'maths: bulge 1 from (0,0) to (2,0) is a half circle of radius 1 round (1,0) whose middle is at z +1 (a path turning left all along bulges to the right of its chord; left of +x is -z seen from above)', near(a.r, 1, 1e-12) && near(a.c[0], 1, 1e-12) && near(a.c[1], 0, 1e-12) && near(Math.abs(a.sweep), Math.PI, 1e-12) && near(1 + Math.cos(a.a0 + a.sweep / 2), 1, 1e-12) && near(Math.sin(a.a0 + a.sweep / 2), 1, 1e-12), JSON.stringify(a));
+  const { room, msg } = load([SL, ARC]);
+  report('wallPath', 'a room with a slanted wall and a round-ended arc loads; the slanted wall has flat caps, height 2.5 from floor 0, the arc reaches the ceiling', !!room && room.wallPaths.length === 2 && room.wallPaths[0].caps === 'flat' && room.wallPaths[0].topY === 2.5 && room.wallPaths[1].topY === 4 && !room.wallPaths[0].closed, msg || 'loads');
+  const rr = load([RING]).room;
+  report('wallPath', 'a path whose last point is its first is a closed ring', !!rr && rr.wallPaths[0].closed, rr ? '' : 'did not load');
+  bad('a point outside the plan', [{ ...SL, points: [[2, 2], [12, 6]] }], 'outside the plan');
+  bad('a wall that reaches past the plan edge', [{ ...SL, points: [[0.1, 2], [3, 2]], caps: 'round' }], 'reaches outside the plan');
+  bad('a bulge list of the wrong length', [{ ...SL, bulge: [0, 0] }], 'one number per segment');
+  bad('a bulge over 1', [{ ...SL, bulge: [1.5] }], 'from -1 to 1');
+  bad('caps on a closed ring', [{ ...RING, caps: 'round' }], 'has no ends');
+  bad('an arc tighter than half the thickness', [{ ...SL, points: [[3, 3], [3.2, 3]], bulge: [1], thickness: 0.3 }], 'too tight');
+  bad('a joint turning by more than 150 degrees', [{ ...SL, points: [[2, 2], [6, 2], [2, 2.1]] }], 'turns by');
+  bad('a wall on a plan wall cell', [{ ...SL, points: [[2, 2], [7, 6]] }], 'not floor', (j) => { j.grids.plan[4] = j.grids.plan[4].slice(0, 5) + '#' + j.grids.plan[4].slice(6); });
+  bad('a wall on floor of two heights', [SL], 'two heights', (j) => { j.grids.floor = j.grids.floor.map((r, z) => (z < 8 ? '1'.repeat(N) : r)); });
+  bad('a wall over a camera', [SL], 'camera "main" is inside the wall', (j) => { j.objects[1].pos = [4.5, 1.6, 4]; });
+  bad('a top above the ceiling', [{ ...SL, height: 5 }], 'above the ceiling');
+
+  // the solid and the body: the same footprint
+  const solid = makeSolid(room), world = createWorld(room), P0 = room.wallPaths[0].prep, R0 = rr.wallPaths[0].prep;
+  const across = (t, off) => { const d = [5 / Math.hypot(5, 4), 4 / Math.hypot(5, 4)], p = [2 + 5 * t, 2 + 4 * t]; return [p[0] + d[1] * off, p[1] - d[0] * off]; }; // a point off the slanted centre line (left = (dz, -dx))
+  const s = (t, off, y) => { const [x, z] = across(t, off); return solid(x, y, z); };
+  report('wallPath', 'solid: the slanted wall is solid at its centre line and 0.14 m to each side, free at 0.16 m, above its top (2.51) and past its flat end', s(0.5, 0, 1) && s(0.5, 0.14, 1) && s(0.5, -0.14, 1) && !s(0.5, 0.16, 1) && !s(0.5, -0.16, 1) && !s(0.5, 0, 2.51) && !s(1.02, 0, 1), 'probes');
+  const rs = makeSolid(rr), ry = (x, z) => rs(x, 1, z);
+  report('wallPath', 'solid: the ring is solid at radius 1 and 1 +- 0.1 all round (its faces are chords 0.25 m long: 0.008 m of sag), free in its middle and at radius 1.14 and 0.86', [0, 1, 2, 3, 4, 5].every((k) => { const t = (k * Math.PI) / 3 + 0.1, c = Math.cos(t), si = Math.sin(t); return ry(5 + c, 5 + si) && ry(5 + 1.1 * c, 5 + 1.1 * si) && ry(5 + 0.9 * c, 5 + 0.9 * si) && !ry(5 + 1.14 * c, 5 + 1.14 * si) && !ry(5 + 0.86 * c, 5 + 0.86 * si); }) && !ry(5, 5), 'probes');
+
+  // walking: a body pushed toward a wall never crosses it, and slides along it
+  const walk = (wd, from, dir, steps, stepLen = 0.08, r = 0.3) => { let [x, z] = from; for (let k = 0; k < steps; k++) { const q = wd.resolve(x + dir[0] * stepLen, z + dir[1] * stepLen, 0, r, 0.35, 1.6); x = q.x; z = q.z; } return [x, z]; };
+  const side = (p) => { const d = [5, 4]; return Math.sign((p[0] - 2) * d[1] - (p[1] - 2) * d[0]); };
+  const n = [4 / Math.hypot(5, 4), -5 / Math.hypot(5, 4)]; // left of the slanted wall; a body on its right side walks along n to reach it
+  const startR = across(0.5, -1), endR = walk(world, startR, n, 60);
+  report('wallPath', 'collision: walking straight at the slanted wall 60 steps of 0.08 m stops the body on its own side, about radius + 0.15 m from the centre line', side(endR) === side(startR) && near(Math.abs((endR[0] - 2) * n[0] + (endR[1] - 2) * n[1]), 0.45, 0.02), JSON.stringify(endR));
+  const along = walk(world, across(0.3, -0.45), [5 / Math.hypot(5, 4) + n[0] * 0.5, 4 / Math.hypot(5, 4) + n[1] * 0.5], 20);
+  report('wallPath', 'collision: pressing into the slanted wall while walking along it slides along it (moves over 0.8 m, stays on its side)', side(along) === side(startR) && Math.hypot(along[0] - across(0.3, -0.45)[0], along[1] - across(0.3, -0.45)[1]) > 0.8, JSON.stringify(along));
+  const rw = createWorld(rr), inside = walk(rw, [5, 5], [1, 0.3], 80), outside = walk(rw, [8, 5.2], [-1, 0], 80);
+  report('wallPath', 'collision: a body inside the ring stays inside (radius under 1 - 0.125 - 0.3), one outside stays outside', Math.hypot(inside[0] - 5, inside[1] - 5) <= 0.575 + 1e-6 && Math.hypot(outside[0] - 5, outside[1] - 5) >= 1.425 - 1e-6, JSON.stringify([inside, outside]));
+  const ar = room.wallPaths[1], ac = segmentArc([2, 8], [6, 8], ar.bulge[0]), aMid = ac.a0 + ac.sweep / 2, inward = [ac.c[0] + (ac.r - 1) * Math.cos(aMid), ac.c[1] + (ac.r - 1) * Math.sin(aMid)];
+  const toArc = walk(world, inward, [Math.cos(aMid), Math.sin(aMid)], 60);
+  report('wallPath', 'collision: walking out from the arc centre stops at radius r - 0.15 - 0.3 (the inner face)', near(Math.hypot(toArc[0] - ac.c[0], toArc[1] - ac.c[1]), ac.r - 0.45, 0.02), `${Math.hypot(toArc[0] - ac.c[0], toArc[1] - ac.c[1])} vs ${ac.r - 0.45}`);
+  const capC = [6, 8], pastCap = walk(world, [6.6, 7.0], [0, 1], 40);
+  report('wallPath', 'collision: a body walking past the round end is pushed round it, never nearer than radius + 0.15 m to the end point', Math.hypot(pastCap[0] - capC[0], pastCap[1] - capC[1]) >= 0.45 - 0.01 && pastCap[1] > 8.5, JSON.stringify(pastCap));
+  report('wallPath', 'collision: the top of a low wall: a body standing above it (feet 2.6) is not stopped; the free-standing query with a body height ignores it', world.blocked(across(0.5, 0)[0], across(0.5, 0)[1], 2.6, 0.3, 0.35, 1.6) === false && world.blocked(across(0.5, 0)[0], across(0.5, 0)[1], 0, 0.3, 0.35, 1.6) === true, 'probes');
+  report('wallPath', 'pathContact: a circle exactly touching the footprint edge from outside is no contact', pathContact(P0, ...across(0.5, -0.45), 0.3) === null || pathContact(P0, ...across(0.5, -0.45), 0.3).push < 1e-9, 'probe');
+
+  // the mesh
+  const m = buildSurfaces(room, mat), mr = buildSurfaces(rr, mat), bad3 = (q) => q.pos.some((v) => !Number.isFinite(v)) || q.nor.some((v) => !Number.isFinite(v));
+  report('wallPath', 'mesh: every vertex and normal is finite', !bad3(m) && !bad3(mr), 'mesh');
+  const ringVerts = []; for (let k = 0; k < mr.pos.length / 3; k++) if (mr.cls[k] === FACE.wall && Math.hypot(mr.pos[3 * k] - 5, mr.pos[3 * k + 2] - 5) < 1.5) ringVerts.push(Math.hypot(mr.pos[3 * k] - 5, mr.pos[3 * k + 2] - 5));
+  report('wallPath', 'mesh: the ring sides lie on radius 1 +- 0.125 (within 0.002 m: the mitre of 0.25 m samples) and both faces are there', ringVerts.length > 0 && ringVerts.every((r) => near(r, 1.125, 0.002) || near(r, 0.875, 0.002)) && ringVerts.some((r) => r > 1) && ringVerts.some((r) => r < 1), `${ringVerts.length} vertices, ${Math.min(...ringVerts)}..${Math.max(...ringVerts)}`);
+  const tops = []; for (let k = 0; k < m.pos.length / 3; k++) if (near(m.pos[3 * k + 1], 2.5, 1e-9) && m.nor[3 * k + 1] > 0.99) tops.push(k);
+  report('wallPath', 'mesh: the 2.5 m slanted wall has an up-facing top at 2.5; the arc that reaches the ceiling has none', tops.length > 0 && tops.every((k) => m.cls[k] === FACE.floor) && ![...Array(m.pos.length / 3).keys()].some((k) => m.nor[3 * k + 1] > 0.99 && m.pos[3 * k + 1] > 2.6), `${tops.length} top vertices`);
+  let outward = true; for (let k = 0; k < mr.pos.length / 3; k++) { if (mr.cls[k] !== FACE.wall) continue; const x = mr.pos[3 * k] - 5, z = mr.pos[3 * k + 2] - 5, r = Math.hypot(x, z); if (r > 1.5) continue; const d = (x * mr.nor[3 * k] + z * mr.nor[3 * k + 2]) / r; if (r > 1 ? d < 0.95 : d > -0.95) outward = false; }
+  report('wallPath', 'mesh: ring normals point away from the wall (outward on the outer face, inward on the inner face)', outward, 'normals');
+
+  // review findings (ChatGPT c2c_i16): bad shapes are refused, odd numbers end quickly, a small ring has a real face, a centre on the edge collides
+  bad('a path that crosses itself (two 135 degree turns)', [{ type: 'wallPath', points: [[2, 2], [6, 6], [2, 6], [6, 2]], thickness: 0.3, height: 2 }], 'crosses or touches itself');
+  bad('a right angle too tight for a 1.5 m wall (the inner face folds back)', [{ type: 'wallPath', points: [[2, 2], [4, 2], [4, 4]], thickness: 1.5 }], 'folds back');
+  { const t0 = Date.now(), r1 = load([{ type: 'wallPath', points: [[2, 2], [6, 2]], bulge: [1e-320], thickness: 0.3 }]), r2 = load([{ type: 'wallPath', points: [[2, 2], [6, 2]], thickness: 1e12, caps: 'round' }]), r3 = load([{ type: 'wallPath', points: [[2, 2], [6, 2]], bulge: [1e-9], thickness: 0.3 }]);
+    report('wallPath', 'a bulge of 1e-320 or 1e-9 loads as a straight wall and a thickness of 1e12 m is refused, all within 2 s', !!r1.room && !r1.room.wallPaths[0].prep.o.line.some((q) => !Number.isFinite(q.p[0])) && r1.room.wallPaths[0].prep.o.line.length === 9 && !!r3.room && !!r2.msg && r2.msg.includes('does not fit in the plan') && Date.now() - t0 < 2000, `${Date.now() - t0} ms; ${r1.msg ?? ''} ${r2.msg ?? 'LOADED'}`); }
+  bad('a path too long to sample', [{ type: 'wallPath', points: Array.from({ length: 200 }, (_, k) => [2 + (k % 2) * 5, 2 + k * 0.03]), bulge: Array(199).fill(1), thickness: 0.01 }], 'samples (at most 4096)');
+  { const sr = load([{ type: 'wallPath', points: [[4, 5], [4.125, 5], [4, 5]], bulge: [1, 1], thickness: 0.025, height: 2 }]), sn = load([{ type: 'wallPath', points: [[4, 5], [4.125, 5], [4, 5]], bulge: [-1, -1], thickness: 0.025, height: 2 }]);
+    const ok2 = (r, sgn) => { if (!r.room) return false; const pp = r.room.wallPaths[0].prep, sol = makeSolid(r.room), c = [4.0625, 5], mid = pp.o.line.length; const ms = buildSurfaces(r.room, mat); return mid >= 16 && pp.loops.every((l) => l.length >= 16) && sol(c[0], 1, c[1] + sgn * 0.0625) && !sol(c[0], 1, c[1]) && !ms.nor.some((v) => !Number.isFinite(v)); };
+    report('wallPath', 'a ring of radius 0.0625 has 16 samples per face, is solid on its wall and free in its middle, the same turned the other way too', ok2(sr, 1) && ok2(sn, -1), `${sr.msg ?? ''} ${sn.msg ?? ''}`); }
+  { const st = preparePath({ points: [[2, 2], [6, 2]], bulge: [0], thickness: 0.5, caps: 'flat', closed: false }), c = pathContact(st, 4, 1.75, 0.3), c2 = pathContact(st, 4, 2.25, 0.3), c3 = pathContact(R0, 5, 5 + 0.875, 0.3), c4 = pathContact(st, 2, 1.75, 0.3);
+    report('wallPath', 'a centre exactly on a face is pushed out by the radius along that face normal: both sides of a straight wall, the inner face of a ring (toward its middle), a flat end corner', !!c && near(c.nz, -1, 1e-9) && near(c.push, 0.3, 1e-9) && !!c2 && near(c2.nz, 1, 1e-9) && !!c3 && c3.nz < -0.99 && !!c4 && c4.push === 0.3, JSON.stringify([c, c2, c3, c4]));
+    const wsl = createWorld(load([{ type: 'wallPath', points: [[2, 2], [6, 2]], thickness: 0.5, height: 2 }]).room);
+    const q = wsl.resolve(4, 1.75, 0, 0.3, 0.35, 1.6);
+    report('wallPath', 'blocked and resolve agree for a centre on the face: blocked, and resolve moves it to 0.3 m off the face', wsl.blocked(4, 1.75, 0, 0.3, 0.35, 1.6) === true && near(q.z, 1.45, 1e-6) && wsl.blocked(q.x, q.z, 0, 0.3, 0.35, 1.6) === false, JSON.stringify(q)); }
+
+  for (const pts of [[[2, 4], [4, 4], [4, 2]], [[4, 2], [4, 4], [2, 4]]]) { // review R4.1: a centre on an inner corner goes into the free corner, either walking order
+    const wc = createWorld(load([{ type: 'wallPath', points: pts, thickness: 0.5, height: 2 }]).room), q = wc.resolve(3.75, 3.75, 0, 0.3, 0.35, 1.6);
+    report('wallPath', `a centre on the inner corner of an L (points ${JSON.stringify(pts)}) ends in the free corner, 0.3 m from both faces, and is free there`, q.x <= 3.45 + 1e-6 && q.z <= 3.45 + 1e-6 && q.x > 3.3 && q.z > 3.3 && wc.blocked(q.x, q.z, 0, 0.3, 0.35, 1.6) === false, JSON.stringify(q));
+  }
+
+  // the evidence room and the join
+  const demo = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'wall-paths.room.json'), 'utf8'));
+  report('wallPath', 'the evidence room wall-paths loads with 8 wall paths, a dry and a wet copy of each (floor 0.6 and 0)', demo.wallPaths.length === 8 && demo.wallPaths.slice(0, 4).every((p) => p.baseY === 0.6) && demo.wallPaths.slice(4).every((p) => p.baseY === 0), 'room');
+}
+
 // item 36: gloss on tiled surfaces (bright rectangles reflected by glazed tiles)
 {
   const { checkPreset, fillDefaults } = await import('./js/params.js');

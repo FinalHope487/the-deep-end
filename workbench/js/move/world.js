@@ -2,6 +2,7 @@
 // Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `platform` blocks (exact metres) and `ramp` cells (a platform never covers or touches a ramp).
 import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
 import { archClearSpan } from '../door-profile.js';
+import { pathContact } from '../wall-path.js';
 import { waterLevelAt as levelAt } from '../room.js';
 
 const DIRS = new Set(['N', 'E', 'S', 'W']);
@@ -127,6 +128,15 @@ export function createWorld(room) {
     }
     return columnContact(s, x, z, radius, s.radius);
   }
+  // Contact of the circle with a wall path (item 16): its exact footprint, solid from its floor to its top. bodyHeight 0: a pure floor-plan query.
+  function wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) {
+    if (bodyHeight > 0) {
+      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      if (feetY >= p.topY || Math.max(feetY, supportY) + bodyHeight <= p.baseY) return null;
+    }
+    return pathContact(p.prep, x, z, radius);
+  }
+  const wallPaths = room.wallPaths ?? [];
   const holeHit = (o, x, z, radius) => rectContact(x, z, radius, o.bounds.x0, o.bounds.z0, o.bounds.x1, o.bounds.z1);
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
@@ -135,7 +145,7 @@ export function createWorld(room) {
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
     return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
-      || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.spiralStairs.some((s) => spiralHit(s, x, z, feetY, radius, climb, bodyHeight) !== null) || room.props.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null);
+      || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.spiralStairs.some((s) => spiralHit(s, x, z, feetY, radius, climb, bodyHeight) !== null) || room.props.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null) || wallPaths.some((p) => wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) !== null);
   }
 
   // push the circle out of every blocking cell, nearest cell first; returns the new centre and the push normals
@@ -180,6 +190,11 @@ export function createWorld(room) {
         const rh = r.surface ? holeHit(r, x, z, radius) : barrierHit(r, x, z, feetY, radius, climb, bodyHeight);
         if (!rh) continue;
         x += rh.nx * rh.push; z += rh.nz * rh.push; moved = true; normals.push([rh.nx, rh.nz]);
+      }
+      for (const p of wallPaths) { // wall paths last: the next pass checks the grid walls again where one pushed the circle
+        const ph = wallPathHit(p, x, z, feetY, radius, climb, bodyHeight);
+        if (!ph) continue;
+        x += ph.nx * ph.push; z += ph.nz * ph.push; moved = true; normals.push([ph.nx, ph.nz]);
       }
       if (!moved) break;
     }
