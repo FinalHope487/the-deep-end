@@ -53,6 +53,7 @@
 | `QUESTIONS.md` | 人、agent | 有待決問題時 |
 | `docs/components-plan.md` | 人、agent | 選工作、排順序時 |
 | `docs/how-to-ask.md` | 人 | agent 不讀 |
+| `docs/acceptance-guide.md` | 人 | 驗收時；新增或驗收完一項時 agent 跟著改 |
 | `docs/procedures/` | agent | `AGENTS.md`〈程序〉的觸發條件成立時 |
 | `DESIGN.md` | 人、agent | 涉及 UI、UX、樣式、版面或視覺元件時先讀 |
 | `docs/handoff/` | agent | 被委派該里程碑時 |
