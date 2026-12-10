@@ -50,7 +50,6 @@
 
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
-| 6 元件展示房與接觸表 | 2026-12-09 | `cd61cc4`, `7f5eba8` | `node workbench/feel-check.mjs` 93/93；`shots.mjs component-gallery --gallery` 六視角；ChatGPT 審查 PASS |
 | 7 門洞建議項（門頂高於天花板、斜坡在門洞內、門頂碰撞） | 2026-12-09 | `191ca6e`, `fdfd361` | feel-check 107/107；五個 mutation 各自只讓對應檢查失敗；ChatGPT 審查 PASS |
 | 8 柱子（圓、方、漏斗） | 2026-12-09 | `9aa3353`, `2becb5c` | feel-check 148/148；四個 mutation 各自讓對應檢查失敗；`shots.mjs component-gallery --gallery` 12 視角（888x2932，含三組柱子乾濕視角）；ChatGPT 審查 PASS |
 | 9 窗列與壁龕（`windowRow`：穿透窗、有後壁的壁龕） | 2026-12-09 | `ba8d275`, `18c8b3c` | feel-check 189/189（含審查後補的 8 項）；ChatGPT 審查 PASS；五個 mutation 各自讓對應檢查失敗；接觸表 16 視角（888x3880）；未做：低於水位的窗洞水面（留給項目 4） |
@@ -72,11 +71,6 @@
 | 波紋扭曲不隨距離縮小（2026-12-10；水面預設組加 `distortFalloff` 0–1 預設 0，單位 1/公尺：離相機超過 1/`distortFalloff` 公尺後，反射取樣的位移按 1/距離縮小；0 就是原本的做法） | 2026-12-10 | `4b37095` | feel-check 844/844（新增 5 項；六個突變測試都被抓到）；改 `workbench/js/kit/water.js`、`workbench/js/params.js`、`workbench/feel-check.mjs`；預設值下 61 張既有畫面（dark-test 系列、陽光水、deep-gallery-demo、fog-gallery-finish、pool15 e5/f31/f51/f61/g1/h1/k1、component-gallery）與修改前逐像素相同；`distort` 0、`rippleAmp` 0、`reflection` 0 時開關 `distortFalloff` 畫面全圖相同，改回 0 恢復原樣；對照圖 `workbench/out/dist-compare.png`（dark-test-d3 的 south-to-window、opening-wet；0、0.25、0.5、平靜水面）：遠處窗戶倒影在 0.25 起較完整，0.5 更完整，近處波紋保留；限制：這是藝術上的近似，不是物理反射，也不處理遠處細波紋縮小造成的閃爍；沒做：GPU 直接讀出衰減係數、三個時間點、近場 ROI 零差異、側邊欄與渲染成本實測；參數值（建議先試 0.25 與 0.5）由 user 在側邊欄調，外觀未接受；ChatGPT 審查 DONE（一輪，沒有阻塞；未測項不宣稱零效能損耗或近場全部不變） |
 | 23 焦散（水面預設組加 `caustics` 0–1 預設 0、`causticScale`、`causticSpeed`、`causticFade`：陽光照到水下表面時，直射陽光變成會動的亮線網，平均亮度不變；只改磁磚材質的直射陽光，反射光、天光、水色不變；0 時 shader 不加任何程式碼） | 2026-12-10 | `d0b6de2` | feel-check 856/856（新增 12 項，CPU 與 shader 字串檢查）；GPU 實測（暫存腳本）：既有 58 個 sheet 渲染前後逐位元相同；開→關→開與第一次開相同；水下受光區換回線性光後平均亮度比 0.990–1.002（強度 0.8、1，三個時間點，無截斷）；乾燥區三個視角、無陽光、`causticSpeed` 0 時都 0 像素變化；未受光像素 76579 個中 2 個變（軟陰影邊緣）；每幀 0.79 對 0.84 ms。示範 sheet `pool1-caustics`。透過水看得淡，主要受水的外觀（第 24 項）與光照（第 2 項）影響 |
 | 30 早期組裝一張圖（`pool1`：只用已做好的元件——兩根圓柱、池梯、穿透窗列、平台當池邊、陽光；沒有調外觀） | 2026-12-10 | `d0b6de2` | `node workbench/shots.mjs pool1 --stage=final --out=pool1`；房間檔與格式都能組出這張圖的構圖；找到的缺口寫進 `docs/components-plan.md` 第 38、39 項 |
-| 32 分析 `pool12`、`pool20`（含 `ppool12`）缺什麼（第二輪）：新增第 40 項磁磚逐片色差、第 41 項 bloom（排在步驟 4）、第 42 項底片顆粒／邊緣色差／暗角（不排進順序，第 29 項後再決定）；第 4 項設計補上低於水位的窗洞水面規則 | 2026-12-10 | `58b8814` | ChatGPT 審查 DONE（四輪；它只讀得到圖片的中繼資料，圖片比對是 Opus 看圖做的）；`tools/hooks/doc_check.py` 通過 |
-| 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
-| 5 面分類標籤（每個頂點帶一個固定的面類別 `aFace`，供之後的材質與圖層檢視使用；畫面不變） | 2026-12-10 | `f06c19c` | feel-check 867/867（新增 12 項）；八個房間的舊網格資料雜湊不變；26 張畫面前後逐像素相同；13 個 mutation 各自讓檢查失敗；ChatGPT 審查 DONE |
-| 28 圖層檢視（網址 `&view=` 或側邊欄 diagnostics：面分類、表面顏色、直射光、間接光、關水面、關霧、關成像處理；預設畫面不變） | 2026-12-10 | `699fdb6` | feel-check 874/874（新增 7 項）；31 張畫面前後逐像素相同；7 個 mutation 各自讓檢查失敗；真實 Chromium 切換八種視圖後回到原畫面零差異；ChatGPT 審查 PASS（建議級兩項：程式入口 `__wb.setView` 不會同步側邊欄選單；`feel-check` 不涵蓋繪製分支，只由瀏覽器探測驗過） |
-| 33 接口與外框（房間格式 2：外牆開口 `port`，解析時算出中心、寬、朝向、地板高與水位；`footprint`；`portsMatch` 判斷兩接口能否接合；接房間是第 35 項） | 2026-12-10 | `2d290a3` | feel-check 882/882；format 1 網格雜湊不變；ChatGPT 審查四個阻擋意見已修（修正於下一輪複查未再提出） |
 | 3 每面材質（格式 2：`finish`、牆腳帶 `band`、池邊 `rim`，水面下用池磚；外觀在 material 預設的 `finishes`；展示 `?sheet=finish-demo`） | 2026-12-10 | `234d65e` | feel-check 901/901；format 1 網格雜湊與 31 張畫面不變；ChatGPT 審查五輪後 PASS；已知：曲面上區域邊界最多偏 0.1 mm |
 | 4 多個水位（格式 2：`water` 網格與物件；各池各自水深、倒影、焦散；窗洞水下規則；每幀最多兩個水位做倒影，其餘只有水色與波紋；展示 `?sheet=two-pools`） | 2026-12-10 | `eb7df89` | feel-check 910/910；33 張畫面逐像素不變；ChatGPT 審查五個阻擋意見，四個已修、一個記為偏離後 PASS；未驗：三個以上水位的實際畫面、手機幀時間 |
 | 37 元件材質（欄杆、池梯、格柵＝金屬，螺旋梯＝素色，柱與方塊仍是牆磁磚；磁磚／素色／石材／金屬四種；preset `componentFinish` 與格式 2 物件 `finish` 可覆寫；前後對照 `workbench/out/item37-before-after.png`，本機） | 2026-12-10 | `c794baa` | feel-check 921/921；沒有這些元件的房間畫面逐像素不變，有的（展示廊、`pool1`）外觀改變；ChatGPT 審查三輪後 PASS；金屬在暗房間裡看起來接近黑色，要調改 preset；光澤等第 36 項 |
