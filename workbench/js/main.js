@@ -1,7 +1,7 @@
 // Viewer entry. Reads ?sheet=<name>[&shot=1][&stage=tile|sun|water|indirect|final][&camera=<name>][&view=<layer view>]. Everything else comes from data files.
 // camera: a named camera of the room (default "main").
 import * as THREE from 'three';
-import { parseRoom } from './room.js';
+import { loadSheetRoom } from './join-rooms.js';
 import { buildSurfaces, buildWaterPlan, waterLevels, makeSolid } from './geometry.js';
 import { createWaters } from './kit/waters.js';
 import { createWalker } from './walk.js';
@@ -53,7 +53,7 @@ async function boot() {
   let view = q.get('view') ?? 'final';
   checkView(view);
   const sheet = await getJSON(`/sheets/${encodeURIComponent(q.get('sheet'))}.json`);
-  const room = parseRoom(await getText(`/rooms/${encodeURIComponent(sheet.room)}.room.json`));
+  const room = await loadSheetRoom(sheet, (id) => getText(`/rooms/${encodeURIComponent(id)}.room.json`));
   const fog = createRoomFog(room.fog); // null keeps every shader as it was
   // The look presets live in `look`. The loader and the panel use the same two functions: loadPreset and build.
   const finishId = Object.hasOwn(sheet, 'finish') ? sheet.finish : 'neutral'; // a sheet without finish gets the neutral one

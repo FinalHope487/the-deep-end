@@ -2202,12 +2202,52 @@ const rayHit = (m, o, d, tmax) => {
     const surf = buildSurfaces(room, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 }), solid = makeSolid(room);
     const full = fillLamps(room, light), low = fillLamps(room, light, 'low'), sum = (l) => l.reduce((a, s) => a + s.strength, 0);
     report('light', 'live: one fill light per opening, fewer in the low form with the same total strength', full.length === 7 && low.length === 4 && Math.abs(sum(full) - sum(low)) < 1e-9 && fillLamps(room, { ...light, skyStrength: 0 }).length === 0, `${full.length} ${low.length} ${sum(full).toFixed(2)}`);
+    { const sky = await (await import('./js/join-rooms.js')).loadSheetRoom({ room: 'join-hall' }, async (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8'));
+      const tops = fillLamps(sky, light);
+      report('light', 'live: each ceiling opening cell gives one fill light at that cell', tops.length === sky.ceilingOpeningCells.size && tops.length === 4 && tops.every((s) => s.pos.every(Number.isFinite) && s.pos[1] === sky.ceiling - 0.05), JSON.stringify(tops.map((s) => s.pos))); }
     const a = ambientOf(room, surf, light, full), darker = ambientOf(room, surf, { ...light, bounceFalloff: 1 }, full);
     report('light', 'live: the ambient value is positive and a shorter bounceFalloff darkens it', a.every((v) => v > 0) && darker.every((v, i) => v < a[i]), `${a.map((v) => v.toFixed(4))} / ${darker.map((v) => v.toFixed(4))}`);
     const noSun = ambientOf(room, surf, { ...light, sunStrength: 0 }, full), sunOnly = ambientOf(room, surf, light, []);
     report('light', 'live: the sun through the openings counts in the ambient value', sunOnly.every((v) => v > 0) && noSun.every((v, i) => v < a[i]), `${sunOnly.map((v) => v.toFixed(4))}`);
     const plan = buildWaterPlan(room, false), w = liveWater(room, solid, surf, light, full, a)(plan);
     report('light', 'live: the water gets a light value per vertex, at least the ambient, and the sun gate 0 or 1', w.length === (plan.pos.length / 3) * 4 && w.every((v, i) => Number.isFinite(v) && (i % 4 === 3 ? v === 0 || v === 1 : v >= a[i % 4] - 1e-9)), `${w.length / 4} vertices`);
+  }
+  // item 35: pre-made rooms joined through their ports
+  { const { loadSheetRoom, JOINABLE } = await import('./js/join-rooms.js');
+    const { waterBodyAtCell } = await import('./js/room.js');
+    const { OBJECTS } = await import('./js/room.js');
+    report('join', 'every object type of the room file can be moved or is handled', Object.keys(OBJECTS).every((k) => JOINABLE.includes(k)), Object.keys(OBJECTS).filter((k) => !JOINABLE.includes(k)).join());
+    const sheet = JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'joined-demo.json'), 'utf8')), read = async (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8');
+    const room = await loadSheetRoom(sheet, read);
+    report('join', 'the three demo rooms make one room of 35 x 16 cells with no port left and one sun', room.w === 35 && room.d === 16 && room.ports.length === 0 && room.sources.filter((s) => s.type === 'sun').length === 1 && room.sources.filter((s) => s.type === 'opening').length === 3, `${room.w} x ${room.d}`);
+    const solid = makeSolid(room);
+    report('join', 'a doorway is open through both walls and the wall beside it stays solid', [8, 9, 22, 23].every((x, i) => room.plan[i < 2 ? 3 : 9][x] === '.') && room.plan[6][8] === '#' && !solid(9.0, 1.5, 3.5) && solid(9.0, 1.5, 6.5));
+    const wd = createWorld(room), feel = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'feel', 'mid.json'), 'utf8'));
+    const walk = (points) => { let s = initialState(wd, points[0][0], points[0][1], wd.groundHeight(...points[0]) + feel.eyeHeight, 0, 0), reached = 1;
+      for (const [x, z] of points.slice(1)) {
+        for (let i = 0; i < 20 * 120 && Math.hypot(x - s.x, z - s.z) > 0.25; i++) s = step({ ...s, yaw: Math.atan2(s.x - x, s.z - z) }, FWD, feel, wd, FIXED_DT);
+        if (Math.hypot(x - s.x, z - s.z) <= 0.25) reached++; else break;
+      }
+      return { reached, s }; };
+    const route = [[2, 1.8], [7, 3.5], [11, 3.5], [16, 3.5], [18, 8], [21, 9.5], [26, 9.5], [29, 10]];
+    for (const [name, points] of [['from the hall to the gallery', route], ['back from the gallery to the hall', [...route].reverse()]]) {
+      const r = walk(points);
+      report('join', `a body walks ${name} through both doorways`, r.reached === points.length, `${r.reached}/${points.length} at ${r.s.x.toFixed(2)}, ${r.s.z.toFixed(2)}`);
+    }
+    const bad = async (change) => { const a = JSON.parse(JSON.stringify(sheet.assembly)); change(a); try { await loadSheetRoom({ assembly: a }, read); return ''; } catch (e) { return e.message; } };
+    const errors = [await bad((a) => a.connections.pop()), await bad((a) => { a.connections[1][0] = 'pool.west'; }), await bad((a) => { a.connections[0] = ['hall.east', 'gallery.west']; }), await bad((a) => { a.rooms[1].id = 'hall'; })];
+    report('join', 'refused: a port left open, a port used twice, ports that do not match, two rooms with one id', /not connected/.test(errors[0]) && /twice/.test(errors[1]) && /do not match/.test(errors[2]) && /unique/.test(errors[3]), errors.join(' | ').slice(0, 200));
+    // a room's own doorway cell that is dry in its water grid stays dry
+    const hall = JSON.parse(await read('join-hall'));
+    hall.grids.plan = hall.grids.plan.map((r, z) => (z === 0 ? r : r.slice(0, 5) + '#' + r.slice(6)));
+    hall.objects = [...hall.objects.filter((o) => o.type === 'port' || o.type === 'camera' || o.type === 'surfaceOpening'), { type: 'doorway', cell: [5, 3], side: 'W', width: 1, height: 2.4 }];
+    hall.grids.water = hall.grids.plan.map((r, z) => [...r].map((_, x) => (x === 5 && z === 3 ? '.' : 'a')).join(''));
+    const dryRoom = await loadSheetRoom(sheet, async (id) => (id === 'join-hall' ? JSON.stringify(hall) : read(id)));
+    report('join', 'a doorway cell that is dry in a room file stays dry when joined', waterBodyAtCell(dryRoom, 5, 3) === null && waterBodyAtCell(dryRoom, 4, 3) === 'a', `${waterBodyAtCell(dryRoom, 5, 3)} ${waterBodyAtCell(dryRoom, 4, 3)}`);
+    let both = ''; try { await loadSheetRoom({ ...sheet, room: 'join-hall' }, read); } catch (e) { both = e.message; }
+    report('join', 'refused: a sheet with both "room" and "assembly"', /exactly one/.test(both), both);
+    const turned = await loadSheetRoom({ assembly: { ...sheet.assembly, rooms: [...sheet.assembly.rooms].reverse() } }, read);
+    report('join', 'the order of the rooms does not change the joined plan (rooms placed at negative offsets move to 0 and up)', turned.plan.join() === room.plan.join() && turned.cameras['hall-main'].pos.join() === room.cameras['hall-main'].pos.join(), '');
   }
   // item 38: ladder grab rails bend back over the deck
   { const txt = fs.readFileSync(path.join(here, 'rooms', 'pool1-grab.room.json'), 'utf8');

@@ -1,0 +1,1 @@
+{"assembly": {"id": "joined-demo", "rooms": [{"id": "hall", "room": "join-hall"}, {"id": "pool", "room": "join-pool"}, {"id": "gallery", "room": "join-gallery"}], "connections": [["hall.east", "pool.west"], ["pool.east", "gallery.west"]]}, "light": "light-test-sky", "water": "env-haze", "material": "pale-tile", "method": "m1"}

@@ -23,7 +23,7 @@ export function fillLamps(room, light, quality = 'full') {
     const pos = s.wall === 'N' ? [mid, y, 0.05] : s.wall === 'S' ? [mid, y, D - 0.05] : s.wall === 'W' ? [0.05, y, mid] : [W - 0.05, y, mid];
     return { wall: s.wall, pos, dir: IN[s.wall], area: (s.to - s.from) * u * (s.head - s.sill) };
   });
-  for (const k of room.ceilingOpeningCells) list.push({ wall: 'top', pos: [((k % room.w) + 0.5) * u, room.ceiling - 0.05, (Math.floor(k / room.w) + 0.5) * u], dir: [0, -1, 0], area: u * u });
+  for (const k of room.ceilingOpeningCells.keys()) list.push({ wall: 'top', pos: [((k % room.w) + 0.5) * u, room.ceiling - 0.05, (Math.floor(k / room.w) + 0.5) * u], dir: [0, -1, 0], area: u * u });
   if (quality === 'low') {
     const merged = [];
     for (let i = 0; i < list.length; i += 2) {

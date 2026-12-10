@@ -33,7 +33,7 @@ const GRIDS = { plan: { required: true }, floor: { required: false }, water: { r
 //   fields: name -> { kind, required, default }. Kinds: number, positive, vec2, vec3, int, cell (two ints), range (two ints a <= b), wall (N E S W), name.
 //   build(o): the stored shape (the shape the consumers read).
 // A new object type needs one new entry here plus its consumer.
-const OBJECTS = {
+export const OBJECTS = {
   sun: {
     store: 'sources',
     fields: { dir: { kind: 'vec3', required: true } },

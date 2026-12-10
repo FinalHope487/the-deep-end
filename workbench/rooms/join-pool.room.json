@@ -1,0 +1,53 @@
+{
+ "id": "join-pool",
+ "note": "Item 35: the pool room of the joined demo. Stairs from the dry west side into the water, columns, a skylight.",
+ "format": 2,
+ "unit": 1.0,
+ "ceiling": 4.0,
+ "waterLevel": 0.4,
+ "floorStep": 0.3,
+ "grids": {
+  "plan": [
+   "##############",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "##############"
+  ],
+  "floor": [
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000",
+   "22220000000000"
+  ]
+ },
+ "objects": [
+  {"type": "port", "name": "west", "wall": "W", "from": 2, "to": 5, "height": 2.4},
+  {"type": "port", "name": "east", "wall": "E", "from": 8, "to": 11, "height": 2.4},
+  {"type": "stairs", "x": [4, 5], "z": [2, 4], "dir": "W", "from": 0.0, "to": 0.6, "steps": 2},
+  {"type": "column", "center": [7.5, 5.5], "shape": "round", "baseSize": 0.9, "topSize": 0.9, "height": 3.4},
+  {"type": "column", "center": [7.5, 10.5], "shape": "round", "baseSize": 0.9, "topSize": 0.9, "height": 3.4},
+  {"type": "column", "center": [10.5, 5.5], "shape": "round", "baseSize": 0.9, "topSize": 0.9, "height": 3.4},
+  {"type": "surfaceOpening", "surface": "ceiling", "x": [8, 9], "z": [7, 8]},
+  {"type": "camera", "name": "main", "pos": [2.0, 2.2, 3.5], "look": [12.0, 1.0, 9.0]}
+ ]
+}

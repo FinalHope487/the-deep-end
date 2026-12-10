@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { parseRoom } from './js/room.js';
+import { loadSheetRoom } from './js/join-rooms.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -66,7 +66,7 @@ if (args.includes('--serve')) {
   console.log(`walk in the room: ${base}/index.html?sheet=${sheet}\n(press Ctrl+C to stop)`);
 } else if (args.includes('--gallery')) {
   const sheetJson = JSON.parse(fs.readFileSync(path.join(here, 'sheets', `${sheet}.json`), 'utf8'));
-  const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', `${sheetJson.room}.room.json`), 'utf8'));
+  const room = await loadSheetRoom(sheetJson, (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8'));
   const bases = galleryPairs(room.cameras);
   const browser = await chromium.launch({ headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-webgl'] });
   try {
@@ -84,14 +84,14 @@ if (args.includes('--serve')) {
       shots[cam] = await page.evaluate(() => window.__wb.still(4.0));
       console.log(`captured ${cam}`);
     }
-    const ids = `${sheetJson.room} | light ${sheetJson.light} | water ${sheetJson.water} | material ${sheetJson.material}${sheetJson.finish === undefined ? '' : ` | finish ${sheetJson.finish}`}`;
+    const ids = `${room.id} | light ${sheetJson.light} | water ${sheetJson.water} | material ${sheetJson.material}${sheetJson.finish === undefined ? '' : ` | finish ${sheetJson.finish}`}`;
     const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
     const cell = (cam) => `<div style="width:444px"><img src="${shots[cam]}" style="width:444px;height:${Math.round((444 * 900) / W)}px;display:block"><div style="padding:2px 6px;height:20px">${esc(cam)}</div></div>`;
     const rowsHtml = bases.map((b) => `<div style="display:flex">${cell(`${b}-dry`)}${cell(`${b}-wet`)}</div>`).join('');
     const sheetPage = await browser.newPage({ viewport: { width: 888, height: 600 }, deviceScaleFactor: 1 });
     await sheetPage.setContent(`<!doctype html><body style="margin:0;background:#111"><div id="gallery" style="width:888px;background:#111;color:#fff;font:15px/20px monospace">
       <div style="display:flex;padding:6px 6px 2px"><div style="width:444px">DRY</div><div style="width:444px">WET</div></div>${rowsHtml}
-      <div style="padding:8px 12px;height:44px">${esc(sheetJson.room)} gallery | commit ${esc(hash)} | ${esc(when)} | stage ${esc(stage)}<br>${esc(ids)}</div></div></body>`);
+      <div style="padding:8px 12px;height:44px">${esc(room.id)} gallery | commit ${esc(hash)} | ${esc(when)} | stage ${esc(stage)}<br>${esc(ids)}</div></div></body>`);
     await sheetPage.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
     fs.mkdirSync(path.join(here, 'out'), { recursive: true });
     const outPath = path.join(here, 'out', `${outName}.png`);
@@ -116,7 +116,7 @@ if (args.includes('--serve')) {
     const info = await page.evaluate(() => ({ room: window.__wb.room.id, ref: window.__wb.room.ref, sheet: window.__wb.sheet, gl: window.__wb.glRenderer, verts: window.__wb.vertices }));
     const ft = await page.evaluate(() => window.__wb.measure(300, 30));
     const shot = await page.evaluate(() => window.__wb.still(4.0));
-    const ids = `${info.sheet.room} | light ${info.sheet.light} | water ${info.sheet.water} | material ${info.sheet.material}${info.sheet.finish === undefined ? '' : ` | finish ${info.sheet.finish}`}`;
+    const ids = `${info.room} | light ${info.sheet.light} | water ${info.sheet.water} | material ${info.sheet.material}${info.sheet.finish === undefined ? '' : ` | finish ${info.sheet.finish}`}`;
     const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
     const stats = `frame mean ${ft.mean.toFixed(1)} ms  p99 ${ft.p99.toFixed(1)} ms  (render cost, 300 frames)`;
 

@@ -1,0 +1,47 @@
+{
+ "id": "join-gallery",
+ "note": "Item 35: the open end of the joined demo. Flooded, three tall openings to the east with the sun, a dry deck.",
+ "format": 2,
+ "unit": 1.0,
+ "ceiling": 4.0,
+ "waterLevel": 0.4,
+ "floorStep": 0.3,
+ "grids": {
+  "plan": [
+   "############",
+   "#..........#",
+   "#..........=",
+   "#..........=",
+   "#..........#",
+   "#..........=",
+   "#..........=",
+   "#..........#",
+   "#..........=",
+   "#..........=",
+   "#..........#",
+   "############"
+  ],
+  "floor": [
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000000000",
+   "000000222222",
+   "000000222222",
+   "000000222222"
+  ]
+ },
+ "objects": [
+  {"type": "port", "name": "west", "wall": "W", "from": 4, "to": 7, "height": 2.4},
+  {"type": "sun", "dir": [-0.6, -0.55, 0.3]},
+  {"type": "opening", "wall": "E", "from": 2, "to": 4, "sill": 0.9, "head": 3.2},
+  {"type": "opening", "wall": "E", "from": 5, "to": 7, "sill": 0.9, "head": 3.2},
+  {"type": "opening", "wall": "E", "from": 8, "to": 10, "sill": 0.9, "head": 3.2},
+  {"type": "camera", "name": "main", "pos": [2.0, 2.2, 5.5], "look": [11.0, 1.2, 6.0]}
+ ]
+}

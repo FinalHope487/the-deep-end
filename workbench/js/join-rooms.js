@@ -1,0 +1,170 @@
+// Item 35: join pre-made room files into one room at load (sheet key "assembly"). Pure: no DOM, no three.js.
+// The room files are moved on the cell grid so that connected ports meet, each connection becomes one doorway through both outer walls,
+// and the result goes through parseRoom again, so every derived fact is rebuilt. Rooms are not rotated and not moved in height.
+import { parseRoom, portsMatch } from './room.js';
+
+const SHARED = ['unit', 'ceiling', 'floorStep', 'fog'];
+const shiftRange = (r, d) => [r[0] + d, r[1] + d];
+const shiftCell = (c, o) => [c[0] + o[0], c[1] + o[1]];
+const cells = (k, o) => ({ ...k, x: shiftRange(k.x, o[0]), z: shiftRange(k.z, o[1]) });
+
+// how each object type moves by `o` cells (u metres to a cell). A type that is not here cannot be joined.
+const MOVE = {
+  ramp: (k, o) => cells(k, o), platform: (k, o) => cells(k, o), stairs: (k, o) => cells(k, o), surfaceOpening: (k, o) => cells(k, o), finish: (k, o) => cells(k, o),
+  doorway: (k, o) => ({ ...k, cell: shiftCell(k.cell, o) }), windowRow: (k, o) => ({ ...k, cell: shiftCell(k.cell, o) }),
+  column: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
+  spiralStair: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
+  prop: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
+  railing: (k, o, u) => ({ ...k, from: shiftCell(k.from, [o[0] * u, o[1] * u]), to: shiftCell(k.to, [o[0] * u, o[1] * u]) }),
+  ladder: (k, o, u) => ({ ...k, edge: shiftCell(k.edge, [o[0] * u, o[1] * u]) }),
+};
+// handled by joinRooms itself
+const OWN = ['camera', 'port', 'sun', 'opening', 'band', 'rim', 'water'];
+export const JOINABLE = [...Object.keys(MOVE), ...OWN];
+
+// entries: [{ id, text }] (text: a room file). connections: [["a.port", "b.port"], ...]. Returns the text of one format 2 room file.
+export function joinRooms(id, entries, connections) {
+  const fail = (msg) => { throw new Error(`assembly "${id}": ${msg}`); };
+  if (!Array.isArray(entries) || entries.length < 2) fail('"rooms" must list at least 2 rooms');
+  const rooms = new Map();
+  for (const e of entries) {
+    if (typeof e.id !== 'string' || !e.id || e.id.includes('.') || rooms.has(e.id)) fail(`room id "${e.id}" must be a unique non-empty string without "."`);
+    rooms.set(e.id, { id: e.id, src: JSON.parse(e.text), parsed: parseRoom(e.text), off: null });
+  }
+  const list = [...rooms.values()], first = list[0].parsed, u = first.unit;
+  for (const r of list) for (const k of SHARED) if (JSON.stringify(r.parsed[k]) !== JSON.stringify(first[k])) fail(`rooms "${list[0].id}" and "${r.id}" differ in "${k}"`);
+
+  // ports: every one connected once, every pair matching
+  const used = new Set();
+  const port = (ref) => {
+    const [rid, name] = String(ref).split('.'), room = rooms.get(rid), p = room?.parsed.ports.find((q) => q.name === name);
+    if (!p) fail(`unknown port "${ref}"`);
+    if (used.has(ref)) fail(`port "${ref}" is connected twice`);
+    used.add(ref);
+    return { room, p };
+  };
+  if (!Array.isArray(connections) || connections.some((c) => !Array.isArray(c) || c.length !== 2)) fail('"connections" must be a list of port pairs');
+  const links = connections.map(([a, b]) => {
+    const A = port(a), B = port(b);
+    if (A.room === B.room) fail(`"${a}" and "${b}" belong to one room`);
+    const { ok, reasons } = portsMatch(A.p, B.p);
+    if (!ok) fail(`ports "${a}" and "${b}" do not match: ${reasons.join('; ')}`);
+    if (A.p.to - A.p.from !== B.p.to - B.p.from || A.p.height !== B.p.height) fail(`ports "${a}" and "${b}" must span the same number of cells at one height`);
+    return { A, B };
+  });
+  for (const r of list) for (const p of r.parsed.ports) if (!used.has(`${r.id}.${p.name}`)) fail(`port "${r.id}.${p.name}" is not connected`);
+
+  // placement: the first room at the origin, the others so that their ports meet
+  list[0].off = [0, 0];
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const { A, B } of links) {
+      for (const [from, to] of [[A, B], [B, A]]) {
+        if (!from.room.off) continue;
+        const off = [0, 1].map((i) => from.room.off[i] + (from.p.centre[i] - to.p.centre[i]) / u);
+        if (!off.every((v) => Math.abs(v - Math.round(v)) < 1e-6)) fail(`rooms "${from.room.id}" and "${to.room.id}" cannot meet on the cell grid`);
+        const at = off.map(Math.round);
+        if (!to.room.off) { to.room.off = at; moved = true; }
+        else if (at[0] !== to.room.off[0] || at[1] !== to.room.off[1]) fail(`the connections place room "${to.room.id}" in two different places`);
+      }
+    }
+  }
+  const lost = list.filter((r) => !r.off);
+  if (lost.length) fail(`no connection leads to room "${lost[0].id}"`);
+  const min = [0, 1].map((i) => Math.min(...list.map((r) => r.off[i])));
+  for (const r of list) r.off = [r.off[0] - min[0], r.off[1] - min[1]];
+  const W = Math.max(...list.map((r) => r.off[0] + r.parsed.w)), D = Math.max(...list.map((r) => r.off[1] + r.parsed.d));
+  for (let i = 0; i < list.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = list[i], b = list[j];
+      if (a.off[0] < b.off[0] + b.parsed.w && b.off[0] < a.off[0] + a.parsed.w && a.off[1] < b.off[1] + b.parsed.d && b.off[1] < a.off[1] + a.parsed.d) fail(`rooms "${a.id}" and "${b.id}" overlap`);
+    }
+  }
+
+  // grids. Cells that no room covers are solid wall. Water bodies are told apart by their level only: one level, one letter.
+  const plan = Array.from({ length: D }, () => Array(W).fill('#')), floor = Array.from({ length: D }, () => Array(W).fill('0')), water = Array.from({ length: D }, () => Array(W).fill('.'));
+  const levels = [first.waterLevel];
+  const letter = (level) => { let i = levels.indexOf(level); if (i < 0) i = levels.push(level) - 1; if (i >= 26) fail('more than 26 water levels'); return 'abcdefghijklmnopqrstuvwxyz'[i]; };
+  for (const r of list) {
+    const { src, parsed, off: [ox, oz] } = r;
+    for (let z = 0; z < parsed.d; z++) {
+      for (let x = 0; x < parsed.w; x++) {
+        plan[oz + z][ox + x] = src.grids.plan[z][x];
+        if (src.grids.floor) floor[oz + z][ox + x] = src.grids.floor[z][x];
+        const c = src.grids.water ? src.grids.water[z][x] : 'a';
+        if (c !== '.') water[oz + z][ox + x] = letter(c === 'a' ? parsed.waterLevel : parsed.waterBodies.get(c));
+      }
+    }
+  }
+
+  // objects
+  const objects = [], suns = new Set(), rules = new Set();
+  let ruleList = null;
+  for (const r of list) {
+    const { src, parsed, off } = r, [ox, oz] = off, own = [];
+    for (const o of src.objects || []) {
+      if (!JOINABLE.includes(o.type)) fail(`room "${r.id}": object type "${o.type}" cannot be joined`);
+      if (o.type === 'sun') suns.add(JSON.stringify(o.dir));
+      else if (o.type === 'band' || o.type === 'rim') own.push(JSON.stringify(o));
+      else if (o.type === 'camera') {
+        const move = (p) => [p[0] + ox * u, p[1], p[2] + oz * u];
+        const cam = { ...o, name: `${r.id}-${o.name}`, pos: move(o.pos), look: move(o.look) };
+        objects.push(cam);
+        if (r === list[0] && o.name === 'main') objects.push({ ...cam, name: 'main' });
+      } else if (o.type === 'opening') {
+        const onEdge = { N: oz === 0, S: oz + parsed.d === D, W: ox === 0, E: ox + parsed.w === W }[o.wall];
+        if (!onEdge) fail(`room "${r.id}": the opening in wall ${o.wall} would no longer be on an outer wall`);
+        const along = o.wall === 'N' || o.wall === 'S' ? ox : oz;
+        objects.push({ ...o, from: o.from + along, to: o.to + along });
+      } else if (o.type !== 'port' && o.type !== 'water') {
+        if (o.type === 'windowRow') {
+          const [x, z] = o.cell, outer = { N: z === parsed.d - 1 && oz + parsed.d !== D, S: z === 0 && oz !== 0, W: x === parsed.w - 1 && ox + parsed.w !== W, E: x === 0 && ox !== 0 }[o.side];
+          if (outer) fail(`room "${r.id}": a windowRow in an outer wall would end against another room`);
+        }
+        objects.push(MOVE[o.type](o, off, u));
+      }
+    }
+    const set = own.join('|');
+    ruleList ??= own;
+    rules.add(set);
+  }
+  if (rules.size > 1) fail('"band" and "rim" cover a whole room: every room must have the same ones');
+  objects.push(...ruleList.map((s) => JSON.parse(s)));
+  if (suns.size > 1) fail('the rooms have different suns');
+  for (const dir of suns) objects.push({ type: 'sun', dir: JSON.parse(dir) });
+  levels.slice(1).forEach((level, i) => objects.push({ type: 'water', id: 'bcdefghijklmnopqrstuvwxyz'[i], level }));
+
+  // connections: one doorway from the first port's wall through both walls
+  for (const { A } of links) {
+    const { room: { parsed, off: [ox, oz] }, p } = A;
+    const cell = { E: [parsed.w - 1, p.from], W: [0, p.from], S: [p.from, parsed.d - 1], N: [p.from, 0] }[p.wall];
+    objects.push({ type: 'doorway', cell: shiftCell(cell, [ox, oz]), side: { E: 'W', W: 'E', S: 'N', N: 'S' }[p.wall], width: p.width, height: p.height });
+  }
+  // the water of a port cell is the water of the cell inside it
+  for (const { A, B } of links) {
+    for (const { room: { parsed, off: [ox, oz] }, p } of [A, B]) {
+      for (let c = p.from; c < p.to; c++) {
+        const alongX = p.wall === 'N' || p.wall === 'S';
+        const x = alongX ? c : p.wall === 'W' ? 0 : parsed.w - 1, z = alongX ? (p.wall === 'N' ? 0 : parsed.d - 1) : c;
+        water[oz + z][ox + x] = water[oz + z - p.dir[1]][ox + x - p.dir[0]];
+      }
+    }
+  }
+
+  // the water grid is always written: a wall cell of the plan may be dry floor once its doorway is carved
+  const grids = { plan: plan.map((row) => row.join('')), floor: floor.map((row) => row.join('')), water: water.map((row) => row.join('')) };
+  const out = { id, format: 2, unit: u, ceiling: first.ceiling, floorStep: first.floorStep, waterLevel: first.waterLevel, grids, objects };
+  if (list[0].src.fog) out.fog = list[0].src.fog;
+  return JSON.stringify(out);
+}
+
+// the room of a sheet: sheet.room (one file), or sheet.assembly (several joined). readRoom(id) gives the text of a room file.
+export async function loadSheetRoom(sheet, readRoom) {
+  const a = sheet.assembly;
+  if ((sheet.room === undefined) === (a === undefined)) throw new Error('sheet: give exactly one of "room" and "assembly"');
+  if (a === undefined) return parseRoom(await readRoom(sheet.room));
+  if (typeof a?.id !== 'string' || !a.id || !Array.isArray(a.rooms)) throw new Error('sheet: "assembly" needs "id" and a list "rooms"');
+  const entries = [];
+  for (const r of a.rooms) entries.push({ id: r.id, text: await readRoom(r.room) });
+  return parseRoom(joinRooms(a.id, entries, a.connections));
+}
