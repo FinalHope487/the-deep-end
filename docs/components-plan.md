@@ -79,22 +79,18 @@ Only items 2, 24 and 35 need the user in person.
 
 ## 2a. Order of work
 
-Items in one step can run in one round or in parallel.
+One step = one owner. The next step starts when the step before it is done. This order has the fewest handoffs (user, 2026-12-10). Done items are listed in `STATE.md`.
 
-| Step | Items | Why here |
-|---|---|---|
-| 1 | 5, 6, 7, 31 | They do not depend on the light. The gallery room holds the evidence for each later component. |
-| 2 | 28 | Layer views need the face tags (5). The user uses them to choose the light and to judge water. (User, 2026-11-17) |
-| 3 | 2, 34, 32 | The light choice. Water colour depends on it. The light must also hold across two joined rooms (34). |
-| 4 | 3, 4, 33 | They change the room format. Do them before components that touch water. |
-| 5 | 8, 9, 10, 11 | Dry shape components. They can start after step 1. |
-| 6 | 30, then 35 | The first check that the vocabulary and the format can make a picture. Then the first check of joined rooms. |
-| 7 | 12 to 20, 38, 39 | The other shape components, and the gaps found by item 30. |
-| 8 | 25, 26, 27, 36, then 21, 22, 23 | Light details, then water. Gloss (36) needs the light and the material (3). |
-| 9 | 24 | The user tunes the final water look. |
-| 10 | 29 | All pictures. |
+| Step | Owner | Items, in order | Why here |
+|---|---|---|---|
+| 1 | Sonnet + ChatGPT | 5; 28; 3, 4, 33 (one format change); 37; 38, 39; the item 2 test (three methods, four views) with the item 34 scene; 35; 12, 19 | Every design exists. 28, 3, 4 and 33 need 5. 37 needs 3. 12 and 19 need 4. 35 needs 33. The light test needs 28 for the layer views. |
+| 2 | User | Choose the light (2); judge the joined rooms (35) | Only the user chooses and accepts. |
+| 3 | Opus | 32; 16; 36; the design of 25 | 16 needs 5. 36 needs 3 and the light. 25 follows the light choice. 32 can also run in parallel with step 1. |
+| 4 | Sonnet + ChatGPT | 25 | Built from the step 3 design. |
+| 5 | User | Tune the final water look (24) | The water colour depends on the light and the lamps. |
+| 6 | Opus | 29 | All pictures, with every component. The user judges each one. |
 
-Parked: movement feel, K13, K14, reuse in the game.
+Item 1 (phone frame time) is not in the order: the user measures it at any time.
 
 ## 3. Evidence for a component
 
