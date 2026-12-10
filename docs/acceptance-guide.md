@@ -2,6 +2,10 @@
 
 讀者：user。只列要人看才能判斷的項目。每一項寫：在哪裡看、跟什麼比、要看什麼、回報什麼。項目清單與完成紀錄在 `ROADMAP.md`〈已做完，等 user 驗收〉；驗收後由 agent 刪掉那一列。
 
+## 一頁看完：驗收總覽
+
+`workbench/out/acceptance/index.html`：每項一組截圖、參考圖、要看什麼，截圖下的「開來看」直接開那個場景（要先跑下面第 1 步的伺服器）。重產：`node workbench/acceptance.mjs`；只重拍某幾項：`node workbench/acceptance.mjs 16 36`。項目與文字在 `workbench/acceptance.mjs` 的 `ITEMS`，和本檔一起改。
+
 ## 怎麼打開
 
 1. 在專案根目錄跑 `node workbench/serve.mjs`。
