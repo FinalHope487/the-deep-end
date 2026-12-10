@@ -86,6 +86,16 @@ function split(poly, f) {
   return [lo, hi];
 }
 
+// item 40: one seed per flat axis-aligned plane, so facing walls do not repeat each other's shades. Columns, curves and slopes share seed 0.
+function planeSeed(poly, n) {
+  if (poly[0][8]) return 0;
+  for (let axis = 0; axis < 3; axis++) {
+    if (Math.abs(n[axis]) < 1 - 1e-6 || poly.some((p) => Math.abs(p[axis] - poly[0][axis]) > 1e-6)) continue;
+    return (Math.imul(Math.round(poly[0][axis] * 1e5), 0x9e3779b1) ^ Math.imul(axis, 0x85ebca6b)) & 0xffffff;
+  }
+  return 0;
+}
+
 // surf: the mesh of buildSurfaces (uv in tile units of mat.tileSize). Returns the same arrays plus grout (width in tile units), groutCol
 // and finish (name per vertex).
 export function applyFinishes(room, surf, mat) {
@@ -142,16 +152,19 @@ export function applyFinishes(room, surf, mat) {
 
   const out = { pos: [], nor: [], uv: [], col: [], idx: [], cls: [], grout: [], groutCol: [], finish: [], water: [], rough: [], mottle: [], mottleSize: [] };
   const seen = new Map();
-  const vertex = (p, name, cls, level) => { // p = [x, y, z, nx, ny, nz, s, t, tiles around (0: no seam)]
-    const key = `${name}|${cls}|${level}|${p.map((v) => v.toFixed(5)).join()}`;
+  const vertex = (p, name, cls, level, seed) => { // p = [x, y, z, nx, ny, nz, s, t, tiles around (0: no seam)]
+    const f = finishes[name], tile = isTile(f), k = tile ? mat.tileSize / f.tileSize : 1;
+    const vary = room.format === 2 && tile ? f.tileVariation ?? 0 : 0; // item 40
+    const key = `${name}|${cls}|${level}|${p.map((v) => v.toFixed(5)).join()}${vary > 0 ? `|${seed}` : ''}`;
     let i = seen.get(key);
     if (i !== undefined) return i;
-    const f = finishes[name], tile = isTile(f), k = tile ? mat.tileSize / f.tileSize : 1;
     i = out.pos.length / 3;
     const ks = p[8] ? Math.max(1, Math.round(p[8] * k)) / p[8] : k; // a column keeps a whole number of tiles around its seam
     out.pos.push(p[0], p[1], p[2]); out.nor.push(p[3], p[4], p[5]); out.uv.push(tile ? p[6] * ks : 0.5, tile ? p[7] * k : 0.5); // no grout: the middle of a tile
     out.col.push(...f.colour); out.cls.push(cls); out.grout.push(tile ? f.groutWidth / f.tileSize : 0); out.groutCol.push(...(tile ? f.groutColour : [1, 1, 1]));
     const [r, m, s] = surfaceOf(f); out.rough.push(r); out.mottle.push(m); out.mottleSize.push(s); out.finish.push(name); out.water.push(level);
+    if (vary > 0 && !out.tileVar) { out.tileVar = new Array(i).fill(0); out.tileSeed = new Array(i).fill(0); } // only a varied finish makes the arrays
+    if (out.tileVar) { out.tileVar.push(vary); out.tileSeed.push(vary > 0 ? seed : 0); }
     seen.set(key, i);
     return i;
   };
@@ -166,7 +179,8 @@ export function applyFinishes(room, surf, mat) {
       // the water the face looks at (item 4, caustics); dry faces get a level far below the room
       const l = levelOver(mean(0) + mean(3) * 1e-4 * room.unit, mean(2) + mean(5) * 1e-4 * room.unit);
       const level = !room.waterGrid ? room.waterLevel : l > -Infinity ? l : -1000; // one water: the plain level, no extra vertices
-      const v = poly.map((p) => vertex(p, name, cls, level));
+      const seed = planeSeed(poly, [mean(3), mean(4), mean(5)]);
+      const v = poly.map((p) => vertex(p, name, cls, level, seed));
       for (let k = 1; k + 1 < v.length; k++) if (v[0] !== v[k] && v[k] !== v[k + 1] && v[0] !== v[k + 1]) out.idx.push(v[0], v[k], v[k + 1]);
     }
   }

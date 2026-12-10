@@ -2546,6 +2546,42 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   report('port', 'portsMatch: water levels 9 mm apart do not join', !portsMatch(a, { ...b, water: 0.309 }).ok, '');
   report('port', 'a port room builds finite surfaces and the world answers at the mouth', mesh.pos.every(Number.isFinite) && Number.isFinite(world.groundHeight(0.1, 1.5)), `${mesh.pos.length / 3} vertices`);
 }
+// item 40: colour variation per tile
+{
+  const { checkPreset } = await import('./js/params.js');
+  const src = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'finish-demo.room.json'), 'utf8'));
+  const mat = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'material', 'finish-demo.json'), 'utf8'));
+  const tileF = { colour: [0.5, 0.5, 0.5], tileSize: 0.2, groutWidth: 0.01, groutColour: [1, 1, 1] };
+  const ok = (f) => checkPreset('material', { finishes: { a: f } }).length === 0;
+  report('tile', 'tileVariation is 0..1 on a tile finish only', ok({ ...tileF, tileVariation: 0.4 }) && ok({ ...tileF, kind: 'tile', tileVariation: 1 }) && !ok({ ...tileF, tileVariation: 1.01 }) && !ok({ ...tileF, tileVariation: -0.01 }) && !ok({ ...tileF, tileVariation: '0.4' }) && !ok({ kind: 'metal', colour: [1, 1, 1], roughness: 0.4, tileVariation: 0.4 }), '');
+  const withPool = (v) => ({ ...mat, finishes: { ...mat.finishes, pool: { ...mat.finishes.pool, ...(v === undefined ? null : { tileVariation: v }) } } });
+  const room = () => { const r = JSON.parse(JSON.stringify(src)); r.objects.push({ type: 'column', shape: 'round', center: [2, 6], height: 2, baseSize: 0.7, topSize: 0.7 }, { type: 'finish', x: [1, 2], z: [5, 6], classes: ['column'], name: 'pool' }); return parseRoom(JSON.stringify(r)); };
+  const absent = buildSurfaces(room(), withPool()), zero = buildSurfaces(room(), withPool(0)), on = buildSurfaces(room(), withPool(0.4));
+  report('tile', 'absent or 0: no variation arrays and the same mesh', !absent.tileVar && !zero.tileVar && ['pos', 'uv', 'col', 'idx'].every((k) => JSON.stringify(absent[k]) === JSON.stringify(zero[k])), '');
+  const n = on.pos.length / 3;
+  report('tile', 'on: one variation and one seed per vertex, only the varied finish has a value', on.tileVar?.length === n && on.tileSeed?.length === n && on.idx.length === absent.idx.length && on.finish.every((f, i) => on.tileVar[i] === (f === 'pool' ? 0.4 : 0)) && on.tileSeed.every((s) => Number.isInteger(s) && s >= 0 && s <= 0xffffff), `${n} vertices`);
+  const planes = new Map();
+  let column = 0, columnSeeded = 0;
+  for (let t = 0; t < on.idx.length; t += 3) {
+    const v = [on.idx[t], on.idx[t + 1], on.idx[t + 2]];
+    if (on.finish[v[0]] !== 'pool') continue;
+    if (on.cls[v[0]] === FACE.column) { column++; if (v.some((i) => on.tileSeed[i] !== 0 && Math.abs(on.nor[3 * i + 1]) < 0.5)) columnSeeded++; continue; }
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(on.nor[3 * v[0] + a]) < 0.999) continue;
+      const key = `${a}:${on.pos[3 * v[0] + a].toFixed(4)}`;
+      if (!planes.has(key)) planes.set(key, new Set());
+      v.forEach((i) => planes.get(key).add(on.tileSeed[i]));
+    }
+  }
+  const seeds = [...planes.values()];
+  report('tile', 'one seed per plane, and different planes of the pool get different seeds', seeds.length >= 5 && seeds.every((s) => s.size === 1) && new Set(seeds.map((s) => [...s][0])).size === seeds.length, `${seeds.length} planes`);
+  report('tile', 'a round column keeps seed 0', column > 0 && columnSeeded === 0, `${column} triangles`);
+  const plain = JSON.parse(JSON.stringify(src)); delete plain.format; plain.objects = plain.objects.filter((o) => !['finish', 'band', 'rim'].includes(o.type));
+  plain.objects.push({ type: 'column', shape: 'square', center: [2, 6], height: 2, baseSize: 0.7, topSize: 0.7 });
+  const s1 = buildSurfaces(parseRoom(JSON.stringify(plain)), { ...mat, componentFinish: { column: 'big' }, finishes: { big: { ...tileF, tileVariation: 0.5 } } });
+  report('tile', 'a format 1 room with a component tile finish gets no variation', !!s1.grout && s1.finish.includes('big') && !s1.tileVar, '');
+}
+
 // item 3 (room format 2): material per surface
 {
   const { FACE_NAMES } = await import('./js/room.js');

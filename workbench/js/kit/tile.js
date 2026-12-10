@@ -39,8 +39,16 @@ export function createTileMaterial(p, perFace = false) {
 // vUv counts tiles, so the grout line is where its fraction is near 0 or 1. Far away the lines are thinner than a pixel and the
 // mask turns into its mean. The same mask is the height of the grout relief (bump as in the textured material).
 export function patchGrout(sh, bump) {
-  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGrout; attribute vec3 aGroutCol; varying float vGrout; varying vec3 vGroutCol;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrout = aGrout; vGroutCol = aGroutCol;');
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+attribute float aGrout; attribute vec3 aGroutCol; varying float vGrout; varying vec3 vGroutCol;
+#ifdef TILE_VAR
+attribute float aTileVar, aTileSeed; flat varying float vTileVar, vTileSeed;
+#endif`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+vGrout = aGrout; vGroutCol = aGroutCol;
+#ifdef TILE_VAR
+vTileVar = aTileVar; vTileSeed = aTileSeed;
+#endif`);
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying float vGrout; varying vec3 vGroutCol;
 float tileMask(vec2 uv, float width) {
@@ -49,8 +57,22 @@ float tileMask(vec2 uv, float width) {
   vec2 line = smoothstep(vec2(h) - fw * 0.5, vec2(h) + fw * 0.5, d);
   vec2 m = mix(line, vec2(1.0 - 2.0 * h), clamp(fw - 0.5, 0.0, 1.0));
   return m.x * m.y;
-}`)
-    .replace('#include <color_fragment>', '#include <color_fragment>\nfloat tileM = tileMask(vUv, vGrout);\ndiffuseColor.rgb *= mix(vGroutCol, vec3(1.0), tileM);')
+}
+#ifdef TILE_VAR
+flat varying float vTileVar, vTileSeed;
+// item 40: one shade per tile (PCG 3D hash of the tile and its plane); fades to 1 where a tile is smaller than a pixel
+float tileShade(vec2 uv) {
+  ivec2 cell = ivec2(floor(uv));
+  uvec3 h = uvec3(uint(cell.x), uint(cell.y), uint(int(vTileSeed))) * 1664525u + 1013904223u;
+  h.x += h.y * h.z; h.y += h.z * h.x; h.z += h.x * h.y;
+  h ^= h >> 16u;
+  h.x += h.y * h.z; h.y += h.z * h.x; h.z += h.x * h.y;
+  float s = 1.0 + vTileVar * (float(h.x & 0xffffu) / 65535.0 - 0.5);
+  vec2 fw = fwidth(uv);
+  return mix(s, 1.0, clamp(max(fw.x, fw.y) - 0.5, 0.0, 1.0));
+}
+#endif`)
+    .replace('#include <color_fragment>', '#include <color_fragment>\nfloat tileM = tileMask(vUv, vGrout);\n#ifdef TILE_VAR\ndiffuseColor.rgb *= mix(vGroutCol, vec3(tileShade(vUv)), tileM);\n#else\ndiffuseColor.rgb *= mix(vGroutCol, vec3(1.0), tileM);\n#endif')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 { vec2 dH = vec2(dFdx(tileM), dFdy(tileM)) * ${bump.toFixed(3)};
   vec3 sx = normalize(dFdx(-vViewPosition)), sy = normalize(dFdy(-vViewPosition)), r1 = cross(sy, normal), r2 = cross(normal, sx);

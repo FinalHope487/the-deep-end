@@ -157,6 +157,8 @@ async function boot() {
       }
       const painted = !!surf.rough && surf.rough.some((r) => r >= 0); // item 37: a component with its own roughness or mottle
       if (painted) for (const [a, v] of [['aRough', surf.rough], ['aMottle', surf.mottle], ['aMottleSize', surf.mottleSize]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
+      const varied = !!surf.tileVar?.some((v) => v > 0); // item 40: a shade per tile
+      if (varied) for (const [a, v] of [['aTileVar', surf.tileVar], ['aTileSeed', surf.tileSeed]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       geo.setIndex(surf.idx);
       let lightTex = null;
       if (lightmap) { // method 2: every triangle corner gets its own place in the light texture
@@ -170,6 +172,7 @@ async function boot() {
         lightTex.needsUpdate = true;
       }
       const tile = createTileMaterial(matP, perFace);
+      if (varied) tile.defines.TILE_VAR = '';
       if (mesh.live) { scene.remove(mesh.live); mesh.live.traverse((o) => o.dispose?.()); mesh.live = null; }
       if (live && at('sun')) { mesh.live = liveLamps(live.samples); scene.add(mesh.live); }
       mesh.corner?.dispose();
@@ -194,7 +197,7 @@ async function boot() {
         patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}`;
+      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.lightTex?.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert; mesh.lightTex = lightTex;
       mesh.room = new THREE.Mesh(geo, tile);
