@@ -143,6 +143,21 @@ export function createPanel(hooks) {
     const resetAll = el('button', { textContent: 'reset all' });
     resetAll.addEventListener('click', () => { replaceIn(look[kind], loaded[kind]); refreshKind(kind); schedule(kind); });
     d.append(el('div', { className: 'bar' }, sel, resetAll, ...exportBar(kind)));
+    for (const c of (hooks.choices || []).filter((x) => x.kind === kind)) { // a setting of the viewer, not a preset value
+      const pick = el('select', {}, ...c.options.map(([value, text]) => el('option', { value, textContent: text })));
+      pick.value = c.get();
+      let pending = 0;
+      pick.addEventListener('change', () => {
+        const want = pick.value;
+        say(`${c.label}: working...`);
+        clearTimeout(pending); // only the last choice runs
+        pending = setTimeout(() => { // after the message is on screen: the rebuild can block for seconds
+          try { const ms = c.set(want); say(`${c.label}: ${(ms / 1000).toFixed(1)} s`); } catch (err) { say(String(err.message || err)); }
+          pick.value = c.get();
+        }, 50);
+      });
+      d.append(el('div', { className: 'bar' }, el('span', { textContent: c.label }), pick));
+    }
     rows[kind] = {};
     for (const [group, entries] of groupsOf(PARAMS[kind])) {
       d.append(el('h4', { textContent: group }));

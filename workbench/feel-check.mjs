@@ -1933,6 +1933,13 @@ const rayHit = (m, o, d, tmax) => {
   const src = fs.readFileSync(path.join(here, 'js', 'kit', 'finish.js'), 'utf8');
   report('bloom', 'the frame copy selects texture unit 0 first', /state\.activeTexture\(renderer\.getContext\(\)\.TEXTURE0\);\s*renderer\.copyFramebufferToTexture/.test(src), '');
 }
+// ---- light method switch (user, 2026-12-10) ----
+{
+  const src = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+  const build = src.slice(src.indexOf('function build(kinds)'), src.indexOf("build(new Set(['light', 'water', 'material']))"));
+  report('method', 'the live lamps of method 1 are added and removed inside build, so a switch cannot light them twice', build.includes('mesh.lamps = liveLamps(') && build.includes('scene.remove(mesh.lamps)') && src.split('liveLamps(lampSamples').length === 2, '');
+  report('method', 'wb.method, wb.view and wb.vertices are read at the time of asking', /Object\.defineProperties\(wb, \{ vertices:.*view:.*method:/.test(src), '');
+}
 // ---- 29: deep water tint (item 22) ----
 {
   const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');

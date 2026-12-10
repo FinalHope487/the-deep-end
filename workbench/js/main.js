@@ -74,7 +74,8 @@ async function boot() {
   checkLight();
 
   // item 2 (light test): the method and its low-cost form; "legacy" (the default) is the bench as it always was
-  const method = q.get('method') ?? sheet.method ?? 'legacy', quality = q.get('quality') ?? 'full';
+  let method = q.get('method') ?? sheet.method ?? 'legacy'; // switchable while running (setMethod)
+  const quality = q.get('quality') ?? 'full';
   if (!['legacy', 'm1', 'm2', 'm3'].includes(method)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${method}"`);
   if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
   const lamps = mergeLamps(sheet.lamps, room.lamps); // item 25: sheet and room together; every one has its mark
@@ -133,7 +134,7 @@ async function boot() {
       // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
       if ((method === 'm1' || method === 'm2') && !(light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
       const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(lightingLamps), LIGHTMAP_FORMS[quality]) : null;
-      if (lightmap) window.__lightStats = lightmap.stats;
+      window.__lightStats = lightmap?.stats; // none after a switch away from the light texture
       // method 3: no gather at all; every light is live, one ambient value stands for the bounces
       let live = null;
       if (method === 'm3') {
@@ -217,6 +218,9 @@ async function boot() {
       mesh.shell = new THREE.Mesh(shellGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
       mesh.shell.castShadow = true; mesh.shell.receiveShadow = false; mesh.shell.renderOrder = -2;
       scene.add(mesh.shell);
+      // method 1: the lamps as live lights (the low form has the gathered light only)
+      if (mesh.lamps) { scene.remove(mesh.lamps); mesh.lamps.traverse((o) => o.dispose?.()); mesh.lamps = null; }
+      if (method === 'm1' && quality === 'full' && lightingLamps.length && at('sun')) { mesh.lamps = liveLamps(lampSamples(lightingLamps)); scene.add(mesh.lamps); }
     }
     if (lightChanged && at('sun')) {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
@@ -235,7 +239,6 @@ async function boot() {
   build(new Set(['light', 'water', 'material']));
   const marks = lamps.length ? lampMarks(lamps) : null;
   if (marks) scene.add(marks);
-  if (method === 'm1' && quality === 'full' && lightingLamps.length && at('sun')) scene.add(liveLamps(lampSamples(lightingLamps))); // the low form: gathered light only
   // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
   const finish = createFinish(renderer);
   function renderMain() {
@@ -276,6 +279,27 @@ async function boot() {
     return performance.now() - t0;
   }
 
+  // The light method, switched in place: the room, its light data and the water are built again. A method that does not fit the
+  // light preset leaves the old one on screen.
+  function setMethod(next) {
+    if (!['legacy', 'm1', 'm2', 'm3'].includes(next)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${next}"`);
+    if (next === method) return 0;
+    // the one known misfit is refused before anything is touched
+    if ((next === 'm1' || next === 'm2') && !(look.light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
+    const prev = method;
+    method = next;
+    let ms;
+    try { ms = apply(new Set(['light'])); } catch (err) {
+      method = prev;
+      try { apply(new Set(['light'])); } catch (again) { throw new Error(`light method ${next} failed (${err.message}); going back to ${prev} failed too (${again.message}): reload the page`, { cause: err }); }
+      throw err;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('method', method);
+    history.replaceState(null, '', url);
+    return ms;
+  }
+
   const walker = createWalker(camera, renderer.domElement, room, look.feel);
   const cameraName = q.get('camera') ?? 'main';
   if (!Object.hasOwn(room.cameras, cameraName)) throw new Error(`room "${room.id}": unknown camera "${cameraName}" (known: ${Object.keys(room.cameras).join(', ')})`);
@@ -299,7 +323,7 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
 
   Object.assign(wb, {
-    room, sheet, stage: STAGE, get vertices() { return mesh.vertices; }, camera, look, apply, ids, loadPreset, setView, get view() { return view; },
+    room, sheet, stage: STAGE, camera, look, apply, ids, loadPreset, setView, setMethod,
     glRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     // render cost per frame, measured back to back with a GPU sync (not capped by the display refresh)
     measure(n = 300, warm = 30) {
@@ -313,6 +337,8 @@ async function boot() {
     },
     still(t = 4.0) { simTime = t; frame(0); sync(); return renderer.domElement.toDataURL('image/png'); },
   });
+  // defined here, not in the object above: Object.assign would copy the value a getter had at that moment
+  Object.defineProperties(wb, { vertices: { get: () => mesh.vertices }, view: { get: () => view }, method: { get: () => method } });
   wb.ready = true;
 
   if (!SHOT) {
@@ -325,6 +351,8 @@ async function boot() {
       panel = await createPanel({
         look, ids, apply, loadPreset,
         listPresets: () => getJSON('/presets.json'),
+        // the user keeps methods 1 and 2 (2026-12-10); the method the page started with stays selectable
+        choices: [{ kind: 'light', label: 'light method', get: () => method, set: setMethod, options: [...new Set([method, 'm1', 'm2'])].map((id) => [id, { legacy: 'legacy', m1: '1 (live lamps)', m2: '2 (light texture)', m3: '3 (all live)' }[id]]) }],
         diag: { stats: stats.visible, ...(at('final') ? { view } : {}) }, onDiag: (key, v) => { if (key === 'stats') stats.setVisible(v); else if (key === 'view') setView(v); },
         legend: Object.entries(FACE_COLORS),
         setActive: (on) => { if (walkWanted) (on ? walker.enable() : walker.disable()); },
