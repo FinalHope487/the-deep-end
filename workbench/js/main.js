@@ -68,7 +68,9 @@ async function boot() {
   };
   checkLight();
 
-  const size = SHOT ? { x: 888, y: 900 } : { x: innerWidth, y: innerHeight };
+  const aspect = sheet.view?.aspect; // item 39: same limits as shots.mjs
+  if (aspect !== undefined && !(typeof aspect === 'number' && aspect >= 0.5 && aspect <= 2.4)) throw new Error('sheet: "view.aspect" must be a number from 0.5 to 2.4');
+  const size = SHOT ? { x: aspect === undefined ? 888 : Math.round(900 * aspect), y: 900 } : { x: innerWidth, y: innerHeight };
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(1);
   renderer.setSize(size.x, size.y);
@@ -81,7 +83,9 @@ async function boot() {
   renderer.domElement.id = 'view';
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(70, size.x / size.y, 0.05, 500);
+  const fov = sheet.view?.fov ?? 70; // item 39: a sheet may frame like its reference picture ("view": { "aspect", "fov" })
+  if (!(typeof fov === 'number' && fov >= 20 && fov <= 110)) throw new Error('sheet: "view.fov" must be a number from 20 to 110');
+  const camera = new THREE.PerspectiveCamera(fov, size.x / size.y, 0.05, 500);
 
   // build(kinds): (re)builds what depends on the preset kinds in `kinds`.
   //   light: sky, room light, sun, water. material: room surfaces and light. water: water.

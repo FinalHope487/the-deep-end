@@ -303,8 +303,21 @@ export function buildSurfaces(room, mat) {
       const inner = n === 0 ? 1 : -1; // the face that looks at the other upright
       faceCut(b, lat, inner, FACE.ladder, rungCuts); faceOf(b, lat, -inner, FACE.ladder);
       faceOf(b, dep, toLow, FACE.ladder); faceCut(b, dep, toWall, FACE.ladder, bracketCut);
-      faceOf(b, 'y', 1, FACE.ladder);
+      if (!r.hoop) faceOf(b, 'y', 1, FACE.ladder);
     });
+    for (const b of r.legs) for (const ax of ['x', 'z']) for (const sd of [-1, 1]) faceOf(b, ax, sd, FACE.ladder);
+    if (r.hoop) { // the half circles, from the upright (angle 0) over to the leg (angle 180 degrees)
+      const { c, nc, sg, dc, R, t, y, spans } = r.hoop, N = 10;
+      const P = (s, a, rad) => { const d = dc - R + rad * Math.cos(a), h = y + rad * Math.sin(a); return r.ns ? [c + s, h, nc + sg * d] : [nc + sg * d, h, c + s]; };
+      const radial = (a, out) => (r.ns ? [0, out * Math.sin(a), out * sg * Math.cos(a)] : [out * sg * Math.cos(a), out * Math.sin(a), 0]);
+      const strip = (p0, p1, p2, p3, n) => { flatTri(p0, p1, p2, n, FACE.ladder); flatTri(p0, p2, p3, n, FACE.ladder); };
+      for (const [s0, s1] of spans) for (let k = 0; k < N; k++) {
+        const a = (Math.PI * k) / N, b = (Math.PI * (k + 1)) / N, m = (a + b) / 2, hi = R + t / 2, lo = R - t / 2;
+        strip(P(s0, a, hi), P(s1, a, hi), P(s1, b, hi), P(s0, b, hi), radial(m, 1));
+        strip(P(s0, a, lo), P(s1, a, lo), P(s1, b, lo), P(s0, b, lo), radial(m, -1));
+        for (const [s, sd] of [[s0, -1], [s1, 1]]) strip(P(s, a, lo), P(s, a, hi), P(s, b, hi), P(s, b, lo), r.ns ? [sd, 0, 0] : [0, 0, sd]);
+      }
+    }
     for (const b of r.steps) { faceOf(b, dep, toLow, FACE.ladder); faceOf(b, dep, toWall, FACE.ladder); faceOf(b, 'y', 1, FACE.ladder); faceOf(b, 'y', -1, FACE.ladder); }
     for (const b of r.brackets) { faceOf(b, lat, 1, FACE.ladder); faceOf(b, lat, -1, FACE.ladder); faceOf(b, 'y', 1, FACE.ladder); faceOf(b, 'y', -1, FACE.ladder); }
   }

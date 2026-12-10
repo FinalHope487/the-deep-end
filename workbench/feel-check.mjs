@@ -2164,6 +2164,19 @@ const rayHit = (m, o, d, tmax) => {
   { const M = causticMean(); let s = 0, n = 0, seed = 4242; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let i = 0; i < 60000; i++) { s += causticPattern(rnd() * 300 + 700, rnd() * 300, rnd() * 80 + 5) / M; n++; }
     report('caustics', 'the pattern keeps the mean: c / mean(c) over an independent sample is within 3 % of 1, so k = mix(1, c/mean, a) keeps the sun light on average', Math.abs(s / n - 1) < 0.03, `ratio ${(s / n).toFixed(4)}`); }
+  // item 38: ladder grab rails bend back over the deck
+  { const txt = fs.readFileSync(path.join(here, 'rooms', 'pool1-grab.room.json'), 'utf8');
+    const load = (grab) => { try { const j = JSON.parse(txt); const l = j.objects.find((o) => o.type === 'ladder'); if (grab === null) delete l.grab; else l.grab = grab; return { room: parseRoom(JSON.stringify(j)), msg: '' }; } catch (e) { return { room: null, msg: e.message }; } };
+    const a = load(null).room, b = load(0.45).room, mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 };
+    const la = a.ladders[0], lb = b.ladders[0], ys = (r) => { const s = buildSurfaces(r, mat); return Math.max(...s.cls.flatMap((c, i) => (c === FACE.ladder ? [s.pos[3 * i + 1]] : []))); };
+    report('rails', 'grab: two legs on the deck behind the edge, the footprint reaches back to them, and the bend rises half the reach above handHeight', la.legs.length === 0 && lb.legs.length === 2 && lb.legs.every((g) => g.y0 === lb.highY && g.z1 < 2.5) && lb.bounds.z0 < la.bounds.z0 && Math.abs(ys(b) - (lb.topY + 0.225 + 0.03)) < 1e-3 && Math.abs(ys(a) - la.topY) < 1e-6, `${lb.legs.map((g) => g.z1)} ${ys(a)} ${ys(b)}`);
+    const w = createWorld(b), w0 = createWorld(a);
+    report('rails', 'grab: a body on the deck is stopped at the leg', w.blocked(9.08, 2.2, w.groundHeight(9.08, 2.2), 0.05, 0.2, 1.7) === true && w0.blocked(9.08, 2.2, w0.groundHeight(9.08, 2.2), 0.05, 0.2, 1.7) === false, '');
+    const solids = (r) => [...r.ladderCells.values()].flat(), over = (r, y) => solids(r).some((s) => s.y1 > y);
+    report('rails', 'grab: the bend and the legs stop the light too', over(b, lb.topY + 0.2) && !over(a, la.topY + 1e-6) && lb.legs.every((g) => solids(b).includes(g)), '');
+    const bad = [load(0.1).msg, load(3).msg];
+    report('rails', 'grab outside leg-behind-the-edge .. one cell of deck is an error naming the field', bad.every((x) => /field "grab"/.test(x)), bad.join(' | '));
+  }
   // item 37: component finishes
   { const base = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 };
     const load = (f) => { const j = JSON.parse(JSON.stringify(base)); f?.(j); try { return { room: parseRoom(JSON.stringify(j)), msg: '' }; } catch (e) { return { room: null, msg: e.message }; } };

@@ -58,6 +58,8 @@ Material per surface (item 3, format 2). The room says where a finish goes; the 
 
 **Component finishes (item 37).** Columns and blocks keep the wall tile. Grilles, railings and ladders are `metal`, spiral stairs `plain` (this changes rooms that have them, also in format 1). A material preset may set `componentFinish` (class `column`, `prop`, `spiralStair`, `railing`, `ladder` -> finish name) and finish entries with `kind`: `tile` (default), `plain`, `metal` (`colour`, `roughness`), `stone` (also `mottle`, `mottleSize`). In format 2 one object may set `finish`. Metal gloss waits for item 36.
 
+**Ladder grab rails and picture framing (items 38, 39).** A `ladder` may set `grab` (m): each upright bends back over the deck in a half circle and stands on a leg `grab` behind it (from the leg-behind-the-edge minimum to one cell of deck). A sheet may set `"view": {"aspect": 1.7778, "fov": 60}`: `shots.mjs` renders 900 high and `aspect` wide; `fov` (vertical, degrees, 20..110) applies in the viewer too. Example: `node shots.mjs pool1-grab`.
+
 ## Component gallery
 `rooms/component-gallery.room.json` (sheet `component-gallery`) is the evidence room for each shape component: the left zone is dry, the right zone is in water, and every component stands in both, 16 cells apart.
 - Walk in it: `?sheet=component-gallery`. Open one view: add `&camera=ramp-wet` (any named camera of the room; an unknown name is an error that lists the known ones).

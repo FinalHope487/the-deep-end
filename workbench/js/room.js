@@ -105,8 +105,8 @@ const OBJECTS = {
   // section of every part; standOff is the clear distance from the riser to the uprights. It is a shape that blocks a body; it cannot be climbed.
   ladder: {
     store: 'ladders',
-    fields: { finish: { kind: 'name', default: null, format: 2 }, edge: { kind: 'vec2', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, standOff: { kind: 'positive', required: true }, handHeight: { kind: 'positive', required: true }, rungs: { kind: 'int', required: true } },
-    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), edge: o.edge, side: o.side, width: o.width, thickness: o.thickness, standOff: o.standOff, handHeight: o.handHeight, rungs: o.rungs }),
+    fields: { finish: { kind: 'name', default: null, format: 2 }, edge: { kind: 'vec2', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, standOff: { kind: 'positive', required: true }, handHeight: { kind: 'positive', required: true }, grab: { kind: 'positive', default: undefined }, rungs: { kind: 'int', required: true } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), edge: o.edge, side: o.side, width: o.width, thickness: o.thickness, standOff: o.standOff, handHeight: o.handHeight, rungs: o.rungs, ...(o.grab ? { grab: o.grab } : null) }),
   },
   // A spiral stair (pictures: the spiral stair at the pool): a central core and `steps` treads that wind round it, stepsPerTurn to a turn (so 12 steps at 8 a turn
   // are one and a half turns). The first tread's top is rise above the floor it stands on; every tread is `thickness` thick and the gaps between turns are open
@@ -640,6 +640,15 @@ export function parseRoom(text) {
     r.ns = ns; r.sg = sg; r.lowY = lowY; r.highY = highY; r.topY = topY; r.pitch = pitch;
     r.bounds = box(-W / 2, W / 2, 0, D + t, lowY, topY);
     r.uprights = uprights; r.brackets = brackets; r.steps = steps;
+    r.legs = []; r.hoop = null;
+    if (r.grab !== undefined) { // item 38: each upright bends back over the deck in a half circle and stands on it with a short leg
+      const dc = D + t / 2, R = r.grab / 2, leg = dc - r.grab;
+      if (!(r.grab >= D + t + 0.001 - EPS && r.grab <= u + D + EPS)) fail(`${at}: field "grab" must be from ${+(D + t + 0.001).toFixed(4)} m (the leg stands behind the edge) to ${+(u + D).toFixed(4)} m (one cell of deck), got ${r.grab}`);
+      if (topY + R + t / 2 > room.ceiling - 0.001) fail(`${at}: field "grab": the bend reaches the ceiling`);
+      r.legs = [box(-W / 2, SL1, leg - t / 2, leg + t / 2, highY, topY), box(SR0, W / 2, leg - t / 2, leg + t / 2, highY, topY)];
+      r.hoop = { c, nc, sg, dc, R, t, y: topY, spans: [[-W / 2, SL1], [SR0, W / 2]] };
+      r.bounds = box(-W / 2, W / 2, leg - t / 2, D + t, lowY, topY + R + t / 2);
+    }
     // no overlap (positive area) with a railing, a column's widest section or an earlier ladder
     const over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > EPS && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > EPS;
     room.railings.forEach((o, j) => { if (over(r.bounds, o.bounds)) fail(`${at}: fields "edge" and "width" overlap railing object ${fileIndex.railings[j]}`); });
@@ -650,7 +659,14 @@ export function parseRoom(text) {
         : (cx - Math.max(b.x0, Math.min(b.x1, cx))) ** 2 + (cz - Math.max(b.z0, Math.min(b.z1, cz))) ** 2 < half * half - EPS;
       if (hit) fail(`${at}: fields "edge" and "width" overlap column object ${fileIndex.columns[j]}`);
     });
-    for (const b of [...uprights, ...steps, ...brackets]) {
+    // the grab bend as small boxes, one per drawn segment, so the light is stopped by it too
+    const bend = [];
+    if (r.hoop) for (const [s0, s1] of r.hoop.spans) for (let k = 0; k < 10; k++) {
+      const { dc, R, y } = r.hoop, pts = [k, k + 1].flatMap((i) => [R - t / 2, R + t / 2].map((rad) => [dc - R + rad * Math.cos((Math.PI * i) / 10), y + rad * Math.sin((Math.PI * i) / 10)]));
+      const ds = pts.map((p) => p[0]), hs = pts.map((p) => p[1]);
+      bend.push(box(s0, s1, Math.min(...ds), Math.max(...ds), Math.min(...hs), Math.max(...hs)));
+    }
+    for (const b of [...uprights, ...steps, ...brackets, ...r.legs, ...bend]) {
       const [x0, x1] = cellSpan(b.x0, b.x1, w), [z0, z1] = cellSpan(b.z0, b.z1, room.d); // a generous index: makeSolid compares the real box
       for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const k2 = z * w + x; (room.ladderCells.get(k2) ?? room.ladderCells.set(k2, []).get(k2)).push(b); }
     }

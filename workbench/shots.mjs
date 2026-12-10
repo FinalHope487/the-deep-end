@@ -44,6 +44,11 @@ function startServer() {
 const git = (c) => { try { return execSync(`git ${c}`, { cwd: repo, encoding: 'utf8' }).trim(); } catch { return ''; } };
 const hash = (git('rev-parse --short HEAD') || 'nogit') + (git('status --porcelain -- workbench') ? '+dirty' : '');
 
+// item 39: "view": { "aspect": width / height } in the sheet sets the picture width (height stays 900)
+const aspect = JSON.parse(fs.readFileSync(path.join(here, 'sheets', `${sheet}.json`), 'utf8')).view?.aspect;
+if (aspect !== undefined && !(typeof aspect === 'number' && aspect >= 0.5 && aspect <= 2.4)) { console.error('sheet: "view.aspect" must be a number from 0.5 to 2.4'); process.exit(2); }
+const W = aspect === undefined ? 888 : Math.round(900 * aspect);
+
 const { server, base } = await startServer();
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -65,7 +70,7 @@ if (args.includes('--serve')) {
   const bases = galleryPairs(room.cameras);
   const browser = await chromium.launch({ headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-webgl'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 888, height: 900 }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: W, height: 900 }, deviceScaleFactor: 1 });
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(`[page ${m.type()}]`, m.text()); });
     page.on('pageerror', (e) => console.log('[page exception]', e.message));
     const shots = {};
@@ -81,7 +86,7 @@ if (args.includes('--serve')) {
     }
     const ids = `${sheetJson.room} | light ${sheetJson.light} | water ${sheetJson.water} | material ${sheetJson.material}${sheetJson.finish === undefined ? '' : ` | finish ${sheetJson.finish}`}`;
     const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-    const cell = (cam) => `<div style="width:444px"><img src="${shots[cam]}" style="width:444px;height:450px;display:block"><div style="padding:2px 6px;height:20px">${esc(cam)}</div></div>`;
+    const cell = (cam) => `<div style="width:444px"><img src="${shots[cam]}" style="width:444px;height:${Math.round((444 * 900) / W)}px;display:block"><div style="padding:2px 6px;height:20px">${esc(cam)}</div></div>`;
     const rowsHtml = bases.map((b) => `<div style="display:flex">${cell(`${b}-dry`)}${cell(`${b}-wet`)}</div>`).join('');
     const sheetPage = await browser.newPage({ viewport: { width: 888, height: 600 }, deviceScaleFactor: 1 });
     await sheetPage.setContent(`<!doctype html><body style="margin:0;background:#111"><div id="gallery" style="width:888px;background:#111;color:#fff;font:15px/20px monospace">
@@ -101,7 +106,7 @@ if (args.includes('--serve')) {
 } else {
   const browser = await chromium.launch({ headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-webgl'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 888, height: 900 }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: W, height: 900 }, deviceScaleFactor: 1 });
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(`[page ${m.type()}]`, m.text()); });
     page.on('pageerror', (e) => console.log('[page exception]', e.message));
     await page.goto(`${base}/index.html?sheet=${sheet}&shot=1&stage=${stage}`);
@@ -115,10 +120,10 @@ if (args.includes('--serve')) {
     const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
     const stats = `frame mean ${ft.mean.toFixed(1)} ms  p99 ${ft.p99.toFixed(1)} ms  (render cost, 300 frames)`;
 
-    const cmp = await browser.newPage({ viewport: { width: 1776, height: 960 }, deviceScaleFactor: 1 });
-    await cmp.setContent(`<!doctype html><body style="margin:0;background:#111"><div id="comparison" style="width:1776px;background:#111;color:#fff;font:15px/20px monospace">
-      <div style="display:flex;height:900px"><img id="a" src="${shot}" style="width:888px;height:900px">
-      <div style="width:888px;height:900px;display:flex;align-items:center;justify-content:center;background:#000"><img id="b" src="${base}/${info.ref}" style="width:888px;height:900px;object-fit:contain"></div></div>
+    const cmp = await browser.newPage({ viewport: { width: 2 * W, height: 960 }, deviceScaleFactor: 1 });
+    await cmp.setContent(`<!doctype html><body style="margin:0;background:#111"><div id="comparison" style="width:${2 * W}px;background:#111;color:#fff;font:15px/20px monospace">
+      <div style="display:flex;height:900px"><img id="a" src="${shot}" style="width:${W}px;height:900px">
+      <div style="width:${W}px;height:900px;display:flex;align-items:center;justify-content:center;background:#000"><img id="b" src="${base}/${info.ref}" style="width:${W}px;height:900px;object-fit:contain"></div></div>
       <div style="padding:8px 12px;height:44px">render (left) vs ${esc(info.ref)} (right) | commit ${esc(hash)} | ${esc(when)} | stage ${esc(stage)}<br>${esc(ids)} | ${esc(stats)}</div></div></body>`);
     await cmp.waitForFunction(() => document.getElementById('a').complete && document.getElementById('b').complete && document.getElementById('b').naturalWidth > 0);
     fs.mkdirSync(path.join(here, 'out'), { recursive: true });
