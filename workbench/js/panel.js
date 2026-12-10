@@ -155,6 +155,7 @@ export function createPanel(hooks) {
     return d;
   }
 
+  const diagSet = new Map(); // key -> shows a value that was set from outside the panel
   function diagBlock() {
     const d = el('details', {});
     d.append(el('summary', { textContent: 'diagnostics' }));
@@ -165,6 +166,7 @@ export function createPanel(hooks) {
       if (!(e.key in hooks.diag)) continue; // the viewer does not offer it here
       const r = entryRow(e, null, (v) => { hooks.diag[e.key] = v; hooks.onDiag(e.key, v); showKey(); }, () => {});
       r.set(hooks.diag[e.key]);
+      diagSet.set(e.key, (v) => { hooks.diag[e.key] = v; r.set(v); showKey(); });
       d.append(r.row);
     }
     showKey();
@@ -219,5 +221,5 @@ export function createPanel(hooks) {
   }
   openBtn.addEventListener('click', () => toggle());
   addEventListener('keydown', (ev) => { if (ev.code === 'KeyP' && !/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) toggle(); });
-  return init().then(() => ({ toggle, root }));
+  return init().then(() => ({ toggle, root, setDiag: (key, v) => diagSet.get(key)?.(v) }));
 }

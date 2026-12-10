@@ -247,10 +247,12 @@ async function boot() {
       for (const m of hidden) m.visible = true;
     }
   }
+  let panel = null;
   function setView(next) {
     checkView(next);
     const recompile = surfaceView(view) !== surfaceView(next);
     view = next;
+    panel?.setDiag('view', next); // set from outside the panel (window.__wb.setView)
     if (recompile && mesh.tile) mesh.tile.needsUpdate = true;
     const url = new URL(location.href);
     url.searchParams.set('view', view);
@@ -315,7 +317,7 @@ async function boot() {
       // The panel gets only these hooks: it knows no key, preset id or room id (W-02).
       const walkWanted = at('final');
       const { createPanel } = await import('./panel.js');
-      await createPanel({
+      panel = await createPanel({
         look, ids, apply, loadPreset,
         listPresets: () => getJSON('/presets.json'),
         diag: { stats: stats.visible, ...(at('final') ? { view } : {}) }, onDiag: (key, v) => { if (key === 'stats') stats.setVisible(v); else if (key === 'view') setView(v); },
@@ -323,7 +325,7 @@ async function boot() {
         setActive: (on) => { if (walkWanted) (on ? walker.enable() : walker.disable()); },
       });
     }
-    const loop = (now) => { stats.tick(now); const dt = Math.min(0.1, (now - last) / 1000); last = now; simTime += dt; frame(dt); requestAnimationFrame(loop); };
+    const loop = (now) => { stats.tick(now); const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now; /* the first frame after a long load can carry a time stamp older than `last` */ simTime += dt; frame(dt); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
     const help = document.createElement('div');
     help.style.cssText = 'position:fixed;left:8px;bottom:8px;color:#fff;background:#0008;padding:4px 8px;font:12px sans-serif';

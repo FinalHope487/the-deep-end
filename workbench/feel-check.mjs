@@ -2453,6 +2453,38 @@ const rayHit = (m, o, d, tmax) => {
   }
   report('face', 'main.js puts the classes on the room geometry as aFace', fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8').includes("geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));"), '');
 }
+{
+  // item 5: dedicated checks for the faces that ramps, window mouths and floor openings add
+  { const mat = { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 };
+    const tris = (r) => { const s = buildSurfaces(r, mat), v = (i) => [s.pos[i * 3], s.pos[i * 3 + 1], s.pos[i * 3 + 2]];
+      return Array.from({ length: s.idx.length / 3 }, (_, t) => { const i = [s.idx[t * 3], s.idx[t * 3 + 1], s.idx[t * 3 + 2]], p = i.map(v); return { p, c: [0, 1, 2].map((k) => (p[0][k] + p[1][k] + p[2][k]) / 3), n: [s.nor[i[0] * 3], s.nor[i[0] * 3 + 1], s.nor[i[0] * 3 + 2]], cls: s.cls[i[0]] }; }); };
+    const rooms = fs.readdirSync(path.join(here, 'rooms')).filter((f) => f.endsWith('.json')).map((f) => parseRoom(fs.readFileSync(path.join(here, 'rooms', f), 'utf8')));
+    const sloped = [], flat = [], mouths = [], holes = [], shafts = [];
+    for (const r of rooms) {
+      const u = r.unit, all = tris(r), cell = (c) => [Math.floor(c[0] / u), Math.floor(c[2] / u)];
+      const onRamp = (c) => { const [x, z] = cell(c); return r.ramps.some((m) => x >= m.x0 && x <= m.x1 && z >= m.z0 && z <= m.z1); };
+      for (const t of all) if (t.cls === 1) (onRamp(t.c) && t.n[1] > 0.5 ? sloped : flat).push(t);
+      for (const a of r.windowApertures) {
+        for (const t of all) if (t.p.every((p) => p[0] >= a.x0 - 1e-6 && p[0] <= a.x1 + 1e-6 && p[2] >= a.z0 - 1e-6 && p[2] <= a.z1 + 1e-6 && p[1] >= a.sill - 1e-6 && p[1] <= a.head + 1e-6)) {
+          if (Math.abs(t.n[1]) > 0.9 && t.p.every((p) => Math.abs(p[1] - (t.n[1] > 0 ? a.sill : a.head)) < 1e-6)) mouths.push(t.cls === (t.n[1] > 0 ? 7 : 5));
+        }
+      }
+      for (const [k, o] of r.floorOpeningCells) {
+        const x = (k % r.w) * u, z = Math.floor(k / r.w) * u, bottom = o.bottomY ?? 0;
+        const own = all.filter((t) => t.p.every((p) => p[0] >= x - 1e-6 && p[0] <= x + u + 1e-6 && p[2] >= z - 1e-6 && p[2] <= z + u + 1e-6 && p[1] <= o.floorY + 1e-6 && p[1] >= bottom - 1e-6));
+        // vertical faces on the edge of the cell that look into it (the faces of the neighbouring cells' floor lie outside the heights)
+        const sides = own.filter((t) => Math.abs(t.n[1]) < 0.1 && t.n[0] * (x + u / 2 - t.c[0]) + t.n[2] * (z + u / 2 - t.c[2]) > 0 && t.c[1] < o.floorY - 1e-6);
+        if (o.bottomY === undefined) holes.push(...sides.map((t) => t.cls === 7));
+        else shafts.push(...sides.map((t) => t.cls === 2), ...own.filter((t) => t.n[1] > 0.9 && Math.abs(t.c[1] - bottom) < 1e-6).map((t) => t.cls === 0));
+      }
+    }
+    report('face', 'ramp floors are class ramp, and nothing else is', sloped.length > 0 && flat.length === 0, `${sloped.length} ramp, ${flat.length} elsewhere`);
+    report('face', 'window openings: the sill is reveal, the head soffit', mouths.length > 0 && mouths.every(Boolean), `${mouths.filter(Boolean).length}/${mouths.length}`);
+    report('face', 'floor openings: a bottomless hole has reveal walls; a shaft has wall sides and a floor bottom', holes.length > 0 && holes.every(Boolean) && shafts.length > 0 && shafts.every(Boolean), `hole ${holes.filter(Boolean).length}/${holes.length}; shaft ${shafts.filter(Boolean).length}/${shafts.length}`);
+  }
+}
+// the frame time step is never negative (a stale first time stamp froze walking for as long as the load took)
+report('walk', 'main.js clamps the frame time step to zero or more', /const dt = Math\.max\(0, Math\.min\(0\.1, \(now - last\) \/ 1000\)\)/.test(fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8')), '');
 // item 28: layer views
 {
   const VIEWS = ['final', 'faces', 'surface', 'direct', 'indirect', 'no-water', 'no-fog', 'no-finish'];

@@ -27,6 +27,7 @@
 
 - user 2026-12-09 要求：照 `docs/components-plan.md` 的順序，逐項做標給 Sonnet＋ChatGPT 的項目（Sonnet 規劃、ChatGPT 審查）。做完一項就在 `ROADMAP.md`〈已做完，等 user 驗收〉標記並更新相關文件，再做下一項。已做完：3、4、5、6、7、8、9、10、11、12、13、14、15、17、18、19、20、21、22、23、26、27、28、30、31、32、33、34、35、37、38、39；項目 2 的三方法測試圖已出，等 user 選。設計已寫好待做：36、40、41、25 前半（`docs/handoff/`）。
 - 其餘項目開工要 user 在對話中說。
+- 接手點（2026-12-10 收尾，user 要求之後同一個 session 接著做）：最後一個 commit 未 push。內容：載入後走路凍住的修正（`js/main.js` 時間差不得為負）、`setView` 同步側邊欄、面分類檢查。接著要做：跑 `node workbench/feel-check.mjs`（新增的時間差檢查還沒跑過；之前 959/959）、比對舊畫面（`node workbench/out/sun-harness.mjs`）、push。接合房鍵盤實走已通過（`node workbench/out/walk-join.mjs`）。
 - 項目與順序：`docs/components-plan.md`。待辦：`ROADMAP.md`。
 - Fable 可先寫光照設計的基礎（user 2026-11-17）。
 
