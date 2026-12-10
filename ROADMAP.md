@@ -133,7 +133,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **做後回退代價**：Remove the setting.
 
 ### [next] Light details, then the rebuild of the pictures (items 25, 29)
-**具體細節**：Glowing panels, local lamps, contact shade, fog, exposure and grade; gloss on tiles (item 36, design `docs/handoff/item-36-gloss-2026-12-10.md`, after item 3); then rooms for the 21 pictures made from the components. The user judges each room.
+**具體細節**：Glowing panels, local lamps, contact shade, fog, exposure and grade; gloss on tiles (item 36, design `docs/handoff/item-36-gloss-2026-12-10.md`, after item 3); item 25 first part (room lamps and glowing marks), design `docs/handoff/item-25a-glow-objects-2026-12-10.md`; per-tile colour (item 40), design `docs/handoff/item-40-tile-variation-2026-12-10.md`; bloom (item 41), design `docs/handoff/item-41-bloom-2026-12-10.md`; then rooms for the 21 pictures made from the components. The user judges each room.
 **怎麼做**：After item 2 and the components. Tier B.
 **會改變什麼**：`workbench/js/kit/`, `workbench/rooms/`, `workbench/sheets/`.
 **做後回退代價**：`git revert` each round.
