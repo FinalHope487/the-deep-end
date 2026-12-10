@@ -79,6 +79,7 @@
 | 33 接口與外框（房間格式 2：外牆開口 `port`，解析時算出中心、寬、朝向、地板高與水位；`footprint`；`portsMatch` 判斷兩接口能否接合；接房間是第 35 項） | 2026-12-10 | `2d290a3` | feel-check 882/882；format 1 網格雜湊不變；ChatGPT 審查四個阻擋意見已修（修正於下一輪複查未再提出） |
 | 3 每面材質（格式 2：`finish`、牆腳帶 `band`、池邊 `rim`，水面下用池磚；外觀在 material 預設的 `finishes`；展示 `?sheet=finish-demo`） | 2026-12-10 | `234d65e` | feel-check 901/901；format 1 網格雜湊與 31 張畫面不變；ChatGPT 審查五輪後 PASS；已知：曲面上區域邊界最多偏 0.1 mm |
 | 4 多個水位（格式 2：`water` 網格與物件；各池各自水深、倒影、焦散；窗洞水下規則；每幀最多兩個水位做倒影，其餘只有水色與波紋；展示 `?sheet=two-pools`） | 2026-12-10 | `eb7df89` | feel-check 910/910；33 張畫面逐像素不變；ChatGPT 審查五個阻擋意見，四個已修、一個記為偏離後 PASS；未驗：三個以上水位的實際畫面、手機幀時間 |
+| 37 元件材質（欄杆、池梯、格柵＝金屬，螺旋梯＝素色，柱與方塊仍是牆磁磚；磁磚／素色／石材／金屬四種；preset `componentFinish` 與格式 2 物件 `finish` 可覆寫；前後對照 `workbench/out/item37-before-after.png`，本機） | 2026-12-10 | `c794baa` | feel-check 921/921；沒有這些元件的房間畫面逐像素不變，有的（展示廊、`pool1`）外觀改變；ChatGPT 審查三輪後 PASS；金屬在暗房間裡看起來接近黑色，要調改 preset；光澤等第 36 項 |
 
 ## 待辦項目
 
@@ -103,12 +104,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **怎麼做**：Test design: `docs/handoff/item-02-light-test-2026-12-09.md` (three methods, four views). The builder builds them; the user chooses from pictures.
 **會改變什麼**：`workbench/js/kit/`, light presets. Items 25 to 27 follow this choice.
 **做後回退代價**：`git revert` the test commits; delete the test presets.
-
-### [next] Material for component meshes (item 37, tier C)
-**具體細節**：`spiralStair`, `railing`, `ladder`, `stairs` and `prop` use the room's tile look, so a spiral stair is all grouted tile. Items 3 and 5 only cover grid faces by class and only tile-style finishes (colour, tile size, grout); they do not say what a component mesh looks like.
-**怎麼做**：Sonnet + ChatGPT after items 3 and 5. Design: `docs/handoff/item-37-component-finishes-2026-12-10.md`.
-**會改變什麼**：`workbench/js/kit/` (the component meshes), the material preset, `workbench/js/kit/tile.js` (a finish without grout).
-**做後回退代價**：`git revert`; presets that gain the new keys keep working because the old keys stay.
 
 ### [next] Shape components (items 12, 16, 19, tiers A and B)
 **具體細節**：Sunken pool, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
