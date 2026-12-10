@@ -80,6 +80,7 @@
 | 3 每面材質（格式 2：`finish`、牆腳帶 `band`、池邊 `rim`，水面下用池磚；外觀在 material 預設的 `finishes`；展示 `?sheet=finish-demo`） | 2026-12-10 | `234d65e` | feel-check 901/901；format 1 網格雜湊與 31 張畫面不變；ChatGPT 審查五輪後 PASS；已知：曲面上區域邊界最多偏 0.1 mm |
 | 4 多個水位（格式 2：`water` 網格與物件；各池各自水深、倒影、焦散；窗洞水下規則；每幀最多兩個水位做倒影，其餘只有水色與波紋；展示 `?sheet=two-pools`） | 2026-12-10 | `eb7df89` | feel-check 910/910；33 張畫面逐像素不變；ChatGPT 審查五個阻擋意見，四個已修、一個記為偏離後 PASS；未驗：三個以上水位的實際畫面、手機幀時間 |
 | 37 元件材質（欄杆、池梯、格柵＝金屬，螺旋梯＝素色，柱與方塊仍是牆磁磚；磁磚／素色／石材／金屬四種；preset `componentFinish` 與格式 2 物件 `finish` 可覆寫；前後對照 `workbench/out/item37-before-after.png`，本機） | 2026-12-10 | `c794baa` | feel-check 921/921；沒有這些元件的房間畫面逐像素不變，有的（展示廊、`pool1`）外觀改變；ChatGPT 審查三輪後 PASS；金屬在暗房間裡看起來接近黑色，要調改 preset；光澤等第 36 項 |
+| 38 池梯扶手彎回池岸（`ladder` 鍵 `grab`，預設關）；39 截圖比例與視角（sheet 鍵 `view.aspect`／`view.fov`，預設 888×900、70°）。看：`node workbench/shots.mjs pool1-grab`（`pool1` 的 16:9 版） | 2026-12-10 | `5b5a946` | feel-check 925/925；現有房間與 sheet 不變；ChatGPT 審查三輪後 PASS |
 
 ## 待辦項目
 
