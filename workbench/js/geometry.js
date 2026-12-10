@@ -10,6 +10,10 @@ import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
 
+// Face class of every vertex, for materials (item 3) and layer views (item 28). Never renumber; a new class takes the next free id.
+// Classes 8-12 mark every face of that component whatever its normal. Every new surface emitter must pass one of these ids.
+export const FACE = Object.freeze({ floor: 0, ramp: 1, wall: 2, ceiling: 3, riser: 4, soffit: 5, lintel: 6, reveal: 7, column: 8, railing: 9, ladder: 10, spiralStair: 11, prop: 12 });
+
 export function makeSolid(room) {
   const ground = createWorld(room).groundHeight; // floor height: a point below it is solid
   const u = room.unit, w = room.w, d = room.d, H = room.ceiling;
@@ -52,14 +56,14 @@ export function makeSolid(room) {
 
 export function buildSurfaces(room, mat) {
   const u = room.unit, H = room.ceiling;
-  const pos = [], nor = [], uv = [], col = [], idx = [];
+  const pos = [], nor = [], uv = [], col = [], idx = [], cls = [];
   const world = createWorld(room);
   // top of the room in cell (cx,cz): the ceiling, or the lintel for a doorway cell
   const topAt = (cx, cz) => { const h = room.doorHeights.get(cz * room.w + cx); return h === undefined ? H : Math.min(H, world.cellHeight(cx, cz, (cx + 0.5) * u, (cz + 0.5) * u) + h); };
   const colorFor = (n) => (n[1] > 0.5 ? mat.floor : n[1] < -0.5 ? mat.ceiling : mat.wall);
 
   // quad: origin o, edge vectors a and b, outward normal n
-  function quad(o, a, b, n) {
+  function quad(o, a, b, n, face) {
     const la = Math.hypot(...a), lb = Math.hypot(...b);
     if (la < 1e-6 || lb < 1e-6) return;
     const na = Math.max(1, Math.ceil(la / STEP)), nb = Math.max(1, Math.ceil(lb / STEP));
@@ -72,7 +76,7 @@ export function buildSurfaces(room, mat) {
       for (let i = 0; i <= na; i++) {
         const s = i / na, t = j / nb;
         const x = o[0] + a[0] * s + b[0] * t, y = o[1] + a[1] * s + b[1] * t, z = o[2] + a[2] * s + b[2] * t;
-        pos.push(x, y, z); nor.push(...n); col.push(...c);
+        pos.push(x, y, z); nor.push(...n); col.push(...c); cls.push(face);
         uv.push(...tileUV(x, y, z, axis, mat.tileSize));
       }
     }
@@ -85,7 +89,7 @@ export function buildSurfaces(room, mat) {
   }
 
   // one vertex per call; returns its index
-  const vert = (p, n, c, st) => { pos.push(...p); nor.push(...n); col.push(...c); uv.push(...st); return pos.length / 3 - 1; };
+  const vert = (p, n, c, st, face) => { pos.push(...p); nor.push(...n); col.push(...c); uv.push(...st); cls.push(face); return pos.length / 3 - 1; };
   // a triangle whose winding agrees with the vertex normal n
   const tri = (a, b, c, n) => {
     const P = (k) => pos.slice(3 * k, 3 * k + 3), pa = P(a), pb = P(b), pc = P(c);
@@ -94,12 +98,12 @@ export function buildSurfaces(room, mat) {
     if (cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] < 0) idx.push(a, c, b); else idx.push(a, b, c);
   };
   // one flat triangle with its own vertices (tile UVs as for quad)
-  function flatTri(p0, p1, p2, n) {
+  function flatTri(p0, p1, p2, n, face) {
     const axis = Math.abs(n[0]) > 0.5 ? 0 : Math.abs(n[1]) > 0.5 ? 1 : 2, c = colorFor(n);
-    const v = (p) => vert(p, n, c, tileUV(p[0], p[1], p[2], axis, mat.tileSize));
+    const v = (p) => vert(p, n, c, tileUV(p[0], p[1], p[2], axis, mat.tileSize), face);
     tri(v(p0), v(p1), v(p2), n);
   }
-  // Arches (item 10; future face classes: curved head `soffit`, the wall above a mouth `lintel`, side faces `reveal`).
+  // Arches (item 10). Face classes: curved head `soffit`, the wall above a mouth `lintel`, side faces `reveal`.
   // The curved head under one cell: one strip per profile segment, extruded over the cell's depth along the passage.
   function archSoffit(arch, cx, cz) {
     const across = arch.axis === 'x', s0 = across ? cx * u - arch.x0 : cz * u - arch.z0;
@@ -107,8 +111,8 @@ export function buildSurfaces(room, mat) {
     for (let k = 0; k + 1 < sl.length; k++) {
       const [sa, ha] = sl[k], [sb, hb] = sl[k + 1], ds = sb - sa, dy = hb - ha, len = Math.hypot(ds, dy);
       if (len < 1e-9) continue;
-      if (across) quad([arch.x0 + sa, arch.baseY + ha, cz * u], [ds, dy, 0], [0, 0, u], [dy / len, -ds / len, 0]);
-      else quad([cx * u, arch.baseY + ha, arch.z0 + sa], [0, dy, ds], [u, 0, 0], [0, -ds / len, dy / len]);
+      if (across) quad([arch.x0 + sa, arch.baseY + ha, cz * u], [ds, dy, 0], [0, 0, u], [dy / len, -ds / len, 0], FACE.soffit);
+      else quad([cx * u, arch.baseY + ha, arch.z0 + sa], [0, dy, ds], [u, 0, 0], [0, -ds / len, dy / len], FACE.soffit);
     }
   }
   // The wall face of an ordinary cell (cx,cz) that looks at an arch cell: everything from the curve up to `top`.
@@ -119,8 +123,8 @@ export function buildSurfaces(room, mat) {
     const n = [-dx, 0, -dz], sl = archProfileSlice(arch.profile, s0, s0 + u);
     for (let k = 0; k + 1 < sl.length; k++) {
       const [sa, ha] = sl[k], [sb, hb] = sl[k + 1], ya = arch.baseY + ha, yb = arch.baseY + hb, ymax = Math.max(ya, yb);
-      if (top - ymax > 1e-6) { const o = P(sa, ymax), e = P(sb, ymax); quad(o, [e[0] - o[0], 0, e[2] - o[2]], [0, top - ymax, 0], n); }
-      if (Math.abs(ya - yb) > 1e-9) flatTri(P(sa, ya), P(sb, yb), P(ya < yb ? sa : sb, ymax), n); // between the curve and the rectangle
+      if (top - ymax > 1e-6) { const o = P(sa, ymax), e = P(sb, ymax); quad(o, [e[0] - o[0], 0, e[2] - o[2]], [0, top - ymax, 0], n, FACE.lintel); }
+      if (Math.abs(ya - yb) > 1e-9) flatTri(P(sa, ya), P(sb, yb), P(ya < yb ? sa : sb, ymax), n, FACE.lintel); // between the curve and the rectangle
     }
   }
 
@@ -134,11 +138,10 @@ export function buildSurfaces(room, mat) {
         const h = (x, z) => world.cellHeight(cx, cz, x, z);
         const y00 = h(x0, z0), y10 = h(x0 + u, z0), y01 = h(x0, z0 + u), y11 = h(x0 + u, z0 + u);
         const ay = y10 - y00, by = y01 - y00, nl = Math.hypot(ay * u, u * u, by * u);
-        const key = cz * room.w + cx;
-        if (!room.floorOpeningCells.has(key)) quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl]); // item 17: a floor hole has no floor
+        const key = cz * room.w + cx, ramped = world.isRamp(cx, cz);
+        if (!room.floorOpeningCells.has(key)) quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl], ramped ? FACE.ramp : FACE.floor); // item 17: a floor hole has no floor
         const top = topAt(cx, cz), arch = room.archCells.get(key);
-        if (arch) archSoffit(arch, cx, cz); else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0]); // item 17: a skylight has no ceiling
-        const ramped = world.isRamp(cx, cz);
+        if (arch) archSoffit(arch, cx, cz); else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], room.doorHeights.has(key) ? FACE.soffit : FACE.ceiling); // item 17: a skylight has no ceiling
         for (const [dx, dz] of dirs) {
           const nc = cellAt(room, cx + dx, cz + dz);
           if (nc === 'out') continue;
@@ -147,74 +150,76 @@ export function buildSurfaces(room, mat) {
           const edge = dx === 1 ? { o: [x0 + u, eh, z0], a: [0, 0, u] } : dx === -1 ? { o: [x0, eh, z0], a: [0, 0, u] }
             : dz === 1 ? { o: [x0, eh, z0 + u], a: [u, 0, 0] } : { o: [x0, eh, z0], a: [u, 0, 0] };
           const n = [-dx, 0, -dz];
-          // item 17: the edge of a floor hole (face class `reveal` in item 5): a wall from the bottom (y 0) up to the floor beside it, looking into the hole
-          if (nc === '.' && room.floorOpeningCells.has((cz + dz) * room.w + cx + dx) && !room.floorOpeningCells.has(cz * room.w + cx) && y00 > 1e-6) { quad(dx === 1 ? [x0 + u, 0, z0] : dx === -1 ? [x0, 0, z0] : dz === 1 ? [x0, 0, z0 + u] : [x0, 0, z0], edge.a, [0, y00, 0], [dx, 0, dz]); continue; }
+          // item 17: the edge of a floor hole (face class `reveal`): a wall from the bottom (y 0) up to the floor beside it, looking into the hole
+          if (nc === '.' && room.floorOpeningCells.has((cz + dz) * room.w + cx + dx) && !room.floorOpeningCells.has(cz * room.w + cx) && y00 > 1e-6) { quad(dx === 1 ? [x0 + u, 0, z0] : dx === -1 ? [x0, 0, z0] : dz === 1 ? [x0, 0, z0 + u] : [x0, 0, z0], edge.a, [0, y00, 0], [dx, 0, dz], FACE.reveal); continue; }
           const narch = nc === '.' ? room.archCells.get((cz + dz) * room.w + cx + dx) : undefined;
           if (narch) { // an arch cell next to this one: the face is cut along the curve (arch to arch: no face)
             if (!arch && (narch.axis === 'x' ? dz !== 0 : dx !== 0)) archMouth(narch, cx, cz, dx, dz, top);
           } else if (nc === '.') { // lintel face: this cell is higher than its doorway neighbour
             const nt = topAt(cx + dx, cz + dz);
-            if (nt < top - 1e-6) quad([edge.o[0], nt, edge.o[2]], edge.a, [0, top - nt, 0], n);
+            if (nt < top - 1e-6) quad([edge.o[0], nt, edge.o[2]], edge.a, [0, top - nt, 0], n, FACE.lintel);
           }
           if (nc === '#') {
             // beside an arch the wall ends at the spring line: the head height at this edge, not the crown
-            const wallTop = arch && (arch.axis === 'x' ? dx !== 0 : dz !== 0) ? arch.baseY + archHeadAt(arch.profile, archLateral(arch, edge.o[0], edge.o[2])) : top;
+            const archSide = arch && (arch.axis === 'x' ? dx !== 0 : dz !== 0); // a side wall of an arch passage
+            const wallTop = archSide ? arch.baseY + archHeadAt(arch.profile, archLateral(arch, edge.o[0], edge.o[2])) : top;
             const win = room.windowMouths.get(mouthKey((cz + dz) * room.w + cx + dx, dx, dz)); // a window or niche mouth: the wall is cut
-            if (!win) quad(edge.o, edge.a, [0, wallTop - eh, 0], n);
+            if (!win) quad(edge.o, edge.a, [0, wallTop - eh, 0], n, archSide ? FACE.reveal : FACE.wall);
             else {
-              if (win.sill > eh) quad(edge.o, edge.a, [0, win.sill - eh, 0], n);
-              if (win.head < wallTop) quad([edge.o[0], win.head, edge.o[2]], edge.a, [0, wallTop - win.head, 0], n);
+              if (win.sill > eh) quad(edge.o, edge.a, [0, win.sill - eh, 0], n, FACE.wall);
+              if (win.head < wallTop) quad([edge.o[0], win.head, edge.o[2]], edge.a, [0, wallTop - win.head, 0], n, FACE.wall);
             }
           } else if (nc === '=') {
             const op = room.openings.get((cz + dz) * room.w + (cx + dx));
-            if (op.sill > eh) quad(edge.o, edge.a, [0, op.sill - eh, 0], n);
-            if (op.head < H) quad([edge.o[0], op.head, edge.o[2]], edge.a, [0, H - op.head, 0], n);
+            if (op.sill > eh) quad(edge.o, edge.a, [0, op.sill - eh, 0], n, FACE.wall);
+            if (op.head < H) quad([edge.o[0], op.head, edge.o[2]], edge.a, [0, H - op.head, 0], n, FACE.wall);
           } else if (nc === '.' && !ramped && !world.isRamp(cx + dx, cz + dz)) {
             // riser toward a lower flat neighbour (drawn by the higher cell; ramp sides are not supported)
             const nh = world.cellHeight(cx + dx, cz + dz, (cx + dx + 0.5) * u, (cz + dz + 0.5) * u);
             if (nh < y00 - 1e-6) {
               const ro = dx === 1 ? [x0 + u, nh, z0] : dx === -1 ? [x0, nh, z0] : dz === 1 ? [x0, nh, z0 + u] : [x0, nh, z0];
-              quad(ro, edge.a, [0, y00 - nh, 0], [dx, 0, dz]);
+              quad(ro, edge.a, [0, y00 - nh, 0], [dx, 0, dz], FACE.riser);
             }
           }
         }
       } else if (ch === '=') {
         const op = room.openings.get(cz * room.w + cx);
-        quad([x0, op.sill, z0], [u, 0, 0], [0, 0, u], [0, 1, 0]); // tunnel floor
-        quad([x0, op.head, z0], [u, 0, 0], [0, 0, u], [0, -1, 0]); // tunnel ceiling
+        quad([x0, op.sill, z0], [u, 0, 0], [0, 0, u], [0, 1, 0], FACE.reveal); // tunnel floor
+        quad([x0, op.head, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], FACE.soffit); // tunnel ceiling
         for (const [dx, dz] of dirs) {
           if (cellAt(room, cx + dx, cz + dz) !== '#') continue;
           const edge = dx === 1 ? { o: [x0 + u, op.sill, z0], a: [0, 0, u] } : dx === -1 ? { o: [x0, op.sill, z0], a: [0, 0, u] }
             : dz === 1 ? { o: [x0, op.sill, z0 + u], a: [u, 0, 0] } : { o: [x0, op.sill, z0], a: [u, 0, 0] };
-          quad(edge.o, edge.a, [0, op.head - op.sill, 0], [-dx, 0, -dz]);
+          quad(edge.o, edge.a, [0, op.head - op.sill, 0], [-dx, 0, -dz], FACE.reveal);
         }
       }
     }
   }
-  // Window and niche cavities (item 9). Face classes (item 5): sill and side reveals `reveal`, the cavity ceiling `soffit`, the back wall and the wall pieces above and below a mouth `wall`.
+  // Window and niche cavities (item 9). Face classes: sill and side reveals `reveal`, the cavity ceiling `soffit`, the back wall and the wall pieces above and below a mouth `wall`.
   for (const a of room.windowApertures) {
     const h = a.head - a.sill, dx = a.x1 - a.x0, dz = a.z1 - a.z0;
-    quad([a.x0, a.sill, a.z0], [dx, 0, 0], [0, 0, dz], [0, 1, 0]); // sill
-    quad([a.x0, a.head, a.z0], [dx, 0, 0], [0, 0, dz], [0, -1, 0]); // soffit
-    const xPlane = (p, s) => quad([p, a.sill, a.z0], [0, 0, dz], [0, h, 0], [s, 0, 0]);
-    const zPlane = (p, s) => quad([a.x0, a.sill, p], [dx, 0, 0], [0, h, 0], [0, 0, s]);
-    if (a.across[0] === 1) { xPlane(a.x0, 1); xPlane(a.x1, -1); } else { zPlane(a.z0, 1); zPlane(a.z1, -1); } // reveals
+    quad([a.x0, a.sill, a.z0], [dx, 0, 0], [0, 0, dz], [0, 1, 0], FACE.reveal); // sill
+    quad([a.x0, a.head, a.z0], [dx, 0, 0], [0, 0, dz], [0, -1, 0], FACE.soffit); // soffit
+    const xPlane = (p, s, face) => quad([p, a.sill, a.z0], [0, 0, dz], [0, h, 0], [s, 0, 0], face);
+    const zPlane = (p, s, face) => quad([a.x0, a.sill, p], [dx, 0, 0], [0, h, 0], [0, 0, s], face);
+    const [side, lo, hi] = a.across[0] === 1 ? [xPlane, a.x0, a.x1] : [zPlane, a.z0, a.z1];
+    side(lo, 1, FACE.reveal); side(hi, -1, FACE.reveal); // reveals
     if (a.mode === 'niche') { // back wall: the far end of the cavity, facing the room
       const [ix, iz] = a.inward;
-      if (ix === 1) xPlane(a.x1, -1); else if (ix === -1) xPlane(a.x0, 1); else if (iz === 1) zPlane(a.z1, -1); else zPlane(a.z0, 1);
+      (ix !== 0 ? xPlane : zPlane)(ix === 1 ? a.x1 : ix === -1 ? a.x0 : iz === 1 ? a.z1 : a.z0, -(ix || iz), FACE.wall);
     }
   }
-  // Columns (item 8). Sides are `wall`, an exposed top is `floor`; item 5 adds the face class tag next to these colours.
+  // Columns (item 8). Sides take the wall colour, an exposed top the floor colour; every face is class `column`.
   const normalize = (v) => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
   for (const c of room.columns) {
     const [cx, cz] = c.center, y0 = c.baseY, y1 = columnTop(c), h0 = c.baseSize / 2, h1 = c.topSize / 2;
     if (c.shape === 'square') {
       const s = 2 * h0;
-      quad([cx + h0, y0, cz - h0], [0, 0, s], [0, c.height, 0], [1, 0, 0]);
-      quad([cx - h0, y0, cz - h0], [0, 0, s], [0, c.height, 0], [-1, 0, 0]);
-      quad([cx - h0, y0, cz + h0], [s, 0, 0], [0, c.height, 0], [0, 0, 1]);
-      quad([cx - h0, y0, cz - h0], [s, 0, 0], [0, c.height, 0], [0, 0, -1]);
-      if (y1 < H - 1e-6) quad([cx - h0, y1, cz - h0], [s, 0, 0], [0, 0, s], [0, 1, 0]);
+      quad([cx + h0, y0, cz - h0], [0, 0, s], [0, c.height, 0], [1, 0, 0], FACE.column);
+      quad([cx - h0, y0, cz - h0], [0, 0, s], [0, c.height, 0], [-1, 0, 0], FACE.column);
+      quad([cx - h0, y0, cz + h0], [s, 0, 0], [0, c.height, 0], [0, 0, 1], FACE.column);
+      quad([cx - h0, y0, cz - h0], [s, 0, 0], [0, c.height, 0], [0, 0, -1], FACE.column);
+      if (y1 < H - 1e-6) quad([cx - h0, y1, cz - h0], [s, 0, 0], [0, 0, s], [0, 1, 0], FACE.column);
       continue;
     }
     const R = columnMaxHalf(c), S = Math.max(24, Math.ceil(Math.PI * 2 * R / 0.25)); // arc segments of at most 0.25 m on the widest ring
@@ -226,7 +231,7 @@ export function buildSurfaces(room, mat) {
       const t = j / rings, r = h0 + (h1 - h0) * t, y = y0 + c.height * t, row = [];
       for (let k = 0; k <= S; k++) { // k = S repeats k = 0: the seam has its own vertices so the UVs can wrap
         const a = (2 * Math.PI * k) / S, ca = Math.cos(a), sa = Math.sin(a);
-        row.push(vert([cx + r * ca, y, cz + r * sa], normalize([ca, -slope, sa]), mat.wall, [(k / S) * tiles, y / mat.tileSize]));
+        row.push(vert([cx + r * ca, y, cz + r * sa], normalize([ca, -slope, sa]), mat.wall, [(k / S) * tiles, y / mat.tileSize], FACE.column));
       }
       ringAt.push(row);
     }
@@ -238,8 +243,8 @@ export function buildSurfaces(room, mat) {
       }
     }
     if (y1 < H - 1e-6) { // exposed top: a fan of concentric rings, so the light has samples across it
-      const caps = Math.max(1, Math.ceil(h1 / STEP)), up = [0, 1, 0], top = [vert([cx, y1, cz], up, mat.floor, tileUV(cx, y1, cz, 1, mat.tileSize))]; // top[0] is the centre
-      const ring = (i) => { const r = (h1 * i) / caps, row = []; for (let k = 0; k <= S; k++) { const a = (2 * Math.PI * k) / S, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a); row.push(vert([x, y1, z], up, mat.floor, tileUV(x, y1, z, 1, mat.tileSize))); } return row; };
+      const caps = Math.max(1, Math.ceil(h1 / STEP)), up = [0, 1, 0], top = [vert([cx, y1, cz], up, mat.floor, tileUV(cx, y1, cz, 1, mat.tileSize), FACE.column)]; // top[0] is the centre
+      const ring = (i) => { const r = (h1 * i) / caps, row = []; for (let k = 0; k <= S; k++) { const a = (2 * Math.PI * k) / S, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a); row.push(vert([x, y1, z], up, mat.floor, tileUV(x, y1, z, 1, mat.tileSize), FACE.column)); } return row; };
       let prev = null;
       for (let i = 1; i <= caps; i++) {
         const row = ring(i);
@@ -252,52 +257,52 @@ export function buildSurfaces(room, mat) {
     }
   }
   // Railings (item 14). Posts show four sides (the foot is on the floor, the head is under the bar); the bar shows its four sides, its top and
-  // the underside between the posts. Item 5 face classes: sides `wall`, bar top `floor`, bar underside `soffit`.
+  // the underside between the posts. Every face is class `railing`.
   const boxSides = (b) => {
     const dx = b.x1 - b.x0, dy = b.y1 - b.y0, dz = b.z1 - b.z0;
-    quad([b.x1, b.y0, b.z0], [0, 0, dz], [0, dy, 0], [1, 0, 0]);
-    quad([b.x0, b.y0, b.z0], [0, 0, dz], [0, dy, 0], [-1, 0, 0]);
-    quad([b.x0, b.y0, b.z1], [dx, 0, 0], [0, dy, 0], [0, 0, 1]);
-    quad([b.x0, b.y0, b.z0], [dx, 0, 0], [0, dy, 0], [0, 0, -1]);
+    quad([b.x1, b.y0, b.z0], [0, 0, dz], [0, dy, 0], [1, 0, 0], FACE.railing);
+    quad([b.x0, b.y0, b.z0], [0, 0, dz], [0, dy, 0], [-1, 0, 0], FACE.railing);
+    quad([b.x0, b.y0, b.z1], [dx, 0, 0], [0, dy, 0], [0, 0, 1], FACE.railing);
+    quad([b.x0, b.y0, b.z0], [dx, 0, 0], [0, dy, 0], [0, 0, -1], FACE.railing);
   };
   for (const r of room.railings) {
     for (const p of r.posts) boxSides(p);
     boxSides(r.bar);
     const bar = r.bar;
-    quad([bar.x0, bar.y1, bar.z0], [bar.x1 - bar.x0, 0, 0], [0, 0, bar.z1 - bar.z0], [0, 1, 0]);
+    quad([bar.x0, bar.y1, bar.z0], [bar.x1 - bar.x0, 0, 0], [0, 0, bar.z1 - bar.z0], [0, 1, 0], FACE.railing);
     for (let k = 0; k + 1 < r.posts.length; k++) { // the open underside between two posts
       const a = r.posts[k], b = r.posts[k + 1], x0 = r.axis === 'x' ? a.x1 : bar.x0, x1 = r.axis === 'x' ? b.x0 : bar.x1, z0 = r.axis === 'x' ? bar.z0 : a.z1, z1 = r.axis === 'x' ? bar.z1 : b.z0;
-      quad([x0, bar.y0, z0], [x1 - x0, 0, 0], [0, 0, z1 - z0], [0, -1, 0]);
+      quad([x0, bar.y0, z0], [x1 - x0, 0, 0], [0, 0, z1 - z0], [0, -1, 0], FACE.railing);
     }
   }
   // Ladders (item 15). One AABB face at a time; a face can have y ranges left out where another part is joined to it, so no cap is buried.
-  // Item 5 face classes: sides `wall`, tops `floor`, undersides `soffit`.
-  const faceOf = (b, ax, sg, ya = b.y0, yb = b.y1) => {
+  // faceOf and faceCut take the face class: ladders and props share them.
+  const faceOf = (b, ax, sg, face, ya = b.y0, yb = b.y1) => {
     if (!(yb - ya > 1e-9)) return;
-    if (ax === 'x') quad([sg > 0 ? b.x1 : b.x0, ya, b.z0], [0, 0, b.z1 - b.z0], [0, yb - ya, 0], [sg, 0, 0]);
-    else if (ax === 'z') quad([b.x0, ya, sg > 0 ? b.z1 : b.z0], [b.x1 - b.x0, 0, 0], [0, yb - ya, 0], [0, 0, sg]);
-    else quad([b.x0, sg > 0 ? b.y1 : b.y0, b.z0], [b.x1 - b.x0, 0, 0], [0, 0, b.z1 - b.z0], [0, sg, 0]);
+    if (ax === 'x') quad([sg > 0 ? b.x1 : b.x0, ya, b.z0], [0, 0, b.z1 - b.z0], [0, yb - ya, 0], [sg, 0, 0], face);
+    else if (ax === 'z') quad([b.x0, ya, sg > 0 ? b.z1 : b.z0], [b.x1 - b.x0, 0, 0], [0, yb - ya, 0], [0, 0, sg], face);
+    else quad([b.x0, sg > 0 ? b.y1 : b.y0, b.z0], [b.x1 - b.x0, 0, 0], [0, 0, b.z1 - b.z0], [0, sg, 0], face);
   };
-  const faceCut = (b, ax, sg, cuts) => { // a vertical face without the (sorted, disjoint) y intervals in `cuts`
+  const faceCut = (b, ax, sg, face, cuts) => { // a vertical face without the (sorted, disjoint) y intervals in `cuts`
     let y = b.y0;
-    for (const [c0, c1] of cuts) { faceOf(b, ax, sg, y, c0); y = c1; }
-    faceOf(b, ax, sg, y, b.y1);
+    for (const [c0, c1] of cuts) { faceOf(b, ax, sg, face, y, c0); y = c1; }
+    faceOf(b, ax, sg, face, y, b.y1);
   };
   for (const r of room.ladders) {
     const lat = r.ns ? 'x' : 'z', dep = r.ns ? 'z' : 'x', toLow = r.sg, toWall = -r.sg; // the sign, on the depth axis, of the way to the low floor
     const rungCuts = r.steps.map((b) => [b.y0, b.y1]), bracketCut = [[r.brackets[0].y0, r.brackets[0].y1]];
     r.uprights.forEach((b, n) => {
       const inner = n === 0 ? 1 : -1; // the face that looks at the other upright
-      faceCut(b, lat, inner, rungCuts); faceOf(b, lat, -inner);
-      faceOf(b, dep, toLow); faceCut(b, dep, toWall, bracketCut);
-      faceOf(b, 'y', 1);
+      faceCut(b, lat, inner, FACE.ladder, rungCuts); faceOf(b, lat, -inner, FACE.ladder);
+      faceOf(b, dep, toLow, FACE.ladder); faceCut(b, dep, toWall, FACE.ladder, bracketCut);
+      faceOf(b, 'y', 1, FACE.ladder);
     });
-    for (const b of r.steps) { faceOf(b, dep, toLow); faceOf(b, dep, toWall); faceOf(b, 'y', 1); faceOf(b, 'y', -1); }
-    for (const b of r.brackets) { faceOf(b, lat, 1); faceOf(b, lat, -1); faceOf(b, 'y', 1); faceOf(b, 'y', -1); }
+    for (const b of r.steps) { faceOf(b, dep, toLow, FACE.ladder); faceOf(b, dep, toWall, FACE.ladder); faceOf(b, 'y', 1, FACE.ladder); faceOf(b, 'y', -1, FACE.ladder); }
+    for (const b of r.brackets) { faceOf(b, lat, 1, FACE.ladder); faceOf(b, lat, -1, FACE.ladder); faceOf(b, 'y', 1, FACE.ladder); faceOf(b, 'y', -1, FACE.ladder); }
   }
   // Spiral stairs (item 18). Every tread is a prism over slices of two shared rings: top and bottom (the radial strips give the light samples across a wide tread),
   // the outer chord wall of each slice, and the two radial end faces. The core shows only the parts of its chord walls that no tread is joined to, and a cap on top.
-  // Item 5 face classes: tread top `floor`, tread underside `soffit`, core, outer and end faces `wall`.
+  // Every face is class `spiralStair`.
   const hsub = (v) => Math.max(1, Math.ceil(v / STEP));
   for (const s of room.spiralStairs) {
     const { S, q, ringIn, ringOut, treads } = s, lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], K = hsub(s.radius - s.coreRadius);
@@ -310,21 +315,21 @@ export function buildSurfaces(room, mat) {
           const a0 = lerp(ringIn[j], ringOut[j], m / K), a1 = lerp(ringIn[j], ringOut[j], (m + 1) / K), b0 = lerp(ringIn[j2], ringOut[j2], m / K), b1 = lerp(ringIn[j2], ringOut[j2], (m + 1) / K);
           for (const [y, nn] of [[tr.y1, [0, 1, 0]], [tr.y0, [0, -1, 0]]]) {
             const P3 = (p) => [p[0], y, p[1]];
-            flatTri(P3(a0), P3(a1), P3(b0), nn); flatTri(P3(b0), P3(a1), P3(b1), nn);
+            flatTri(P3(a0), P3(a1), P3(b0), nn, FACE.spiralStair); flatTri(P3(b0), P3(a1), P3(b1), nn, FACE.spiralStair);
           }
         }
         const [mx, mz] = chordN(ringOut, j);
-        quad([ringOut[j][0], tr.y0, ringOut[j][1]], [ringOut[j2][0] - ringOut[j][0], 0, ringOut[j2][1] - ringOut[j][1]], [0, tr.y1 - tr.y0, 0], [mx, 0, mz]);
+        quad([ringOut[j][0], tr.y0, ringOut[j][1]], [ringOut[j2][0] - ringOut[j][0], 0, ringOut[j2][1] - ringOut[j][1]], [0, tr.y1 - tr.y0, 0], [mx, 0, mz], FACE.spiralStair);
       }
       for (const [j, sg] of [[(k * q) % S, -1], [(k * q + q) % S, 1]]) { // the two radial end faces; their normal runs along the turn
         const vx = ringOut[j][0] - ringIn[j][0], vz = ringOut[j][1] - ringIn[j][1], vl = Math.hypot(vx, vz), nn = [-vz / vl * s.sign * sg, 0, vx / vl * s.sign * sg]; // along the turn, from the real radial edge
-        quad([ringIn[j][0], tr.y0, ringIn[j][1]], [ringOut[j][0] - ringIn[j][0], 0, ringOut[j][1] - ringIn[j][1]], [0, tr.y1 - tr.y0, 0], nn);
+        quad([ringIn[j][0], tr.y0, ringIn[j][1]], [ringOut[j][0] - ringIn[j][0], 0, ringOut[j][1] - ringIn[j][1]], [0, tr.y1 - tr.y0, 0], nn, FACE.spiralStair);
       }
     });
     for (let j = 0; j < S; j++) { // the core's chord walls, cut where a tread is joined
       const j2 = (j + 1) % S, [mx, mz] = chordN(ringIn, j);
       let y = s.baseY;
-      const wall = (ya, yb) => { if (yb - ya > 1e-9) quad([ringIn[j][0], ya, ringIn[j][1]], [ringIn[j2][0] - ringIn[j][0], 0, ringIn[j2][1] - ringIn[j][1]], [0, yb - ya, 0], [mx, 0, mz]); };
+      const wall = (ya, yb) => { if (yb - ya > 1e-9) quad([ringIn[j][0], ya, ringIn[j][1]], [ringIn[j2][0] - ringIn[j][0], 0, ringIn[j2][1] - ringIn[j][1]], [0, yb - ya, 0], [mx, 0, mz], FACE.spiralStair); };
       for (const [c0, c1] of spiralCoreCuts(s, j)) { wall(y, c0); y = c1; }
       wall(y, s.topY);
     }
@@ -334,22 +339,22 @@ export function buildSurfaces(room, mat) {
       const j2 = (j + 1) % S;
       for (let i = 0; i < rings; i++) {
         const f0 = i / rings, f1 = (i + 1) / rings;
-        if (i === 0) flatTri(at(j, 0), at(j, f1), at(j2, f1), up);
-        else { flatTri(at(j, f0), at(j, f1), at(j2, f0), up); flatTri(at(j2, f0), at(j, f1), at(j2, f1), up); }
+        if (i === 0) flatTri(at(j, 0), at(j, f1), at(j2, f1), up, FACE.spiralStair);
+        else { flatTri(at(j, f0), at(j, f1), at(j2, f0), up, FACE.spiralStair); flatTri(at(j2, f0), at(j, f1), at(j2, f1), up, FACE.spiralStair); }
       }
     }
   }
   // Small props (item 20): every part is one box. A block has no underside (it stands on the floor); a grille has none for its lowest slat when it sits on the floor, and no face on
-  // the wall it is fixed to. Item 5 face classes: sides and front `wall`, tops `floor`, exposed undersides `soffit`.
+  // the wall it is fixed to. Every face is class `prop`.
   for (const p of room.props) {
     const grille = p.kind === 'grille', backAx = p.ns ? 'z' : 'x';
     p.parts.forEach((b, k) => {
-      for (const ax of ['x', 'z']) for (const sg of [-1, 1]) { if (grille && ax === backAx && sg === -p.sgn) continue; faceOf(b, ax, sg); }
-      faceOf(b, 'y', 1);
-      if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1);
+      for (const ax of ['x', 'z']) for (const sg of [-1, 1]) { if (grille && ax === backAx && sg === -p.sgn) continue; faceOf(b, ax, sg, FACE.prop); }
+      faceOf(b, 'y', 1, FACE.prop);
+      if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1, FACE.prop);
     });
   }
-  return { pos, nor, uv, col, idx };
+  return { pos, nor, uv, col, idx, cls };
 }
 
 // Water covers every floor cell that has some floor below the water level.

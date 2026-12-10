@@ -74,18 +74,13 @@
 | 30 早期組裝一張圖（`pool1`：只用已做好的元件——兩根圓柱、池梯、穿透窗列、平台當池邊、陽光；沒有調外觀） | 2026-12-10 | `d0b6de2` | `node workbench/shots.mjs pool1 --stage=final --out=pool1`；房間檔與格式都能組出這張圖的構圖；找到的缺口寫進 `docs/components-plan.md` 第 38、39 項 |
 | 32 分析 `pool12`、`pool20`（含 `ppool12`）缺什麼（第二輪）：新增第 40 項磁磚逐片色差、第 41 項 bloom（排在步驟 4）、第 42 項底片顆粒／邊緣色差／暗角（不排進順序，第 29 項後再決定）；第 4 項設計補上低於水位的窗洞水面規則 | 2026-12-10 | `58b8814` | ChatGPT 審查 DONE（四輪；它只讀得到圖片的中繼資料，圖片比對是 Opus 看圖做的）；`tools/hooks/doc_check.py` 通過 |
 | 31 文件檢查 | 2026-12-09 | `9100c4e` | 沿用 kit 的 pre-commit hook，實測 40 KB 的 Markdown 被擋（結束碼 1）；偏離見 `DECISIONS.md` |
+| 5 面分類標籤（每個頂點帶一個固定的面類別 `aFace`，供之後的材質與圖層檢視使用；畫面不變） | 2026-12-10 | COMMIT | feel-check 867/867（新增 12 項）；八個房間的舊網格資料雜湊不變；26 張畫面前後逐像素相同；13 個 mutation 各自讓檢查失敗；ChatGPT 審查 DONE |
 
 ## 待辦項目
 
 <!-- 條目照本檔開頭的格式。做完的移到上面〈已做完，等 user 驗收〉。 -->
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
-
-### [next] Foundations to build directly: face class tags (item 5, tier A)
-**具體細節**：Items 6 (gallery room) and 7 (doorway advisories) are built; the user has not judged them.
-**怎麼做**：Opus sets the classes first. Item 5 design: `docs/handoff/item-05-face-classes-2026-12-09.md`.
-**會改變什麼**：`workbench/js/room.js`, `workbench/js/geometry.js`.
-**做後回退代價**：`git revert` the round.
 
 ### [next] Connection ports, the two-room light scene, and the joined-rooms walk (items 33 to 35)
 **具體細節**：The user wants the player to walk from room to room without end, and judges connections by flow, not by a fixed ratio (`DECISIONS.md`, 2026-11-17). The room file has no ports. The light test has no scene with two rooms in view.

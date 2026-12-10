@@ -9,7 +9,7 @@ import { parseRoom } from './js/room.js';
 import { makeArchProfile, archHeadAt, archClearSpan } from './js/door-profile.js';
 import { createWorld } from './js/move/world.js';
 import { createWalker } from './js/walk.js';
-import { buildSurfaces, makeSolid, buildWaterPlan } from './js/geometry.js';
+import { buildSurfaces, makeSolid, buildWaterPlan, FACE } from './js/geometry.js';
 import { computeIndirect, verticalBoundaryCrossing } from './js/kit/indirect.js';
 import { lidTriangles } from './js/kit/lid.js';
 import { parseFog, createRoomFog, applyRoomFog, withoutRoomFog } from './js/kit/fog.js';
@@ -2170,6 +2170,102 @@ const rayHit = (m, o, d, tmax) => {
   { const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'pool1.room.json'), 'utf8')), a = readJson('sheets/pool1.json'), b = readJson('sheets/pool1-caustics.json');
     report('pool1', 'item 30: room pool1 (ref pictures/pool1.jpg) is made only of built components: 2 round columns, 1 ladder, 1 through window row, 1 platform deck, a sun', room.ref === 'pictures/pool1.jpg' && room.columns.length === 2 && room.columns.every((c) => c.shape === 'round') && room.ladders.length === 1 && room.windowRows.length === 1 && room.windowRows[0].mode === 'through' && room.platforms.length === 1 && room.sources.some((s) => s.type === 'sun'));
     report('pool1', 'sheet pool1-caustics differs from sheet pool1 only by water: caustics-demo', b.water === 'caustics-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
+}
+// item 5: face class tag on every vertex. Faces are picked by position and normal, never by their class, so a wrong class cannot hide itself.
+{
+  const MAT = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 };
+  const WANT = { floor: 0, ramp: 1, wall: 2, ceiling: 3, riser: 4, soffit: 5, lintel: 6, reveal: 7, column: 8, railing: 9, ladder: 10, spiralStair: 11, prop: 12 };
+  report('face', 'the FACE table keeps its 13 names and ids', JSON.stringify(FACE) === JSON.stringify(WANT) && Object.isFrozen(FACE), JSON.stringify(FACE));
+  const text = (n) => fs.readFileSync(path.join(here, 'rooms', n), 'utf8');
+  const rooms = fs.readdirSync(path.join(here, 'rooms')).filter((n) => n.endsWith('.room.json')).sort();
+  const seen = new Set(), badAttr = [], badNormal = [], badRamp = [];
+  for (const name of rooms) {
+    const room = parseRoom(text(name)), m = buildSurfaces(room, MAT), n = m.pos.length / 3, world = createWorld(room);
+    if (!(Array.isArray(m.cls) && m.cls.length === n && Array.from(m.cls).every((c) => Number.isInteger(c) && c >= 0 && c <= 12))) { badAttr.push(`${name}: length or id`); continue; }
+    for (let t = 0; t < m.idx.length; t += 3) if (m.cls[m.idx[t]] !== m.cls[m.idx[t + 1]] || m.cls[m.idx[t]] !== m.cls[m.idx[t + 2]]) { badAttr.push(`${name}: mixed triangle`); break; }
+    m.cls.forEach((c, i) => { seen.add(c); const ny = m.nor[3 * i + 1]; if (((c === 0) && !(ny > 0.5)) || ((c === 3) && !(ny < -0.5))) badNormal.push(`${name}#${i}`); });
+    let ramps = false;
+    for (let z = 0; z < room.d; z++) for (let x = 0; x < room.w; x++) if (room.plan[z][x] === '.' && world.isRamp(x, z)) ramps = true;
+    if (ramps !== m.cls.includes(1)) badRamp.push(name);
+  }
+  report('face', 'every room: one known class per vertex and one class per triangle', badAttr.length === 0, badAttr.join('; ') || `${rooms.length} rooms`);
+  report('face', 'every room: floor faces point up, ceiling faces point down, class ramp exists exactly in rooms with ramp cells', badNormal.length === 0 && badRamp.length === 0, `${badNormal.slice(0, 3).join(' ')} ${badRamp.join(' ')}`);
+  report('face', 'the rooms together use all 13 classes', seen.size === 13, [...seen].sort((a, b) => a - b).join(','));
+
+  const triangles = (m) => { const out = []; for (let t = 0; t < m.idx.length; t += 3) { const k = [m.idx[t], m.idx[t + 1], m.idx[t + 2]]; out.push({ p: k.map((i) => m.pos.slice(3 * i, 3 * i + 3)), n: m.nor.slice(3 * k[0], 3 * k[0] + 3), c: m.cls[k[0]] }); } return out; };
+  const eq = (a, b) => Math.abs(a - b) < 1e-6, within = (v, lo, hi) => v > lo - 1e-6 && v < hi + 1e-6;
+  const allAre = (list, c) => list.length > 0 && list.every((t) => t.c === c);
+  const tally = (list) => `${list.length} tris, classes ${[...new Set(list.map((t) => t.c))].join('/')}`;
+  {
+    const room = parseRoom(text('pool15-doorways.room.json')), m = buildSurfaces(room, MAT);
+    const down = [5, 3].map((c) => m.cls.map((v, i) => [v, m.nor[3 * i + 1]]).filter(([v]) => v === c));
+    report('face', 'pool15-doorways has soffit and lintel faces; its soffits point down', down[0].length > 0 && down[0].every(([, ny]) => ny < -0.5) && m.cls.includes(6), `${down[0].length} soffit vertices`);
+  }
+  const room = parseRoom(text('component-gallery.room.json')), u = room.unit, tris = triangles(buildSurfaces(room, MAT));
+  {
+    const hole = [];
+    for (const k of room.floorOpeningCells.keys()) {
+      const cx = k % room.w, cz = Math.floor(k / room.w);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (room.floorOpeningCells.has((cz + dz) * room.w + cx + dx)) continue;
+        const ax = dx !== 0 ? 0 : 2, at = dx !== 0 ? (cx + (dx === 1 ? 1 : 0)) * u : (cz + (dz === 1 ? 1 : 0)) * u, o = dx !== 0 ? 2 : 0, lo = (dx !== 0 ? cz : cx) * u;
+        hole.push(...tris.filter((t) => eq(t.n[ax], -(dx !== 0 ? dx : dz)) && t.p.every((p) => eq(p[ax], at) && within(p[o], lo, lo + u) && p[1] < 1.2)));
+      }
+    }
+    report('face', 'floor hole: the walls that look into the hole are reveal', allAre(hole, 7), tally(hole));
+  }
+  {
+    const head = [], mouth = [], side = [];
+    for (const a of room.arches) {
+      const al = a.axis === 'x' ? 0 : 2, dp = a.axis === 'x' ? 2 : 0, A = a.axis === 'x' ? [a.x0, a.x1] : [a.z0, a.z1], D = a.axis === 'x' ? [a.z0, a.z1] : [a.x0, a.x1];
+      const inside = (t) => t.p.every((p) => within(p[al], A[0], A[1]) && within(p[dp], D[0], D[1]) && p[1] > a.baseY - 1e-6);
+      head.push(...tris.filter((t) => t.n[1] < -1e-6 && inside(t)));
+      mouth.push(...tris.filter((t) => eq(Math.abs(t.n[dp]), 1) && inside(t) && D.some((d) => t.p.every((p) => eq(p[dp], d)))));
+      side.push(...tris.filter((t) => eq(Math.abs(t.n[al]), 1) && inside(t) && A.some((s) => t.p.every((p) => eq(p[al], s)))));
+    }
+    report('face', 'arch: curved head soffit, the wall above a mouth lintel, the side walls of the passage reveal', allAre(head, 5) && allAre(mouth, 6) && allAre(side, 7), `head ${tally(head)}; mouth ${tally(mouth)}; side ${tally(side)}`);
+  }
+  {
+    const sill = [], top = [], jamb = [], back = [];
+    for (const a of room.windowApertures) {
+      const inBox = (t) => t.p.every((p) => within(p[0], a.x0, a.x1) && within(p[1], a.sill, a.head) && within(p[2], a.z0, a.z1));
+      const box = tris.filter(inBox), x = a.across[0] === 1;
+      sill.push(...box.filter((t) => eq(t.n[1], 1) && t.p.every((p) => eq(p[1], a.sill))));
+      top.push(...box.filter((t) => eq(t.n[1], -1) && t.p.every((p) => eq(p[1], a.head))));
+      jamb.push(...box.filter((t) => eq(Math.abs(t.n[x ? 0 : 2]), 1) && (x ? [a.x0, a.x1] : [a.z0, a.z1]).some((s) => t.p.every((p) => eq(p[x ? 0 : 2], s)))));
+      if (a.mode === 'niche') { const ax = a.inward[0] !== 0 ? 0 : 2, s = a.inward[ax === 0 ? 0 : 1], at = ax === 0 ? (s === 1 ? a.x1 : a.x0) : (s === 1 ? a.z1 : a.z0); back.push(...box.filter((t) => eq(t.n[ax], -s) && t.p.every((p) => eq(p[ax], at)))); }
+    }
+    report('face', 'windows and niches: sill and jambs reveal, cavity top soffit, niche back wall', allAre(sill, 7) && allAre(jamb, 7) && allAre(top, 5) && allAre(back, 2), `sill ${tally(sill)}; jamb ${tally(jamb)}; top ${tally(top)}; back ${tally(back)}`);
+  }
+  {
+    const floor = [], top = [], side = [];
+    for (const name of rooms) {
+      const r = parseRoom(text(name)), all = triangles(buildSurfaces(r, MAT));
+      for (const [k, op] of r.openings ?? []) {
+        const x = (k % r.w) * r.unit, z = Math.floor(k / r.w) * r.unit;
+        const own = all.filter((t) => t.p.every((p) => within(p[0], x, x + r.unit) && within(p[2], z, z + r.unit) && within(p[1], op.sill, op.head)));
+        floor.push(...own.filter((t) => eq(t.n[1], 1) && t.p.every((p) => eq(p[1], op.sill))));
+        top.push(...own.filter((t) => eq(t.n[1], -1) && t.p.every((p) => eq(p[1], op.head))));
+        side.push(...own.filter((t) => (eq(Math.abs(t.n[0]), 1) && [x, x + r.unit].some((v) => t.p.every((p) => eq(p[0], v)))) || (eq(Math.abs(t.n[2]), 1) && [z, z + r.unit].some((v) => t.p.every((p) => eq(p[2], v))))));
+      }
+    }
+    report('face', 'wall openings (=): floor and side faces reveal, ceiling soffit', allAre(floor, 7) && allAre(side, 7) && allAre(top, 5), `floor ${tally(floor)}; side ${tally(side)}; top ${tally(top)}`);
+  }
+  {
+    // classes 8-12: add one component type at a time; the vertices it adds are exactly the vertices of its class, and the earlier mesh stays a prefix
+    const TYPES = ['column', 'railing', 'ladder', 'spiralStair', 'prop'];
+    const build = (n) => { const j = JSON.parse(text('component-gallery.room.json')); j.objects = j.objects.filter((o) => !TYPES.slice(n).includes(o.type)); return buildSurfaces(parseRoom(JSON.stringify(j)), MAT); };
+    const M = [0, 1, 2, 3, 4, 5].map(build), out = [];
+    let ok = M[0].cls.every((c) => c < 8);
+    TYPES.forEach((type, i) => {
+      const a = M[i], b = M[i + 1], from = a.pos.length / 3, added = b.cls.slice(from);
+      const prefix = ['pos', 'nor', 'uv', 'col', 'idx', 'cls'].every((k) => a[k].every((v, q) => v === b[k][q]));
+      const good = prefix && added.length > 0 && added.every((c) => c === 8 + i) && M[5].cls.filter((c) => c === 8 + i).length === added.length;
+      ok = ok && good; out.push(`${type} ${added.length}${good ? '' : ' WRONG'}`);
+    });
+    report('face', 'classes 8 to 12: each equals the vertices its component adds to the gallery, and nothing else', ok, out.join(', '));
+  }
+  report('face', 'main.js puts the classes on the room geometry as aFace', fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8').includes("geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));"), '');
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

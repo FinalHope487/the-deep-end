@@ -111,6 +111,7 @@ async function boot() {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(surf.uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(surf.col, 3));
       geo.setAttribute('aInd', new THREE.BufferAttribute(ind, 3));
+      geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));
       geo.setIndex(surf.idx);
       const tile = createTileMaterial(matP);
       tile.onBeforeCompile = (sh) => {
