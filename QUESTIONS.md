@@ -10,3 +10,9 @@ user 答得不清楚時，刪掉原題，把未決的問題點寫成新的問題
 規則見 `docs/procedures/questions.md`。
 
 ---
+
+## 光照要用哪一個方法？
+三種方法的比較圖做好了（`workbench/out/light-test/index.html`，重產：`node workbench/light-test.mjs`）。只有你能選；發光物件、牆面反光與泛光都排在這個選擇之後。
+
+## 只用預做房間接起來，流動性夠嗎？
+三間示範房接好了（`node workbench/serve.mjs`，網址 `index.html?sheet=joined-demo&panel=1`）。走過才知道要不要加隨機生成。
