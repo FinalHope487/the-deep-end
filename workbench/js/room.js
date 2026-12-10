@@ -3,6 +3,7 @@
 // Plan symbols: # wall, . floor, = opening to outside.
 
 import { parseFog } from './kit/fog.js';
+import { roomLamp, roomLampProblem } from './kit/lamp-math.js';
 import { createWorld } from './move/world.js';
 import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
 import { mouthKey } from './window-row.js';
@@ -175,6 +176,14 @@ export const OBJECTS = {
     fields: { id: { kind: 'name', required: true }, level: { kind: 'number', required: true } },
     build: (o) => ({ id: o.id, level: o.level }),
   },
+  // Format 2, item 25: a lamp (a glowing panel or point that lights the room) or a mark that only glows ("lights": false).
+  lamp: {
+    store: 'lamps',
+    format: 2,
+    fields: { kind: { kind: 'lampKind', required: true }, pos: { kind: 'vec3', required: true }, colour: { kind: 'colour', required: true }, strength: { kind: 'positive', required: true }, range: { kind: 'positive', required: true }, dir: { kind: 'vec3', default: null }, size: { kind: 'lampSize', default: null }, glow: { kind: 'number', default: 2.5 }, lights: { kind: 'boolean', default: true } },
+    check: roomLampProblem,
+    build: roomLamp,
+  },
   windowRow: {
     store: 'windowRows',
     fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
@@ -196,13 +205,17 @@ const CHECK = {
   columnShape: (v) => ['round', 'square', 'funnel'].includes(v),
   surfaceKind: (v) => v === 'ceiling' || v === 'floor',
   spiralDirection: (v) => v === 'CW' || v === 'CCW',
+  lampKind: (v) => v === 'point' || v === 'rect',
+  colour: (v) => Array.isArray(v) && v.length === 3 && v.every((c) => isNum(c) && c >= 0 && c <= 1),
+  lampSize: (v) => Array.isArray(v) && (v.length === 1 || v.length === 2) && v.every(isNum),
+  boolean: (v) => typeof v === 'boolean',
   propKind: (v) => v === 'block' || v === 'grille',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
   format: (v) => v === 1 || v === 2,
   classes: (v) => Array.isArray(v) && v.length > 0 && v.every((n) => FACE_NAMES.includes(n)),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
 
 export function parseRoom(text) {
   let src;
@@ -211,7 +224,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { format: 1, ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -276,6 +289,8 @@ export function parseRoom(text) {
       } else if (!CHECK[fs.kind](o[f])) fail(`${at} (${o.type}): field "${f}" must be ${EXPECT[fs.kind]}`);
       else v[f] = o[f];
     }
+    const wrong = spec.check?.(v);
+    if (wrong) fail(`${at} (${o.type}): ${wrong}`);
     if (spec.store === 'cameras') {
       if (room.cameras[v.name]) fail(`${at} (camera): name "${v.name}" is used twice`);
       room.cameras[v.name] = spec.build(v);

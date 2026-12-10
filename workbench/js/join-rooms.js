@@ -17,6 +17,7 @@ const MOVE = {
   prop: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
   railing: (k, o, u) => ({ ...k, from: shiftCell(k.from, [o[0] * u, o[1] * u]), to: shiftCell(k.to, [o[0] * u, o[1] * u]) }),
   ladder: (k, o, u) => ({ ...k, edge: shiftCell(k.edge, [o[0] * u, o[1] * u]) }),
+  lamp: (k, o, u) => ({ ...k, pos: [k.pos[0] + o[0] * u, k.pos[1], k.pos[2] + o[1] * u] }),
 };
 // handled by joinRooms itself
 const OWN = ['camera', 'port', 'sun', 'opening', 'band', 'rim', 'water'];

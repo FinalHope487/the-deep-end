@@ -2546,6 +2546,44 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   report('port', 'portsMatch: water levels 9 mm apart do not join', !portsMatch(a, { ...b, water: 0.309 }).ok, '');
   report('port', 'a port room builds finite surfaces and the world answers at the mouth', mesh.pos.every(Number.isFinite) && Number.isFinite(world.groundHeight(0.1, 1.5)), `${mesh.pos.length / 3} vertices`);
 }
+// item 25 (first part): lamps in the room file
+{
+  const { mergeLamps, MAX_LAMPS } = await import('./js/kit/lamp-math.js');
+  const { joinRooms } = await import('./js/join-rooms.js');
+  const src = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'finish-demo.room.json'), 'utf8'));
+  const rect = { type: 'lamp', kind: 'rect', pos: [2, 3, 2], colour: [1, 0.9, 0.7], strength: 9, range: 9, dir: [0, -1, 0], size: [1, 0.6] };
+  const point = { type: 'lamp', kind: 'point', pos: [3, 2, 3], colour: [1, 0, 0], strength: 1, range: 4 };
+  const parse = (objects, edit) => { const r = JSON.parse(JSON.stringify(src)); r.objects.push(...objects); edit?.(r); return parseRoom(JSON.stringify(r)); };
+  const msg = (o, edit) => { try { parse([o], edit); return ''; } catch (e) { return e.message; } };
+  const bad = [{ ...rect, kind: 'disc' }, { ...rect, pos: [1, 2] }, { ...rect, colour: [2, 0, 0] }, { ...rect, strength: 1001 }, { ...rect, range: 101 }, { ...rect, dir: [0, 0, 0] }, { ...rect, dir: undefined }, { ...rect, size: [1] }, { ...rect, size: [1, 21] }, { ...rect, glow: 21 }, { ...rect, glow: -1 }, { ...rect, lights: 1 }, { ...point, dir: [0, -1, 0] }, { ...point, size: [0.1, 0.1] }, { ...point, size: [1, 1, 1] }];
+  const quiet = bad.filter((o) => !/object \d+/.test(msg(o)));
+  report('lamp', 'every bad lamp is an error that names the object', quiet.length === 0 && msg(rect) === '' && msg(point) === '', quiet.map((o) => JSON.stringify(o)).join(' '));
+  report('lamp', 'a lamp needs format 2', msg(rect, (r) => { delete r.format; r.objects = r.objects.filter((o) => !['finish', 'band', 'rim'].includes(o.type)); }).includes('needs format 2'), '');
+  const none = parse([]), two = parse([rect, point]);
+  report('lamp', 'no lamp gives an empty list; a point without a size is 0.1 m; glow 2.5 and lights true by default', Array.isArray(none.lamps) && none.lamps.length === 0 && two.lamps[1].size[0] === 0.1 && two.lamps[0].glow === 2.5 && two.lamps[0].lights === true && two.lamps[0].type === 'rect' && !('dir' in two.lamps[1]), JSON.stringify(two.lamps[1]));
+  const sheetPoint = { type: 'point', pos: [1, 1, 1], colour: [1, 1, 1], strength: 1, range: 3, size: [0.14, 0.14] };
+  const sixteen = Array(MAX_LAMPS - two.lamps.length).fill(sheetPoint);
+  let over = '';
+  try { mergeLamps([...sixteen, sheetPoint], two.lamps); } catch (e) { over = e.message; }
+  report('lamp', 'sheet and room lamps join up to 16; 17 is an error with both counts; a sheet point lamp keeps its two sizes', mergeLamps(sixteen, two.lamps).length === MAX_LAMPS && over.includes('15 in the sheet') && over.includes('2 in the room') && mergeLamps([sheetPoint])[0].size.length === 2, over);
+  const sheet = JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'joined-demo.json'), 'utf8'));
+  const texts = sheet.assembly.rooms.map((r) => ({ id: r.id, text: fs.readFileSync(path.join(here, 'rooms', `${r.room}.room.json`), 'utf8') }));
+  const last = JSON.parse(texts.at(-1).text), eye = last.objects.find((o) => o.type === 'camera' && o.name === 'main');
+  last.objects.push({ ...point, pos: eye.pos });
+  texts.at(-1).text = JSON.stringify(last);
+  const joined = parseRoom(joinRooms('j', texts, sheet.assembly.connections));
+  const moved = joined.cameras[`${texts.at(-1).id}-main`].pos;
+  report('lamp', 'a joined room moves its lamps with it', joined.lamps.length === 1 && joined.lamps[0].pos.every((v, i) => Math.abs(v - moved[i]) < 1e-9) && Math.abs(moved[0] - eye.pos[0]) + Math.abs(moved[2] - eye.pos[2]) > 1, `${joined.lamps[0]?.pos} ${moved}`);
+  const half = (port, more) => JSON.stringify({ id: `half-${port.wall}`, format: 2, unit: 0.5, ceiling: 3, grids: { plan: ['########', '#......#', '#......#', '#......#', '#......#', '########'] }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [2, 1.6, 1.5], look: [3, 1.6, 1.5] }, { type: 'port', name: 'p', from: 2, to: 4, height: 2, ...port }, ...more] });
+  const small = parseRoom(joinRooms('h', [{ id: 'a', text: half({ wall: 'E' }, []) }, { id: 'b', text: half({ wall: 'W' }, [{ ...point, pos: [1, 2, 1] }]) }], [['a.p', 'b.p']]));
+  report('lamp', 'with a cell of 0.5 m the lamp moves 8 cells by 4 m, not 8 m, and keeps its height', JSON.stringify(small.lamps[0].pos) === '[5,2,1]', JSON.stringify(small.lamps[0].pos));
+  const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+  const calls = mainSrc.match(/lampSamples\([^),]*/g) || [];
+  report('lamp', 'main.js lights only with the lamps that light, and marks them all', calls.length === 4 && calls.every((c) => c === 'lampSamples(lightingLamps') && mainSrc.includes('lampMarks(lamps)') && mainSrc.includes('lamps.filter((l) => l.lights)'), calls.join(' '));
+  const gallery = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'lamp-gallery.room.json'), 'utf8'));
+  report('lamp', 'the show room has two panels that light and one red dot that does not', gallery.lamps.filter((l) => l.lights && l.type === 'rect').length === 2 && gallery.lamps.filter((l) => !l.lights).length === 1, '');
+}
+
 // item 40: colour variation per tile
 {
   const { checkPreset } = await import('./js/params.js');

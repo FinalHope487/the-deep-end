@@ -13,7 +13,7 @@ import { createWater } from './kit/water.js';
 import { createCaustics } from './kit/caustics.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
-import { checkLamps, lampSamples } from './kit/lamp-math.js';
+import { mergeLamps, lampSamples } from './kit/lamp-math.js';
 import { liveLamps, lampMarks } from './kit/lamps.js';
 import { buildLightmap, LIGHTMAP_FORMS } from './kit/lightmap.js';
 import { fillLamps, ambientOf, liveWater } from './kit/live-light.js';
@@ -77,7 +77,8 @@ async function boot() {
   const method = q.get('method') ?? sheet.method ?? 'legacy', quality = q.get('quality') ?? 'full';
   if (!['legacy', 'm1', 'm2', 'm3'].includes(method)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${method}"`);
   if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
-  const lamps = sheet.lamps === undefined ? [] : checkLamps(sheet.lamps);
+  const lamps = mergeLamps(sheet.lamps, room.lamps); // item 25: sheet and room together; every one has its mark
+  const lightingLamps = lamps.filter((l) => l.lights);
   const aspect = sheet.view?.aspect; // item 39: same limits as shots.mjs
   if (aspect !== undefined && !(typeof aspect === 'number' && aspect >= 0.5 && aspect <= 2.4)) throw new Error('sheet: "view.aspect" must be a number from 0.5 to 2.4');
   const size = SHOT ? { x: aspect === undefined ? 888 : Math.round(900 * aspect), y: 900 } : { x: innerWidth, y: innerHeight };
@@ -131,16 +132,16 @@ async function boot() {
       const nVert = surf.pos.length / 3;
       // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
       if ((method === 'm1' || method === 'm2') && !(light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
-      const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(lamps), LIGHTMAP_FORMS[quality]) : null;
+      const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(lightingLamps), LIGHTMAP_FORMS[quality]) : null;
       if (lightmap) window.__lightStats = lightmap.stats;
       // method 3: no gather at all; every light is live, one ambient value stands for the bounces
       let live = null;
       if (method === 'm3') {
-        const samples = [...lampSamples(lamps, quality), ...fillLamps(room, light, quality)];
+        const samples = [...lampSamples(lightingLamps, quality), ...fillLamps(room, light, quality)];
         live = { samples, ambient: ambientOf(room, surf, light, samples) };
         live.sampleWater = liveWater(room, solid, surf, light, samples, live.ambient);
       }
-      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(lamps) : []) : null);
+      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(lightingLamps) : []) : null);
       const ind = at('indirect') ? (live ? Float32Array.from({ length: nVert * 3 }, (_, i) => live.ambient[i % 3] + light.ambientFloor) : lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
       let geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(surf.pos, 3));
@@ -234,7 +235,7 @@ async function boot() {
   build(new Set(['light', 'water', 'material']));
   const marks = lamps.length ? lampMarks(lamps) : null;
   if (marks) scene.add(marks);
-  if (method === 'm1' && quality === 'full' && lamps.length && at('sun')) scene.add(liveLamps(lampSamples(lamps))); // the low form: gathered light only
+  if (method === 'm1' && quality === 'full' && lightingLamps.length && at('sun')) scene.add(liveLamps(lampSamples(lightingLamps))); // the low form: gathered light only
   // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
   const finish = createFinish(renderer);
   function renderMain() {

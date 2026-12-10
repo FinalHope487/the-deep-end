@@ -10,16 +10,40 @@ const CONE_COS = Math.cos(CONE);
 export function checkLamps(lamps) {
   const fail = (m) => { throw new Error(`sheet: "lamps" ${m}`); };
   if (!Array.isArray(lamps) || lamps.length < 1 || lamps.length > MAX_LAMPS) fail(`must be a list of 1 to ${MAX_LAMPS} lamps`);
-  const vec = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.isFinite);
-  lamps.forEach((l, i) => {
-    if (l?.type !== 'point' && l?.type !== 'rect') fail(`[${i}].type must be "point" or "rect"`);
-    if (!vec(l.pos, 3)) fail(`[${i}].pos must be [x, y, z]`);
-    if (!(vec(l.colour, 3) && l.colour.every((c) => c >= 0 && c <= 1))) fail(`[${i}].colour must be three numbers from 0 to 1`);
-    if (!(l.strength > 0 && l.strength <= 1000)) fail(`[${i}].strength must be above 0, at most 1000`);
-    if (!(l.range > 0 && l.range <= 100)) fail(`[${i}].range must be above 0, at most 100 m`);
-    if (l.type === 'rect' && !(vec(l.dir, 3) && Math.hypot(...l.dir) > 1e-6 && vec(l.size, 2) && l.size.every((s) => s > 0 && s <= 20))) fail(`[${i}]: a rect lamp needs "dir" [x, y, z] and "size" [w, h]`);
-  });
+  lamps.forEach((l, i) => { const bad = lampProblem(l); if (bad) fail(`[${i}]${bad}`); });
   return lamps;
+}
+
+const vec = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.isFinite);
+// the checks of one lamp, shared by the sheet list and the room object (item 25): what is wrong, or null
+export function lampProblem(l) {
+  if (l?.type !== 'point' && l?.type !== 'rect') return '.type must be "point" or "rect"';
+  if (!vec(l.pos, 3)) return '.pos must be [x, y, z]';
+  if (!(vec(l.colour, 3) && l.colour.every((c) => c >= 0 && c <= 1))) return '.colour must be three numbers from 0 to 1';
+  if (!(l.strength > 0 && l.strength <= 1000)) return '.strength must be above 0, at most 1000';
+  if (!(l.range > 0 && l.range <= 100)) return '.range must be above 0, at most 100 m';
+  if (l.type === 'rect' && !(vec(l.dir, 3) && Math.hypot(...l.dir) > 1e-6 && vec(l.size, 2) && l.size.every((s) => s > 0 && s <= 20))) return ': a rect lamp needs "dir" [x, y, z] and "size" [w, h]';
+  return null;
+}
+
+// item 25: the room object "lamp". The lamp it stands for (a point without a size is 0.1 m across), and its own rules.
+export const roomLamp = ({ kind, dir, size, ...rest }) => ({ ...rest, type: kind, size: size ?? [0.1], ...(dir ? { dir } : null) });
+export function roomLampProblem(v) {
+  if (!(v.glow >= 0 && v.glow <= 20)) return 'field "glow" must be 0 to 20';
+  if (v.kind === 'rect' && !(v.dir && v.size?.length === 2)) return 'a rect lamp needs "dir" [x, y, z] and "size" [w, h]';
+  if (v.kind === 'point' && v.dir) return 'a point lamp has no "dir"';
+  if (v.kind === 'point' && v.size && v.size.length !== 1) return 'a point lamp has "size" [diameter]';
+  if (v.size && !v.size.every((s) => s > 0 && s <= 20)) return 'field "size" must be above 0, at most 20 m';
+  const bad = lampProblem(roomLamp(v));
+  return bad && `lamp${bad}`;
+}
+
+// the lamps of the sheet and of the room, as one list
+export function mergeLamps(sheetLamps, roomLamps = []) {
+  const own = sheetLamps === undefined ? [] : checkLamps(sheetLamps);
+  const all = [...own.map((l) => ({ ...l, glow: 2.5, lights: true })), ...roomLamps];
+  if (all.length > MAX_LAMPS) throw new Error(`lamps: ${own.length} in the sheet and ${roomLamps.length} in the room, at most ${MAX_LAMPS} together`);
+  return all;
 }
 
 export const unit = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };

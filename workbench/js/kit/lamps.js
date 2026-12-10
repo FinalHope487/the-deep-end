@@ -19,7 +19,7 @@ export function liveLamps(samples) {
 export function lampMarks(lamps) {
   const group = new THREE.Group();
   for (const l of lamps) {
-    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(...l.colour).multiplyScalar(2.5), side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(...l.colour).multiplyScalar(l.glow ?? 2.5), side: THREE.DoubleSide });
     const geo = l.type === 'rect' ? new THREE.PlaneGeometry(l.size[0], l.size[1]) : new THREE.SphereGeometry((l.size?.[0] ?? 0.1) / 2, 12, 8);
     const m = new THREE.Mesh(geo, mat);
     m.position.set(...l.pos);
