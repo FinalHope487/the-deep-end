@@ -20,7 +20,9 @@ export function verticalBoundaryCrossing(room, from, to) {
   const cx = Math.floor((from[0] + t * (to[0] - from[0])) / u), cz = Math.floor((from[2] + t * (to[2] - from[2])) / u);
   if (cx < 0 || cz < 0 || cx >= room.w || cz >= room.d) return 'solid';
   const k = cz * room.w + cx;
-  return by === H ? (room.ceilingOpeningCells.has(k) ? 'sky' : 'solid') : (room.floorOpeningCells.has(k) ? 'void' : 'solid');
+  if (by === H) return room.ceilingOpeningCells.has(k) ? 'sky' : 'solid';
+  const hole = room.floorOpeningCells.get(k);
+  return !hole ? 'solid' : hole.bottomY === undefined ? 'void' : hole.bottomY < 0 ? null : 'solid'; // item 19: a shaft goes on below the floor plane
 }
 
 export function computeIndirect(room, solid, surf, light, mat) {
@@ -132,11 +134,12 @@ export function computeIndirect(room, solid, surf, light, mat) {
 // an origin outside the box is no sky; a ray leaving through an edge or corner (several faces at once) is sky only if every face lets it through
 export function makeRoomExit(room) {
   const u = room.unit, W = room.w * u, D = room.d * u, H = room.ceiling, openings = room.sources.filter((s) => s.type === 'opening');
+  const low = Math.min(0, ...[...(room.floorOpeningCells?.values() ?? [])].map((o) => o.bottomY ?? 0)); // item 19: shafts reach below the floor plane
   return function exitOf(o, d) {
-    if (!(o[0] >= 0 && o[0] <= W && o[1] >= 0 && o[1] <= H && o[2] >= 0 && o[2] <= D)) return { t: 0, sky: false };
+    if (!(o[0] >= 0 && o[0] <= W && o[1] >= low && o[1] <= H && o[2] >= 0 && o[2] <= D)) return { t: 0, sky: false };
     const hits = [];
     const tryFace = (a, plane, f) => { if (d[a] !== 0) hits.push([Math.max(0, (plane - o[a]) / d[a]), f]); };
-    tryFace(0, d[0] > 0 ? W : 0, d[0] > 0 ? 'E' : 'W'); tryFace(1, d[1] > 0 ? H : 0, d[1] > 0 ? 'top' : 'bottom'); tryFace(2, d[2] > 0 ? D : 0, d[2] > 0 ? 'S' : 'N');
+    tryFace(0, d[0] > 0 ? W : 0, d[0] > 0 ? 'E' : 'W'); tryFace(1, d[1] > 0 ? H : low, d[1] > 0 ? 'top' : 'bottom'); tryFace(2, d[2] > 0 ? D : 0, d[2] > 0 ? 'S' : 'N');
     if (hits.length === 0) return { t: 0, sky: false };
     const t = Math.min(...hits.map((h) => h[0])), x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
     const skyThrough = (face) => {

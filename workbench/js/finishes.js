@@ -34,7 +34,7 @@ function rimAreas(room, width, world) {
   const onRamp = (x, z) => room.ramps.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
   for (let z = 0; z < room.d; z++) {
     for (let x = 0; x < room.w; x++) {
-      if (!floor(x, z) || onRamp(x, z)) continue; // rim faces are class floor, so the higher side is flat
+      if (!floor(x, z) || onRamp(x, z) || room.floorOpeningCells.get(z * room.w + x)?.bottomY !== undefined) continue; // rim faces are class floor, so the higher side is flat
       const h = floorHeight(room, x, z);
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
@@ -42,7 +42,8 @@ function rimAreas(room, width, world) {
           if (!floor(lx, lz) || (!dx && !dz)) continue;
           // the shared edge as two end points (a diagonal neighbour: the corner twice)
           const px = (t) => (x + (dx ? (dx + 1) / 2 : t)) * u, pz = (t) => (z + (dz ? (dz + 1) / 2 : t)) * u;
-          const d0 = h - world.cellHeight(lx, lz, px(0), pz(0)), d1 = h - world.cellHeight(lx, lz, px(1), pz(1)); // the drop, linear along the edge
+          const bottom = room.floorOpeningCells.get(lz * room.w + lx)?.bottomY, low0 = (t) => bottom ?? world.cellHeight(lx, lz, px(t), pz(t)); // item 19: the edge of a shaft drops
+          const d0 = h - low0(0), d1 = h - low0(1); // the drop, linear along the edge
           if (d0 <= EPS && d1 <= EPS) continue;
           const t0 = d0 <= EPS ? d0 / (d0 - d1) : 0, t1 = d1 <= EPS ? d0 / (d0 - d1) : 1;
           const low = [lx * u, (lx + 1) * u, lz * u, (lz + 1) * u];
@@ -129,7 +130,8 @@ export function applyFinishes(room, surf, mat) {
         if (r.classes.includes(className) && cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1) area = r.name;
       } else if (r.type === 'band') {
         if (r.classes.includes(className) && c[1] > local + r.from && c[1] < local + r.to) over = r.name;
-      } else if (className === 'floor' && inside && r.areas.some((a) => Math.abs(a.h - local) < EPS && fx > a.x0 && fx < a.x1 && fz > a.z0 && fz < a.z1 && inReach(room, fx, fz, a.low))) over = r.name;
+      } else if (className === 'floor' && inside && !room.floorOpeningCells.has(cz * room.w + cx) && r.areas.some( // a floor face over a floor opening is the bottom of a shaft
+        (a) => Math.abs(a.h - local) < EPS && fx > a.x0 && fx < a.x1 && fz > a.z0 && fz < a.z1 && inReach(room, fx, fz, a.low))) over = r.name;
     }
     const pool = room.format === 2 && c[1] < levelOver(fx, fz) - EPS ? 'pool' : null; // format 1 has no pool finish
     const name = over ?? area ?? pool ?? classFinish(cls, n[1]);

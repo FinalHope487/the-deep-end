@@ -7,8 +7,9 @@ export function addSun(scene, room, preset) {
   if (!src) return null;
   const dir = new THREE.Vector3(...src.dir).normalize();
   const W = room.w * room.unit, D = room.d * room.unit;
-  const center = new THREE.Vector3(W / 2, room.ceiling / 2, D / 2);
-  const radius = Math.hypot(W, D, room.ceiling) / 2 + 2;
+  const low = Math.min(0, ...[...(room.floorOpeningCells?.values() ?? [])].map((o) => o.bottomY ?? 0)); // item 19: the shadow map covers the shafts
+  const center = new THREE.Vector3(W / 2, (room.ceiling + low) / 2, D / 2);
+  const radius = Math.hypot(W, D, room.ceiling - low) / 2 + 2;
   const light = new THREE.DirectionalLight(new THREE.Color().setRGB(...preset.sunColor, THREE.SRGBColorSpace), preset.sunStrength);
   light.position.copy(center).addScaledVector(dir, -radius * 2);
   light.target.position.copy(center);

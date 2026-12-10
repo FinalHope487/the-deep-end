@@ -118,12 +118,13 @@ export const OBJECTS = {
     build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), center: o.center, radius: o.radius, coreRadius: o.coreRadius, stepsPerTurn: o.stepsPerTurn, steps: o.steps, rise: o.rise, thickness: o.thickness, startAngle: o.startAngle, direction: o.direction }),
   },
   // A rectangular hole through the ceiling (a skylight: the sky shows through and the sun comes in) or through the floor (no floor there: a body cannot enter it).
+  // `depth` (m, floor only, item 19) gives a floor hole a bottom: a shaft that can hold water, its walls down from the floor and a floor `depth` m below.
   // x and z are cell ranges (inclusive). One object cuts one surface; two objects at the same place cut both. A floor hole sits on plain flat floor with one cell of the
   // same floor all round it, and nothing is built below it; the water stays one flat plane. It is not a second storey and nobody falls.
   surfaceOpening: {
     store: 'surfaceOpenings',
-    fields: { surface: { kind: 'surfaceKind', required: true }, x: { kind: 'range', required: true }, z: { kind: 'range', required: true } },
-    build: (o) => ({ surface: o.surface, x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1] }),
+    fields: { surface: { kind: 'surfaceKind', required: true }, x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, depth: { kind: 'positive', default: null, format: 2 } },
+    build: (o) => ({ surface: o.surface, x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], ...(o.depth !== null ? { depth: o.depth } : null) }),
   },
   // A small fixed prop (item 20), one of two kinds. block: a solid box standing on flat floor, any size in metres (not a platform: it never becomes floor). width is along x, depth
   // along z, height up, `center` the middle of its footprint. grille: horizontal slats fixed to a solid wall (a wall vent, not a hole: the wall stays whole). `side` is the way from
@@ -788,6 +789,12 @@ export function parseRoom(text) {
       if (!(Number.isFinite(rimY) && rimY >= 0) || (rimY !== 0 && !(rimY >= 0.001 - E))) fail(`${at}: fields "x" and "z": the floor round the hole is ${rimY} m high; it must be 0 or at least 0.001 m`);
       o.floorY = rimY;
     }
+    if (o.depth !== undefined) {
+      if (!floor) fail(`${at}: field "depth" is for "surface": "floor" only`);
+      if (!(o.depth <= 20)) fail(`${at}: field "depth" must be at most 20 m, got ${o.depth}`);
+      o.bottomY = o.floorY - o.depth;
+      if (new Set(cells.map((k) => waterBodyAtCell(room, k % w, Math.floor(k / w)))).size > 1) fail(`${at}: fields "x" and "z": the cells of one shaft must be one water body`);
+    }
     // the same surface: leave one whole cell between two holes
     for (let j = 0; j < i; j++) {
       const p = room.surfaceOpenings[j];
@@ -1039,7 +1046,7 @@ export function waterLevelAt(room, x, z) {
   if (body === null) return -Infinity;
   const level = body === 'a' ? room.waterLevel : room.waterBodies.get(body);
   const ramp = room.ramps.findLast((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1); // the last one wins, as in world.js
-  let low = ramp ? 0 : floorHeight(room, cx, cz);
+  let low = ramp ? 0 : room.floorOpeningCells?.get(cz * room.w + cx)?.bottomY ?? floorHeight(room, cx, cz);
   if (ramp) { // the lower of the two edges of this cell along the slope
     const x = ramp.dir === 'E' || ramp.dir === 'W', n = x ? ramp.x1 - ramp.x0 + 1 : ramp.z1 - ramp.z0 + 1;
     const k = ramp.dir === 'E' ? cx - ramp.x0 : ramp.dir === 'W' ? ramp.x1 - cx : ramp.dir === 'S' ? cz - ramp.z0 : ramp.z1 - cz;

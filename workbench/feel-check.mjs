@@ -2249,6 +2249,42 @@ const rayHit = (m, o, d, tmax) => {
     const turned = await loadSheetRoom({ assembly: { ...sheet.assembly, rooms: [...sheet.assembly.rooms].reverse() } }, read);
     report('join', 'the order of the rooms does not change the joined plan (rooms placed at negative offsets move to 0 and up)', turned.plan.join() === room.plan.join() && turned.cameras['hall-main'].pos.join() === room.cameras['hall-main'].pos.join(), '');
   }
+  // items 12 and 19: sunken pool and water shaft
+  { const { verticalBoundaryCrossing, buildLocalIndirect, makeRoomExit } = await import('./js/kit/indirect.js');
+    const src = fs.readFileSync(path.join(here, 'rooms', 'pool-shaft.room.json'), 'utf8'), room = parseRoom(src), wd = createWorld(room);
+    const hole = room.floorOpeningCells.get(11 * room.w + 21);
+    report('shaft', 'a floor opening with depth has a bottom 4 m below the floor', hole?.bottomY === -4, String(hole?.bottomY));
+    const bad = (change) => { const j = JSON.parse(src); change(j.objects.find((o) => o.depth !== undefined), j); try { parseRoom(JSON.stringify(j)); return ''; } catch (e) { return e.message; } };
+    const errors = [bad((o) => { o.depth = 20.01; }), bad((o) => { o.depth = -1; }), bad((o) => { o.surface = 'ceiling'; o.x = [12, 12]; }), bad((o, j) => { j.format = 1; })];
+    report('shaft', 'depth is refused above 20 m, when not positive, on a ceiling and in format 1', /at most 20/.test(errors[0]) && /depth/.test(errors[1]) && /floor/.test(errors[2]) && /format 2/.test(errors[3]), errors.join(' | ').slice(0, 220));
+    const solid = makeSolid(room);
+    report('shaft', 'inside the shaft it is empty down to the bottom and solid below, and solid beside it below the floor', !solid(10.5, -3.9, 5.5) && solid(10.5, -4.1, 5.5) && solid(9.5, -1, 5.5));
+    report('shaft', 'a ray into the shaft does not end in a void at the floor plane', verticalBoundaryCrossing(room, [10.5, 0.2, 5.5], [10.5, -0.2, 5.5]) === null && makeRoomExit(room)([10.5, -2, 5.5], [0, -1, 0]).t === 2);
+    const surf = buildSurfaces(room, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 });
+    const verts = Array.from({ length: surf.pos.length / 3 }, (_, i) => [surf.pos[i * 3], surf.pos[i * 3 + 1], surf.pos[i * 3 + 2], surf.nor[i * 3 + 1], i]);
+    const bottom = verts.filter((v) => Math.abs(v[1] + 4) < 1e-6 && v[3] > 0.9);
+    report('shaft', 'the geometry has a bottom face at the bottom and walls down to it', bottom.length >= 4 && verts.every((v) => v[1] >= -4 - 1e-6), `${bottom.length} bottom vertices`);
+    const lit = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'light', 'light-test-sky.json'), 'utf8'));
+    const ind = buildLocalIndirect(room, solid, surf, lit, { floor: [0.5, 0.5, 0.5] });
+    const value = (v) => ind.indirect[v[4] * 3] + ind.indirect[v[4] * 3 + 1] + ind.indirect[v[4] * 3 + 2];
+    report('shaft', 'the shaft bottom below the floor gets bounced light', bottom.length > 0 && bottom.every((v) => Number.isFinite(value(v))) && bottom.some((v) => value(v) > 3 * lit.ambientFloor + 1e-5), bottom.slice(0, 3).map((v) => value(v).toFixed(5)).join());
+    const plan = buildWaterPlan(room, true, 0.4);
+    const over = Array.from({ length: plan.pos.length / 3 }, (_, i) => i).filter((i) => plan.pos[i * 3] >= 10 && plan.pos[i * 3] <= 11 && plan.pos[i * 3 + 2] >= 5 && plan.pos[i * 3 + 2] <= 6);
+    report('shaft', 'the water covers the shaft and its depth reaches the bottom (level - bottom)', over.some((i) => Math.abs(plan.depth[i] - 4.4) < 1e-6), `${Math.max(...over.map((i) => plan.depth[i]))}`);
+    const { applyFinishes } = await import('./js/finishes.js');
+    const fin = applyFinishes(room, surf, JSON.parse(fs.readFileSync(path.join(here, 'looks', 'material', 'pool-coping.json'), 'utf8')));
+    const named = fin.finish.map((name, i) => [name, fin.pos[i * 3], fin.pos[i * 3 + 1], fin.pos[i * 3 + 2]]).filter((v) => v[0] === 'border');
+    report('shaft', 'the rim copes the pool and the shaft edge, not the shaft bottom', named.some((v) => Math.abs(v[1] - 10) < 1e-6 && v[2] === 0) && named.every((v) => v[2] > -0.1), `${named.length} rim vertices, lowest ${Math.min(...named.map((v) => v[2]))}`);
+    const feel = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'feel', 'mid.json'), 'utf8'));
+    const go = (s, x, z) => { for (let i = 0; i < 12 * 120 && Math.hypot(x - s.x, z - s.z) > 0.2; i++) s = step({ ...s, yaw: Math.atan2(s.x - x, s.z - z) }, FWD, feel, wd, FIXED_DT); return s; };
+    const at = (x, z) => initialState(wd, x, z, wd.groundHeight(x, z) + feel.eyeHeight, 0, 0);
+    const deck = at(5, 8.5), down = go(deck, 5, 4.5), up = go(down, 5, 8.5);
+    report('shaft', 'a body walks dry from the deck down the stairs into the sunken pool and back up', deck.waterDepth === 0 && Math.abs(down.waterDepth - 0.45) < 0.01 && down.eye > 0.45 && up.waterDepth === 0 && Math.abs(up.y - 0.6) < 1e-6, `${down.waterDepth.toFixed(2)} at ${down.x.toFixed(2)}, ${down.z.toFixed(2)}; back ${up.y.toFixed(2)}`);
+    const edge = go(at(9, 5.5), 10.5, 5.5);
+    report('shaft', 'a body cannot enter the shaft', edge.x < 10, edge.x.toFixed(2));
+    const deckLevels = waterLevels(room).flatMap((level) => { const p = buildWaterPlan(room, false, level); return Array.from({ length: p.pos.length / 12 }, (_, q) => [Math.floor((p.pos[q * 12] + p.pos[q * 12 + 3]) / 2 / room.unit), Math.floor((p.pos[q * 12 + 2] + p.pos[q * 12 + 8]) / 2 / room.unit)]); });
+    report('shaft', 'the water does not cover the deck', deckLevels.length > 0 && deckLevels.every(([x, z]) => wd.cellHeight(x, z, (x + 0.5) * room.unit, (z + 0.5) * room.unit) < 0.4), `${deckLevels.length} cells`);
+  }
   // item 38: ladder grab rails bend back over the deck
   { const txt = fs.readFileSync(path.join(here, 'rooms', 'pool1-grab.room.json'), 'utf8');
     const load = (grab) => { try { const j = JSON.parse(txt); const l = j.objects.find((o) => o.type === 'ladder'); if (grab === null) delete l.grab; else l.grab = grab; return { room: parseRoom(JSON.stringify(j)), msg: '' }; } catch (e) { return { room: null, msg: e.message }; } };

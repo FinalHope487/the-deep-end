@@ -34,7 +34,8 @@ export function makeSolid(room) {
   return (x, y, z) => {
     const cx = Math.floor(x / u), cz = Math.floor(z / u), inPlan = cx >= 0 && cz >= 0 && cx < w && cz < d;
     if (y > H) return !(inPlan && room.ceilingOpeningCells.has(cz * w + cx)); // open above a skylight
-    const hole = inPlan && room.floorOpeningCells.has(cz * w + cx); // no floor there: nothing is solid below it either
+    const hole = inPlan && room.floorOpeningCells.get(cz * w + cx); // no floor there: nothing is solid below it, unless it is a shaft with a bottom (item 19)
+    if (hole && hole.bottomY !== undefined && y < hole.bottomY) return true;
     if (y < 0) return !hole;
     if (!inPlan) return false;
     const i = cz * w + cx, g = grid[i];
@@ -143,6 +144,7 @@ export function buildSurfaces(room, mat) {
         const ay = y10 - y00, by = y01 - y00, nl = Math.hypot(ay * u, u * u, by * u);
         const key = cz * room.w + cx, ramped = world.isRamp(cx, cz);
         if (!room.floorOpeningCells.has(key)) quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl], ramped ? FACE.ramp : FACE.floor); // item 17: a floor hole has no floor
+        else { const bottom = room.floorOpeningCells.get(key).bottomY; if (bottom !== undefined) quad([x0, bottom, z0], [u, 0, 0], [0, 0, u], [0, 1, 0], FACE.floor); } // item 19: the bottom of a shaft
         const top = topAt(cx, cz), arch = room.archCells.get(key);
         if (arch) archSoffit(arch, cx, cz); else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], room.doorHeights.has(key) ? FACE.soffit : FACE.ceiling); // item 17: a skylight has no ceiling
         for (const [dx, dz] of dirs) {
@@ -154,7 +156,8 @@ export function buildSurfaces(room, mat) {
             : dz === 1 ? { o: [x0, eh, z0 + u], a: [u, 0, 0] } : { o: [x0, eh, z0], a: [u, 0, 0] };
           const n = [-dx, 0, -dz];
           // item 17: the edge of a floor hole (face class `reveal`): a wall from the bottom (y 0) up to the floor beside it, looking into the hole
-          if (nc === '.' && room.floorOpeningCells.has((cz + dz) * room.w + cx + dx) && !room.floorOpeningCells.has(cz * room.w + cx) && y00 > 1e-6) { quad(dx === 1 ? [x0 + u, 0, z0] : dx === -1 ? [x0, 0, z0] : dz === 1 ? [x0, 0, z0 + u] : [x0, 0, z0], edge.a, [0, y00, 0], [dx, 0, dz], FACE.reveal); continue; }
+          const nh = nc === '.' && !room.floorOpeningCells.has(cz * room.w + cx) ? room.floorOpeningCells.get((cz + dz) * room.w + cx + dx) : undefined, bottom = nh?.bottomY ?? 0;
+          if (nh && y00 - bottom > 1e-6) { quad(dx === 1 ? [x0 + u, bottom, z0] : dx === -1 ? [x0, bottom, z0] : dz === 1 ? [x0, bottom, z0 + u] : [x0, bottom, z0], edge.a, [0, y00 - bottom, 0], [dx, 0, dz], nh.bottomY === undefined ? FACE.reveal : FACE.wall); continue; }
           const narch = nc === '.' ? room.archCells.get((cz + dz) * room.w + cx + dx) : undefined;
           if (narch) { // an arch cell next to this one: the face is cut along the curve (arch to arch: no face)
             if (!arch && (narch.axis === 'x' ? dz !== 0 : dx !== 0)) archMouth(narch, cx, cz, dx, dz, top);
@@ -401,7 +404,8 @@ function surfaceLevel(room, world, cx, cz) {
   const body = waterBodyAtCell(room, cx, cz), u = room.unit;
   if (body === null) return null;
   const level = body === 'a' ? room.waterLevel : room.waterBodies.get(body);
-  return Math.min(world.cellHeight(cx, cz, cx * u, cz * u), world.cellHeight(cx, cz, (cx + 1) * u, (cz + 1) * u)) < level ? level : null;
+  const bottom = room.floorOpeningCells.get(cz * room.w + cx)?.bottomY;
+  return (bottom ?? Math.min(world.cellHeight(cx, cz, cx * u, cz * u), world.cellHeight(cx, cz, (cx + 1) * u, (cz + 1) * u))) < level ? level : null;
 }
 
 // the water surface at one level: floor cells of every body at that level, and the window openings holding it
@@ -414,7 +418,8 @@ export function buildWaterPlan(room, includeDepth = false, level = room.waterLev
       if (surfaceLevel(room, world, cx, cz) !== level) continue;
       const b = pos.length / 3, x0 = cx * u, z0 = cz * u;
       pos.push(x0, y, z0, x0 + u, y, z0, x0, y, z0 + u, x0 + u, y, z0 + u);
-      if (depth !== null) { const d = (x, z) => y - world.cellHeight(cx, cz, x, z); depth.push(d(x0, z0), d(x0 + u, z0), d(x0, z0 + u), d(x0 + u, z0 + u)); }
+      const bottom = room.floorOpeningCells.get(cz * room.w + cx)?.bottomY;
+      if (depth !== null) { const d = (x, z) => y - (bottom ?? world.cellHeight(cx, cz, x, z)); depth.push(d(x0, z0), d(x0 + u, z0), d(x0, z0 + u), d(x0 + u, z0 + u)); }
       idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
     }
   }
