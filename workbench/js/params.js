@@ -61,7 +61,7 @@ export const PARAMS = {
     r('groutWidth', 'Grout width (m)', 'tile', 0, 0.05, 0.001, 0.012),
     r('roughness', 'Roughness', 'surface', 0, 1, 0.01, 0.5),
     r('bump', 'Grout depth', 'surface', 0, 3, 0.05, 1, 'advanced'),
-    r('gloss', 'Tile gloss (format 2; finishes without their own)', 'gloss', 0, 1, 0.01, 0), // item 36; 0 = off
+    r('gloss', 'Tile gloss (format 2; finishes without their own)', 'gloss', 0, 5, 0.01, 0), // item 36; 0 = off; above 1 is stronger than a real glaze (ppool12)
     r('glossRoughness', 'Gloss blur', 'gloss', 0.01, 0.5, 0.01, 0.08),
     // item 3: name -> { colour, tileSize, groutWidth, groutColour }, used by format 2 rooms; edited in the preset file
     { key: 'finishes', label: 'Finishes', group: 'finishes', kind: 'finishes', default: {}, level: 'common' },
@@ -130,10 +130,10 @@ export function checkValue(e, v) {
     const size = (n, lo, hi) => typeof n === 'number' && n >= lo && n <= hi;
     const flat = (f) => { const keys = Object.keys(f).sort().join(), stone = f.kind === 'stone'; return keys === (stone ? 'colour,kind,mottle,mottleSize,roughness' : 'colour,kind,roughness') && ['plain', 'metal', 'stone'].includes(f.kind) && colour(f.colour) && size(f.roughness, 0, 1) && (!stone || (size(f.mottle, 0, 1) && size(f.mottleSize, 0.01, 10))); };
     const optional = ['tileVariation', 'gloss', 'glossRoughness']; // items 40 and 36: keys a tile finish may add
-    const tiled = (f) => Object.keys(f).filter((k) => k !== 'kind' && !optional.includes(k)).sort().join() === 'colour,groutColour,groutWidth,tileSize' && colour(f.colour) && colour(f.groutColour) && size(f.tileSize, 0.1, 1) && size(f.groutWidth, 0, 0.05) && (!('tileVariation' in f) || size(f.tileVariation, 0, 1)) && (!('gloss' in f) || size(f.gloss, 0, 1)) && (!('glossRoughness' in f) || size(f.glossRoughness, 0.01, 0.5));
+    const tiled = (f) => Object.keys(f).filter((k) => k !== 'kind' && !optional.includes(k)).sort().join() === 'colour,groutColour,groutWidth,tileSize' && colour(f.colour) && colour(f.groutColour) && size(f.tileSize, 0.1, 1) && size(f.groutWidth, 0, 0.05) && (!('tileVariation' in f) || size(f.tileVariation, 0, 1)) && (!('gloss' in f) || size(f.gloss, 0, 5)) && (!('glossRoughness' in f) || size(f.glossRoughness, 0.01, 0.5));
     const ok = (f) => !!f && typeof f === 'object' && (f.kind !== undefined && f.kind !== 'tile' ? flat(f) : tiled(f));
     if (!v || typeof v !== 'object' || Array.isArray(v)) return [`${e.key} must be an object of finishes`];
-    return Object.entries(v).filter(([, f]) => !ok(f)).map(([n]) => `${e.key}.${n} must be { colour, tileSize 0.1..1, groutWidth 0..0.05, groutColour, optional tileVariation 0..1, gloss 0..1, glossRoughness 0.01..0.5 }`);
+    return Object.entries(v).filter(([, f]) => !ok(f)).map(([n]) => `${e.key}.${n} must be { colour, tileSize 0.1..1, groutWidth 0..0.05, groutColour, optional tileVariation 0..1, gloss 0..5, glossRoughness 0.01..0.5 }`);
   }
   if (e.kind === 'componentFinish') {
     const classes = ['column', 'prop', 'spiralStair', 'railing', 'ladder'];
