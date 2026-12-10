@@ -88,6 +88,7 @@
 | 2 光照三方法測試圖＋34 兩房場景（方法 1 頂點反射光＋即時燈、方法 2 光照貼圖、方法 3 全即時光；各有低成本版；沒有逐圖調整，也沒有代選）。看：`workbench/out/light-test/index.html`，重產 `node workbench/light-test.mjs`；單看某一種：工作臺網址 `?sheet=light-test-a&method=m2` | 2026-12-10 | `4720236` | feel-check 935/935；原有 33 張畫面逐像素不變；方法 1、2、3 各經 ChatGPT 審查後 PASS；數字量自本機無頭 Chromium，未量手機；方法 3 除太陽外沒有遮擋，光會穿牆 |
 | 35 接合預做房間（sheet 的 `assembly`：房間檔依 port 對接成一間；示範三間：大廳、水池、藝廊）。走看看：`node workbench/serve.mjs`，網址 `index.html?sheet=joined-demo&panel=1`。要看的是只用預做房間夠不夠有流動性 | 2026-12-10 | `e7dac38` | feel-check 945/945（含模擬身體來回走過兩個門洞）；原有 33 張畫面逐像素不變；ChatGPT 審查後 PASS；user 2026-12-10 走看回報水坑起不來、不能跑，已加踏階與 Shift（未提交時以 git 為準）；示範載入約 11 秒（光照方法 1；方法 2 約 7 秒、方法 3 約 1.5 秒） |
 | 12 下沉泳池＋19 水井（泳池不需新物件：高台、較低的第二水體、樓梯；水井是地板洞加 `depth`，格式 2，最深 20 m）。看：`?sheet=pool-shaft`，鏡頭 `pool-dry`、`pool-wet`、`shaft-dry`、`shaft-wet` | 2026-12-10 | `553b553` | feel-check 956/956；原有 33 張畫面逐像素不變；ChatGPT 三輪審查後 PASS；示範房放在新房間（不改元件展示房）、0.5 m 格；載入約 17 秒（光照方法 1） |
+| 36 磁磚光澤（磁磚反射房間的亮開口：牆上開口、通到外面的窗列、天窗；鍵 `gloss` 0–5、`glossRoughness`，放飾面或 material 預設，預設關；只在格式 2，元件不反射。看：`?sheet=gloss-demo&camera=gloss-dry&panel=1`、`gloss-strong`；對照 `workbench/out/item36-strong-vs-ppool12.png`，本機） | 2026-12-11 | `68f1627`、`e2d9bcc` | feel-check 1007/1007；抽 12 張舊畫面逐像素比對，11 張不變（方法 2 那張未改程式也會變）；四種光照方法高低畫質都能編譯；ChatGPT 三輪審查後 DONE；沒有遮擋（柱子擋不住窗的反光）；幀時間差在雜訊內，手機未量；gloss 1 以下亮度追不上 `ppool12`，所以上限放到 5 |
 
 ## 待辦項目
 
@@ -132,7 +133,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **做後回退代價**：Remove the setting.
 
 ### [next] Light details, then the rebuild of the pictures (items 25, 29)
-**具體細節**：Glowing panels, local lamps, contact shade, fog, exposure and grade; gloss on tiles (item 36, design `docs/handoff/item-36-gloss-2026-12-10.md`, after the light choice); the rest of item 25; then rooms for the 21 pictures made from the components. The user judges each room.
+**具體細節**：Glowing panels, local lamps, contact shade, fog, exposure and grade; the rest of item 25; then rooms for the 21 pictures made from the components. The user judges each room.
 **怎麼做**：After item 2 and the components. Tier B.
 **會改變什麼**：`workbench/js/kit/`, `workbench/rooms/`, `workbench/sheets/`.
 **做後回退代價**：`git revert` each round.
