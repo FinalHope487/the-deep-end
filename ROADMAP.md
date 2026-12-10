@@ -89,6 +89,7 @@
 | 35 接合預做房間（sheet 的 `assembly`：房間檔依 port 對接成一間；示範三間：大廳、水池、藝廊）。走看看：`node workbench/serve.mjs`，網址 `index.html?sheet=joined-demo&panel=1`。要看的是只用預做房間夠不夠有流動性 | 2026-12-10 | `e7dac38` | feel-check 945/945（含模擬身體來回走過兩個門洞）；原有 33 張畫面逐像素不變；ChatGPT 審查後 PASS；user 2026-12-10 走看回報水坑起不來、不能跑，已加踏階與 Shift（未提交時以 git 為準）；示範載入約 11 秒（光照方法 1；方法 2 約 7 秒、方法 3 約 1.5 秒） |
 | 12 下沉泳池＋19 水井（泳池不需新物件：高台、較低的第二水體、樓梯；水井是地板洞加 `depth`，格式 2，最深 20 m）。看：`?sheet=pool-shaft`，鏡頭 `pool-dry`、`pool-wet`、`shaft-dry`、`shaft-wet` | 2026-12-10 | `553b553` | feel-check 956/956；原有 33 張畫面逐像素不變；ChatGPT 三輪審查後 PASS；示範房放在新房間（不改元件展示房）、0.5 m 格；載入約 17 秒（光照方法 1） |
 | 36 磁磚光澤（磁磚反射房間的亮開口：牆上開口、通到外面的窗列、天窗；鍵 `gloss` 0–5、`glossRoughness`，放飾面或 material 預設，預設關；只在格式 2，元件不反射。看：`?sheet=gloss-demo&camera=gloss-dry&panel=1`、`gloss-strong`；對照 `workbench/out/item36-strong-vs-ppool12.png`，本機） | 2026-12-11 | `68f1627`、`e2d9bcc` | feel-check 1007/1007；抽 12 張舊畫面逐像素比對，11 張不變（方法 2 那張未改程式也會變）；四種光照方法高低畫質都能編譯；ChatGPT 三輪審查後 DONE；沒有遮擋（柱子擋不住窗的反光）；幀時間差在雜訊內，手機未量；gloss 1 以下亮度追不上 `ppool12`，所以上限放到 5 |
+| 16 曲牆、斜牆（格式 2 物件 `wallPath`：中心線的點與每段 `bulge`、厚度、高度、端頭 `flat`／`round`；首尾同點＝環牆。網格、光照的實心判斷、碰撞讀同一個外形）。看：`?sheet=wall-paths`，相機 `paths-dry`、`paths-wet`、`pool12`；並排圖 `workbench/out/item16-vs-pool12.png` | 2026-12-11 | `44a580a` | feel-check 1044/1044（新增 33 項）；原有 9 張畫面逐像素不變；ChatGPT 審查三輪後 DONE；m1、m2、m3、legacy、低畫質都載入無錯；方法 2 曲面有三角形色塊（見 `ROADMAP/later.md`）；legacy 光線步長 0.3 m，薄於 0.6 m 的牆可能漏光 |
 
 ## 待辦項目
 
@@ -107,12 +108,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **怎麼做**：The blueprint is `docs/handoff/keep-walking-trials-2026-11-17.md`. Each trial has one question that the user answers after a walk. The pull of the next room uses item 35.
 **會改變什麼**：Trial rooms and small workbench parts (a sound layer, a photo capture, a water movement preset). The game body stays paused.
 **做後回退代價**：`git revert` each trial. Trials are separate rooms and parts.
-
-### [next] Shape components (items 12, 16, 19, tiers A and B)
-**具體細節**：Sunken pool, railings, ladder, curved walls, openings, spiral stair, water shaft, props. Each is one object type with a coordinate and parameters.
-**怎麼做**：Tier A in builder rounds; tier B after a ChatGPT plan. Item 16 design: `docs/handoff/item-16-wall-paths-2026-12-09.md`. Items 12 and 19 design: `docs/handoff/items-12-19-sunken-pool-water-shaft-2026-12-10.md` (item 12 needs no new type). Evidence: gallery picture, dry and in water, and the collision check. A new component goes into the gallery room first, not into a picture room.
-**會改變什麼**：The `OBJECTS` table in `workbench/js/room.js`, geometry and collision.
-**做後回退代價**：`git revert` each round; rooms that use a removed type do not load.
 
 ### [next] Water: ripple styles, deep tint, caustics, then the final look by the user (items 21 to 24)
 **具體細節**：Items 21, 22 and 23 are done (see the done table); item 22 is a mechanism, off by default; over a floor hole (item 17) its depth uses the floor height under the hole, decide with item 4 (more than one water body). Water colour is tint times ambient light, so it follows the light choice. Parked preset sets G, H, K are not committed and not verified. Each effect needs a low-cost form (example from the user: no reflection, but the water still shows change).
@@ -134,6 +129,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [next] Light details, then the rebuild of the pictures (items 25, 29)
 **具體細節**：Glowing panels, local lamps, contact shade, fog, exposure and grade; the rest of item 25; then rooms for the 21 pictures made from the components. The user judges each room.
-**怎麼做**：After item 2 and the components. Tier B.
+**怎麼做**：After item 2 and the components. Tier B. Item 25 designs: `docs/handoff/item-25a-glow-objects-2026-12-10.md` (built), `docs/handoff/item-25b-lamp-light-2026-12-11.md` (step 4 builds it).
 **會改變什麼**：`workbench/js/kit/`, `workbench/rooms/`, `workbench/sheets/`.
 **做後回退代價**：`git revert` each round.
