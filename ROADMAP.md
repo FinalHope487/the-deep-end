@@ -104,12 +104,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：`workbench/js/kit/`, light presets. Items 25 to 27 follow this choice.
 **做後回退代價**：`git revert` the test commits; delete the test presets.
 
-### [next] Foundations that need a design: material for each surface, more than one water body (items 3, 4, tier C)
-**具體細節**：One material covers all surfaces. One water level covers the room. Design: `docs/handoff/room-format-2-items-3-4-33-2026-12-09.md`; it needs item 5 built first. The room file has no version field.
-**怎麼做**：The builder builds from the design; water bodies get a test room. Add a version field to the room file in the same change.
-**會改變什麼**：Room format in `workbench/js/room.js`, `workbench/rooms/*.room.json`. A format change needs a line in `DECISIONS.md`.
-**做後回退代價**：`git revert`; rooms in the new format must be changed back by hand.
-
 ### [next] Material for component meshes (item 37, tier C)
 **具體細節**：`spiralStair`, `railing`, `ladder`, `stairs` and `prop` use the room's tile look, so a spiral stair is all grouted tile. Items 3 and 5 only cover grid faces by class and only tile-style finishes (colour, tile size, grout); they do not say what a component mesh looks like.
 **怎麼做**：Sonnet + ChatGPT after items 3 and 5. Design: `docs/handoff/item-37-component-finishes-2026-12-10.md`.
