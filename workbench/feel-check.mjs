@@ -1938,6 +1938,7 @@ const rayHit = (m, o, d, tmax) => {
   const src = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
   const build = src.slice(src.indexOf('function build(kinds)'), src.indexOf("build(new Set(['light', 'water', 'material']))"));
   report('method', 'the live lamps of method 1 are added and removed inside build, so a switch cannot light them twice', build.includes('mesh.lamps = liveLamps(') && build.includes('scene.remove(mesh.lamps)') && src.split('liveLamps(lampSamples').length === 2, '');
+  report('method', 'method 1 keeps its lamps in the low form (one sample per rect lamp)', build.includes("if (method === 'm1' && lightingLamps.length && at('sun'))") && build.includes('liveLamps(lampSamples(lightingLamps, quality))'), '');
   report('method', 'wb.method, wb.view and wb.vertices are read at the time of asking', /Object\.defineProperties\(wb, \{ vertices:.*view:.*method:/.test(src), '');
 }
 // ---- 29: deep water tint (item 22) ----

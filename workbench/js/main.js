@@ -218,9 +218,9 @@ async function boot() {
       mesh.shell = new THREE.Mesh(shellGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
       mesh.shell.castShadow = true; mesh.shell.receiveShadow = false; mesh.shell.renderOrder = -2;
       scene.add(mesh.shell);
-      // method 1: the lamps as live lights (the low form has the gathered light only)
+      // method 1: the lamps as live lights; the low form takes one sample per rect lamp (user, 2026-12-10: keep the lamps)
       if (mesh.lamps) { scene.remove(mesh.lamps); mesh.lamps.traverse((o) => o.dispose?.()); mesh.lamps = null; }
-      if (method === 'm1' && quality === 'full' && lightingLamps.length && at('sun')) { mesh.lamps = liveLamps(lampSamples(lightingLamps)); scene.add(mesh.lamps); }
+      if (method === 'm1' && lightingLamps.length && at('sun')) { mesh.lamps = liveLamps(lampSamples(lightingLamps, quality)); scene.add(mesh.lamps); }
     }
     if (lightChanged && at('sun')) {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
