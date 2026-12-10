@@ -16,6 +16,8 @@ import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { checkLamps, lampSamples } from './kit/lamp-math.js';
 import { liveLamps, lampMarks } from './kit/lamps.js';
 import { buildLightmap, LIGHTMAP_FORMS } from './kit/lightmap.js';
+import { fillLamps, ambientOf, liveWater } from './kit/live-light.js';
+import { createCornerShade } from './kit/corner-shade.js';
 import { computeIndirect, buildLocalIndirect } from './kit/indirect.js';
 import { fillDefaults, checkPreset, checkValue, DIAGNOSTICS } from './params.js';
 import { patchLayerView, surfaceView, FACE_COLORS } from './layer-views.js';
@@ -73,7 +75,7 @@ async function boot() {
 
   // item 2 (light test): the method and its low-cost form; "legacy" (the default) is the bench as it always was
   const method = q.get('method') ?? sheet.method ?? 'legacy', quality = q.get('quality') ?? 'full';
-  if (!['legacy', 'm1', 'm2'].includes(method)) throw new Error(`light method must be "legacy", "m1" or "m2", got "${method}"`);
+  if (!['legacy', 'm1', 'm2', 'm3'].includes(method)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${method}"`);
   if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
   const lamps = sheet.lamps === undefined ? [] : checkLamps(sheet.lamps);
   const aspect = sheet.view?.aspect; // item 39: same limits as shots.mjs
@@ -128,11 +130,18 @@ async function boot() {
       const solid = makeSolid(room);
       const nVert = surf.pos.length / 3;
       // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
-      if (method !== 'legacy' && !(light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
+      if ((method === 'm1' || method === 'm2') && !(light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
       const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(lamps), LIGHTMAP_FORMS[quality]) : null;
       if (lightmap) window.__lightStats = lightmap.stats;
-      localIndirect = lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(lamps) : []) : null);
-      const ind = at('indirect') ? (lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
+      // method 3: no gather at all; every light is live, one ambient value stands for the bounces
+      let live = null;
+      if (method === 'm3') {
+        const samples = [...lampSamples(lamps, quality), ...fillLamps(room, light, quality)];
+        live = { samples, ambient: ambientOf(room, surf, light, samples) };
+        live.sampleWater = liveWater(room, solid, surf, light, samples, live.ambient);
+      }
+      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(lamps) : []) : null);
+      const ind = at('indirect') ? (live ? Float32Array.from({ length: nVert * 3 }, (_, i) => live.ambient[i % 3] + light.ambientFloor) : lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
       let geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(surf.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(surf.nor, 3));
@@ -161,6 +170,11 @@ async function boot() {
         lightTex.needsUpdate = true;
       }
       const tile = createTileMaterial(matP, perFace);
+      if (mesh.live) { scene.remove(mesh.live); mesh.live.traverse((o) => o.dispose?.()); mesh.live = null; }
+      if (live && at('sun')) { mesh.live = liveLamps(live.samples); scene.add(mesh.live); }
+      mesh.corner?.dispose();
+      const corner = live && quality === 'full' && at('indirect') ? createCornerShade(renderer, camera, renderer.getDrawingBufferSize(new THREE.Vector2()), geo) : null;
+      mesh.corner = corner;
       tile.onBeforeCompile = (sh) => {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aInd; varying vec3 vInd;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvInd = aInd;');
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vInd;').replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * vInd;');
@@ -176,10 +190,11 @@ async function boot() {
         if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
         if (perFace) patchGrout(sh, matP.bump);
         if (painted) patchComponent(sh);
+        if (corner) corner.patch(sh);
         patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}`;
+      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.lightTex?.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert; mesh.lightTex = lightTex;
       mesh.room = new THREE.Mesh(geo, tile);
@@ -225,6 +240,7 @@ async function boot() {
     const hidden = off.filter((m) => m && m.visible);
     for (const m of hidden) m.visible = false;
     try {
+      mesh.corner?.render();
       if (bare || view === 'no-fog') withoutRoomFog(fog, () => renderer.render(scene, camera)); else renderer.render(scene, camera);
       if (!bare && view !== 'no-finish') finish.render(look.finish);
     } finally {
@@ -313,7 +329,7 @@ async function boot() {
     help.style.cssText = 'position:fixed;left:8px;bottom:8px;color:#fff;background:#0008;padding:4px 8px;font:12px sans-serif';
     help.textContent = ('ontouchstart' in window) ? 'touch: left half = walk (drag), right half = look (drag)' : 'drag with the left button to look (or click to lock the mouse, Esc to free it); W A S D to walk';
     document.body.append(help);
-    addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+    addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); mesh.corner?.resize(innerWidth, innerHeight); });
   }
 }
 

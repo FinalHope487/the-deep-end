@@ -2090,7 +2090,7 @@ const rayHit = (m, o, d, tmax) => {
     report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
     report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
     report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
-    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
+    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
 }
 // ---- 31: sunlit water (sunScatter, floorPathCap; user 2026-12-10, docs/handoff/sunlit-water-2026-12-10.md) ----
 {
@@ -2194,6 +2194,20 @@ const rayHit = (m, o, d, tmax) => {
     for (let j = 0; j < plan.pos.length / 3; j++) { const k = `${plan.pos[j * 3].toFixed(2)},${plan.pos[j * 3 + 2].toFixed(2)}`, v = w[j * 4] + w[j * 4 + 1] + w[j * 4 + 2]; if (v === 0) continue; top = Math.max(top, v); if (at.has(k)) seam = Math.max(seam, Math.abs(at.get(k) - v)); else at.set(k, v); }
     report('light', 'lightmap: water vertices at one point get about the same light', w.every(Number.isFinite) && seam < 0.05 * top, `largest step ${seam.toFixed(4)} of brightest ${top.toFixed(3)}`);
     report('light', 'lightmap: the same input gives the same texture, and the lamps add light', a.data.every((v, i) => v === b.data[i]) && a.data.every(Number.isFinite) && sum(a) > sum(dark) * 1.2 && a.uv.every((v) => v >= 0 && v <= 1), `${sum(a).toFixed(1)} vs ${sum(dark).toFixed(1)}`);
+  }
+  // item 2 method 3: live lights only
+  { const { fillLamps, ambientOf, liveWater } = await import('./js/kit/live-light.js');
+    const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'light-test-c.room.json'), 'utf8'));
+    const light = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'light', 'light-test-sky.json'), 'utf8'));
+    const surf = buildSurfaces(room, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 }), solid = makeSolid(room);
+    const full = fillLamps(room, light), low = fillLamps(room, light, 'low'), sum = (l) => l.reduce((a, s) => a + s.strength, 0);
+    report('light', 'live: one fill light per opening, fewer in the low form with the same total strength', full.length === 7 && low.length === 4 && Math.abs(sum(full) - sum(low)) < 1e-9 && fillLamps(room, { ...light, skyStrength: 0 }).length === 0, `${full.length} ${low.length} ${sum(full).toFixed(2)}`);
+    const a = ambientOf(room, surf, light, full), darker = ambientOf(room, surf, { ...light, bounceFalloff: 1 }, full);
+    report('light', 'live: the ambient value is positive and a shorter bounceFalloff darkens it', a.every((v) => v > 0) && darker.every((v, i) => v < a[i]), `${a.map((v) => v.toFixed(4))} / ${darker.map((v) => v.toFixed(4))}`);
+    const noSun = ambientOf(room, surf, { ...light, sunStrength: 0 }, full), sunOnly = ambientOf(room, surf, light, []);
+    report('light', 'live: the sun through the openings counts in the ambient value', sunOnly.every((v) => v > 0) && noSun.every((v, i) => v < a[i]), `${sunOnly.map((v) => v.toFixed(4))}`);
+    const plan = buildWaterPlan(room, false), w = liveWater(room, solid, surf, light, full, a)(plan);
+    report('light', 'live: the water gets a light value per vertex, at least the ambient, and the sun gate 0 or 1', w.length === (plan.pos.length / 3) * 4 && w.every((v, i) => Number.isFinite(v) && (i % 4 === 3 ? v === 0 || v === 1 : v >= a[i % 4] - 1e-9)), `${w.length / 4} vertices`);
   }
   // item 38: ladder grab rails bend back over the deck
   { const txt = fs.readFileSync(path.join(here, 'rooms', 'pool1-grab.room.json'), 'utf8');
