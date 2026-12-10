@@ -3,6 +3,7 @@
 // Inputs are the declared sources (through the grid) and the light preset. No per-surface or per-room key.
 // bounceFalloff > 0 (item 2, method 1) switches to buildLocalIndirect below: a hit reads the light of the surface it hits, not the room mean.
 import { createSurfaceTracer } from './surface-trace.js';
+import { lampIrradiance } from './lamp-math.js';
 const RAYS = 40;
 const PASSES = 3; // pass k adds the mean light of pass k-1 to every hit surface: a cheap stand-in for further bounces
 const MAX_DIST = 14;
@@ -158,7 +159,8 @@ export function localRayCount(n, roomId) {
   if (n * MIN_LOCAL_RAYS > MAX_LOCAL_LINKS) throw new Error(`room "${roomId}": local bounce needs ${n * MIN_LOCAL_RAYS} ray links, more than ${MAX_LOCAL_LINKS}`);
   return Math.min(TARGET_LOCAL_RAYS, Math.floor(MAX_LOCAL_LINKS / Math.max(1, n)));
 }
-export function buildLocalIndirect(room, solid, surf, light, mat) {
+// lamps: lamp samples (item 2); their direct light at each surface vertex is bounced like the sun's
+export function buildLocalIndirect(room, solid, surf, light, mat, lamps = []) {
   const { pos, nor, col, idx } = surf, n = pos.length / 3, u = room.unit;
   const half = light.bounceFalloff;
   const rays = localRayCount(n, room.id);
@@ -189,6 +191,10 @@ export function buildLocalIndirect(room, solid, surf, light, mat) {
     const p = [o[0] + d[0] * t + nx * 1e-3, o[1] + d[1] * t + ny * 1e-3, o[2] + d[2] * t + nz * 1e-3];
     return sunVisible(p) ? cl / Math.PI : 0;
   }
+  const seen = (p, d, r) => tracer.trace(p, d, r - 1e-3) === null;
+  const lampAt = (p, nm) => lampIrradiance([p[0] + nm[0] * 1e-3, p[1] + nm[1] * 1e-3, p[2] + nm[2] * 1e-3], nm, lamps, seen);
+  const lit = lamps.length ? new Float32Array(n * 3) : null; // direct lamp light per vertex, as radiance before albedo (E / pi)
+  if (lit) for (let v = 0; v < n; v++) { const e = lampAt([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]]); for (let k = 0; k < 3; k++) lit[v * 3 + k] = e[k] / Math.PI; }
   // one receiver: fills base (sky + attenuated albedo x direct) and appends its surface links
   const tmp = [0, 0, 0];
   function gather(p, nm, base, bo, add) {
@@ -205,6 +211,10 @@ export function buildLocalIndirect(room, solid, surf, light, mat) {
         const att = Math.pow(2, -hit.t / half), dir = directAt(hit.triangle, hit.u, hit.v, hit.t, o, d);
         albedoAt(hit.triangle, hit.u, hit.v, tmp);
         for (let k = 0; k < 3; k++) base[bo + k] += att * tmp[k] * sunE[k] * dir;
+        if (lit) {
+          const w = 1 - hit.u - hit.v, a = idx[hit.triangle * 3] * 3, b = idx[hit.triangle * 3 + 1] * 3, c = idx[hit.triangle * 3 + 2] * 3;
+          for (let k = 0; k < 3; k++) base[bo + k] += att * tmp[k] * (w * lit[a + k] + hit.u * lit[b + k] + hit.v * lit[c + k]);
+        }
         add(hit.triangle, hit.u, hit.v, att * tmp[0], att * tmp[1], att * tmp[2]);
       } else if (ex.sky && ex.t <= MAX_DIST) {
         const k = Math.max(0, Math.min(1, d[1]));
@@ -252,7 +262,8 @@ export function buildLocalIndirect(room, solid, surf, light, mat) {
         if (solid(p[0], p[1], p[2])) continue; // zero light, not lit by the sun
         const b = new Float32Array(3), lk = mkLinks();
         gather(p, [0, 1, 0], b, 0, lk.add);
-        for (let k = 0; k < 3; k++) { let s = b[k]; for (let li = 0; li < lk.tri.length; li++) s += linked(lk, li, E2, k); out[j * 4 + k] = s / rays + light.ambientFloor; }
+        const e = lit ? lampAt(p, [0, 1, 0]) : null;
+        for (let k = 0; k < 3; k++) { let s = b[k]; for (let li = 0; li < lk.tri.length; li++) s += linked(lk, li, E2, k); out[j * 4 + k] = s / rays + light.ambientFloor + (e ? e[k] / Math.PI : 0); }
         out[j * 4 + 3] = sunVisible([p[0], p[1] + 1e-3, p[2]]) ? 1 : 0;
       }
     }

@@ -13,6 +13,8 @@ import { createWater } from './kit/water.js';
 import { createCaustics } from './kit/caustics.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
+import { checkLamps, lampSamples } from './kit/lamp-math.js';
+import { liveLamps, lampMarks } from './kit/lamps.js';
 import { computeIndirect, buildLocalIndirect } from './kit/indirect.js';
 import { fillDefaults, checkPreset, checkValue, DIAGNOSTICS } from './params.js';
 import { patchLayerView, surfaceView, FACE_COLORS } from './layer-views.js';
@@ -68,6 +70,11 @@ async function boot() {
   };
   checkLight();
 
+  // item 2 (light test): the method and its low-cost form; "legacy" (the default) is the bench as it always was
+  const method = q.get('method') ?? sheet.method ?? 'legacy', quality = q.get('quality') ?? 'full';
+  if (!['legacy', 'm1'].includes(method)) throw new Error(`light method must be "legacy" or "m1", got "${method}"`);
+  if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
+  const lamps = sheet.lamps === undefined ? [] : checkLamps(sheet.lamps);
   const aspect = sheet.view?.aspect; // item 39: same limits as shots.mjs
   if (aspect !== undefined && !(typeof aspect === 'number' && aspect >= 0.5 && aspect <= 2.4)) throw new Error('sheet: "view.aspect" must be a number from 0.5 to 2.4');
   const size = SHOT ? { x: aspect === undefined ? 888 : Math.round(900 * aspect), y: 900 } : { x: innerWidth, y: innerHeight };
@@ -120,7 +127,8 @@ async function boot() {
       const solid = makeSolid(room);
       const nVert = surf.pos.length / 3;
       // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
-      localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin) : null;
+      if (method === 'm1' && !(light.bounceFalloff > 0)) throw new Error('light method "m1" needs a light preset with bounceFalloff above 0');
+      localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(lamps) : []) : null;
       const ind = at('indirect') ? (localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(surf.pos, 3));
@@ -187,11 +195,14 @@ async function boot() {
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change
   }
   build(new Set(['light', 'water', 'material']));
+  const marks = lamps.length ? lampMarks(lamps) : null;
+  if (marks) scene.add(marks);
+  if (method === 'm1' && quality === 'full' && lamps.length && at('sun')) scene.add(liveLamps(lampSamples(lamps))); // the low form: gathered light only
   // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
   const finish = createFinish(renderer);
   function renderMain() {
     const bare = surfaceView(view) !== null; // room surfaces only
-    const off = bare ? [mesh.sky, mesh.water?.mesh] : view === 'no-water' ? [mesh.water?.mesh] : [];
+    const off = bare ? [mesh.sky, mesh.water?.mesh, marks] : view === 'no-water' ? [mesh.water?.mesh] : [];
     const hidden = off.filter((m) => m && m.visible);
     for (const m of hidden) m.visible = false;
     try {

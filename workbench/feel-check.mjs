@@ -2164,6 +2164,17 @@ const rayHit = (m, o, d, tmax) => {
   { const M = causticMean(); let s = 0, n = 0, seed = 4242; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let i = 0; i < 60000; i++) { s += causticPattern(rnd() * 300 + 700, rnd() * 300, rnd() * 80 + 5) / M; n++; }
     report('caustics', 'the pattern keeps the mean: c / mean(c) over an independent sample is within 3 % of 1, so k = mix(1, c/mean, a) keeps the sun light on average', Math.abs(s / n - 1) < 0.03, `ratio ${(s / n).toFixed(4)}`); }
+  // item 2 (light test): local lamps
+  { const { checkLamps, lampSamples, lampIrradiance } = await import('./js/kit/lamp-math.js');
+    const rect = { type: 'rect', pos: [0, 3, 0], dir: [0, -1, 0], size: [1, 0.6], colour: [1, 1, 1], strength: 8, range: 9 };
+    const msg = (l) => { try { checkLamps(l); return ''; } catch (e) { return e.message; } };
+    const bad = [msg([]), msg([{ ...rect, strength: 0 }]), msg([{ ...rect, dir: [0, 0, 0] }]), msg([{ ...rect, type: 'spot' }])];
+    report('light', 'lamps: a bad list is an error naming "lamps"', msg([rect]) === '' && bad.every((x) => /"lamps"/.test(x)), bad.join(' | '));
+    const full = lampSamples([rect]), low = lampSamples([rect], 'low');
+    report('light', 'lamps: a rect lamp is 4 samples (1 in the low form) with the same total strength', full.length === 4 && low.length === 1 && Math.abs(full.reduce((a, q) => a + q.strength, 0) - low[0].strength) < 1e-9, `${full.length} ${low.length}`);
+    const up = [0, 1, 0], near = lampIrradiance([0, 2, 0], up, full)[0], far = lampIrradiance([0, 0, 0], up, full)[0];
+    report('light', 'lamps: irradiance falls with distance, is one-sided, stops at the range and when blocked', near > far && far > 0 && lampIrradiance([0, 5, 0], [0, -1, 0], full)[0] === 0 && lampIrradiance([0, -20, 0], up, full)[0] === 0 && lampIrradiance([0, 0, 0], up, full, () => false)[0] === 0, `${near} ${far}`);
+  }
   // item 38: ladder grab rails bend back over the deck
   { const txt = fs.readFileSync(path.join(here, 'rooms', 'pool1-grab.room.json'), 'utf8');
     const load = (grab) => { try { const j = JSON.parse(txt); const l = j.objects.find((o) => o.type === 'ladder'); if (grab === null) delete l.grab; else l.grab = grab; return { room: parseRoom(JSON.stringify(j)), msg: '' }; } catch (e) { return { room: null, msg: e.message }; } };
