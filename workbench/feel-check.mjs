@@ -206,7 +206,7 @@ for (const [name, feel] of feels) {
 {
   const { PARAMS, DIAGNOSTICS, checkValue, fillDefaults } = await import('./js/params.js');
   const entries = [...Object.entries(PARAMS).flatMap(([k, t]) => t.map((e) => [k, e])), ...DIAGNOSTICS.map((e) => ['diagnostics', e])];
-  const badEntry = entries.filter(([, e]) => !e.key || !e.label || !e.group || !['range', 'colour', 'select', 'toggle', 'finishes'].includes(e.kind) || !['common', 'advanced'].includes(e.level) ||
+  const badEntry = entries.filter(([, e]) => !e.key || !e.label || !e.group || !['range', 'colour', 'select', 'toggle', 'finishes', 'componentFinish'].includes(e.kind) || !['common', 'advanced'].includes(e.level) ||
     e.default === undefined || checkValue(e, e.default).length || (e.kind === 'range' && !(e.min < e.max && e.step > 0)) || (e.kind === 'select' && !e.options?.length));
   report('params', 'every table entry has key, label, group, kind, level and a valid default', !badEntry.length, badEntry.map(([k, e]) => `${k}.${e.key}`).join(', ') || `${entries.length} entries`);
   const dup = entries.map(([k, e]) => `${k}.${e.key}`).filter((v, i, a) => a.indexOf(v) !== i);
@@ -1282,7 +1282,7 @@ const rayHit = (m, o, d, tmax) => {
   // the gallery without its ladders is the mesh of the commit before the ladders (railings and all), five arrays hashed
   { const gj = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')); gj.objects = gj.objects.filter((o) => o.type !== 'ladder' && o.type !== 'surfaceOpening' && o.type !== 'spiralStair' && o.type !== 'prop' && !(o.type === 'camera' && (o.name.startsWith('props-') || o.name.startsWith('ladder') || o.name.startsWith('surface-opening') || o.name.startsWith('spiral-stair'))));
     const gm = buildSurfaces(parseRoom(JSON.stringify(gj)), mat), hh = crypto.createHash('sha256'); for (const k2 of ['pos', 'nor', 'uv', 'col', 'idx']) hh.update(JSON.stringify(gm[k2]));
-    report('ladder', 'the gallery without its ladders has exactly the mesh it had before ladders existed (hash 08308055270e43ba, 19512 vertices)', hh.digest('hex').slice(0, 16) === '08308055270e43ba' && gm.pos.length / 3 === 19512, `${gm.pos.length / 3} vertices`); }
+    report('ladder', 'the gallery without its ladders has exactly the mesh of the pinned hash: same shapes as before ladders, railings metal since item 37 (hash 3484317a6fd928d8, 19512 vertices)', hh.digest('hex').slice(0, 16) === '3484317a6fd928d8' && gm.pos.length / 3 === 19512, `${gm.pos.length / 3} vertices`); }
 
   // solid: the parts block light, the gaps do not (points worked out from the fixture)
   { const P = (x, y, z) => solid(x, y, z);
@@ -2164,6 +2164,31 @@ const rayHit = (m, o, d, tmax) => {
   { const M = causticMean(); let s = 0, n = 0, seed = 4242; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let i = 0; i < 60000; i++) { s += causticPattern(rnd() * 300 + 700, rnd() * 300, rnd() * 80 + 5) / M; n++; }
     report('caustics', 'the pattern keeps the mean: c / mean(c) over an independent sample is within 3 % of 1, so k = mix(1, c/mean, a) keeps the sun light on average', Math.abs(s / n - 1) < 0.03, `ratio ${(s / n).toFixed(4)}`); }
+  // item 37: component finishes
+  { const base = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), mat = { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 };
+    const load = (f) => { const j = JSON.parse(JSON.stringify(base)); f?.(j); try { return { room: parseRoom(JSON.stringify(j)), msg: '' }; } catch (e) { return { room: null, msg: e.message }; } };
+    const per = (s, cls) => [...new Set(s.cls.flatMap((c, i) => (c === cls ? [s.finish ? s.finish[i] : s.rough[i]] : [])))].sort().join();
+    const one = buildSurfaces(load().room, mat);
+    report('component', 'format 1: columns keep the wall tile, spiral stairs are plain (0.8), railings and ladders metal (0.4), props both (block tile, grille metal)', per(one, FACE.column) === '-1' && per(one, FACE.spiralStair) === '0.8' && per(one, FACE.railing) === '0.4' && per(one, FACE.ladder) === '0.4' && per(one, FACE.prop) === '-1,0.4', [8, 9, 10, 11, 12].map((c) => per(one, c)).join(' | '));
+    report('component', 'a metal face has the middle-of-a-tile UV (no grout) and the metal colour', one.cls.every((c, i) => c !== FACE.ladder || (one.uv[2 * i] === 0.5 && one.uv[2 * i + 1] === 0.5 && one.col[3 * i] === 0.55)), '');
+    const old = buildSurfaces(load().room, { ...mat, componentFinish: { spiralStair: 'wall', railing: 'wall', ladder: 'wall' } });
+    report('component', 'a block keeps its floor-coloured top (a wall-tile component is left exactly as it was)', one.cls.some((c, i) => c === FACE.prop && one.rough[i] === -1 && one.nor[3 * i + 1] > 0.9 && one.col[3 * i] === 1) && old.cls.length === one.cls.length, '');
+    const asWall = buildSurfaces(load().room, { ...mat, componentFinish: { railing: 'wall', ladder: 'wall' } });
+    report('component', 'a preset that names `wall` is applied: every face of that component takes the wall colour, tops too', asWall.cls.every((c, i) => (c !== FACE.railing && c !== FACE.ladder) || (asWall.col[3 * i] === 0 && asWall.col[3 * i + 1] === 1)), '');
+    const tiled = buildSurfaces(load().room, { ...mat, componentFinish: { ladder: 'big' }, finishes: { big: { colour: [0.8, 0.8, 0.8], tileSize: 0.5, groutWidth: 0.05, groutColour: [0, 0, 0] } } });
+    report('component', 'format 1 with an own tile on a component: per-face grout with that width, and the room faces keep their colours (no pool finish)', !!tiled.grout && tiled.cls.some((c, i) => c === FACE.ladder && tiled.grout[i] === 0.1 && tiled.groutCol[3 * i] === 0) && tiled.finish.every((n) => n !== 'pool'), '');
+    report('component', 'a redefined `wall` finish named on a component takes the per-face grout path too', !!buildSurfaces(load().room, { ...mat, componentFinish: { ladder: 'wall' }, finishes: { wall: { colour: [0, 1, 0], tileSize: 0.25, groutWidth: 0.05, groutColour: [0, 0, 0] } } }).grout, '');
+    const odd = (() => { try { return buildSurfaces(load().room, { ...mat, componentFinish: { ladder: 'constructor' } }).cls.length > 0; } catch (e) { return e.message; } })();
+    report('component', 'a finish called like an object property is unknown, not a crash', odd === true, String(odd));
+    report('component', 'component finishes change colour and UV only: positions, normals and indices are the same', ['pos', 'nor', 'idx'].every((k) => JSON.stringify(one[k]) === JSON.stringify(asWall[k])), '');
+    const two = load((j) => { j.format = 2; j.waterLevel = 0.3; j.objects.find((o) => o.type === 'column').finish = 'plain'; j.objects.find((o) => o.type === 'ladder').finish = 'wall'; });
+    const sf = two.room && buildSurfaces(two.room, mat);
+    report('component', 'format 2: an object with `finish` takes it (one column plain, the others wall; one ladder wall, the other metal)', !!sf && ['plain', 'wall'].every((n) => per(sf, FACE.column).split(',').includes(n)) && ['metal', 'wall'].every((n) => per(sf, FACE.ladder).split(',').includes(n)) && per(sf, FACE.spiralStair) === 'plain', two.msg || `${per(sf, FACE.column)} | ${per(sf, FACE.ladder)}`);
+    const bad = load((j) => { j.objects.find((o) => o.type === 'column').finish = 'plain'; }).msg;
+    report('component', '`finish` in a format 1 room is an error that names the key', /field "finish" needs format 2/.test(bad), bad);
+    const preset = buildSurfaces(load().room, { ...mat, componentFinish: { ladder: 'rock' }, finishes: { rock: { kind: 'stone', colour: [0.5, 0.5, 0.5], roughness: 0.9, mottle: 0.3, mottleSize: 0.2 } } });
+    report('component', 'the preset overrides the default: stone ladders carry roughness and mottle', preset.cls.every((c, i) => c !== FACE.ladder || (preset.rough[i] === 0.9 && preset.mottle[i] === 0.3 && preset.mottleSize[i] === 0.2)), '');
+  }
   // item 4: water bodies (format 2)
   { const r = parseRoom(JSON.stringify({ id: 'f32', unit: 1, ceiling: 4, waterLevel: 0.7, grids: { plan: ['###', '#.#', '###'], floor: ['000', '010', '000'] }, floorStep: 0.7, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1.5, 1.6, 1.2], look: [1.5, 1.6, 1.8] }] }));
     report('water', 'format 1: a floor stored a hair under the level (Float32) still has its water quad, as before item 4', buildWaterPlan(r).pos.length === 12, `${buildWaterPlan(r).pos.length / 12} quads`); }

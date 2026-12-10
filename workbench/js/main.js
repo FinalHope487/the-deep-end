@@ -6,7 +6,8 @@ import { buildSurfaces, buildWaterPlan, waterLevels, makeSolid } from './geometr
 import { createWaters } from './kit/waters.js';
 import { createWalker } from './walk.js';
 import { createStats } from './stats.js';
-import { createTileMaterial, patchGrout } from './kit/tile.js';
+import { createTileMaterial, patchGrout, patchComponent } from './kit/tile.js';
+import { COMPONENT_DEFAULTS } from './component-finishes.js';
 import { addSun } from './kit/sun.js';
 import { createWater } from './kit/water.js';
 import { createCaustics } from './kit/caustics.js';
@@ -109,7 +110,8 @@ async function boot() {
     if (lightChanged || matChanged) {
       // room surfaces (K1) + indirect (K5)
       const matLin = { tileSize: matP.tileSize, wall: lin(matP.wall), ceiling: lin(matP.ceiling), floor: lin(matP.floor), groutWidth: matP.groutWidth, groutColor: lin(matP.groutColor),
-        finishes: Object.fromEntries(Object.entries(matP.finishes).map(([n, f]) => [n, { ...f, colour: lin(f.colour), groutColour: lin(f.groutColour) }])) };
+        componentFinish: matP.componentFinish,
+        finishes: Object.fromEntries(Object.entries({ ...COMPONENT_DEFAULTS, ...matP.finishes }).map(([n, f]) => [n, { ...f, colour: lin(f.colour), ...(f.groutColour ? { groutColour: lin(f.groutColour) } : null) }])) };
       const surf = buildSurfaces(room, matLin);
       const solid = makeSolid(room);
       const nVert = surf.pos.length / 3;
@@ -123,12 +125,14 @@ async function boot() {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(surf.col, 3));
       geo.setAttribute('aInd', new THREE.BufferAttribute(ind, 3));
       geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));
-      const perFace = room.format === 2; // item 3: grout width and colour come with each vertex
+      const perFace = !!surf.grout; // item 3 and 37: grout width and colour come with each vertex
       if (perFace) {
         geo.setAttribute('aGrout', new THREE.Float32BufferAttribute(surf.grout, 1));
         geo.setAttribute('aGroutCol', new THREE.Float32BufferAttribute(surf.groutCol, 3));
         geo.setAttribute('aWaterLevel', new THREE.Float32BufferAttribute(surf.water, 1));
       }
+      const painted = !!surf.rough && surf.rough.some((r) => r >= 0); // item 37: a component with its own roughness or mottle
+      if (painted) for (const [a, v] of [['aRough', surf.rough], ['aMottle', surf.mottle], ['aMottleSize', surf.mottleSize]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       geo.setIndex(surf.idx);
       const tile = createTileMaterial(matP, perFace);
       tile.onBeforeCompile = (sh) => {
@@ -140,10 +144,11 @@ async function boot() {
         if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin, perFace);
         if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
         if (perFace) patchGrout(sh, matP.bump);
+        if (painted) patchComponent(sh);
         patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}`;
+      tile.customProgramCacheKey = () => `${baseKey}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert;
       mesh.room = new THREE.Mesh(geo, tile);

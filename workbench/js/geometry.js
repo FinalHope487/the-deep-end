@@ -4,7 +4,8 @@ import { cellAt, waterBodyAtCell } from './room.js';
 import { tileUV } from './kit/tile-uv.js';
 import { windowContains, mouthKey } from './window-row.js';
 import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
-import { applyFinishes } from './finishes.js';
+import { applyFinishes, resolveFinishes } from './finishes.js';
+import { componentFinishes, paintComponents, isTile } from './component-finishes.js';
 import { createWorld } from './move/world.js';
 import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
 import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
@@ -58,6 +59,7 @@ export function makeSolid(room) {
 export function buildSurfaces(room, mat) {
   const u = room.unit, H = room.ceiling;
   const pos = [], nor = [], uv = [], col = [], idx = [], cls = [], wraps = []; // wraps: [first vertex, end, tiles around] of each wrapped surface
+  const marks = []; // item 37: [first vertex, component object, class] of each component
   const world = createWorld(room);
   // top of the room in cell (cx,cz): the ceiling, or the lintel for a doorway cell
   const topAt = (cx, cz) => { const h = room.doorHeights.get(cz * room.w + cx); return h === undefined ? H : Math.min(H, world.cellHeight(cx, cz, (cx + 0.5) * u, (cz + 0.5) * u) + h); };
@@ -213,6 +215,7 @@ export function buildSurfaces(room, mat) {
   // Columns (item 8). Sides take the wall colour, an exposed top the floor colour; every face is class `column`.
   const normalize = (v) => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
   for (const c of room.columns) {
+    marks.push([pos.length / 3, c, 'column']);
     const [cx, cz] = c.center, y0 = c.baseY, y1 = columnTop(c), h0 = c.baseSize / 2, h1 = c.topSize / 2;
     if (c.shape === 'square') {
       const s = 2 * h0;
@@ -269,6 +272,7 @@ export function buildSurfaces(room, mat) {
     quad([b.x0, b.y0, b.z0], [dx, 0, 0], [0, dy, 0], [0, 0, -1], FACE.railing);
   };
   for (const r of room.railings) {
+    marks.push([pos.length / 3, r, 'railing']);
     for (const p of r.posts) boxSides(p);
     boxSides(r.bar);
     const bar = r.bar;
@@ -292,6 +296,7 @@ export function buildSurfaces(room, mat) {
     faceOf(b, ax, sg, face, y, b.y1);
   };
   for (const r of room.ladders) {
+    marks.push([pos.length / 3, r, 'ladder']);
     const lat = r.ns ? 'x' : 'z', dep = r.ns ? 'z' : 'x', toLow = r.sg, toWall = -r.sg; // the sign, on the depth axis, of the way to the low floor
     const rungCuts = r.steps.map((b) => [b.y0, b.y1]), bracketCut = [[r.brackets[0].y0, r.brackets[0].y1]];
     r.uprights.forEach((b, n) => {
@@ -308,6 +313,7 @@ export function buildSurfaces(room, mat) {
   // Every face is class `spiralStair`.
   const hsub = (v) => Math.max(1, Math.ceil(v / STEP));
   for (const s of room.spiralStairs) {
+    marks.push([pos.length / 3, s, 'spiralStair']);
     const { S, q, ringIn, ringOut, treads } = s, lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], K = hsub(s.radius - s.coreRadius);
     // the outward horizontal unit normal of chord j of a ring, from the chord itself (the one of its two perpendiculars that points away from the centre)
     const chordN = (ring, j) => { const p = ring[j], q2 = ring[(j + 1) % S], ex = q2[0] - p[0], ez = q2[1] - p[1], l = Math.hypot(ex, ez), nx = ez / l, nz = -ex / l; return nx * ((p[0] + q2[0]) / 2 - s.center[0]) + nz * ((p[1] + q2[1]) / 2 - s.center[1]) > 0 ? [nx, nz] : [-nx, -nz]; };
@@ -350,6 +356,7 @@ export function buildSurfaces(room, mat) {
   // Small props (item 20): every part is one box. A block has no underside (it stands on the floor); a grille has none for its lowest slat when it sits on the floor, and no face on
   // the wall it is fixed to. Every face is class `prop`.
   for (const p of room.props) {
+    marks.push([pos.length / 3, p, 'prop']);
     const grille = p.kind === 'grille', backAx = p.ns ? 'z' : 'x';
     p.parts.forEach((b, k) => {
       for (const ax of ['x', 'z']) for (const sg of [-1, 1]) { if (grille && ax === backAx && sg === -p.sgn) continue; faceOf(b, ax, sg, FACE.prop); }
@@ -358,7 +365,12 @@ export function buildSurfaces(room, mat) {
     });
   }
   const surf = { pos, nor, uv, col, idx, cls };
-  return room.format === 2 ? applyFinishes(room, { ...surf, wraps }, mat) : surf; // item 3
+  const finishes = resolveFinishes(mat), own = componentFinishes(marks, pos.length / 3, mat, finishes); // item 37
+  // item 3; a format 1 preset that gives a component its own tile needs the per-face grout too
+  const ownTile = !!own && own.some((n) => n && (n !== 'wall' || Object.hasOwn(mat.finishes ?? {}, n)) && isTile(finishes[n]));
+  if (room.format === 2 || ownTile) return applyFinishes(room, { ...surf, wraps, own }, mat);
+  if (own) paintComponents(surf, own, finishes, mat);
+  return surf;
 }
 
 // Water covers every floor cell that has some floor below the water level.

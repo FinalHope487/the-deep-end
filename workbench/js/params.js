@@ -63,6 +63,7 @@ export const PARAMS = {
     r('bump', 'Grout depth', 'surface', 0, 3, 0.05, 1, 'advanced'),
     // item 3: name -> { colour, tileSize, groutWidth, groutColour }, used by format 2 rooms; edited in the preset file
     { key: 'finishes', label: 'Finishes', group: 'finishes', kind: 'finishes', default: {}, level: 'common' },
+    { key: 'componentFinish', label: 'Component finishes', group: 'finishes', kind: 'componentFinish', default: {}, level: 'common' },
   ],
   finish: [
     r('gradeStrength', 'Grade strength', 'colour grade', 0, 1, 0.01, 0),
@@ -122,9 +123,14 @@ export function checkValue(e, v) {
   if (e.kind === 'finishes') {
     const colour = (c) => Array.isArray(c) && c.length === 3 && c.every((x) => typeof x === 'number' && x >= 0 && x <= 1);
     const size = (n, lo, hi) => typeof n === 'number' && n >= lo && n <= hi;
-    const ok = (f) => !!f && typeof f === 'object' && Object.keys(f).sort().join() === 'colour,groutColour,groutWidth,tileSize' && colour(f.colour) && colour(f.groutColour) && size(f.tileSize, 0.1, 1) && size(f.groutWidth, 0, 0.05);
+    const flat = (f) => { const keys = Object.keys(f).sort().join(), stone = f.kind === 'stone'; return keys === (stone ? 'colour,kind,mottle,mottleSize,roughness' : 'colour,kind,roughness') && ['plain', 'metal', 'stone'].includes(f.kind) && colour(f.colour) && size(f.roughness, 0, 1) && (!stone || (size(f.mottle, 0, 1) && size(f.mottleSize, 0.01, 10))); };
+    const ok = (f) => !!f && typeof f === 'object' && (f.kind !== undefined && f.kind !== 'tile' ? flat(f) : Object.keys(f).filter((k) => k !== 'kind').sort().join() === 'colour,groutColour,groutWidth,tileSize' && colour(f.colour) && colour(f.groutColour) && size(f.tileSize, 0.1, 1) && size(f.groutWidth, 0, 0.05));
     if (!v || typeof v !== 'object' || Array.isArray(v)) return [`${e.key} must be an object of finishes`];
     return Object.entries(v).filter(([, f]) => !ok(f)).map(([n]) => `${e.key}.${n} must be { colour, tileSize 0.1..1, groutWidth 0..0.05, groutColour }`);
+  }
+  if (e.kind === 'componentFinish') {
+    const classes = ['column', 'prop', 'spiralStair', 'railing', 'ladder'];
+    return v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, n]) => classes.includes(k) && typeof n === 'string' && n) ? [] : [`${e.key} must be an object: ${classes.join(', ')} -> finish name`];
   }
   return [`${e.key}: unknown kind "${e.kind}"`];
 }

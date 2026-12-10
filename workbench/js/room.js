@@ -86,8 +86,8 @@ const OBJECTS = {
   // round and square: topSize equals baseSize. funnel: topSize is larger than baseSize. It stands on flat floor and nothing else.
   column: {
     store: 'columns',
-    fields: { center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
-    build: (o) => ({ center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
+    fields: { finish: { kind: 'name', default: null, format: 2 }, center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
   },
   // A straight open railing (pictures: iron rails along stairs, balconies and pool edges): a top bar on square posts. `from` and `to` are the two
   // outer end faces [x, z] in metres and must differ in exactly one coordinate (the rail runs along x or along z). height is above the local
@@ -95,8 +95,8 @@ const OBJECTS = {
   // Light passes between the posts, a body does not: walking collision is the whole bar-high envelope. It stands on one flat height of floor.
   railing: {
     store: 'railings',
-    fields: { from: { kind: 'vec2', required: true }, to: { kind: 'vec2', required: true }, height: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, postSpacing: { kind: 'positive', required: true } },
-    build: (o) => ({ from: o.from, to: o.to, height: o.height, thickness: o.thickness, postSpacing: o.postSpacing }),
+    fields: { finish: { kind: 'name', default: null, format: 2 }, from: { kind: 'vec2', required: true }, to: { kind: 'vec2', required: true }, height: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, postSpacing: { kind: 'positive', required: true } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), from: o.from, to: o.to, height: o.height, thickness: o.thickness, postSpacing: o.postSpacing }),
   },
   // A pool ladder (pictures: the metal ladder on a pool wall): two uprights and `rungs` rungs of square section, hung on the riser by two brackets.
   // `edge` is the middle [x, z] of the line where the high floor meets the low floor; its coordinate across the edge must lie on a cell boundary.
@@ -105,8 +105,8 @@ const OBJECTS = {
   // section of every part; standOff is the clear distance from the riser to the uprights. It is a shape that blocks a body; it cannot be climbed.
   ladder: {
     store: 'ladders',
-    fields: { edge: { kind: 'vec2', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, standOff: { kind: 'positive', required: true }, handHeight: { kind: 'positive', required: true }, rungs: { kind: 'int', required: true } },
-    build: (o) => ({ edge: o.edge, side: o.side, width: o.width, thickness: o.thickness, standOff: o.standOff, handHeight: o.handHeight, rungs: o.rungs }),
+    fields: { finish: { kind: 'name', default: null, format: 2 }, edge: { kind: 'vec2', required: true }, side: { kind: 'wall', required: true }, width: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, standOff: { kind: 'positive', required: true }, handHeight: { kind: 'positive', required: true }, rungs: { kind: 'int', required: true } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), edge: o.edge, side: o.side, width: o.width, thickness: o.thickness, standOff: o.standOff, handHeight: o.handHeight, rungs: o.rungs }),
   },
   // A spiral stair (pictures: the spiral stair at the pool): a central core and `steps` treads that wind round it, stepsPerTurn to a turn (so 12 steps at 8 a turn
   // are one and a half turns). The first tread's top is rise above the floor it stands on; every tread is `thickness` thick and the gaps between turns are open
@@ -114,8 +114,8 @@ const OBJECTS = {
   // outer edge of the treads. It is a shape that blocks a body (a cylinder of `radius` from the floor to the top); it cannot be climbed or walked under.
   spiralStair: {
     store: 'spiralStairs',
-    fields: { center: { kind: 'vec2', required: true }, radius: { kind: 'positive', required: true }, coreRadius: { kind: 'positive', required: true }, stepsPerTurn: { kind: 'int', required: true }, steps: { kind: 'int', required: true }, rise: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, startAngle: { kind: 'number', default: 0 }, direction: { kind: 'spiralDirection', default: 'CW' } },
-    build: (o) => ({ center: o.center, radius: o.radius, coreRadius: o.coreRadius, stepsPerTurn: o.stepsPerTurn, steps: o.steps, rise: o.rise, thickness: o.thickness, startAngle: o.startAngle, direction: o.direction }),
+    fields: { finish: { kind: 'name', default: null, format: 2 }, center: { kind: 'vec2', required: true }, radius: { kind: 'positive', required: true }, coreRadius: { kind: 'positive', required: true }, stepsPerTurn: { kind: 'int', required: true }, steps: { kind: 'int', required: true }, rise: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, startAngle: { kind: 'number', default: 0 }, direction: { kind: 'spiralDirection', default: 'CW' } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), center: o.center, radius: o.radius, coreRadius: o.coreRadius, stepsPerTurn: o.stepsPerTurn, steps: o.steps, rise: o.rise, thickness: o.thickness, startAngle: o.startAngle, direction: o.direction }),
   },
   // A rectangular hole through the ceiling (a skylight: the sky shows through and the sun comes in) or through the floor (no floor there: a body cannot enter it).
   // x and z are cell ranges (inclusive). One object cuts one surface; two objects at the same place cut both. A floor hole sits on plain flat floor with one cell of the
@@ -132,7 +132,7 @@ const OBJECTS = {
   // to the light as the real boxes; a body is blocked by the whole envelope. They cannot be pushed, climbed or stood on.
   prop: {
     store: 'props',
-    fields: { kind: { kind: 'propKind', required: true }, center: { kind: 'vec2', required: true }, width: { kind: 'positive', required: true }, depth: { kind: 'positive', required: true }, height: { kind: 'positive', required: true }, side: { kind: 'wall', default: null }, lift: { kind: 'number', default: null }, slats: { kind: 'int', default: null }, thickness: { kind: 'positive', default: null } },
+    fields: { finish: { kind: 'name', default: null, format: 2 }, kind: { kind: 'propKind', required: true }, center: { kind: 'vec2', required: true }, width: { kind: 'positive', required: true }, depth: { kind: 'positive', required: true }, height: { kind: 'positive', required: true }, side: { kind: 'wall', default: null }, lift: { kind: 'number', default: null }, slats: { kind: 'int', default: null }, thickness: { kind: 'positive', default: null } },
     build: (o) => ({ ...o }),
   },
   // A row of `count` rectangular openings cut into a wall (pictures: window rows, niches). The wall stays `#` in the plan; nobody can walk in.
@@ -268,6 +268,7 @@ export function parseRoom(text) {
     for (const key of Object.keys(o)) if (key !== 'type' && !(key in spec.fields)) fail(`${at} (${o.type}): unknown field "${key}"`);
     const v = {};
     for (const [f, fs] of Object.entries(spec.fields)) {
+      if (o[f] !== undefined && fs.format > room.format) fail(`${at} (${o.type}): field "${f}" needs format ${fs.format}`);
       if (o[f] === undefined) {
         if (fs.required) fail(`${at} (${o.type}): missing necessary field "${f}"`);
         v[f] = fs.default;

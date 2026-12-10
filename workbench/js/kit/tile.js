@@ -58,4 +58,20 @@ float tileMask(vec2 uv, float width) {
   normal = normalize(abs(det) * normal - sign(det) * (dH.x * r1 + dH.y * r2)); }`);
 }
 
+// item 37: component finishes. Roughness per vertex where it is not -1, and a stone mottle (value noise in world space).
+export function patchComponent(sh) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aRough, aMottle, aMottleSize; varying float vRough, vMottle, vMottleSize; varying vec3 vMottleAt;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRough = aRough; vMottle = aMottle; vMottleSize = aMottleSize; vMottleAt = position;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying float vRough, vMottle, vMottleSize; varying vec3 vMottleAt;
+float mHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float mNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(mHash(i), mHash(i + vec3(1,0,0)), f.x), mix(mHash(i + vec3(0,1,0)), mHash(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(mHash(i + vec3(0,0,1)), mHash(i + vec3(1,0,1)), f.x), mix(mHash(i + vec3(0,1,1)), mHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}`)
+    .replace('#include <color_fragment>', '#include <color_fragment>\nif (vMottle > 0.0) { vec3 q = vMottleAt / max(vMottleSize, 0.01); diffuseColor.rgb *= 1.0 + vMottle * (0.67 * mNoise(q) + 0.33 * mNoise(q * 2.7) - 0.5); }')
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (vRough > -0.5) roughnessFactor = vRough;');
+}
+
 export { tileUV } from './tile-uv.js';

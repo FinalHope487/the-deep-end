@@ -56,6 +56,8 @@ Material per surface (item 3, format 2). The room says where a finish goes; the 
 
 **Water bodies (format 2, item 4).** Grid `water` marks each floor cell with a letter (`.` = no water; without the grid every cell is body `a`). Body `a` has level `waterLevel`; other letters need an object `{"type": "water", "id": "b", "level": 1.1}`. Two different levels side by side need floor up to the higher level between them. A window niche or through opening holds water only when the level is between its sill and head. Each level is its own surface; at most two levels are mirrored per frame (the camera's pool first, then the one with most water in view), the others show tint and ripples only. Example: `?sheet=two-pools`.
 
+**Component finishes (item 37).** Columns and blocks keep the wall tile. Grilles, railings and ladders are `metal`, spiral stairs `plain` (this changes rooms that have them, also in format 1). A material preset may set `componentFinish` (class `column`, `prop`, `spiralStair`, `railing`, `ladder` -> finish name) and finish entries with `kind`: `tile` (default), `plain`, `metal` (`colour`, `roughness`), `stone` (also `mottle`, `mottleSize`). In format 2 one object may set `finish`. Metal gloss waits for item 36.
+
 ## Component gallery
 `rooms/component-gallery.room.json` (sheet `component-gallery`) is the evidence room for each shape component: the left zone is dry, the right zone is in water, and every component stands in both, 16 cells apart.
 - Walk in it: `?sheet=component-gallery`. Open one view: add `&camera=ramp-wet` (any named camera of the room; an unknown name is an error that lists the known ones).
