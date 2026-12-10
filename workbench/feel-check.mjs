@@ -2090,7 +2090,7 @@ const rayHit = (m, o, d, tmax) => {
     report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
     report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
     report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
-    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
+    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
 }
 // ---- 31: sunlit water (sunScatter, floorPathCap; user 2026-12-10, docs/handoff/sunlit-water-2026-12-10.md) ----
 {
@@ -2174,6 +2174,26 @@ const rayHit = (m, o, d, tmax) => {
     report('light', 'lamps: a rect lamp is 4 samples (1 in the low form) with the same total strength', full.length === 4 && low.length === 1 && Math.abs(full.reduce((a, q) => a + q.strength, 0) - low[0].strength) < 1e-9, `${full.length} ${low.length}`);
     const up = [0, 1, 0], near = lampIrradiance([0, 2, 0], up, full)[0], far = lampIrradiance([0, 0, 0], up, full)[0];
     report('light', 'lamps: irradiance falls with distance, is one-sided, stops at the range and when blocked', near > far && far > 0 && lampIrradiance([0, 5, 0], [0, -1, 0], full)[0] === 0 && lampIrradiance([0, -20, 0], up, full)[0] === 0 && lampIrradiance([0, 0, 0], up, full, () => false)[0] === 0, `${near} ${far}`);
+  }
+  // item 2 method 2: the light texture
+  { const { buildLightmap, chartSurfaces, LIGHTMAP_FORMS } = await import('./js/kit/lightmap.js');
+    const { lampSamples } = await import('./js/kit/lamp-math.js');
+    const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'light-test-a.room.json'), 'utf8'));
+    const sheet = JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'light-test-a.json'), 'utf8'));
+    const light = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'light', 'light-test-lamps.json'), 'utf8'));
+    const surf = buildSurfaces(room, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 }), solid = makeSolid(room);
+    const c = chartSurfaces(surf, 0.5);
+    const inside = c.charts.every((a) => a.tris.every((tr) => [0, 1, 2].every((k) => { const x = c.uvPx[tr.t * 6 + k * 2], y = c.uvPx[tr.t * 6 + k * 2 + 1]; return x >= a.x + 1 - 1e-3 && x <= a.x + a.w - 1 + 1e-3 && y >= a.y + 1 - 1e-3 && y <= a.y + a.h - 1 + 1e-3; })));
+    const apart = c.charts.every((a, i) => c.charts.every((b, j) => i >= j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y));
+    report('light', 'lightmap: every triangle lies inside its chart, one gutter texel from the edge, and no two charts overlap', inside && apart && c.charts.reduce((n, a) => n + a.tris.length, 0) === surf.idx.length / 3, `${c.charts.length} charts, ${c.width}x${c.height}`);
+    const form = { ...LIGHTMAP_FORMS.low, rays: 24 }, lamps = lampSamples(sheet.lamps);
+    const a = buildLightmap(room, solid, surf, light, lamps, form), b = buildLightmap(room, solid, surf, light, lamps, form), dark = buildLightmap(room, solid, surf, light, [], form);
+    const sum = (x) => x.data.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : v), 0); // colour only
+    const plan = buildWaterPlan(room, false), w = a.sampleWater(plan), at = new Map();
+    let seam = 0, top = 0;
+    for (let j = 0; j < plan.pos.length / 3; j++) { const k = `${plan.pos[j * 3].toFixed(2)},${plan.pos[j * 3 + 2].toFixed(2)}`, v = w[j * 4] + w[j * 4 + 1] + w[j * 4 + 2]; if (v === 0) continue; top = Math.max(top, v); if (at.has(k)) seam = Math.max(seam, Math.abs(at.get(k) - v)); else at.set(k, v); }
+    report('light', 'lightmap: water vertices at one point get about the same light', w.every(Number.isFinite) && seam < 0.05 * top, `largest step ${seam.toFixed(4)} of brightest ${top.toFixed(3)}`);
+    report('light', 'lightmap: the same input gives the same texture, and the lamps add light', a.data.every((v, i) => v === b.data[i]) && a.data.every(Number.isFinite) && sum(a) > sum(dark) * 1.2 && a.uv.every((v) => v >= 0 && v <= 1), `${sum(a).toFixed(1)} vs ${sum(dark).toFixed(1)}`);
   }
   // item 38: ladder grab rails bend back over the deck
   { const txt = fs.readFileSync(path.join(here, 'rooms', 'pool1-grab.room.json'), 'utf8');
