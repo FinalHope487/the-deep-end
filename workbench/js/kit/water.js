@@ -27,7 +27,7 @@ uniform sampler2D tRefl; uniform mat4 texMat;
 uniform sampler2D tWet; uniform vec2 wetSize; uniform mat3 uvToPlane; // where the water is (1 per cell), and reflection uv -> water-plane x, z
 uniform vec3 tint, bodyLight, sunCol, sunToward;
 uniform int rStyle;
-uniform float absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
+uniform float lowCost, absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
 varying vec3 vW;
 #ifdef DEEP_TINT
 uniform vec3 deepTint;
@@ -115,7 +115,7 @@ void main(){
       if (all(greaterThanEqual(pc, vec2(0.0))) && all(lessThan(pc, vec2(1.0)))) wet = texture2D(tWet, pc).r;
     }
   }
-  vec3 refl = texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;
+  vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;
   float path = depth / max(V.y, 0.06);
 #ifdef LOCAL_WATER_LIGHT
   // sunlit floor shows through: where the sun reaches the water, a cap below 16 shortens the slanted path (16 = off, keeps the 0.06 above)
@@ -147,7 +147,8 @@ void main(){
 #ifdef LOCAL_WATER_LIGHT
   sp *= clamp(vLocalLight.a, 0.0, 1.0); // no sun glint where the sun does not reach the water
 #endif
-  vec3 prem = refl*F + body*bodyA + sunCol*sp;
+  float wave = 1.0 + lowCost*clamp((N.x + N.z)*1.5, -0.25, 0.25); // low-cost form: the ripples shade the tint
+  vec3 prem = refl*F + body*wave*bodyA + sunCol*sp;
   float a = F + bodyA;
   gl_FragColor = vec4(prem, clamp(a + sp*0.2, 0.0, 1.0));
   #include <tonemapping_fragment>
@@ -198,7 +199,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
       sunCol: { value: lin(light.sunColor).multiplyScalar(light.sunStrength) },
       sunToward: { value: sd.clone().negate() },
       rStyle: { value: { noise: 0, waves: 1, mixed: 2, warped: 3, 'warped-low': 4 }[preset.rippleStyle] ?? 0 },
-      absorb: { value: preset.absorption }, tintWeight: { value: preset.tintWeight }, haze: { value: preset.haze }, ambientTint: { value: preset.ambientTint }, reflStrength: { value: preset.reflection }, f0: { value: preset.f0 },
+      absorb: { value: preset.absorption }, tintWeight: { value: preset.tintWeight }, haze: { value: preset.haze }, ambientTint: { value: preset.ambientTint }, reflStrength: { value: preset.reflection }, lowCost: { value: 0 }, f0: { value: preset.f0 },
       depth: { value: room.waterLevel }, time: { value: 0 },
       rScale: { value: preset.rippleScale }, rSpeed: { value: preset.rippleSpeed }, rAmp: { value: preset.rippleAmp },
       distort: { value: preset.distort }, distortFalloff: { value: preset.distortFalloff ?? 0 }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
@@ -246,5 +247,6 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
     mesh.visible = true;
   }
 
-  return { mesh, renderReflection, setTime(t) { mat.uniforms.time.value = t; }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
+  // setReflect(false) is the low-cost form (item 4): tint and ripples, no mirror pass
+  return { mesh, renderReflection, setReflect(on) { mat.uniforms.reflStrength.value = on ? preset.reflection : 0; mat.uniforms.lowCost.value = on ? 0 : 1; }, setTime(t) { mat.uniforms.time.value = t; }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
 }

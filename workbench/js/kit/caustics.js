@@ -68,12 +68,17 @@ export function createCaustics(room) {
     },
     // adds the pattern to a MeshStandardMaterial shader and scales the directional (sun) light by it. `lightsChunk` is
     // THREE.ShaderChunk.lights_fragment_begin; the scale goes in front of the first RE_Direct after the directional-light #if.
-    patch(sh, lightsChunk) {
+    patch(sh, lightsChunk, perVertex = false) { // perVertex: the water level is the geometry attribute aWaterLevel (item 4)
       const at = lightsChunk.indexOf('NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), call = at < 0 ? -1 : lightsChunk.indexOf('RE_Direct( directLight', at);
       if (call < 0) throw new Error('caustics: the directional light loop of lights_fragment_begin was not found');
       const lights = `${lightsChunk.slice(0, call)}directLight.color *= cK;\n\t\t${lightsChunk.slice(call)}`;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCWorld;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_PATTERN}`).replace('#include <lights_fragment_begin>', `float cK = causticK(vCWorld);\n${lights}`);
+      let pattern = GLSL_PATTERN;
+      if (perVertex) {
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aWaterLevel; varying float vCLevel;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCLevel = aWaterLevel;');
+        pattern = `varying float vCLevel;\n${GLSL_PATTERN.replace('float depth = uCausticLevel - p.y;', 'float depth = vCLevel - p.y;')}`;
+      }
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${pattern}`).replace('#include <lights_fragment_begin>', `float cK = causticK(vCWorld);\n${lights}`);
     },
   };
   return state;

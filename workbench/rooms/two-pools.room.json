@@ -1,0 +1,47 @@
+{
+  "id": "two-pools",
+  "note": "item 4: two water bodies at different levels with a dry walk and a doorway between them",
+  "format": 2,
+  "unit": 1,
+  "ceiling": 4,
+  "waterLevel": 0.3,
+  "grids": {
+    "plan": [
+      "############",
+      "#....#.....#",
+      "#....#.....#",
+      "#..........#",
+      "#..........#",
+      "#....#.....#",
+      "#....#.....#",
+      "############"
+    ],
+    "floor": [
+      "888888888888",
+      "800008811118",
+      "800008811118",
+      "888888888888",
+      "888888888888",
+      "800008811118",
+      "800008811118",
+      "888888888888"
+    ],
+    "water": [
+      "............",
+      ".aaaa..bbbb.",
+      ".aaaa..bbbb.",
+      "............",
+      "............",
+      ".aaaa..bbbb.",
+      ".aaaa..bbbb.",
+      "............"
+    ]
+  },
+  "objects": [
+    { "type": "water", "id": "b", "level": 1.1 },
+    { "type": "surfaceOpening", "surface": "ceiling", "x": [2, 4], "z": [3, 5] },
+    { "type": "surfaceOpening", "surface": "ceiling", "x": [8, 10], "z": [3, 5] },
+    { "type": "sun", "dir": [0.4, -1, 0.35] },
+    { "type": "camera", "name": "main", "pos": [1.5, 3.0, 3.8], "look": [8.0, 0.8, 3.9] }
+  ]
+}

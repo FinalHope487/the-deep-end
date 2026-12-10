@@ -92,7 +92,7 @@ export function applyFinishes(room, surf, mat) {
   const planes = [new Set(), new Set(), new Set()]; // cut positions on x, y, z
   const heights = new Set();
   for (let z = 0; z < room.d; z++) for (let x = 0; x < room.w; x++) if (room.plan[z][x] === '.') heights.add(floorHeight(room, x, z));
-  planes[1].add(room.waterLevel);
+  for (const level of room.waterBodies.values()) planes[1].add(level);
   for (const r of rules) {
     if (r.type === 'finish') { planes[0].add(r.x0 * u).add((r.x1 + 1) * u); planes[2].add(r.z0 * u).add((r.z1 + 1) * u); }
     if (r.type === 'band') for (const h of heights) planes[1].add(h + r.from).add(h + r.to);
@@ -112,6 +112,12 @@ export function applyFinishes(room, surf, mat) {
   }
 
   // the finish of a triangle, from its centre c, normal n and class
+  // the water level a face looks into: the floor cell, or the window opening it lies in (items 3 and 4)
+  const levelOver = (x, z) => {
+    const l = waterLevelAt(room, x, z);
+    if (l > -Infinity) return l;
+    return room.windowApertures.find((a) => a.level !== undefined && x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1)?.level ?? -Infinity;
+  };
   const nameAt = (c, n, cls) => {
     const fx = c[0] + n[0] * 1e-4 * u, fz = c[2] + n[2] * 1e-4 * u; // the walkable side of the face; tiny, so it agrees with the cuts
     const cx = Math.floor(fx / u), cz = Math.floor(fz / u), inside = cx >= 0 && cz >= 0 && cx < room.w && cz < room.d;
@@ -124,24 +130,24 @@ export function applyFinishes(room, surf, mat) {
         if (r.classes.includes(className) && c[1] > local + r.from && c[1] < local + r.to) over = r.name;
       } else if (className === 'floor' && inside && r.areas.some((a) => Math.abs(a.h - local) < EPS && fx > a.x0 && fx < a.x1 && fz > a.z0 && fz < a.z1 && inReach(room, fx, fz, a.low))) over = r.name;
     }
-    const pool = c[1] < waterLevelAt(room, fx, fz) - EPS ? 'pool' : null;
+    const pool = c[1] < levelOver(fx, fz) - EPS ? 'pool' : null;
     const name = over ?? area ?? pool ?? classFinish(cls, n[1]);
     if (Object.hasOwn(finishes, name)) return name;
     if (!warned.has(name)) { warned.add(name); console.warn(`unknown finish "${name}": the wall finish is used`); }
     return 'wall';
   };
 
-  const out = { pos: [], nor: [], uv: [], col: [], idx: [], cls: [], grout: [], groutCol: [], finish: [] };
+  const out = { pos: [], nor: [], uv: [], col: [], idx: [], cls: [], grout: [], groutCol: [], finish: [], water: [] };
   const seen = new Map();
-  const vertex = (p, name, cls) => { // p = [x, y, z, nx, ny, nz, s, t, tiles around (0: no seam)]
-    const key = `${name}|${cls}|${p.map((v) => v.toFixed(5)).join()}`;
+  const vertex = (p, name, cls, level) => { // p = [x, y, z, nx, ny, nz, s, t, tiles around (0: no seam)]
+    const key = `${name}|${cls}|${level}|${p.map((v) => v.toFixed(5)).join()}`;
     let i = seen.get(key);
     if (i !== undefined) return i;
     const f = finishes[name], k = mat.tileSize / f.tileSize;
     i = out.pos.length / 3;
     const ks = p[8] ? Math.max(1, Math.round(p[8] * k)) / p[8] : k; // a column keeps a whole number of tiles around its seam
     out.pos.push(p[0], p[1], p[2]); out.nor.push(p[3], p[4], p[5]); out.uv.push(p[6] * ks, p[7] * k);
-    out.col.push(...f.colour); out.cls.push(cls); out.grout.push(f.groutWidth / f.tileSize); out.groutCol.push(...f.groutColour); out.finish.push(name);
+    out.col.push(...f.colour); out.cls.push(cls); out.grout.push(f.groutWidth / f.tileSize); out.groutCol.push(...f.groutColour); out.finish.push(name); out.water.push(level);
     seen.set(key, i);
     return i;
   };
@@ -153,7 +159,10 @@ export function applyFinishes(room, surf, mat) {
     for (const poly of polys) {
       const mean = (k) => poly.reduce((s, p) => s + p[k], 0) / poly.length;
       const name = nameAt([mean(0), mean(1), mean(2)], [mean(3), mean(4), mean(5)], cls);
-      const v = poly.map((p) => vertex(p, name, cls));
+      // the water the face looks at (item 4, caustics); dry faces get a level far below the room
+      const l = levelOver(mean(0) + mean(3) * 1e-4 * room.unit, mean(2) + mean(5) * 1e-4 * room.unit);
+      const level = !room.waterGrid ? room.waterLevel : l > -Infinity ? l : -1000; // one water: the plain level, no extra vertices
+      const v = poly.map((p) => vertex(p, name, cls, level));
       for (let k = 1; k + 1 < v.length; k++) if (v[0] !== v[k] && v[k] !== v[k + 1] && v[0] !== v[k + 1]) out.idx.push(v[0], v[k], v[k + 1]);
     }
   }

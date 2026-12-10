@@ -9,7 +9,7 @@ import { parseRoom } from './js/room.js';
 import { makeArchProfile, archHeadAt, archClearSpan } from './js/door-profile.js';
 import { createWorld } from './js/move/world.js';
 import { createWalker } from './js/walk.js';
-import { buildSurfaces, makeSolid, buildWaterPlan, FACE } from './js/geometry.js';
+import { buildSurfaces, makeSolid, buildWaterPlan, waterLevels, FACE } from './js/geometry.js';
 import { computeIndirect, verticalBoundaryCrossing } from './js/kit/indirect.js';
 import { lidTriangles } from './js/kit/lid.js';
 import { parseFog, createRoomFog, applyRoomFog, withoutRoomFog } from './js/kit/fog.js';
@@ -132,7 +132,7 @@ for (const [name, feel] of feels) {
   // 9. dry -> water -> dry inside ONE frame reports both events (a 0.1 m strip, crossed in one 0.1 s frame)
   {
     const strip = {
-      waterLevel: 0.9, ceiling: 3,
+      waterLevel: 0.9, waterLevelAt: () => 0.9, ceiling: 3,
       groundHeight: (x) => (x >= 1.0 && x < 1.1 ? 0.6 : 0.9),
       resolve: (x, z) => ({ x, z, normals: [] }),
     };
@@ -1978,7 +1978,7 @@ const rayHit = (m, o, d, tmax) => {
     const outside = src.replace(/#ifdef DEEP_TINT[\s\S]*?#endif/g, '');
     const vert = src.slice(src.indexOf('const VERT'), src.indexOf('const FRAG'));
     report('deep', 'every deep-tint line of the shaders is inside #ifdef DEEP_TINT; the vertex shader passes aDepth without max(); the fragment clamps with max(vDepth, 0.0) and multiplies by bl', !/aDepth|vDepth|deepTint|deepStrength|deepDepth/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && vert.includes('vDepth = aDepth;') && !vert.includes('max(') && src.includes('smoothstep(0.0, deepDepth, max(vDepth, 0.0))') && src.includes('mix(body, bl*deepTint, deepK)'));
-    report('deep', 'createWater adds the define, the attribute and the uniforms only when deepStrength > 0, converts deepTint with lin(), and rejects a plan without one finite depth per vertex; main.js asks for depth only then', src.includes('const deep = preset.deepStrength > 0;') && src.includes("...(deep ? { DEEP_TINT: 1 } : {})") && src.includes("if (deep) geo.setAttribute('aDepth'") && src.includes('deepTint: { value: lin(preset.deepTint) }') && src.includes('d.length !== plan.pos.length / 3') && src.includes('!Number.isFinite(d[i]) || !Number.isFinite(Math.fround(d[i]))') && mainSrc.includes('buildWaterPlan(room, waterP.deepStrength > 0)')); }
+    report('deep', 'createWater adds the define, the attribute and the uniforms only when deepStrength > 0, converts deepTint with lin(), and rejects a plan without one finite depth per vertex; main.js asks for depth only then', src.includes('const deep = preset.deepStrength > 0;') && src.includes("...(deep ? { DEEP_TINT: 1 } : {})") && src.includes("if (deep) geo.setAttribute('aDepth'") && src.includes('deepTint: { value: lin(preset.deepTint) }') && src.includes('d.length !== plan.pos.length / 3') && src.includes('!Number.isFinite(d[i]) || !Number.isFinite(Math.fround(d[i]))') && mainSrc.includes('buildWaterPlan(room, waterP.deepStrength > 0, level)')); }
 
   // the evidence room
   { const dg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'deep-gallery.room.json'), 'utf8')), gw = createWorld(dg), d = dg.cameras['deep-dry'], wt = dg.cameras['deep-wet'];
@@ -2088,7 +2088,7 @@ const rayHit = (m, o, d, tmax) => {
   { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
     const outside = src.replace(/#ifdef LOCAL_WATER_LIGHT[\s\S]*?#endif/g, '');
     report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
-    report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
+    report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
     report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
     report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
 }
@@ -2164,9 +2164,36 @@ const rayHit = (m, o, d, tmax) => {
   { const M = causticMean(); let s = 0, n = 0, seed = 4242; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let i = 0; i < 60000; i++) { s += causticPattern(rnd() * 300 + 700, rnd() * 300, rnd() * 80 + 5) / M; n++; }
     report('caustics', 'the pattern keeps the mean: c / mean(c) over an independent sample is within 3 % of 1, so k = mix(1, c/mean, a) keeps the sun light on average', Math.abs(s / n - 1) < 0.03, `ratio ${(s / n).toFixed(4)}`); }
+  // item 4: water bodies (format 2)
+  { const r = parseRoom(JSON.stringify({ id: 'f32', unit: 1, ceiling: 4, waterLevel: 0.7, grids: { plan: ['###', '#.#', '###'], floor: ['000', '010', '000'] }, floorStep: 0.7, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [1.5, 1.6, 1.2], look: [1.5, 1.6, 1.8] }] }));
+    report('water', 'format 1: a floor stored a hair under the level (Float32) still has its water quad, as before item 4', buildWaterPlan(r).pos.length === 12, `${buildWaterPlan(r).pos.length / 12} quads`); }
+  { const base = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'two-pools.room.json'), 'utf8'));
+    const load = (f) => { const j = JSON.parse(JSON.stringify(base)); f?.(j); try { return { room: parseRoom(JSON.stringify(j)), msg: '' }; } catch (e) { return { room: null, msg: e.message }; } };
+    const r = load().room, w = createWorld(r), pa = buildWaterPlan(r, true, 0.3), pb = buildWaterPlan(r, true, 1.1);
+    report('water', 'two bodies: levels 0.3 and 1.1, each plan holds only its own 16 cells at its level, with their depths', JSON.stringify(waterLevels(r)) === '[0.3,1.1]' && pa.pos.length === 16 * 12 && pb.pos.length === 16 * 12 && pa.pos.every((v, i) => i % 3 !== 1 || v === 0.3) && pb.pos.every((v, i) => i % 3 !== 1 || v === 1.1) && near(Math.max(...pa.depth), 0.3, 1e-6) && near(Math.max(...pb.depth), 0.95, 1e-6), `${waterLevels(r)} ${pa.pos.length / 12} ${pb.pos.length / 12}`);
+    report('water', 'walking: the depth is that of the pool under the feet, none on the deck, none outside the plan', near(w.waterDepth(2.5, 1.5), 0.3, 1e-6) && near(w.waterDepth(8.5, 1.5), 0.95, 1e-6) && w.waterDepth(3.5, 3.5) === 0 && w.waterDepth(-5, -5) === 0 && near(initialState(w, 8.5, 1.5, 1.75, 0, 0).waterDepth, 0.95, 1e-6), `${w.waterDepth(2.5, 1.5)} ${w.waterDepth(8.5, 1.5)}`);
+    const errs = [
+      [(j) => { j.format = 1; delete j.objects; j.objects = base.objects.filter((o) => o.type !== 'water'); }, /grid "water" needs format 2/],
+      [(j) => { j.objects.push({ type: 'water', id: 'b', level: 0.5 }); }, /used twice/],
+      [(j) => { j.objects.push({ type: 'water', id: 'ab', level: 0.5 }); }, /one letter/],
+      [(j) => { j.grids.water[1] = '.aaaa..cccc.'; }, /letter "c" has no object/],
+      [(j) => { j.grids.water.pop(); }, /grid "water" must have/],
+      [(j) => { j.grids.floor[1] = '800000001118'; j.grids.water[1] = '.aaaabbbbbb.'; j.grids.plan[1] = '#..........#'; }, /bodies "a" and "b"/],
+    ].map(([f, re]) => { const m = load(f).msg; return re.test(m) ? null : `${re} <- ${m}`; }).filter(Boolean);
+    report('water', 'bodies: format 1, a doubled or long id, a letter without object, a short grid and two levels side by side without a wall are errors', errs.length === 0, errs.join('; '));
+    // window openings: water inside a niche between sill and head
+    const win = (sill, head) => load((j) => { j.objects.push({ type: 'windowRow', cell: [1, 0], side: 'S', mode: 'niche', count: 1, width: 2, sill, head, depth: 0.5 }); });
+    const half = win(0.15, 0.9), high = win(0.6, 0.9), under = win(0.1, 0.2);
+    const ap = (x) => x.room?.windowApertures[0], quads = (x) => (x.room ? buildWaterPlan(x.room, true, 0.3).pos.length / 12 - 16 : null);
+    report('water', 'window niche: water inside only when the level is between sill and head (none above the sill, none when the opening is under water)', !!ap(half)?.water && ap(half).water.level === 0.3 && quads(half) > 0 && !!high.room && ap(high).water === null && quads(high) === 0 && !!under.room && ap(under).water === null && quads(under) === 0, `${half.msg}|${high.msg}|${under.msg}|${quads(half)} ${quads(high)} ${quads(under)}`);
+    const uw = (x, z, eyeAbove) => initialState(w, x, z, w.groundHeight(x, z) + eyeAbove, 0, 0).underwater;
+    report('water', 'underwater is judged by the pool under the eye: in the high pool at 0.9 m yes, in the low one and on a dry floor no', uw(8.5, 1.5, 0.75) === true && uw(2.5, 1.5, 0.75) === false && uw(3.5, 3.5, 0.1) === false, `${uw(8.5, 1.5, 0.75)} ${uw(2.5, 1.5, 0.75)} ${uw(3.5, 3.5, 0.1)}`);
+    for (const [label, sill, head] of [['partly', 0.15, 0.9], ['fully', 0.1, 0.2]]) { const x = win(sill, head).room, s = x && buildSurfaces(x, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 }); let n = 0; for (let t = 0; s && t < s.idx.length; t += 3) { const i = [s.idx[t], s.idx[t + 1], s.idx[t + 2]], c = [0, 1, 2].map((k) => i.reduce((a, v) => a + s.pos[3 * v + k], 0) / 3); if (c[2] < 0.999 && c[1] < Math.min(0.3, head) - 1e-3 && i.every((v) => s.finish[v] === 'pool')) n++; } report('water', `window niche ${label} under water: its submerged faces take the pool finish`, n > 0, `${n} triangles`); }
+    report('water', 'two-pool room: every wet face carries the level of its own pool, dry faces none', (() => { const s = buildSurfaces(r, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 }); const lv = new Set(s.water); const wrong = s.water.filter((l, i) => l > -1000 && (s.pos[3 * i] < 5.001 ? l !== 0.3 : s.pos[3 * i] > 6.999 ? l !== 1.1 : false)).length; return lv.size === 3 && wrong === 0; })(), '');
+  }
   { const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
     const iT = mainSrc.indexOf('caustics.uniforms.uCausticTime.value = simTime;'), iR = mainSrc.indexOf('mesh.water.renderReflection(scene, camera)');
-    report('caustics', 'main.js: uniforms always in the tile shader, code only while on, the cache key says so, a toggle recompiles, and the time is set before the reflection pass', mainSrc.includes('Object.assign(sh.uniforms, caustics.uniforms);') && mainSrc.includes('if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin);') && mainSrc.includes("${caustics.on ? '|caustics' : ''}") && mainSrc.includes('if (caustics.set(waterP) && mesh.tile) mesh.tile.needsUpdate = true;') && iT > 0 && iT < iR); }
+    report('caustics', 'main.js: uniforms always in the tile shader, code only while on, the cache key says so, a toggle recompiles, and the time is set before the reflection pass', mainSrc.includes('Object.assign(sh.uniforms, caustics.uniforms);') && mainSrc.includes('if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin, perFace);') && mainSrc.includes("${caustics.on ? '|caustics' : ''}") && mainSrc.includes('if (caustics.set(waterP) && mesh.tile) mesh.tile.needsUpdate = true;') && iT > 0 && iT < iR); }
   { const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'pool1.room.json'), 'utf8')), a = readJson('sheets/pool1.json'), b = readJson('sheets/pool1-caustics.json');
     report('pool1', 'item 30: room pool1 (ref pictures/pool1.jpg) is made only of built components: 2 round columns, 1 ladder, 1 through window row, 1 platform deck, a sun', room.ref === 'pictures/pool1.jpg' && room.columns.length === 2 && room.columns.every((c) => c.shape === 'round') && room.ladders.length === 1 && room.windowRows.length === 1 && room.windowRows[0].mode === 'through' && room.platforms.length === 1 && room.sources.some((s) => s.type === 'sun'));
     report('pool1', 'sheet pool1-caustics differs from sheet pool1 only by water: caustics-demo', b.water === 'caustics-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }

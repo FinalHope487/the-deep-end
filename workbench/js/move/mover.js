@@ -15,8 +15,8 @@ function speedScale(depth, feel) { return 1; }
 
 export function initialState(world, x, z, eyeY, yaw, pitch) {
   const y = world.groundHeight(x, z);
-  const wd = Math.max(0, world.waterLevel - y);
-  return { x, z, y, vx: 0, vz: 0, vy: 0, yaw, pitch, grounded: true, eye: eyeY, bob: 0, bobPhase: 0, waterDepth: wd, waterDepthPrev: wd, underwater: eyeY < world.waterLevel };
+  const wd = Math.max(0, world.waterLevelAt(x, z) - y);
+  return { x, z, y, vx: 0, vz: 0, vy: 0, yaw, pitch, grounded: true, eye: eyeY, bob: 0, bobPhase: 0, waterDepth: wd, waterDepthPrev: wd, underwater: eyeY < world.waterLevelAt(x, z) };
 }
 
 export function step(s, intent, feel, world, dt) {
@@ -53,8 +53,8 @@ export function step(s, intent, feel, world, dt) {
   const speed = Math.hypot(vx, vz), frac = Math.min(1, speed / feel.walkSpeed);
   const bobPhase = s.bobPhase + (grounded ? dt * feel.bobFreq * 2 * Math.PI * frac : 0);
   const bob = grounded ? feel.bobAmp * Math.sin(bobPhase) * frac : s.bob * 0.9;
-  const waterDepth = Math.max(0, world.waterLevel - y);
-  return { x: r.x, z: r.z, y, vx, vz, vy, yaw, pitch, grounded, eye, bob, bobPhase, waterDepth, waterDepthPrev: s.waterDepth, underwater: eye + bob < world.waterLevel };
+  const waterDepth = Math.max(0, world.waterLevelAt(r.x, r.z) - y);
+  return { x: r.x, z: r.z, y, vx, vz, vy, yaw, pitch, grounded, eye, bob, bobPhase, waterDepth, waterDepthPrev: s.waterDepth, underwater: eye + bob < world.waterLevelAt(r.x, r.z) };
 }
 
 // sim = { state, acc, frame }. Runs whole FIXED_DT steps; the look delta goes into the first step only.

@@ -242,8 +242,9 @@ export function buildLocalIndirect(room, solid, surf, light, mat) {
 
   // water: the same gather at each water vertex (normal up), reading the surfaces' pass-2 light, so the water is in the same third pass
   function sampleWater(plan) {
-    const m = plan.pos.length / 3, out = new Float32Array(m * 4), sh = Math.min(0.01, u / 4);
+    const m = plan.pos.length / 3, out = new Float32Array(m * 4);
     for (let q = 0; q < m; q += 4) {
+      const sh = Math.min(0.01, u / 4, Math.abs(plan.pos[(q + 3) * 3] - plan.pos[q * 3]) / 4, Math.abs(plan.pos[(q + 3) * 3 + 2] - plan.pos[q * 3 + 2]) / 4);
       const cx = (plan.pos[q * 3] + plan.pos[(q + 3) * 3]) / 2, cz = (plan.pos[q * 3 + 2] + plan.pos[(q + 3) * 3 + 2]) / 2;
       for (let j = q; j < q + 4; j++) {
         const x = plan.pos[j * 3], z = plan.pos[j * 3 + 2];

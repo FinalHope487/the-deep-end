@@ -3,6 +3,7 @@
 // Plan symbols: # wall, . floor, = opening to outside.
 
 import { parseFog } from './kit/fog.js';
+import { createWorld } from './move/world.js';
 import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
 import { mouthKey } from './window-row.js';
 import { makeArchProfile } from './door-profile.js';
@@ -25,7 +26,7 @@ const SCALARS = {
 };
 
 // Named grids: name -> { required }. Every row is a string; all rows of all grids have the plan's width and count.
-const GRIDS = { plan: { required: true }, floor: { required: false } };
+const GRIDS = { plan: { required: true }, floor: { required: false }, water: { required: false, format: 2 } };
 
 // Object types: ONE table. type -> { store, fields, build }.
 //   store: the list (or map, for `camera`) on the parsed room that receives the object.
@@ -166,6 +167,13 @@ const OBJECTS = {
     fields: { width: { kind: 'positive', required: true }, name: { kind: 'name', required: true } },
     build: (o) => ({ type: 'rim', width: o.width, name: o.name }),
   },
+  // Format 2, item 4: a water body, named by one letter of grid "water". Body "a" is the default one and has level waterLevel.
+  water: {
+    store: 'waterObjects',
+    format: 2,
+    fields: { id: { kind: 'name', required: true }, level: { kind: 'number', required: true } },
+    build: (o) => ({ id: o.id, level: o.level }),
+  },
   windowRow: {
     store: 'windowRows',
     fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
@@ -202,7 +210,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { format: 1, ports: [], finishRules: [], fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -223,6 +231,7 @@ export function parseRoom(text) {
   for (const g of Object.keys(grids)) if (!(g in GRIDS)) fail(`unknown grid "${g}" (known: ${Object.keys(GRIDS).join(', ')})`);
   for (const [g, spec] of Object.entries(GRIDS)) {
     if (grids[g] === undefined) { if (spec.required) fail(`missing necessary grid "${g}"`); continue; }
+    if (spec.format > room.format) fail(`grid "${g}" needs format ${spec.format}`);
     if (!Array.isArray(grids[g]) || !grids[g].length || grids[g].some((r) => typeof r !== 'string')) fail(`grid "${g}" must be a non-empty array of row strings`);
   }
   room.plan = grids.plan;
@@ -241,6 +250,10 @@ export function parseRoom(text) {
   }
   room.w = w;
   room.d = room.plan.length;
+  if (grids.water) {
+    room.waterGrid = grids.water;
+    if (grids.water.length !== room.d || grids.water.some((r) => r.length !== w || /[^.a-zA-Z]/.test(r))) fail(`grid "water" must have ${room.d} rows of ${w} characters, each "." or a letter`);
+  }
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
@@ -378,6 +391,16 @@ export function parseRoom(text) {
     if (r.type === 'finish' && (r.x0 < 0 || r.z0 < 0 || r.x1 >= w || r.z1 >= room.d)) fail(`a finish object reaches outside the plan (x ${r.x0}..${r.x1}, z ${r.z0}..${r.z1})`);
     if (r.type === 'band' && !(r.from >= 0 && r.from < r.to)) fail(`a band object needs 0 <= "from" < "to", got ${r.from} and ${r.to}`);
   }
+  // water bodies
+  room.waterBodies = new Map([['a', room.waterLevel]]);
+  const given = new Set();
+  for (const b of room.waterObjects) {
+    if (!/^[a-zA-Z]$/.test(b.id)) fail(`water object: field "id" must be one letter, got "${b.id}"`);
+    if (given.has(b.id)) fail(`water object: id "${b.id}" is used twice`);
+    given.add(b.id); room.waterBodies.set(b.id, b.level);
+  }
+  room.waterLevel = room.waterBodies.get('a');
+  room.waterGrid?.forEach((r, z) => { for (const c of r) if (c !== '.' && !room.waterBodies.has(c)) fail(`grid "water" row ${z}: letter "${c}" has no object of type "water"`); });
   // rules across the room
   if (!room.cameras.main) fail('no object of type "camera" with name "main"');
   for (const [i, r] of room.ramps.entries()) {
@@ -689,7 +712,11 @@ export function parseRoom(text) {
       const e0 = [row.cell[0] + ax * k, row.cell[1] + az * k];
       const range = (e, i, a, span) => (a === 1 ? [e * u, (e + span) * u] : i === 1 ? [e * u, e * u + depth] : [(e + 1) * u - depth, (e + 1) * u]);
       const [x0, x1] = range(e0[0], ix, ax, wc), [z0, z1] = range(e0[1], iz, az, wc);
-      const ap = { mode: row.mode, side: row.side, x0, x1, z0, z1, sill: row.sill, head: row.head, inward: [ix, iz], across: [ax, az], cells: [] };
+      const ap = { mode: row.mode, side: row.side, x0, x1, z0, z1, sill: row.sill, head: row.head, inward: [ix, iz], across: [ax, az], cells: [], water: null, near: [], far: [], exterior, obj: fileIndex.windowRows[i] };
+      for (let a = 0; a < wc; a++) {
+        ap.near.push([e0[0] + ax * a - ix, e0[1] + az * a - iz]);
+        if (row.mode === 'through' && exitFloor) ap.far.push([e0[0] + ax * a + ix * run, e0[1] + az * a + iz * run]);
+      }
       for (let a = 0; a < wc; a++) {
         for (let r = 0; r < run; r++) {
           const x = e0[0] + ax * a + ix * r, z = e0[1] + az * a + iz * r, idx = z * w + x;
@@ -922,6 +949,7 @@ export function parseRoom(text) {
     }
   }
   room.sources.push(...derived); // after the "=" cells are matched, so a derived opening never takes part in that
+  if (room.format === 2) waterRules(room, fail);
   // what a loader needs to place the room: its outer rectangle (m) and the outer cells that are wall in the file
   const u = room.unit, outer = src.grids.plan;
   room.footprint = { x0: 0, z0: 0, x1: w * u, z1: room.d * u, walls: [] };
@@ -937,6 +965,51 @@ export function parseRoom(text) {
   return room;
 }
 
+// the water body of a floor cell, or null. Without grid "water" every floor cell belongs to body "a".
+export function waterBodyAtCell(room, cx, cz) {
+  if (cellAt(room, cx, cz) !== '.') return null;
+  const c = room.waterGrid ? room.waterGrid[cz][cx] : 'a';
+  return c === '.' ? null : c;
+}
+
+// format 2 only: no cliff of water between two bodies, and the water in window openings below the level (ap.water)
+function waterRules(room, fail) {
+  const u = room.unit, floor = createWorld(room).cellHeight;
+  const wet = (x, z) => { const l = waterLevelAt(room, (x + 0.5) * u, (z + 0.5) * u); return l === -Infinity ? null : { body: waterBodyAtCell(room, x, z), level: l }; };
+  for (let z = 0; z < room.d; z++) {
+    for (let x = 0; x < room.w; x++) {
+      for (const [dx, dz] of [[1, 0], [0, 1]]) {
+        const p = wet(x, z), q = x + dx < room.w && z + dz < room.d ? wet(x + dx, z + dz) : null;
+        if (!p || !q || p.body === q.body || p.level === q.level) continue;
+        const hi = Math.max(p.level, q.level);
+        const ends = [0, 1].map((t) => [(x + (dx || t)) * u, (z + (dz || t)) * u]);
+        const a = ends.map(([ex, ez]) => floor(x, z, ex, ez)), b = ends.map(([ex, ez]) => floor(x + dx, z + dz, ex, ez));
+        const d0 = a[0] - b[0], d1 = a[1] - b[1], tops = [Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+        if (d0 * d1 < 0) tops.push(a[0] + (a[1] - a[0]) * d0 / (d0 - d1)); // the two floors cross along the edge
+        if (Math.min(...tops) < hi - 1e-9) fail(`water: cells (${x},${z}) and (${x + dx},${z + dz}) hold water of bodies "${p.body}" and "${q.body}" at ${p.level} and ${q.level} with no floor up to ${hi} between them`);
+      }
+    }
+  }
+  for (const ap of room.windowApertures) {
+    const at = `object ${ap.obj} (windowRow)`;
+    const side = (cells) => {
+      const bodies = new Set(cells.map(([x, z]) => waterBodyAtCell(room, x, z)));
+      if (bodies.size > 1) fail(`${at}: the cells in front of one opening belong to different water bodies`);
+      const body = [...bodies][0] ?? null;
+      return { body, level: body === null ? -Infinity : room.waterBodies.get(body) };
+    };
+    const near = side(ap.near);
+    let w = near;
+    if (ap.far.length) { // through to a floor inside the room: the same rule from either side
+      const far = side(ap.far);
+      if (Math.max(near.level, far.level) <= ap.sill) continue;
+      if (near.body !== far.body) fail(`${at}: the water above the sill would end in a cliff: the two sides of the opening are not one water body`);
+    } else if (ap.mode === 'through' && ap.exterior && near.level > ap.sill) fail(`${at}: field "sill": water above the sill of an opening to the outside would end in a cliff (level ${near.level}, sill ${ap.sill})`);
+    if (w.level > ap.sill) ap.level = w.level; // the opening is wet up to here, also when fully under water
+    if (w.level > ap.sill && w.level < ap.head) ap.water = { body: w.body, level: w.level };
+  }
+}
+
 // floor height of a flat cell (platforms and stair treads override the floor grid)
 export function floorHeight(room, x, z) {
   return room.platformHeights.get(z * room.w + x) ?? (room.floor ? Number(room.floor[z][x]) * room.floorStep : 0);
@@ -945,7 +1018,9 @@ export function floorHeight(room, x, z) {
 // water level over the point (x, z) in metres, or -Infinity: the cell is not floor, or its lowest floor point is not below the water
 export function waterLevelAt(room, x, z) {
   const cx = Math.floor(x / room.unit), cz = Math.floor(z / room.unit);
-  if (cellAt(room, cx, cz) !== '.') return -Infinity;
+  const body = waterBodyAtCell(room, cx, cz);
+  if (body === null) return -Infinity;
+  const level = body === 'a' ? room.waterLevel : room.waterBodies.get(body);
   const ramp = room.ramps.findLast((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1); // the last one wins, as in world.js
   let low = ramp ? 0 : floorHeight(room, cx, cz);
   if (ramp) { // the lower of the two edges of this cell along the slope
@@ -953,7 +1028,7 @@ export function waterLevelAt(room, x, z) {
     const k = ramp.dir === 'E' ? cx - ramp.x0 : ramp.dir === 'W' ? ramp.x1 - cx : ramp.dir === 'S' ? cz - ramp.z0 : ramp.z1 - cz;
     low = ramp.from + (ramp.to - ramp.from) * (ramp.to > ramp.from ? k : k + 1) / n;
   }
-  return room.waterLevel > low ? room.waterLevel : -Infinity;
+  return level > low ? level : -Infinity;
 }
 
 // May two parsed ports be joined? Width, height and floor equal within 1 cm, facing each other, and the same water level (exactly) or none.

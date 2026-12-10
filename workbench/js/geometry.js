@@ -1,6 +1,6 @@
 // Room -> triangle soup (positions, normals, UVs, albedo) + occupancy query.
 // Pure: no THREE, no DOM. Units: metres. One plan character = room.unit metres.
-import { cellAt } from './room.js';
+import { cellAt, waterBodyAtCell } from './room.js';
 import { tileUV } from './kit/tile-uv.js';
 import { windowContains, mouthKey } from './window-row.js';
 import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
@@ -364,18 +364,44 @@ export function buildSurfaces(room, mat) {
 // Water covers every floor cell that has some floor below the water level.
 // With includeDepth (item 22) it also returns the signed vertical water depth at each vertex, from the floor height of the quad's own
 // cell: negative at the dry corner of a ramp that rises out of the water, so the shader can interpolate first and clamp per fragment.
-export function buildWaterPlan(room, includeDepth = false) {
+// the distinct water levels of the room; format 1 has one
+export function waterLevels(room) {
+  const world = createWorld(room), used = room.windowApertures.filter((a) => a.water).map((a) => a.water.level);
+  for (let cz = 0; cz < room.d; cz++) for (let cx = 0; cx < room.w; cx++) { const l = surfaceLevel(room, world, cx, cz); if (l !== null) used.push(l); }
+  return used.length ? [...new Set(used)].sort((a, b) => a - b) : [room.waterLevel];
+}
+
+// level of the water surface over a cell, or null. The floor heights are the mesh ones (world.cellHeight), as before item 4.
+function surfaceLevel(room, world, cx, cz) {
+  const body = waterBodyAtCell(room, cx, cz), u = room.unit;
+  if (body === null) return null;
+  const level = body === 'a' ? room.waterLevel : room.waterBodies.get(body);
+  return Math.min(world.cellHeight(cx, cz, cx * u, cz * u), world.cellHeight(cx, cz, (cx + 1) * u, (cz + 1) * u)) < level ? level : null;
+}
+
+// the water surface at one level: floor cells of every body at that level, and the window openings holding it
+export function buildWaterPlan(room, includeDepth = false, level = room.waterLevel) {
   const world = createWorld(room);
-  const u = room.unit, y = room.waterLevel, pos = [], idx = [];
+  const u = room.unit, y = level, pos = [], idx = [];
   const depth = includeDepth ? [] : null;
   for (let cz = 0; cz < room.d; cz++) {
     for (let cx = 0; cx < room.w; cx++) {
-      if (room.plan[cz][cx] !== '.') continue;
-      if (Math.min(world.cellHeight(cx, cz, cx * u, cz * u), world.cellHeight(cx, cz, (cx + 1) * u, (cz + 1) * u)) >= room.waterLevel) continue;
+      if (surfaceLevel(room, world, cx, cz) !== level) continue;
       const b = pos.length / 3, x0 = cx * u, z0 = cz * u;
       pos.push(x0, y, z0, x0 + u, y, z0, x0, y, z0 + u, x0 + u, y, z0 + u);
       if (depth !== null) { const d = (x, z) => y - world.cellHeight(cx, cz, x, z); depth.push(d(x0, z0), d(x0 + u, z0), d(x0, z0 + u), d(x0 + u, z0 + u)); }
       idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    }
+  }
+  for (const ap of room.windowApertures) { // water inside openings below the level, one quad per cell
+    if (ap.water?.level !== level) continue;
+    for (let x = ap.x0; x < ap.x1 - 1e-9; x = (Math.floor(x / u + 1e-9) + 1) * u) {
+      for (let z = ap.z0; z < ap.z1 - 1e-9; z = (Math.floor(z / u + 1e-9) + 1) * u) {
+        const b = pos.length / 3, x1 = Math.min(ap.x1, (Math.floor(x / u + 1e-9) + 1) * u), z1 = Math.min(ap.z1, (Math.floor(z / u + 1e-9) + 1) * u);
+        pos.push(x, y, z, x1, y, z, x, y, z1, x1, y, z1);
+        if (depth !== null) depth.push(...Array(4).fill(y - ap.sill));
+        idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
     }
   }
   return includeDepth ? { pos, idx, depth } : { pos, idx };

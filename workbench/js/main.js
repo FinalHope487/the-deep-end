@@ -2,7 +2,8 @@
 // camera: a named camera of the room (default "main").
 import * as THREE from 'three';
 import { parseRoom } from './room.js';
-import { buildSurfaces, buildWaterPlan, makeSolid } from './geometry.js';
+import { buildSurfaces, buildWaterPlan, waterLevels, makeSolid } from './geometry.js';
+import { createWaters } from './kit/waters.js';
 import { createWalker } from './walk.js';
 import { createStats } from './stats.js';
 import { createTileMaterial, patchGrout } from './kit/tile.js';
@@ -126,6 +127,7 @@ async function boot() {
       if (perFace) {
         geo.setAttribute('aGrout', new THREE.Float32BufferAttribute(surf.grout, 1));
         geo.setAttribute('aGroutCol', new THREE.Float32BufferAttribute(surf.groutCol, 3));
+        geo.setAttribute('aWaterLevel', new THREE.Float32BufferAttribute(surf.water, 1));
       }
       geo.setIndex(surf.idx);
       const tile = createTileMaterial(matP, perFace);
@@ -135,7 +137,7 @@ async function boot() {
         // item 23: the code only while the water preset has caustics > 0. The uniforms always: three.js keeps one uniform list per material and
         // does not call onBeforeCompile again when a toggle goes back to a cached program, so a list without them would leave them unset.
         Object.assign(sh.uniforms, caustics.uniforms);
-        if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin);
+        if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin, perFace);
         if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
         if (perFace) patchGrout(sh, matP.bump);
         patchLayerView(sh, view); // item 28: only the surface views change the shader
@@ -167,8 +169,10 @@ async function boot() {
     }
     if ((lightChanged || kinds.has('water') || (matChanged && localIndirect !== null)) && at('water')) {
       if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); mesh.water = null; } // a failed rebuild leaves no disposed water in the frame loop
-      const plan = buildWaterPlan(room, waterP.deepStrength > 0);
-      mesh.water = createWater(room, plan, waterP, light, renderer, size, fog, localIndirect ? localIndirect.sampleWater(plan) : null);
+      mesh.water = createWaters(waterLevels(room).map((level) => {
+        const plan = buildWaterPlan(room, waterP.deepStrength > 0, level);
+        return { level, plan, water: createWater({ ...room, waterLevel: level }, plan, waterP, light, renderer, size, fog, localIndirect ? localIndirect.sampleWater(plan) : null) };
+      }));
       scene.add(mesh.water.mesh);
     }
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change

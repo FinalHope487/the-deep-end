@@ -2,6 +2,7 @@
 // Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `platform` blocks (exact metres) and `ramp` cells (a platform never covers or touches a ramp).
 import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
 import { archClearSpan } from '../door-profile.js';
+import { waterLevelAt as levelAt } from '../room.js';
 
 const DIRS = new Set(['N', 'E', 'S', 'W']);
 
@@ -26,6 +27,8 @@ export function createWorld(room) {
     t = Math.max(0, Math.min(1, t));
     return r.from + (r.to - r.from) * t;
   }
+  // water level over a point (item 4), -Infinity where there is none
+  const waterLevelAt = (x, z) => levelAt(room, x, z);
   const groundHeight = (x, z) => {
     const cx = Math.floor(x / u), cz = Math.floor(z / u);
     return isFloor(cx, cz) ? cellHeight(cx, cz, x, z) : Infinity;
@@ -184,8 +187,8 @@ export function createWorld(room) {
   }
 
   return {
-    unit: u, waterLevel: room.waterLevel, ceiling: room.ceiling,
+    unit: u, waterLevel: room.waterLevel, waterLevelAt, ceiling: room.ceiling,
     isFloor, isRamp: (cx, cz) => cx >= 0 && cz >= 0 && cx < w && cz < d && rampOf[cz * w + cx] >= 0, cellHeight, groundHeight, blocked, resolve,
-    waterDepth: (x, z) => Math.max(0, room.waterLevel - groundHeight(x, z)),
+    waterDepth: (x, z) => Math.max(0, waterLevelAt(x, z) - groundHeight(x, z)),
   };
 }
