@@ -97,6 +97,7 @@ Open `http://127.0.0.1:8080/index.html?sheet=m1-pool15-e5&panel=1` (add `&panel=
 - One section for each preset kind: light, water, material, feel. Entries are grouped. The switch "advanced" shows the rare entries.
 - A change applies at once. A changed entry is yellow and has a reset button. "reset all" resets one kind. The select in each section loads another preset of that kind.
 - "keep as A", then hold "hold: show A" to see A. Release to see the current values.
-- Save a look: press "download JSON" (or "copy JSON") in the section. Put the file in `workbench/looks/<kind>/` with no edit. The file name is the preset id.
+- Type a value: double-click the number next to a slider, type, then Enter (or click elsewhere). Esc cancels. A value outside the slider's range is set to the nearest end.
+- Save a look: press "save" in the section and give a name (lower-case letters, digits, "-"). It writes `workbench/looks/<kind>/<name>.json` and that preset becomes the loaded one; an existing name asks before it is overwritten. A sheet uses it with `"<kind>": "<name>"`. Saving needs `node workbench/serve.mjs` without `--lan`. "download JSON" and "copy JSON" still give the file without writing it.
 - Material changes take about 2 s (the bounce light is computed again). Light and material changes in the panel wait until you stop moving the control.
 - Add a parameter: add ONE entry to the table in `workbench/js/params.js` and use the value in the place that reads it. The panel needs no change.

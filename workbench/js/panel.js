@@ -22,10 +22,16 @@ const CSS = `
 #wbp .row.changed .lab{color:#fc6;font-weight:bold}
 #wbp .row.adv{display:none}
 #wbp.adv .row.adv{display:grid}
-#wbp input[type=range]{width:100%;min-width:0;height:28px}
+#wbp input[type=range]{flex:1;min-width:0;height:28px}
+#wbp .rng{display:flex;gap:4px;align-items:center;min-width:0}
+#wbp .num{width:46px;flex:none;font:11px monospace;color:#fff;background:transparent;border:0;border-bottom:1px solid #9cf;border-radius:0;padding:0;margin-left:4px;text-align:right;outline:none;-moz-appearance:textfield;appearance:textfield}
+#wbp .num::-webkit-inner-spin-button,#wbp .num::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 #wbp input[type=color]{width:100%;height:28px;padding:0;border:0;background:none}
 #wbp select,#wbp button{font:13px sans-serif;min-height:32px;max-width:100%}
-#wbp .val{font:11px monospace;color:#bbb;margin-left:4px}
+#wbp .val{font:11px monospace;color:#bbb;margin-left:4px;cursor:text;user-select:none}
+#wbp .rng .val{width:46px;flex:none;text-align:right;overflow:hidden;border-bottom:1px solid transparent}
+#wbp .rng .val:hover{border-bottom-color:#fff4}
+#wbp .msg.ok{color:#8f8}
 #wbp .bar{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
 #wbp .rst{width:32px;visibility:hidden}
 #wbp .row.changed .rst{visibility:visible}
@@ -47,6 +53,7 @@ export function createPanel(hooks) {
   const cost = {};              // kind -> ms of the last apply
   const timers = {};
   const seq = {};               // kind -> number of the latest preset choice
+  const selects = {};           // kind -> the preset <select>
   let slotA = null, status;
 
   const refreshRow = (kind, e) => {
@@ -54,7 +61,7 @@ export function createPanel(hooks) {
     r.set(v); r.row.classList.toggle('changed', !same(v, loaded[kind][e.key]));
   };
   const refreshKind = (kind) => PARAMS[kind].forEach((e) => refreshRow(kind, e));
-  const say = (m) => { status.textContent = m || ''; };
+  const say = (m, ok = false) => { status.textContent = m || ''; status.classList.toggle('ok', ok); };
 
   // one apply per kind; a kind that took more than 100 ms last time waits until the input has been quiet for 250 ms
   function schedule(kind) {
@@ -66,10 +73,24 @@ export function createPanel(hooks) {
 
   function widget(kind, e, get, put) {
     if (e.kind === 'range') {
+      // slider plus the value; double-click the value to type one (Enter or leaving the box applies it, Esc cancels); kept inside min..max
       const out = el('span', { className: 'val' });
       const inp = el('input', { type: 'range', min: e.min, max: e.max, step: e.step });
+      const num = el('input', { type: 'number', className: 'num', min: e.min, max: e.max, step: 'any' });
+      const digits = String(e.step).split('.')[1]?.length || 0;
+      let cur = 0;
+      const show = () => { out.textContent = Number(cur).toFixed(Math.max(digits, (String(Number(Number(cur).toFixed(6))).split('.')[1] || '').length)); };
+      const close = (apply) => {
+        if (!num.isConnected) return;
+        const v = Number(num.value);
+        num.replaceWith(out);
+        if (apply && num.value.trim() !== '' && Number.isFinite(v)) put(Math.min(e.max, Math.max(e.min, v)));
+      };
       inp.addEventListener('input', () => put(Number(inp.value)));
-      return { node: el('span', {}, inp, out), set: (v) => { inp.value = v; out.textContent = Number(v).toFixed(String(e.step).split('.')[1]?.length || 0); } };
+      out.addEventListener('dblclick', () => { num.value = String(Number(Number(cur).toFixed(6))); out.replaceWith(num); num.focus(); num.select(); });
+      num.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') close(true); else if (ev.key === 'Escape') close(false); });
+      num.addEventListener('blur', () => close(true));
+      return { node: el('span', { className: 'rng' }, inp, out), set: (v) => { inp.value = v; cur = v; show(); } };
     }
     if (e.kind === 'colour') {
       const inp = el('input', { type: 'color' });
@@ -115,7 +136,24 @@ export function createPanel(hooks) {
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       say(`${kind}: saved as ${name()}; put it in workbench/looks/${kind}/`);
     });
-    return [copy, dl];
+    const save = el('button', { textContent: 'save', title: 'write the current values to workbench/looks/' + kind + '/<name>.json' });
+    save.addEventListener('click', async () => {
+      const id = prompt(`${kind}: save as (workbench/looks/${kind}/<name>.json)`, ids[kind]);
+      if (id === null) return;
+      const name = id.trim();
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) { say('name: lower-case letters, digits and "-" only'); return; }
+      const sel = selects[kind], exists = [...sel.options].some((o) => o.value === name);
+      if (exists && !confirm(`${name} already exists. Overwrite it? (every sheet that uses ${name} will change)`)) return;
+      try {
+        const r = await fetch(`/save-look?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text() });
+        const msg = await r.text();
+        if (!r.ok) { say(`${kind}: not saved: ${r.status === 404 ? 'this server cannot save (use node workbench/serve.mjs)' : msg}`); return; }
+        if (!exists) sel.append(el('option', { value: name, textContent: name }));
+        ids[kind] = name; sel.value = name; loaded[kind] = clone(look[kind]); refreshKind(kind);
+        say(`${kind}: saved to ${msg}. A sheet uses it with "${kind}": "${name}".`, true);
+      } catch (err) { say(`${kind}: not saved: ${err.message || err}`); }
+    });
+    return [save, copy, dl];
   }
 
   function kindBlock(kind, presetIds) {
@@ -123,6 +161,7 @@ export function createPanel(hooks) {
     d.append(el('summary', { textContent: kind }));
     const sel = el('select', {}, ...presetIds.map((id) => el('option', { value: id, textContent: id })));
     sel.value = ids[kind];
+    selects[kind] = sel;
     sel.addEventListener('change', async () => {
       const want = sel.value, mine = (seq[kind] = (seq[kind] || 0) + 1); // only the latest choice may change the state
       const keep = { look: clone(look[kind]), loaded: loaded[kind], id: ids[kind] };

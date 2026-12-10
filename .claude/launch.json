@@ -2,6 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     { "name": "deep-end", "runtimeExecutable": "node", "runtimeArgs": ["tools/serve.mjs", "8080"], "port": 8080 },
-    { "name": "workbench", "runtimeExecutable": "node", "runtimeArgs": ["workbench/serve.mjs", "--port=8081"], "port": 8081 }
+    { "name": "workbench", "runtimeExecutable": "node", "runtimeArgs": ["workbench/serve.mjs", "--port=8081"], "port": 8081 },
+    { "name": "acceptance", "runtimeExecutable": "node", "runtimeArgs": ["workbench/serve.mjs"], "port": 8080, "url": "http://127.0.0.1:8080" }
   ]
 }
