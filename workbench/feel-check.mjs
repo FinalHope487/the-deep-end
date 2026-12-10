@@ -2291,5 +2291,40 @@ const rayHit = (m, o, d, tmax) => {
   const m = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
   report('view', 'main.js: the shader patch runs, the cache key names a surface view, and neither rooms nor components import the module', m.includes('patchLayerView(sh, view);') && m.includes("${surfaceView(view) ? `|layer:${view}` : ''}") && ['room.js', 'geometry.js'].every((n) => !fs.readFileSync(path.join(here, 'js', n), 'utf8').includes('layer-views')), '');
 }
+// item 33 (room format 2): ports and footprint
+{
+  const { portsMatch, waterLevelAt } = await import('./js/room.js');
+  const make = (edit) => {
+    const r = { id: 'ports', format: 2, ceiling: 3, waterLevel: 0.3, floorStep: 0.15,
+      grids: { plan: ['########', '#......#', '#......#', '#......#', '########'], floor: ['00000000', '00000000', '00000333', '00000333', '00000000'] },
+      objects: [{ type: 'camera', name: 'main', pos: [2, 1.6, 2], look: [4, 1.6, 2] }, { type: 'sun', dir: [0.4, -0.8, 0.3] },
+        { type: 'port', name: 'west', wall: 'W', from: 1, to: 3, height: 2.2 }, { type: 'port', name: 'south', wall: 'S', from: 2, to: 4, height: 2.2 }, { type: 'port', name: 'east', wall: 'E', from: 2, to: 4, height: 2.2 }] };
+    if (edit) edit(r);
+    return JSON.stringify(r);
+  };
+  const msg = (edit) => { try { parseRoom(make(edit)); return ''; } catch (e) { return e.message; } };
+  let r = null, err = '';
+  try { r = parseRoom(make()); } catch (e) { err = e.message; }
+  const [wp, sp, ep] = r ? r.ports : [{}, {}, {}];
+  report('port', 'a port carves its cells with its height, and gives centre, width, outward direction, floor and water level', !!r && r.plan[1][0] === '.' && r.plan[2][0] === '.' && r.plan[3][0] === '#' && r.doorHeights.get(8) === 2.2 && JSON.stringify([wp.centre, wp.width, wp.dir, wp.floor, wp.water]) === '[[0,2],2,[-1,0],0,0.3]' && JSON.stringify([sp.centre, sp.dir, sp.floor, sp.water]) === '[[3,5],[0,1],0,0.3]' && JSON.stringify([ep.centre, ep.dir, ep.water]) === '[[8,3],[1,0],null]' && Math.abs(ep.floor - 0.45) < 1e-9, err);
+  report('port', 'footprint: the outer rectangle in metres and every outer wall cell of the file, ports included', !!r && r.footprint.x1 === 8 && r.footprint.z1 === 5 && r.footprint.walls.length === 22 && r.footprint.walls.includes(8), r ? `${r.footprint.walls.length} cells` : '');
+  report('port', 'water level at a point: dry above the water, none in a wall or outside', !!r && waterLevelAt(r, 1.5, 1.5) === 0.3 && waterLevelAt(r, 5.5, 2.5) === -Infinity && waterLevelAt(r, 3.5, 0.5) === -Infinity && waterLevelAt(r, -1, 1) === -Infinity, '');
+  const port = (i, k, v) => (x) => { x.objects[2 + i][k] = v; };
+  const cases = [['needs format 2', (x) => { delete x.format; }], ['format 1 stated', (x) => { x.format = 1; }, 'needs format 2'], ['format 3', (x) => { x.format = 3; }, '1 or 2'],
+    ['corner', port(0, 'from', 0), 'between the corners'], ['past the wall', port(0, 'to', 5), 'between the corners'], ['empty', port(0, 'to', 1), 'between the corners'],
+    ['not wall inside', (x) => { x.grids.plan[2] = '##.....#'; }, 'not plain flat floor'], ['uneven floor', (x) => { x.grids.floor[2] = '03000333'; }, 'one floor height'], ['twice the name', port(1, 'name', 'west'), 'used twice'],
+    ['above the ceiling', port(0, 'height', 3.1)], ['ramp inside', (x) => { x.objects.push({ type: 'ramp', x: [1, 2], z: [1, 2], dir: 'E', from: 0, to: 0.15 }); }, 'not plain flat floor'], ['two ports, one cell', (x) => { x.objects.push({ type: 'port', name: 'again', wall: 'W', from: 1, to: 2, height: 2 }); }, 'not outer wall']];
+  const bad = cases.filter(([n, edit, needle = n]) => !msg(edit).includes(needle));
+  report('port', 'format 2 is required, and a port outside the corners, over a bad inside cell, an uneven floor, a used name or a used cell is an error', bad.length === 0, bad.map(([n]) => n).join(', '));
+  const a = { width: 2, height: 2.2, floor: 0, dir: [-1, 0], wall: 'W', water: 0.3 }, b = { ...a, dir: [1, 0], wall: 'E' };
+  const miss = [['width', { width: 2.02 }], ['height', { height: 2.5 }], ['floor', { floor: 0.15 }], ['face each other', { dir: [0, 1] }], ['water', { water: null }], ['water', { water: 1.1 }]].filter(([needle, d]) => { const m = portsMatch(a, { ...b, ...d }); return m.ok || m.reasons.length !== 1 || !m.reasons[0].includes(needle); });
+  report('port', 'portsMatch: a facing pair joins (1 cm tolerance, or both dry); each mismatch gives its own reason', portsMatch(a, b).ok && portsMatch(a, { ...b, width: 2.01 }).ok && portsMatch({ ...a, water: null }, { ...b, water: null }).ok && miss.length === 0, miss.map(([n]) => n).join(', '));
+  const world = (await import('./js/move/world.js')).createWorld(r);
+  const mesh = buildSurfaces(r, { tileSize: 0.25, wall: [1, 1, 1], ceiling: [1, 1, 1], floor: [1, 1, 1] });
+  const slope = (dir, from, to) => { const s = parseRoom(make((x) => { x.waterLevel = 0.5; x.objects = x.objects.filter((o) => o.type !== 'port'); x.objects.push({ type: 'ramp', x: [2, 3], z: [1, 2], dir, from, to }); })); return [2, 3].map((cx) => waterLevelAt(s, cx + 0.5, 1.5) === 0.5); };
+  report('port', 'a ramp cell is wet only when its own lower edge is under the water (both slope directions)', JSON.stringify([slope('E', 0, 2), slope('E', 2, 0), slope('W', 0, 2)]) === '[[true,false],[false,true],[false,true]]', '');
+  report('port', 'portsMatch: water levels 9 mm apart do not join', !portsMatch(a, { ...b, water: 0.309 }).ok, '');
+  report('port', 'a port room builds finite surfaces and the world answers at the mouth', mesh.pos.every(Number.isFinite) && Number.isFinite(world.groundHeight(0.1, 1.5)), `${mesh.pos.length / 3} vertices`);
+}
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

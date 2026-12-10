@@ -12,6 +12,7 @@ const WALLS = ['N', 'E', 'S', 'W'];
 
 // Top-level scalars: key -> { kind, required, default }. A key that is not here (and is not `grids` or `objects`) is an error.
 const SCALARS = {
+  format: { kind: 'format', default: 1 }, // 2: the keys of room format 2 are allowed
   id: { kind: 'string', required: true },
   note: { kind: 'string', default: '' },
   ref: { kind: 'string', default: null },
@@ -136,6 +137,14 @@ const OBJECTS = {
   // mode "through": the openings run through the whole wall (to the floor on the far side, or to the outside).
   // mode "niche": each opening is `depth` m deep and has a solid back wall.
   // width and gap are whole numbers of cells (m); the row runs toward +x for N/S, toward +z for E/W. sill and head are heights above 0 (m).
+  // Format 2. A port is a way out through the outer wall, from cell `from` to cell `to` (excluded) along `wall`, `height` m above the local
+  // floor. It is carved like a doorway. The parsed port also holds facts computed from the room (portsMatch reads them), never stored in the file.
+  port: {
+    store: 'ports',
+    format: 2,
+    fields: { name: { kind: 'name', required: true }, wall: { kind: 'wall', required: true }, from: { kind: 'int', required: true }, to: { kind: 'int', required: true }, height: { kind: 'positive', required: true } },
+    build: (o) => ({ ...o }),
+  },
   windowRow: {
     store: 'windowRows',
     fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
@@ -160,8 +169,9 @@ const CHECK = {
   propKind: (v) => v === 'block' || v === 'grille',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
+  format: (v) => v === 1 || v === 2,
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"' };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2' };
 
 export function parseRoom(text) {
   let src;
@@ -170,7 +180,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, ports: [], fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -212,13 +222,14 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [] };
+  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
     if (!o || typeof o !== 'object' || Array.isArray(o)) fail(`${at} must be an object`);
     const spec = OBJECTS[o.type];
     if (!spec) fail(`${at}: unknown type "${o.type}" (known: ${Object.keys(OBJECTS).join(', ')})`);
+    if (spec.format > room.format) fail(`${at}: type "${o.type}" needs format ${spec.format}`);
     for (const key of Object.keys(o)) if (key !== 'type' && !(key in spec.fields)) fail(`${at} (${o.type}): unknown field "${key}"`);
     const v = {};
     for (const [f, fs] of Object.entries(spec.fields)) {
@@ -315,6 +326,32 @@ export function parseRoom(text) {
     }
   }
 
+  // ports: carve their cells out of the outer wall; to every later rule they are doorway cells
+  if (room.ports.length) {
+    const rows = room.plan.map((r) => r.split(''));
+    const level = (x, z) => (room.floor ? Number(room.floor[z][x]) : 0);
+    const names = new Set();
+    room.ports.forEach((p, i) => {
+      const at = `object ${fileIndex.ports[i]} (port)`;
+      if (names.has(p.name)) fail(`${at}: field "name": "${p.name}" is used twice`);
+      names.add(p.name);
+      const alongX = p.wall === 'N' || p.wall === 'S', len = alongX ? w : room.d;
+      if (!(p.from >= 1 && p.from < p.to && p.to <= len - 1)) fail(`${at}: fields "from" and "to" must name cells of wall ${p.wall} between the corners (1..${len - 1})`);
+      const out = p.wall === 'N' || p.wall === 'W' ? 0 : (alongX ? room.d : w) - 1, inward = out === 0 ? 1 : out - 1;
+      let floorDigit = null;
+      for (let c = p.from; c < p.to; c++) {
+        const [x, z] = alongX ? [c, out] : [out, c], [ix, iz] = alongX ? [c, inward] : [inward, c];
+        if (rows[z][x] !== '#' || room.doorHeights.has(z * w + x)) fail(`${at}: cell (${x},${z}) is not outer wall`);
+        if (room.plan[iz][ix] !== '.' || room.doorHeights.has(iz * w + ix) || room.ramps.some((r) => ix >= r.x0 && ix <= r.x1 && iz >= r.z0 && iz <= r.z1)) fail(`${at}: the cell inside (${x},${z}) is not plain flat floor`);
+        floorDigit ??= level(ix, iz);
+        if (level(ix, iz) !== floorDigit || level(x, z) !== floorDigit) fail(`${at}: grid "floor": the port cells and the cells inside them must share one floor height (differs at (${x},${z}))`);
+        const top = floorDigit * room.floorStep + p.height;
+        if (top > room.ceiling + 1e-6) fail(`${at}: field "height" reaches above the ceiling (floor ${+(floorDigit * room.floorStep).toFixed(3)} + height ${p.height} > ${room.ceiling})`);
+        rows[z][x] = '.'; room.doorHeights.set(z * w + x, p.height);
+      }
+    });
+    room.plan = rows.map((r) => r.join(''));
+  }
   // rules across the room
   if (!room.cameras.main) fail('no object of type "camera" with name "main"');
   for (const [i, r] of room.ramps.entries()) {
@@ -859,7 +896,49 @@ export function parseRoom(text) {
     }
   }
   room.sources.push(...derived); // after the "=" cells are matched, so a derived opening never takes part in that
+  // what a loader needs to place the room: its outer rectangle (m) and the outer cells that are wall in the file
+  const u = room.unit, outer = src.grids.plan;
+  room.footprint = { x0: 0, z0: 0, x1: w * u, z1: room.d * u, walls: [] };
+  outer.forEach((r, z) => { for (let x = 0; x < w; x++) if (r[x] !== '.' && (x === 0 || z === 0 || x === w - 1 || z === room.d - 1)) room.footprint.walls.push(z * w + x); });
+  // port facts. Floor and water level are computed, so they cannot disagree with the grids.
+  room.ports = room.ports.map((p) => {
+    const alongX = p.wall === 'N' || p.wall === 'S', side = p.wall === 'S' ? room.d * u : p.wall === 'E' ? w * u : 0, mid = (p.from + p.to) / 2 * u;
+    const ix = alongX ? p.from : p.wall === 'W' ? 1 : w - 2, iz = alongX ? (p.wall === 'N' ? 1 : room.d - 2) : p.from;
+    const floor = floorHeight(room, ix, iz), water = waterLevelAt(room, (ix + 0.5) * u, (iz + 0.5) * u);
+    const dir = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }[p.wall];
+    return { ...p, centre: alongX ? [mid, side] : [side, mid], width: (p.to - p.from) * u, dir, floor, water: water === -Infinity ? null : water };
+  });
   return room;
+}
+
+// floor height of a flat cell (platforms and stair treads override the floor grid)
+function floorHeight(room, x, z) {
+  return room.platformHeights.get(z * room.w + x) ?? (room.floor ? Number(room.floor[z][x]) * room.floorStep : 0);
+}
+
+// water level over the point (x, z) in metres, or -Infinity: the cell is not floor, or its lowest floor point is not below the water
+export function waterLevelAt(room, x, z) {
+  const cx = Math.floor(x / room.unit), cz = Math.floor(z / room.unit);
+  if (cellAt(room, cx, cz) !== '.') return -Infinity;
+  const ramp = room.ramps.find((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1);
+  let low = ramp ? 0 : floorHeight(room, cx, cz);
+  if (ramp) { // the lower of the two edges of this cell along the slope
+    const x = ramp.dir === 'E' || ramp.dir === 'W', n = x ? ramp.x1 - ramp.x0 + 1 : ramp.z1 - ramp.z0 + 1;
+    const k = ramp.dir === 'E' ? cx - ramp.x0 : ramp.dir === 'W' ? ramp.x1 - cx : ramp.dir === 'S' ? cz - ramp.z0 : ramp.z1 - cz;
+    low = ramp.from + (ramp.to - ramp.from) * (ramp.to > ramp.from ? k : k + 1) / n;
+  }
+  return room.waterLevel > low ? room.waterLevel : -Infinity;
+}
+
+// May two parsed ports be joined? Width, height and floor equal within 1 cm, facing each other, and the same water level (exactly) or none.
+export function portsMatch(a, b) {
+  const reasons = [], near = (p, q) => Math.abs(p - q) <= 0.01 + 1e-9;
+  if (!near(a.width, b.width)) reasons.push(`width ${a.width} and ${b.width}`);
+  if (!near(a.height, b.height)) reasons.push(`height ${a.height} and ${b.height}`);
+  if (!near(a.floor, b.floor)) reasons.push(`floor ${a.floor} and ${b.floor}`);
+  if (a.dir[0] !== -b.dir[0] || a.dir[1] !== -b.dir[1]) reasons.push(`walls ${a.wall} and ${b.wall} do not face each other`);
+  if (!(a.water === null && b.water === null) && !(a.water !== null && b.water !== null && Math.abs(a.water - b.water) < 1e-9)) reasons.push(`water ${a.water} and ${b.water}`);
+  return { ok: reasons.length === 0, reasons };
 }
 
 // position along a wall for a cell on that wall, or null if the cell is not on the wall
