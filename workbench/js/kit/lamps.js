@@ -2,14 +2,21 @@
 import * as THREE from 'three';
 import { CONE, unit, tangents } from './lamp-math.js';
 
-// the live (unshadowed) lights of these samples
-export function liveLamps(samples) {
+// the live lights of these samples; with shadowOptions ({ size }) each one casts a shadow (item 25, method 1), without them none does
+export function liveLamps(samples, shadowOptions = null) {
   const group = new THREE.Group();
   for (const s of samples) {
     const colour = new THREE.Color(...s.colour);
     const light = s.dir ? new THREE.SpotLight(colour, s.strength, s.range, CONE, 1, 2) : new THREE.PointLight(colour, s.strength, s.range, 2);
     light.position.set(...s.pos);
     if (s.dir) { light.target.position.set(s.pos[0] + s.dir[0], s.pos[1] + s.dir[1], s.pos[2] + s.dir[2]); group.add(light.target); }
+    if (shadowOptions) {
+      light.castShadow = true;
+      light.shadow.mapSize.set(shadowOptions.size, shadowOptions.size);
+      light.shadow.camera.near = Math.min(0.01, s.range / 100);
+      light.shadow.camera.far = s.range;
+      light.shadow.bias = -0.001; light.shadow.normalBias = 0.02; // not the sun's values: with near at 1 cm they left stripes on walls
+    }
     group.add(light);
   }
   return group;

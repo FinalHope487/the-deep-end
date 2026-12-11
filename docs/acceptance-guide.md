@@ -76,6 +76,7 @@
 | 暗房亮斑、暗斑 | 本機圖 `ray-before-after.png`；`?sheet=dark-test-d3` | 牆與天花板上不該有一塊塊的斑 | 斑塊消失了沒；載入變慢（dark-test 約 6 秒）可不可以接受 |
 | 受陽光照的水 | 本機圖 `sunwater-before-after.png`；`?sheet=dark-test-d3-sunwater&camera=south-to-window` | 陽光照到的水面該亮 | 受光水面亮起來、其他地方不變 |
 | 25 前半 燈與發光點 | `?sheet=lamp-gallery&camera=lamps-wet`、`lamps-dry` | `pool20` 天花板燈板；`pool12` 的紅點 | 燈板會照亮房間；紅點只發亮不照明 |
+| 25 後半 燈的影子與接觸暗部 | `?sheet=lamp-light&camera=column-shadow&panel=1`、`camera=next-room` | `pool12` 的低燈、柱影、牆角暗部 | 柱子後面有影子、隔壁間的燈不會穿牆；側邊欄 Light 的 `cornerShade`（建議先試 0.6）、`lampGain`、`lampGloss` 開了像不像樣 |
 
 ## 水
 

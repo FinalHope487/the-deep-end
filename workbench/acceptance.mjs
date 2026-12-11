@@ -37,6 +37,7 @@ const ITEMS = [
   ['光照', '暗房斑塊', '牆與天花板的亮斑、暗斑', cams('dark-test-d3', ['turn-dry']), ['ray-before-after.png'], null, '斑塊消失了沒；載入變慢（dark-test 約 6 秒）可不可以接受。'],
   ['光照', '陽光水', '受陽光照的水', cams('dark-test-d3-sunwater', ['south-to-window']), ['sunwater-before-after.png'], null, '受光水面亮起來、其他地方不變。'],
   ['光照', '25 前半', '燈板與紅點', cams('lamp-gallery', ['lamps-dry', 'lamps-wet']), [], 'pool20.jpg', '燈板會照亮房間；紅點只發亮不照明。'],
+  ['光照', '25 後半', '燈的影子與接觸暗部', cams('lamp-light', ['column-shadow', 'next-room']), [], 'pool12.jpg', '柱子後面有影子、隔壁間的燈不會穿牆；側邊欄的 cornerShade、lampGain、lampGloss 開了像不像樣。'],
   ['水', '21', '波紋樣式', [], ['item21-waves.png', 'item21-waves-warped.png', 'item21-waves-warped-low.png'], null, 'warped 比原本不規則；細碎程度留給第 24 項。'],
   ['水', '22', '深水染色', cams('deep-gallery-demo', ['deep-wet']), ['item22-off.png', 'item22-deep.png'], null, '深的地方水色較深即可；示範色不是最後的水色。'],
   ['水', '23', '焦散', cams('pool1-caustics', ['main']), [], null, '池底受光處有會動的亮紋（截圖是靜止的，要點開看動）；看起來淡是已知。'],

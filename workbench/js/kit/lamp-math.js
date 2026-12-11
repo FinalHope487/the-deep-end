@@ -1,7 +1,7 @@
 // Item 2 (light test): local lamps declared by a sheet ("lamps"), shared by the three light methods. A lamp is
 // { type: "point", pos, colour, strength, range, size? } or { type: "rect", pos, dir, size: [w, h], colour, strength, range }; colour is linear.
 // A rect lamp is approximated by 2 x 2 one-sided samples (one at its centre in the low form), each with a share of the strength.
-// No lamp casts a live shadow. Pure functions (also run by feel-check); the three.js objects are in lamps.js.
+// Method 1 gives the strongest lamps a live shadow, splitLamps below. Pure functions (also run by feel-check); the three.js objects are in lamps.js.
 
 export const MAX_LAMPS = 16;
 export const CONE = (85 * Math.PI) / 180;
@@ -63,6 +63,28 @@ export function lampSamples(lamps, quality = 'full') {
     for (const [i, j] of offs) out.push({ pos: l.pos.map((p, k) => p + (a[k] * i * l.size[0]) / 4 + (b[k] * j * l.size[1]) / 4), dir, colour: l.colour, strength: l.strength / offs.length, range: l.range });
   }
   return out;
+}
+
+// item 25 (second part): the preset's lamp gain on the lighting lamps. A new list from the unchanged base every time (never scaled twice);
+// gain 0 leaves no lighting lamp. The strengths may exceed the raw limit of 1000, so they do not go back through the validator.
+export const effectiveLamps = (lighting, gain) => lighting.map((l) => ({ ...l, strength: l.strength * gain })).filter((l) => l.strength > 0);
+
+// Which lamps of method 1 cast shadows. `max` lamp objects at most, the strongest first (ties keep the list order); one is taken only if all its
+// samples fit the free texture units and the atlas limits, otherwise it goes whole to the per-vertex list and the next one is tried.
+export const LAMP_SHADOWS = { full: 4, low: 1 };
+export const MAX_SHADOW_PIXELS = 16 * 1024 * 1024; // all lamp shadow maps together (a limit of the design, not measured)
+export function splitLamps(lamps, { quality = 'full', freeUnits, maxTextureSize, shadowSize }) {
+  const chosen = new Set();
+  let units = 0, pixels = 0;
+  for (const l of [...lamps].sort((a, b) => b.strength - a.strength)) {
+    if (chosen.size >= LAMP_SHADOWS[quality]) break;
+    const n = l.type === 'point' ? 1 : lampSamples([l], quality).length;
+    const side = l.type === 'point' ? 4 * shadowSize : shadowSize; // a point lamp: a 4 x 2 atlas of six views
+    const area = n * (l.type === 'point' ? 8 : 1) * shadowSize * shadowSize;
+    if (units + n > freeUnits || side > maxTextureSize || pixels + area > MAX_SHADOW_PIXELS) continue;
+    chosen.add(l); units += n; pixels += area;
+  }
+  return { shadowed: lamps.filter((l) => chosen.has(l)), perVertex: lamps.filter((l) => !chosen.has(l)), units, pixels };
 }
 
 // What three.js gives a surface at p with normal n from these samples (decay 2, range window, spot cone with penumbra 1), as RGB irradiance.

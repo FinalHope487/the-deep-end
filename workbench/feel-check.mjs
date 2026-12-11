@@ -1938,7 +1938,7 @@ const rayHit = (m, o, d, tmax) => {
   const src = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
   const build = src.slice(src.indexOf('function build(kinds)'), src.indexOf("build(new Set(['light', 'water', 'material']))"));
   report('method', 'the live lamps of method 1 are added and removed inside build, so a switch cannot light them twice', build.includes('mesh.lamps = liveLamps(') && build.includes('scene.remove(mesh.lamps)') && src.split('liveLamps(lampSamples').length === 2, '');
-  report('method', 'method 1 keeps its lamps in the low form (one sample per rect lamp)', build.includes("if (method === 'm1' && lightingLamps.length && at('sun'))") && build.includes('liveLamps(lampSamples(lightingLamps, quality))'), '');
+  report('method', 'method 1 keeps its lamps in the low form (one sample per rect lamp)', build.includes('liveLamps(lampSamples(split.shadowed, quality), { size: light.lampShadowSize })') && build.includes('lampSamples(split.perVertex, quality)'), '');
   report('method', 'wb.method, wb.view and wb.vertices are read at the time of asking', /Object\.defineProperties\(wb, \{ vertices:.*view:.*method:/.test(src), '');
 }
 // ---- 29: deep water tint (item 22) ----
@@ -2599,7 +2599,7 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   report('lamp', 'with a cell of 0.5 m the lamp moves 8 cells by 4 m, not 8 m, and keeps its height', JSON.stringify(small.lamps[0].pos) === '[5,2,1]', JSON.stringify(small.lamps[0].pos));
   const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
   const calls = mainSrc.match(/lampSamples\([^),]*/g) || [];
-  report('lamp', 'main.js lights only with the lamps that light, and marks them all', calls.length === 4 && calls.every((c) => c === 'lampSamples(lightingLamps') && mainSrc.includes('lampMarks(lamps)') && mainSrc.includes('lamps.filter((l) => l.lights)'), calls.join(' '));
+  report('lamp', 'main.js lights only with the lamps that light (at the preset gain, split for method 1), and marks them all', calls.length === 5 && calls.every((c) => /^lampSamples\((litNow|split\.(shadowed|perVertex))$/.test(c)) && mainSrc.includes('effectiveLamps(lightingLamps, light.lampGain)') && mainSrc.includes('lampMarks(lamps)') && mainSrc.includes('lamps.filter((l) => l.lights)'), calls.join(' '));
   const gallery = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'lamp-gallery.room.json'), 'utf8'));
   report('lamp', 'the show room has two panels that light and one red dot that does not', gallery.lamps.filter((l) => l.lights && l.type === 'rect').length === 2 && gallery.lamps.filter((l) => !l.lights).length === 1, '');
 }
@@ -2892,6 +2892,68 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   bus.dispatchEvent(new Event('blur'));
   report('walk', 'a held key is let go when the page loses focus', held === 1 && intent.read().moveZ === 0, `held ${held}`);
   intent.disable(); [globalThis.addEventListener, globalThis.removeEventListener] = keep;
+}
+// item 25 (second part): lamp shadows in method 1, panels in the gloss, corner shade in methods 1 and 2, lamp gain
+{
+  const { splitLamps, effectiveLamps, lampSamples, lampIrradiance, LAMP_SHADOWS, MAX_SHADOW_PIXELS } = await import('./js/kit/lamp-math.js');
+  const { buildLocalIndirect } = await import('./js/kit/indirect.js');
+  const { buildLightmap, checkHalfRange, LIGHTMAP_FORMS } = await import('./js/kit/lightmap.js');
+  const { glossRects, GLOSS_MAX } = await import('./js/kit/gloss.js');
+  const { PARAMS, fillDefaults } = await import('./js/params.js');
+  const rect = (strength, n = 0) => ({ type: 'rect', pos: [n, 4, 2], dir: [0, -2, 0], size: [1.2, 0.8], colour: [1, 0.5, 0.25], strength, range: 9, glow: 2, lights: true });
+  const point = (strength) => ({ type: 'point', pos: [2, 2, 2], colour: [1, 1, 1], strength, range: 4, size: [0.1], glow: 2, lights: true });
+  const free = { freeUnits: 32, maxTextureSize: 16384, shadowSize: 512 };
+  const four = [rect(1, 0), rect(5, 1), rect(3, 2), rect(4, 3), rect(2, 4)];
+  const a = splitLamps(four, free);
+  report('lamp2', 'the 4 strongest of 5 rect lamps cast shadows (16 samples), the weakest is per vertex, both lists keep the input order', a.shadowed.map((l) => l.strength).join() === '5,3,4,2' && a.perVertex.map((l) => l.strength).join() === '1' && a.units === 16 && a.pixels === 16 * 512 * 512, `${a.shadowed.map((l) => l.strength)} ${a.units}`);
+  const equal = [point(2), point(2), point(2), point(2), point(2)];
+  const tie = splitLamps(equal, free);
+  report('lamp2', 'of five equal lamps the first four are the shadowed ones', tie.shadowed.every((l, i) => l === equal[i]) && tie.perVertex[0] === equal[4], '');
+  report('lamp2', 'equal strengths are taken in the input order; low takes at most 1; 16 lamps give 4', tie.perVertex.length === 1 && tie.units === 4 && splitLamps(four, { ...free, quality: 'low' }).shadowed.length === LAMP_SHADOWS.low && splitLamps(four, { ...free, quality: 'low' }).units === 1 && splitLamps(Array.from({ length: 16 }, () => point(1)), free).shadowed.length === 4, `${tie.units}`);
+  const few = splitLamps([rect(9), point(3), rect(2), point(1)], { ...free, freeUnits: 5 });
+  report('lamp2', 'a rect is never partly shadowed: with 5 free units the first rect and a point fit, the second rect goes whole to the per-vertex list', few.shadowed.map((l) => l.strength).join() === '9,3' && few.perVertex.map((l) => l.strength).join() === '2,1' && few.units === 5 && splitLamps(four, { ...free, freeUnits: 0 }).shadowed.length === 0, `${few.units}`);
+  const big = splitLamps([point(2), rect(1)], { ...free, maxTextureSize: 4096, shadowSize: 2048 });
+  const budget = splitLamps([rect(2), rect(1), point(1)], { ...free, shadowSize: 1024 });
+  report('lamp2', 'atlas limits: a point atlas wider than the maximum is skipped, and all shadow pixels stay within the budget', big.shadowed.map((l) => l.type).join() === 'rect' && budget.pixels <= MAX_SHADOW_PIXELS && budget.shadowed.length === 3 && splitLamps([rect(1), rect(1), rect(1)], { ...free, shadowSize: 2048 }).shadowed.length === 1, `${big.units} ${budget.pixels}`);
+  const base = [rect(3), point(1)];
+  const gains = [1, 2, 0, 1].map((g) => effectiveLamps(base, g).map((l) => l.strength).join());
+  report('lamp2', 'lamp gain 1, 2, 0, 1 is derived from the unchanged list each time', gains.join('|') === '3,1|6,2||3,1' && base[0].strength === 3, gains.join('|'));
+
+  const parsed = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'light-test-a.room.json'), 'utf8'));
+  const mat = { tileSize: 0.3, wall: [0.5, 0.5, 0.5], floor: [0.4, 0.4, 0.4], ceiling: [0.6, 0.6, 0.6], groutWidth: 0.01, groutColor: [0.1, 0.1, 0.1], componentFinish: {}, finishes: {} };
+  const surf = buildSurfaces(parsed, mat), solid = makeSolid(parsed);
+  const light = fillDefaults('light', JSON.parse(fs.readFileSync(path.join(here, 'looks', 'light', 'light-test-lamps.json'), 'utf8')));
+  const lamp = { type: 'point', pos: [2, 2, 2], colour: [1, 1, 1], strength: 6, range: 8 };
+  const samples = lampSamples([lamp]);
+  const one = buildLocalIndirect(parsed, solid, surf, light, mat, samples, samples), none = buildLocalIndirect(parsed, solid, surf, light, mat, samples);
+  const { createSurfaceTracer } = await import('./js/kit/surface-trace.js');
+  const tracer = createSurfaceTracer(surf), seen = (p, d, r) => tracer.trace(p, d, r - 1e-3) === null;
+  let best = 0;
+  for (let v = 1; v < surf.pos.length / 3; v++) if (one.lampDirect[v * 3] > one.lampDirect[best * 3]) best = v;
+  const nm = [0, 1, 2].map((k) => surf.nor[best * 3 + k]), want = lampIrradiance([0, 1, 2].map((k) => surf.pos[best * 3 + k] + nm[k] * 1e-3), nm, samples, seen)[0] / Math.PI;
+  report('lamp2', 'the per-vertex direct light is the visible lamp irradiance / pi, and is not part of the gathered light', want > 0 && Math.abs(one.lampDirect[best * 3] - want) < 1e-6 && none.lampDirect === null && one.indirect.every((x, i) => x === none.indirect[i]), `${one.lampDirect[best * 3]} ${want}`);
+  const other = buildLocalIndirect(parsed, solid, surf, { ...light, bounceGain: light.bounceGain * 2, bounceFalloff: light.bounceFalloff * 2 }, mat, samples, samples);
+  report('lamp2', 'bounce gain and half-distance change the gathered light but not the per-vertex direct light', other.lampDirect.every((x, i) => x === one.lampDirect[i]) && other.indirect.some((x, i) => x !== one.indirect[i]), '');
+  const plan = buildWaterPlan(parsed, false, waterLevels(parsed)[0]);
+  report('lamp2', 'the water gets the same lamp light whatever the split', one.sampleWater(plan).every((x, i) => x === none.sampleWater(plan)[i]), '');
+
+  const form = { ...LIGHTMAP_FORMS.low, rays: 16 };
+  const lm = buildLightmap(parsed, solid, surf, light, samples, form, true), plain = buildLightmap(parsed, solid, surf, light, samples, form);
+  report('lamp2', 'method 2: the separate lamp texture is below the total everywhere, adds light somewhere, and is made only when asked', plain.direct === null && lm.data.every((x, i) => x === plain.data[i]) && lm.direct.every((x, i) => i % 4 === 3 || x <= lm.data[i] + 1e-5) && lm.direct.some((x, i) => i % 4 !== 3 && x > 0), '');
+  const throws = (v) => { try { checkHalfRange([1, v], 'r', 't'); return ''; } catch (e) { return e.message; } };
+  report('lamp2', 'a value outside a half float is an error naming the room and the texture, never clamped', throws(65504) === '' && throws(70000).includes('room "r": t') && throws(Infinity) !== '' && throws(NaN) !== '', '');
+
+  const L = (extra) => ({ ...light, skyStrength: 0, lampGloss: false, ...extra }), id = (c) => c;
+  const lamps = [rect(1, 0), point(1), { ...rect(1, 1), glow: 0 }, { ...rect(1, 2), lights: false, size: [2, 2] }];
+  const off = glossRects(parsed, L(), id, GLOSS_MAX, lamps), on = glossRects(parsed, L({ lampGloss: true }), id, GLOSS_MAX, lamps);
+  report('lamp2', 'lampGloss off keeps the list; on with no sky it holds the glowing rect panels only (lit or not), largest first', off.length === 0 && on.length === 2 && on[0].area === 4 && on[1].area === 0.96, `${off.length} ${on.length}`);
+  report('lamp2', 'a panel in the list: unit normal from a non-unit dir, half axes, linear colour x glow', on[1].n.join() === '0,-1,0' && Math.abs(Math.hypot(...on[1].a) - 0.6) < 1e-9 && Math.abs(Math.hypot(...on[1].b) - 0.4) < 1e-9 && on[1].L.join() === '2,1,0.5', `${on[1]?.L}`);
+  report('lamp2', 'the cap holds for openings and panels together', glossRects(parsed, L({ lampGloss: true, skyStrength: 1 }), id, 1, lamps).length === 1, '');
+
+  const key = (k) => PARAMS.light.find((e) => e.key === k);
+  report('lamp2', 'the new light keys and their defaults', key('lampGain').default === 1 && key('lampGain').max === 8 && key('lampShadowSize').default === 512 && key('lampGloss').default === false && key('cornerShade').default === 0 && key('cornerRadius').default === 0.35, '');
+  const cs = fs.readFileSync(path.join(here, 'js', 'kit', 'corner-shade.js'), 'utf8'), mj = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
+  report('lamp2', 'corner shade: nothing is made in methods 1 and 2 at 0, and the patch refuses a missing anchor', mj.includes("&& at('indirect') && light.cornerShade > 0") && cs.includes('split(anchor).length !== 2) throw'), '');
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);

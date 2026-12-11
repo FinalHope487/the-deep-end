@@ -16,6 +16,12 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 
+// a light texture must fit a half float: never clamped, never an infinity on the GPU
+export const MAX_HALF = 65504;
+export function checkHalfRange(data, room, name) {
+  for (const v of data) if (!(Number.isFinite(v) && Math.abs(v) <= MAX_HALF)) throw new Error(`room "${room}": ${name} has the value ${v}, outside a half float (at most ${MAX_HALF})`);
+}
+
 // the charts of a surface mesh, packed into one atlas. Returns { width, height, charts, uvPx (per triangle corner, in texels) }
 export function chartSurfaces(surf, texel) {
   const { pos, nor, idx } = surf, nTri = idx.length / 3;
@@ -59,7 +65,8 @@ export function chartSurfaces(surf, texel) {
   return { width, height, charts, uvPx };
 }
 
-export function buildLightmap(room, solid, surf, light, lamps, form) {
+// separateDirect (item 25): also give the lamps' direct part alone, in the same texels, so that corner shade can leave it unshaded
+export function buildLightmap(room, solid, surf, light, lamps, form, separateDirect = false) {
   const { pos, nor, col, idx } = surf, { texel, rays, bounces } = form;
   const { width, height, charts, uvPx } = chartSurfaces(surf, texel);
   const size = width * height;
@@ -159,6 +166,7 @@ export function buildLightmap(room, solid, surf, light, lamps, form) {
   }
   // smooth the gathered part over the 3 x 3 neighbours of the same chart (the lamps' own falloff stays sharp), add lamps and floor
   const data = new Float32Array(size * 4), set = new Uint8Array(size);
+  const alone = separateDirect ? new Float32Array(size * 4) : null;
   recv.forEach((r, i) => {
     const c = r.chart, sum = [0, 0, 0];
     let n = 0;
@@ -172,6 +180,7 @@ export function buildLightmap(room, solid, surf, light, lamps, form) {
     }
     for (let k = 0; k < 3; k++) data[r.k * 4 + k] = sum[k] / n + lamp[i * 3 + k] + light.ambientFloor;
     data[r.k * 4 + 3] = 1;
+    if (alone) { for (let k = 0; k < 3; k++) alone[r.k * 4 + k] = lamp[i * 3 + k]; alone[r.k * 4 + 3] = 1; }
     set[r.k] = 1;
   });
   for (const c of charts) for (let pass = 0; pass < 2; pass++) { // grow into the gutter and into texels no centre covered
@@ -181,7 +190,7 @@ export function buildLightmap(room, solid, surf, light, lamps, form) {
       if (set[k]) continue;
       const near = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].filter(([i, j]) => i >= c.x && j >= c.y && i < c.x + c.w && j < c.y + c.h && set[j * width + i]);
       if (!near.length) continue;
-      for (let q = 0; q < 4; q++) data[k * 4 + q] = near.reduce((s, [i, j]) => s + data[(j * width + i) * 4 + q], 0) / near.length;
+      for (const t of alone ? [data, alone] : [data]) for (let q = 0; q < 4; q++) t[k * 4 + q] = near.reduce((s, [i, j]) => s + t[(j * width + i) * 4 + q], 0) / near.length;
       grown.push(k);
     }
     for (const k of grown) set[k] = 1;
@@ -207,5 +216,5 @@ export function buildLightmap(room, solid, surf, light, lamps, form) {
     }
     return out;
   }
-  return { width, height, data, uv, sampleWater, stats: { texels: m, rays, bounces, texel, links: count } };
+  return { width, height, data, direct: alone, uv, sampleWater, stats: { texels: m, rays, bounces, texel, links: count } };
 }

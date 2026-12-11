@@ -21,6 +21,11 @@ export const PARAMS = {
     r('bounceFalloff', 'Bounce half-distance (m)', 'bounce', 0, 14, 0.25, 0),
     r('ambientFloor', 'Ambient floor', 'bounce', 0, 0.2, 0.005, 0, 'advanced'),
     r('exposure', 'Exposure', 'exposure', 0.2, 3, 0.05, 1),
+    r('lampGain', 'Lamp gain', 'lamps', 0, 8, 0.05, 1), // item 25 (second part)
+    s('lampShadowSize', 'Lamp shadow map size', 'lamps', [256, 512, 1024, 2048], 512, 'advanced'),
+    { key: 'lampGloss', label: 'Panels in the gloss', group: 'lamps', kind: 'toggle', default: false, level: 'common' },
+    r('cornerShade', 'Corner shade', 'corner', 0, 1, 0.05, 0), // methods 1 and 2; method 3 keeps strength 1
+    r('cornerRadius', 'Corner shade radius (m)', 'corner', 0.1, 1, 0.05, 0.35, 'advanced'),
     r('shadowSoftness', 'Shadow softness', 'shadow', 0, 10, 0.5, 3, 'advanced'),
     s('shadowMapSize', 'Shadow map size', 'shadow', [512, 1024, 2048, 4096], 2048, 'advanced'),
   ],

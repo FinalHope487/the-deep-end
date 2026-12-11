@@ -14,12 +14,12 @@ import { createWater } from './kit/water.js';
 import { createCaustics } from './kit/caustics.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
-import { mergeLamps, lampSamples } from './kit/lamp-math.js';
+import { mergeLamps, lampSamples, effectiveLamps, splitLamps } from './kit/lamp-math.js';
 import { liveLamps, lampMarks } from './kit/lamps.js';
-import { buildLightmap, LIGHTMAP_FORMS } from './kit/lightmap.js';
+import { buildLightmap, checkHalfRange, LIGHTMAP_FORMS } from './kit/lightmap.js';
 import { fillLamps, ambientOf, liveWater } from './kit/live-light.js';
 import { createCornerShade } from './kit/corner-shade.js';
-import { computeIndirect, buildLocalIndirect } from './kit/indirect.js';
+import { computeIndirect, buildLocalIndirect, lampDirectAt } from './kit/indirect.js';
 import { fillDefaults, checkPreset, checkValue, DIAGNOSTICS } from './params.js';
 import { patchLayerView, surfaceView, FACE_COLORS } from './layer-views.js';
 
@@ -103,6 +103,7 @@ async function boot() {
   // build(kinds): (re)builds what depends on the preset kinds in `kinds`.
   //   light: sky, room light, sun, water. material: room surfaces and light. water: water.
   const mesh = { sky: null, room: null, shell: null, sun: null, water: null, tile: null, vertices: 0 };
+  let lampStats = null; // item 25: method 1's shadowed and per-vertex lamps
   let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
   const caustics = createCaustics(room); // item 23: its uniforms live across rebuilds of the tile material
   function build(kinds) {
@@ -134,16 +135,32 @@ async function boot() {
       const nVert = surf.pos.length / 3;
       // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
       if ((method === 'm1' || method === 'm2') && !(light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
-      const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(lightingLamps), LIGHTMAP_FORMS[quality]) : null;
+      const perFace = !!surf.grout; // item 3 and 37: grout width and colour come with each vertex
+      const tile = createTileMaterial(matP, perFace); // made first: its maps take texture units from the lamp shadows
+      // item 25: the lamps at this preset's gain; the corner shade of methods 1 and 2 (full form only; method 3 has its own)
+      const litNow = effectiveLamps(lightingLamps, light.lampGain);
+      const shade = (method === 'm1' || method === 'm2') && quality === 'full' && at('indirect') && light.cornerShade > 0;
+      // method 1: which lamps are live and cast shadows; the others are lit per vertex
+      let split = null;
+      if (method === 'm1' && at('sun')) {
+        const gl = renderer.getContext();
+        const used = (room.sources.some((s) => s.type === 'sun') ? 1 : 0) + (tile.map ? 1 : 0) + (tile.bumpMap ? 1 : 0) + (shade ? 1 : 0);
+        const units = Math.min(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS));
+        split = splitLamps(litNow, { quality, freeUnits: units - used, maxTextureSize: renderer.capabilities.maxTextureSize, shadowSize: light.lampShadowSize });
+      }
+      const baked = split ? lampSamples(split.perVertex, quality) : [];
+      const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(litNow), LIGHTMAP_FORMS[quality], shade) : null;
       window.__lightStats = lightmap?.stats; // none after a switch away from the light texture
       // method 3: no gather at all; every light is live, one ambient value stands for the bounces
       let live = null;
       if (method === 'm3') {
-        const samples = [...lampSamples(lightingLamps, quality), ...fillLamps(room, light, quality)];
+        const samples = [...lampSamples(litNow, quality), ...fillLamps(room, light, quality)];
         live = { samples, ambient: ambientOf(room, surf, light, samples) };
         live.sampleWater = liveWater(room, solid, surf, light, samples, live.ambient);
       }
-      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(lightingLamps) : []) : null);
+      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(litNow) : [], baked) : null);
+      // before the "indirect" stage there is no gather, but the per-vertex lamps are part of the direct light
+      const lampDirect = localIndirect?.lampDirect ?? (split && !at('indirect') ? lampDirectAt(surf, baked) : null);
       const ind = at('indirect') ? (live ? Float32Array.from({ length: nVert * 3 }, (_, i) => live.ambient[i % 3] + light.ambientFloor) : lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
       let geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(surf.pos, 3));
@@ -152,7 +169,7 @@ async function boot() {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(surf.col, 3));
       geo.setAttribute('aInd', new THREE.BufferAttribute(ind, 3));
       geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));
-      const perFace = !!surf.grout; // item 3 and 37: grout width and colour come with each vertex
+      if (lampDirect) geo.setAttribute('aLampDirect', new THREE.BufferAttribute(lampDirect, 3));
       if (perFace) {
         geo.setAttribute('aGrout', new THREE.Float32BufferAttribute(surf.grout, 1));
         geo.setAttribute('aGroutCol', new THREE.Float32BufferAttribute(surf.groutCol, 3));
@@ -162,27 +179,34 @@ async function boot() {
       if (painted) for (const [a, v] of [['aRough', surf.rough], ['aMottle', surf.mottle], ['aMottleSize', surf.mottleSize]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       const varied = !!surf.tileVar?.some((v) => v > 0); // item 40: a shade per tile
       if (varied) for (const [a, v] of [['aTileVar', surf.tileVar], ['aTileSeed', surf.tileSeed]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
-      // item 36: glazed tiles reflect the bright openings; no shader code while every gloss is 0 or the sky is off
-      const rects = perFace && at('indirect') && surf.gloss?.some((g) => g > 0) ? glossRects(room, light, lin, quality === 'low' ? GLOSS_LOW : GLOSS_MAX) : [];
+      // item 36: glazed tiles reflect the bright openings; no shader code while every gloss is 0 or there is nothing to reflect (sky off and no lamp panel)
+      const rects = perFace && at('indirect') && surf.gloss?.some((g) => g > 0) ? glossRects(room, light, lin, quality === 'low' ? GLOSS_LOW : GLOSS_MAX, method === 'm1' || method === 'm2' ? lamps : []) : [];
       if (rects.length) for (const [a, v] of [['aGloss', surf.gloss], ['aGlossRough', surf.glossRough]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       geo.setIndex(surf.idx);
-      let lightTex = null;
+      let lightTex = null, directTex = null;
       if (lightmap) { // method 2: every triangle corner gets its own place in the light texture
         const indexed = geo;
         geo = indexed.toNonIndexed(); indexed.dispose();
         geo.setAttribute('aLm', new THREE.BufferAttribute(lightmap.uv, 2));
-        const half = new Uint16Array(lightmap.data.length);
-        for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(lightmap.data[i]);
-        lightTex = new THREE.DataTexture(half, lightmap.width, lightmap.height, THREE.RGBAFormat, THREE.HalfFloatType);
-        lightTex.magFilter = lightTex.minFilter = THREE.LinearFilter;
-        lightTex.needsUpdate = true;
+        const halfTexture = (data, name) => {
+          checkHalfRange(data, room.id, name);
+          const half = new Uint16Array(data.length);
+          for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(data[i]);
+          const t = new THREE.DataTexture(half, lightmap.width, lightmap.height, THREE.RGBAFormat, THREE.HalfFloatType);
+          t.magFilter = t.minFilter = THREE.LinearFilter;
+          t.needsUpdate = true;
+          return t;
+        };
+        lightTex = halfTexture(lightmap.data, 'the light texture');
+        if (lightmap.direct) directTex = halfTexture(lightmap.direct, 'the lamp direct texture');
       }
-      const tile = createTileMaterial(matP, perFace);
       if (varied) tile.defines.TILE_VAR = '';
       if (mesh.live) { scene.remove(mesh.live); mesh.live.traverse((o) => o.dispose?.()); mesh.live = null; }
       if (live && at('sun')) { mesh.live = liveLamps(live.samples); scene.add(mesh.live); }
       mesh.corner?.dispose();
-      const corner = live && quality === 'full' && at('indirect') ? createCornerShade(renderer, camera, renderer.getDrawingBufferSize(new THREE.Vector2()), geo) : null;
+      const drawing = () => renderer.getDrawingBufferSize(new THREE.Vector2());
+      const corner = live && quality === 'full' && at('indirect') ? createCornerShade(renderer, camera, drawing(), geo)
+        : shade ? createCornerShade(renderer, camera, drawing(), geo, { strength: light.cornerShade, radius: light.cornerRadius }) : null;
       mesh.corner = corner;
       tile.onBeforeCompile = (sh) => {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aInd; varying vec3 vInd;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvInd = aInd;');
@@ -192,6 +216,10 @@ async function boot() {
           sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLm; varying vec2 vLm;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLm = aLm;');
           sh.fragmentShader = sh.fragmentShader.replace('varying vec3 vInd;', 'uniform sampler2D lmMap; varying vec2 vLm;').replace('diffuseColor.rgb * vInd;', 'diffuseColor.rgb * texture2D(lmMap, vLm).rgb;');
         }
+        if (lampDirect) { // item 25: the per-vertex lamps are direct light, so the layer views keep them apart from the gathered part
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aLampDirect; varying vec3 vLampDirect;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampDirect = aLampDirect;');
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLampDirect;').replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.directDiffuse += diffuseColor.rgb * vLampDirect;');
+        }
         // item 23: the code only while the water preset has caustics > 0. The uniforms always: three.js keeps one uniform list per material and
         // does not call onBeforeCompile again when a toggle goes back to a cached program, so a list without them would leave them unset.
         Object.assign(sh.uniforms, caustics.uniforms);
@@ -200,13 +228,17 @@ async function boot() {
         if (perFace) patchGrout(sh, matP.bump);
         if (rects.length) glossPatch(sh, rects, quality !== 'low', THREE);
         if (painted) patchComponent(sh);
-        if (corner) corner.patch(sh);
+        if (corner && directTex) { // method 2: shade only what is not the lamps' direct light
+          sh.uniforms.lmDirect = { value: directTex };
+          sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2D lmMap;', 'uniform sampler2D lmMap, lmDirect;');
+          corner.patch(sh, 'diffuseColor.rgb * texture2D(lmMap, vLm).rgb;', 'diffuseColor.rgb * (max(texture2D(lmMap, vLm).rgb - texture2D(lmDirect, vLm).rgb, vec3(0.0)) * cornerShade() + texture2D(lmDirect, vLm).rgb);');
+        } else if (corner) corner.patch(sh);
         patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}${rects.length ? `|gloss:${rects.length}:${quality}` : ''}`;
-      if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.lightTex?.dispose(); mesh.tile.dispose(); }
-      mesh.tile = tile; mesh.vertices = nVert; mesh.lightTex = lightTex;
+      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${directTex ? '|lmdirect' : ''}${lampDirect ? '|lampdirect' : ''}${caustics.on ? '|caustics' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}${rects.length ? `|gloss:${rects.length}:${quality}` : ''}`;
+      if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.lightTex?.dispose(); mesh.directTex?.dispose(); mesh.tile.dispose(); }
+      mesh.tile = tile; mesh.vertices = nVert; mesh.lightTex = lightTex; mesh.directTex = directTex;
       mesh.room = new THREE.Mesh(geo, tile);
       mesh.room.castShadow = mesh.room.receiveShadow = true;
       scene.add(mesh.room);
@@ -223,9 +255,10 @@ async function boot() {
       mesh.shell = new THREE.Mesh(shellGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
       mesh.shell.castShadow = true; mesh.shell.receiveShadow = false; mesh.shell.renderOrder = -2;
       scene.add(mesh.shell);
-      // method 1: the lamps as live lights; the low form takes one sample per rect lamp (user, 2026-12-10: keep the lamps)
+      // method 1: the chosen lamps as live lights with shadows; the low form takes one sample per rect lamp (user, 2026-12-10: keep the lamps)
+      lampStats = split && { shadowed: split.shadowed.length, samples: split.units, atlasPixels: split.pixels, perVertex: split.perVertex.length };
       if (mesh.lamps) { scene.remove(mesh.lamps); mesh.lamps.traverse((o) => o.dispose?.()); mesh.lamps = null; }
-      if (method === 'm1' && lightingLamps.length && at('sun')) { mesh.lamps = liveLamps(lampSamples(lightingLamps, quality)); scene.add(mesh.lamps); }
+      if (split?.shadowed.length) { mesh.lamps = liveLamps(lampSamples(split.shadowed, quality), { size: light.lampShadowSize }); scene.add(mesh.lamps); }
     }
     if (lightChanged && at('sun')) {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
@@ -343,7 +376,7 @@ async function boot() {
     still(t = 4.0) { simTime = t; frame(0); sync(); return renderer.domElement.toDataURL('image/png'); },
   });
   // defined here, not in the object above: Object.assign would copy the value a getter had at that moment
-  Object.defineProperties(wb, { vertices: { get: () => mesh.vertices }, view: { get: () => view }, method: { get: () => method } });
+  Object.defineProperties(wb, { vertices: { get: () => mesh.vertices }, view: { get: () => view }, method: { get: () => method }, lampStats: { get: () => lampStats } });
   wb.ready = true;
 
   if (!SHOT) {

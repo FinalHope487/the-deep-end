@@ -162,8 +162,22 @@ export function localRayCount(n, roomId) {
   if (n * MIN_LOCAL_RAYS > MAX_LOCAL_LINKS) throw new Error(`room "${roomId}": local bounce needs ${n * MIN_LOCAL_RAYS} ray links, more than ${MAX_LOCAL_LINKS}`);
   return Math.min(TARGET_LOCAL_RAYS, Math.floor(MAX_LOCAL_LINKS / Math.max(1, n)));
 }
-// lamps: lamp samples (item 2); their direct light at each surface vertex is bounced like the sun's
-export function buildLocalIndirect(room, solid, surf, light, mat, lamps = []) {
+// item 25: the direct light of lamp samples at every surface vertex, as radiance before albedo (E / pi), blocked by the mesh; null for no samples
+export function lampDirectAt(surf, samples, tracer = null) {
+  if (!samples.length) return null;
+  tracer ??= createSurfaceTracer(surf);
+  const { pos, nor } = surf, n = pos.length / 3, out = new Float32Array(n * 3);
+  const seen = (p, d, r) => tracer.trace(p, d, r - 1e-3) === null;
+  for (let v = 0; v < n; v++) {
+    const nm = [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]];
+    const e = lampIrradiance([pos[v * 3] + nm[0] * 1e-3, pos[v * 3 + 1] + nm[1] * 1e-3, pos[v * 3 + 2] + nm[2] * 1e-3], nm, samples, seen);
+    for (let k = 0; k < 3; k++) out[v * 3 + k] = e[k] / Math.PI;
+  }
+  return out;
+}
+// lamps: lamp samples (item 2); their direct light at each surface vertex is bounced like the sun's.
+// bakedDirect: the samples of the lamps that are not live (item 25); their direct light comes back beside the result as lampDirect.
+export function buildLocalIndirect(room, solid, surf, light, mat, lamps = [], bakedDirect = []) {
   const { pos, nor, col, idx } = surf, n = pos.length / 3, u = room.unit;
   const half = light.bounceFalloff;
   const rays = localRayCount(n, room.id);
@@ -196,8 +210,7 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = []) {
   }
   const seen = (p, d, r) => tracer.trace(p, d, r - 1e-3) === null;
   const lampAt = (p, nm) => lampIrradiance([p[0] + nm[0] * 1e-3, p[1] + nm[1] * 1e-3, p[2] + nm[2] * 1e-3], nm, lamps, seen);
-  const lit = lamps.length ? new Float32Array(n * 3) : null; // direct lamp light per vertex, as radiance before albedo (E / pi)
-  if (lit) for (let v = 0; v < n; v++) { const e = lampAt([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]]); for (let k = 0; k < 3; k++) lit[v * 3 + k] = e[k] / Math.PI; }
+  const lit = lampDirectAt(surf, lamps, tracer); // direct lamp light per vertex, as radiance before albedo (E / pi)
   // one receiver: fills base (sky + attenuated albedo x direct) and appends its surface links
   const tmp = [0, 0, 0];
   function gather(p, nm, base, bo, add) {
@@ -272,5 +285,5 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = []) {
     }
     return out;
   }
-  return { indirect, sampleWater, stats };
+  return { indirect, lampDirect: lampDirectAt(surf, bakedDirect, tracer), sampleWater, stats };
 }
