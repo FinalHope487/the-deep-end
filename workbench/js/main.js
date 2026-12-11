@@ -164,6 +164,10 @@ async function boot() {
         live.sampleWater = liveWater(room, solid, surf, light, samples, live.ambient);
       }
       localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? fromBake(pre?.local) ?? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(litNow) : [], baked) : null);
+      if (localIndirect) { // a water-only rebuild (the deep tint crossing zero) reuses the light a level already got: the gather runs once per bake
+        const raw = localIndirect.sampleWater, memo = new Map();
+        localIndirect = { ...localIndirect, sampleWater: (plan) => { const k = plan.pos[1]; if (!memo.has(k)) memo.set(k, raw(plan)); return memo.get(k); } };
+      }
       // before the "indirect" stage there is no gather, but the per-vertex lamps are part of the direct light
       const lampDirect = localIndirect?.lampDirect ?? (split && !at('indirect') ? lampDirectAt(surf, baked) : null);
       const ind = at('indirect') ? (live ? Float32Array.from({ length: nVert * 3 }, (_, i) => live.ambient[i % 3] + light.ambientFloor) : lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : pre?.ind ?? computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
@@ -316,7 +320,7 @@ async function boot() {
   // One entry for the panel: apply the preset kinds in `look`. Feel and finish need nothing: the walker and renderMain read the live objects.
   const checkMethodFits = (l) => { if ((method === 'm1' || method === 'm2') && !(l.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0'); };
   // the panel asks before it puts a loaded preset into `look`: a preset that cannot be built is refused with nothing changed
-  const fits = (kind, preset) => { if (kind === 'light') { checkLight(preset); checkMethodFits(preset); } };
+  const fits = (kind, preset) => { if (kind === 'light' || kind === 'material') { const l = kind === 'light' ? preset : look.light; checkLight(l); checkMethodFits(l); } }; // the state after the change must be buildable
   let generation = 0; // each apply makes a pending applyLater out of date
   function apply(kinds, pre = null) {
     const t0 = performance.now();

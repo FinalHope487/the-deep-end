@@ -79,6 +79,7 @@ export function createPanel(hooks) {
   // (hooks.heavy) always waits, and is done in slices by hooks.applyLater, so the sliders keep moving while the picture catches up;
   // the next input cancels the one in progress.
   const latest = {}; // kind -> number of the latest input
+  const accepted = {}; // kind -> number of the latest preset that was accepted into `look`
   function schedule(kind) {
     clearTimeout(timers[kind]);
     const mine = (latest[kind] = (latest[kind] || 0) + 1), later = hooks.applyLater && hooks.heavy?.(kind);
@@ -250,20 +251,21 @@ export function createPanel(hooks) {
     selects[kind] = sel;
     sel.addEventListener('change', async () => {
       const want = sel.value, mine = (seq[kind] = (seq[kind] || 0) + 1); // only the latest choice may change the state
-      const keep = { look: clone(look[kind]), loaded: loaded[kind], id: ids[kind] };
-      let changed = false;
+      let changed = false, keep = null, got = 0;
       try {
         const p = await hooks.loadPreset(kind, want);
         if (mine !== seq[kind]) return;
         hooks.fits?.(kind, p); // a preset the room or the method cannot use is refused here, with nothing changed
         clearTimeout(timers[kind]);
+        keep = { look: clone(look[kind]), loaded: loaded[kind], id: ids[kind] }; // taken now, not before the wait: edits made while the file came are kept
+        got = accepted[kind] = (accepted[kind] || 0) + 1; // only an accepted preset makes an earlier one's bake out of date; a refused one changes nothing
         changed = true;
         ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p);
         refreshKind(kind); say(''); drawManager();
         if (hooks.applyLater && hooks.heavy?.(kind)) { // the light is computed beside the page; a preset that does not fit puts the old values back
           hooks.cancelLater?.();
-          hooks.applyLater(new Set([kind]), () => mine !== seq[kind]).catch((err) => {
-            if (mine !== seq[kind]) return;
+          hooks.applyLater(new Set([kind]), () => got !== accepted[kind]).catch((err) => {
+            if (got !== accepted[kind] || !same(look[kind], p)) { say(String(err.message || err)); return; } // newer values are not undone
             ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look);
             sel.value = keep.id; refreshKind(kind); schedule(kind); say(String(err.message || err));
           });
@@ -272,7 +274,7 @@ export function createPanel(hooks) {
         if (mine !== seq[kind]) return;
         // a bad file or a preset that does not fit the room: nothing was changed, or the old values are put back
         if (changed) { ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look); schedule(kind); }
-        sel.value = keep.id; refreshKind(kind); say(String(err.message || err));
+        sel.value = ids[kind]; refreshKind(kind); say(String(err.message || err));
       }
     });
     const resetAll = el('button', { textContent: 'reset all' });
