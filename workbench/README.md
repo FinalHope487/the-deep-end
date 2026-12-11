@@ -72,6 +72,7 @@ The room has a 0.15 m step, a 0.45 m block, a ramp, a 0.75 m door, a pool edge a
 - Phone: `node workbench/serve.mjs --lan`, open the printed `phone:` URL but with `sheet=m2-feel-mid` (or `-heavy`, `-light`). Left half drag = walk, right half drag = look.
 - Preset files: `workbench/looks/feel/*.json`. A sheet picks one with a `"feel"` key. Without the key the viewer uses `mid`.
 - Check without a browser: `node workbench/feel-check.mjs` (prints PASS or FAIL per rule and preset).
+- Point lamp shadows, rendered: `node workbench/shadow-check.mjs` (needs `npm ci` for the browser; not part of feel-check).
 - Design: `docs/handoff/m2-movement-architecture-2026-11-11.md`.
 
 ## Layer views
