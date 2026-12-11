@@ -162,8 +162,9 @@ export function createPanel(hooks) {
     const lines = kinds.map((k) => { const n = (index[k].find((p) => p.id === ids[k])?.sheets || []).length; return `${k}: ${ids[k]}  (used by ${n} sheet${n === 1 ? '' : 's'})`; });
     if (!confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
     try {
-      for (const k of kinds) { await api('save', { kind: k, id: ids[k] }, JSON.stringify(look[k])); loaded[k] = clone(look[k]); refreshKind(k); }
-      say(`saved: ${kinds.map((k) => `${k} ${ids[k]}`).join(', ')}`, true);
+      const sent = kinds.map((k) => [k, ids[k], clone(look[k])]); // what was confirmed; a change made while saving stays "edited"
+      for (const [k, id, values] of sent) { await api('save', { kind: k, id }, JSON.stringify(values)); if (ids[k] === id) loaded[k] = values; refreshKind(k); }
+      say(`saved: ${sent.map(([k, id]) => `${k} ${id}`).join(', ')}`, true);
     } catch (err) { say(`not saved: ${err.message}`); }
     drawManager();
   }
@@ -174,8 +175,9 @@ export function createPanel(hooks) {
     const name = id.trim();
     if (index[kind].some((p) => p.id === name)) { say(`"${name}" already exists`); return; }
     try {
-      await api('save', { kind, id: name }, JSON.stringify(look[kind]));
-      ids[kind] = name; loaded[kind] = clone(look[kind]); refreshKind(kind);
+      const from = ids[kind], values = clone(look[kind]);
+      await api('save', { kind, id: name, create: 1 }, JSON.stringify(values));
+      if (ids[kind] === from) { ids[kind] = name; loaded[kind] = values; refreshKind(kind); } // switched while saving: leave the new choice alone
       await reload(); say(`${kind}: saved as ${name}`, true);
     } catch (err) { say(`not saved: ${err.message}`); }
   }

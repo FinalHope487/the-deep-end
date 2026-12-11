@@ -43,6 +43,8 @@ const server = http.createServer((req, res) => {
 //   POST /looks-api/save?kind=&id=   body JSON  -> writes looks/<kind>/<id>.json (new or in place); checked like a loaded preset
 //   POST /looks-api/rename?kind=&id=&to=        -> renames the file and rewrites every sheet that names it
 //   POST /looks-api/delete?kind=&id=            -> deletes the file; refused while a sheet or code names it
+// save with &create=1 never overwrites. Every call must come from the viewer's own address: another web page may not write (it could
+// otherwise post to 127.0.0.1 without asking), nor a foreign host name that resolves to it.
 // A preset is "fixed" (no rename, no delete) when code names it: a default (neutral, mid) or a test.
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const presetFile = (kind, id) => path.join(here, 'looks', kind, `${id}.json`);
@@ -67,6 +69,8 @@ function namedInCode(id) { // a quoted id in the workbench code (defaults, tests
 function looksApi(op, req, res) {
   const reply = (code, body) => { res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'cache-control': 'no-store' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
   if (lan) return reply(403, 'the preset manager is off with --lan: run node workbench/serve.mjs without --lan');
+  const { host, origin } = req.headers;
+  if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(host) || (origin !== undefined && origin !== `http://${host}`)) return reply(403, `the preset manager only answers the viewer opened at http://127.0.0.1:${port}`);
   const q = new URL(req.url, 'http://x').searchParams, kind = q.get('kind') || '', id = q.get('id') || '';
   if (op === 'index') {
     const use = sheetUse(), out = {};
@@ -88,7 +92,8 @@ function looksApi(op, req, res) {
       if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return reply(400, 'body must be a JSON object');
       const bad = checkPreset(kind, preset);
       if (bad.length) return reply(400, bad.slice(0, 3).join('; '));
-      try { fs.writeFileSync(presetFile(kind, id), JSON.stringify(preset, null, 1) + '\n'); } catch (err) { return reply(500, String(err.message || err)); }
+      try { fs.writeFileSync(presetFile(kind, id), JSON.stringify(preset, null, 1) + '\n', { flag: q.get('create') ? 'wx' : 'w' }); }
+      catch (err) { return err.code === 'EEXIST' ? reply(409, `"${id}" already exists`) : reply(500, String(err.message || err)); }
       reply(200, `workbench/looks/${kind}/${id}.json`);
     });
     return;
