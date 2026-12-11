@@ -5,6 +5,7 @@
 
 | 日期 | 決定 | user 原話 | 反悔代價 |
 |---|---|---|---|
+| 2026-12-12 | user 質疑「這些驗證全部都是必要的嗎」「根據什麼規範選擇跑了現有的測試、寫了特定測試」。查證 `docs/procedures/verification.md`：跑 `feel-check` 符合〈驗證原則與執行〉（以 `STATE.md`〈測試〉入口為準、依 diff 選最小範圍）；另外全跑 `serve-check`、`resize-check`、`shadow-check` 沒有逐一對照 diff，超出規範要求；為 `shadowLift` shader 字串、`build` 簽名、`lampSamples` 呼叫數寫的原始碼字串比對違反〈寫測試時〉第 1 條「不測實作細節」與〈什麼時候寫測試〉表「UI 視覺與數值手感不寫自動化測試」。決定：只動 `workbench/js/main.js`、`panel.js`、水與光照的改動，驗證只跑 `node workbench/feel-check.mjs`，其他三個檢查只在 diff 碰到伺服器、尺寸處理、陰影時才跑；刪除那幾條字串測試（`feel-check.mjs` 的 `shadowLift` shader 與 uniform、`main.js` 區域光場、`lampSamples` 呼叫數）。 | user：「依 diff 選最小範圍」「刪掉」（回答 Q1、Q2） | 改回每輪全跑，或從 git（`f64775d`）還原被刪的字串測試 |
 | 2026-12-10 | 工作臺走路加 Shift 跑步（1.8 倍）；大廳小池西、東兩側加 0.3 m 踏階（不改走路規則）。移動手感原為暫停項。 | 「水坑走進去起不來 不能按shift跑步」 | 刪掉踏階兩行與 `run` 旗標 |
 | 2026-12-10 | 方法 1 的低畫質型保留燈（每片燈板一個取樣點），偏離光照測試設計的「低畫質只用收集光」。 | 「好，保留燈光」 | `git revert` 該 commit |
 | 2026-12-10 | 光照方法 1 與 2 都保留，在設定裡切換；agent 實測兩者差別。 | 「1 2都留著 在設定裡讓我切換 你也要測兩者差別」 | 拿掉其中一個：`git revert` 切換器後改 sheet 的 `method` |

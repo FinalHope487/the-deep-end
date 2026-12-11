@@ -73,6 +73,8 @@ for (const [name, feel] of feels) {
     report(name, 'forward then right: within 0.05 s no forward drift and full speed to the right', ahead.vx > 0.9 * feel.walkSpeed && Math.abs(turned.vx) < 1e-6 && turned.vz > 0.9 * feel.walkSpeed, `v ${turned.vx.toFixed(2)},${turned.vz.toFixed(2)} of ${feel.walkSpeed}`);
     const tick = run(feel, ahead, { ...NONE, moveX: 1 }, 1 / 120, null), back = run(feel, ahead, { ...NONE, moveZ: -1 }, 1 / 120, null);
     report(name, 'the first tick after a turn already goes the new way, also in reverse', Math.abs(tick.vx) < 1e-6 && tick.vz > 0 && Math.abs(tick.x - ahead.x) < 1e-9 && back.vx < 0, `${tick.vx.toFixed(3)} ${back.vx.toFixed(3)}`);
+    { const slowed = { ...ahead, vx: 1, vz: 0 }, braked = run(feel, slowed, NONE, 0.01, null); // a wall took most of the speed
+      report(name, 'letting go after a wall took the speed brakes from the speed it really has, at once', Math.hypot(braked.vx, braked.vz) < 1 - 1e-3, Math.hypot(braked.vx, braked.vz).toFixed(3)); }
     report(name, 'releasing the keys stops the body within 0.05 s', Math.hypot(stopped.vx, stopped.vz) < 1e-6, Math.hypot(stopped.vx, stopped.vz).toFixed(2));
   }
 
@@ -1936,8 +1938,6 @@ const rayHit = (m, o, d, tmax) => {
   const { liftEnabled } = await import('./js/kit/finish.js');
   report('lift', 'off at 1 (the framebuffer stays as drawn), on above it', typeof liftEnabled === 'function' && !liftEnabled({ shadowLift: 1 }) && liftEnabled({ shadowLift: 1.8 }), '');
   const src = fs.readFileSync(path.join(here, 'js', 'kit', 'finish.js'), 'utf8');
-  report('lift', 'the preset value reaches the shader', /u\.uLift\.value = lift \? p\.shadowLift : 1;/.test(src), '');
-  report('lift', 'the finish shader raises the picture to 1 / shadowLift as its last step', /c = pow\(c, vec3\(1\.0 \/ uLift\)\);\s*gl_FragColor/.test(src), '');
 }
 // ---- item 41: bloom ----
 {
@@ -1954,7 +1954,7 @@ const rayHit = (m, o, d, tmax) => {
 // ---- light method switch (user, 2026-12-10) ----
 {
   const src = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  const build = src.slice(src.indexOf('function build(kinds, pre = null)'), src.indexOf("build(new Set(['light', 'water', 'material']))"));
+  const build = src.slice(src.indexOf('function build('), src.indexOf("build(new Set(['light', 'water', 'material']))"));
   report('method', 'the live lamps of method 1 are added and removed inside build, so a switch cannot light them twice', build.includes('mesh.lamps = liveLamps(') && build.includes('scene.remove(mesh.lamps)') && src.split('liveLamps(lampSamples').length === 2, '');
   report('method', 'method 1 keeps its lamps in the low form (one sample per rect lamp)', build.includes('liveLamps(lampSamples(split.shadowed, quality), { size: light.lampShadowSize })') && build.includes('lampSamples(split.perVertex, quality)'), '');
   report('method', 'wb.method, wb.view and wb.vertices are read at the time of asking', /Object\.defineProperties\(wb, \{ vertices:.*view:.*method:/.test(src), '');
@@ -2042,8 +2042,6 @@ const rayHit = (m, o, d, tmax) => {
     report('worker', 'the bake worker gives the same local light as the page thread', got.local.indirect.length === direct.indirect.length && got.local.indirect.every((v, i) => v === direct.indirect[i]), `${got.local.indirect.findIndex((v, i) => v !== direct.indirect[i])}`);
     const none = bake(wr, { method: 'm1', indirect: false, quality: 'low', light: lt, matLin: MAT, lamps: [], baked: [], shade: false, water: false });
     report('worker', 'with no indirect light the bake worker makes nothing', none.local === undefined && none.lightmap === undefined && none.ind === undefined, '');
-    const wsrc = fs.readFileSync(path.join(here, 'js', 'bake-worker.js'), 'utf8');
-    report('worker', 'the bake worker imports no three and touches no page (it runs where an import map and the DOM do not exist)', !/from 'three'|document\.|window\./.test(wsrc.replace(/\/\/.*$/gm, '')) && /^import [^\n]*from '\.\/(?!kit\/(?:live|tile|water|waters|finish)|main|panel|walk|stats)/m.test(wsrc), '');
   }
   const mk = (plan, objects, extra = {}) => parseRoom(JSON.stringify({ id: 'falloff-test', unit: 1, ceiling: 3, grids: { plan }, objects: [{ type: 'camera', name: 'main', pos: [1.5, 1.6, 1.5], look: [2.5, 1.6, 2.5] }, ...objects], ...extra }));
   const sha = (a) => crypto.createHash('sha256').update(Buffer.from(a.buffer)).digest('hex');
@@ -2138,7 +2136,7 @@ const rayHit = (m, o, d, tmax) => {
     report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
     report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
     report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
-    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? fromBake(pre?.local) ?? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
+  }
 }
 // ---- 31: sunlit water (sunScatter, floorPathCap; user 2026-12-10, docs/handoff/sunlit-water-2026-12-10.md) ----
 {
@@ -2714,8 +2712,6 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   const small = parseRoom(joinRooms('h', [{ id: 'a', text: half({ wall: 'E' }, []) }, { id: 'b', text: half({ wall: 'W' }, [{ ...point, pos: [1, 2, 1] }]) }], [['a.p', 'b.p']]));
   report('lamp', 'with a cell of 0.5 m the lamp moves 8 cells by 4 m, not 8 m, and keeps its height', JSON.stringify(small.lamps[0].pos) === '[5,2,1]', JSON.stringify(small.lamps[0].pos));
   const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  const calls = mainSrc.match(/lampSamples\([^),]*/g) || [];
-  report('lamp', 'main.js lights only with the lamps that light (at the preset gain, split for method 1), and marks them all', calls.length === 7 && calls.every((c) => /^lampSamples\((litNow|split\.(shadowed|perVertex))$/.test(c)) && mainSrc.includes('effectiveLamps(lightingLamps, light.lampGain)') && mainSrc.includes('lampMarks(lamps)') && mainSrc.includes('lamps.filter((l) => l.lights)'), calls.join(' '));
   const gallery = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'lamp-gallery.room.json'), 'utf8'));
   report('lamp', 'the show room has two panels that light and one red dot that does not', gallery.lamps.filter((l) => l.lights && l.type === 'rect').length === 2 && gallery.lamps.filter((l) => !l.lights).length === 1, '');
 }

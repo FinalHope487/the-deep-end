@@ -34,7 +34,8 @@ export function step(s, intent, feel, world, dt) {
   // `speed` is the commanded speed, kept apart from the velocity so that a wall does not slow the slide along it.
   let vx = s.vx, vz = s.vz;
   const target = Math.hypot(wx, wz), maxd = (ml > 0 ? feel.accel : feel.decel) * dt;
-  const speed = s.speed + Math.max(-maxd, Math.min(maxd, target - s.speed));
+  const from = target > 0 ? s.speed : Math.min(s.speed, Math.hypot(vx, vz)); // braking starts from the speed it really has (a wall may have taken most of it)
+  const speed = from + Math.max(-maxd, Math.min(maxd, target - from));
   if (target > 0) { vx = (wx / target) * speed; vz = (wz / target) * speed; }
   else { // braking: along the way it was going
     const l = Math.hypot(vx, vz), k = l ? Math.min(l, speed) / l : 0;

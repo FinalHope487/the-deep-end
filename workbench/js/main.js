@@ -321,7 +321,7 @@ async function boot() {
     if (rebuild.size === 1 && rebuild.has('light') && bakedLight() === bakedKey) renderer.toneMappingExposure = look.light.exposure;
     else if (rebuild.size === 1 && rebuild.has('water') && mesh.water?.update(look.water, look.light)) { if (caustics.set(look.water) && mesh.tile) mesh.tile.needsUpdate = true; } // water values are uniforms: no rebuild
     else if (rebuild.size) {
-      generation++; // only a build makes a pending applyLater out of date: the others leave the baked numbers as they were
+      if (rebuild.has('light') || rebuild.has('material')) { generation++; owed.clear(); } // only these make a pending applyLater out of date: a water build leaves the baked numbers as they were
       checkLight();
       build(rebuild, pre);
       if (rebuild.has('light') || rebuild.has('material')) bakedKey = bakedLight();
@@ -337,7 +337,9 @@ async function boot() {
   const heavy = (kind) => typeof Worker !== 'undefined' && method !== 'm3' && (kind === 'light' || kind === 'material');
   let job = null;
   const cancelLater = () => { job?.stop(); job = null; };
-  const keyNow = () => JSON.stringify([look.light, look.material, look.water.deepStrength > 0, method, quality]);
+  const keyNow = () => JSON.stringify([look.light, look.material, method, quality]); // the water's own values do not change the light the bake makes
+  // kinds asked for whose picture is not built yet (a newer input stopped their worker): the next build covers them all
+  const owed = new Set();
   function bakeInWorker(request) {
     cancelLater();
     return new Promise((resolve, reject) => {
@@ -347,11 +349,13 @@ async function boot() {
       const done = (fn) => (v) => { worker.terminate(); if (job === mine) job = null; fn(v); };
       worker.onmessage = done(({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.out)));
       worker.onerror = done((e) => reject(new Error(e.message || 'the bake worker failed')));
-      worker.postMessage({ sheet, request });
+      worker.onmessageerror = done(() => reject(new Error('the bake worker sent an answer that could not be read')));
+      try { worker.postMessage({ sheet, request }); } catch (err) { done(reject)(err); }
     });
   }
   async function applyLater(kinds, cancelled) {
     const t0 = performance.now();
+    for (const k of kinds) if (heavy(k)) owed.add(k);
     if (kinds.size !== 1 || ![...kinds].every(heavy) || !at('indirect') || (kinds.has('light') && bakedLight() === bakedKey)) return apply(kinds);
     const { light, material: matP } = look, g = generation, key = keyNow();
     const matLin = matLinOf(matP), litNow = effectiveLamps(lightingLamps, light.lampGain);
@@ -364,7 +368,7 @@ async function boot() {
     }
     const out = await bakeInWorker({ method, indirect: true, quality, light, matLin, lamps: method === 'm1' || method === 'm2' ? lampSamples(litNow) : [], baked, shade: shadeOn(light), water: at('water') && { deep: look.water.deepStrength > 0 } });
     if (!out || cancelled() || g !== generation || key !== keyNow()) return null;
-    apply(kinds, out);
+    apply(new Set(owed), out); // what an overtaken input left undone is built now too
     return performance.now() - t0;
   }
 
@@ -378,6 +382,7 @@ async function boot() {
     const prev = method;
     method = next;
     bakedKey = null; // the new method needs its own light
+    cancelLater();
     let ms;
     try { ms = apply(new Set(['light'])); } catch (err) {
       method = prev;

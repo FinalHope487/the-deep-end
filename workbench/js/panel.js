@@ -95,10 +95,10 @@ export function createPanel(hooks) {
   // It saves 1.5 s after the last edit, without the confirmation box (a box would stop the page), and again if more was edited meanwhile.
   const AUTO_KEY = 'wb-auto-save-all';
   const autoOn = () => { try { return localStorage.getItem(AUTO_KEY) === '1'; } catch { return false; } };
-  let autoTimer = 0, autoBusy = false;
+  let autoTimer = 0, autoBusy = false, previewing = false; // previewing: A is shown, so the values in `look` are not the user's edit
   function autoSaveSoon() {
     clearTimeout(autoTimer);
-    if (!autoOn()) return;
+    if (!autoOn() || previewing) return;
     autoTimer = setTimeout(async () => {
       if (autoBusy) { autoSaveSoon(); return; }
       autoBusy = true;
@@ -254,7 +254,15 @@ export function createPanel(hooks) {
         if (mine !== seq[kind]) return;
         clearTimeout(timers[kind]);
         ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p);
-        hooks.apply(new Set([kind])); refreshKind(kind); say(''); drawManager();
+        refreshKind(kind); say(''); drawManager();
+        if (hooks.applyLater && hooks.heavy?.(kind)) { // the light is computed beside the page; a preset that does not fit puts the old values back
+          hooks.cancelLater?.();
+          hooks.applyLater(new Set([kind]), () => mine !== seq[kind]).catch((err) => {
+            if (mine !== seq[kind]) return;
+            ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look);
+            sel.value = keep.id; refreshKind(kind); schedule(kind); say(String(err.message || err));
+          });
+        } else hooks.apply(new Set([kind]));
       } catch (err) {
         if (mine !== seq[kind]) return;
         // a bad file or a preset that does not fit the room: put the old values back
@@ -318,18 +326,18 @@ export function createPanel(hooks) {
     const hold = el('button', { textContent: 'hold: show A', disabled: true });
     hold.style.touchAction = 'none';
     let current = null;
-    const swap = (from, kinds) => { for (const k of kinds) replaceIn(look[k], from[k]); hooks.apply(new Set(kinds)); };
+    const swap = (from, kinds) => { for (const k of kinds) { replaceIn(look[k], from[k]); schedule(k); } };
     keep.addEventListener('click', () => { slotA = clone(look); hold.disabled = false; say('A kept'); });
     const down = (ev) => {
       if (!slotA || current) return;
       ev.preventDefault(); hold.setPointerCapture?.(ev.pointerId);
-      current = clone(look);
+      current = clone(look); previewing = true; clearTimeout(autoTimer);
       swap(slotA, Object.keys(PARAMS).filter((k) => !same(look[k], slotA[k])));
     };
     const up = () => {
       if (!current) return;
-      const back = current; current = null;
-      swap(back, Object.keys(PARAMS).filter((k) => !same(look[k], back[k])));
+      const back = current; current = null; previewing = false;
+      swap(back, Object.keys(PARAMS).filter((k) => !same(look[k], back[k]))); markEdited(); // the user's own values are back: save them if auto save is on
     };
     for (const t of ['pointerup', 'pointercancel']) hold.addEventListener(t, up);
     hold.addEventListener('pointerdown', down);

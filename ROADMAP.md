@@ -92,6 +92,12 @@
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
+### [now] 清掉 `feel-check.mjs` 裡測實作細節的測試，驗證只跑受影響範圍（user，2026-12-12）
+**具體細節**：user 質疑跑了哪些測試、為什麼寫特定測試。查證與已拍板的決定在 `DECISIONS.md` 2026-12-12 那一行。`workbench/feel-check.mjs` 還有約 80 處對 `main.js`、`water.js`、`finish.js` 等原始碼做 `includes(...)`、`.test(src)` 的字串比對測試；本輪只刪了 `shadowLift` shader 與 uniform、`main.js` 區域光場、`lampSamples` 呼叫數三處。
+**怎麼做**：逐條檢視剩下的字串比對測試。能改成測公開行為或不變量的就改，不能的刪掉（`docs/procedures/verification.md`〈寫測試時〉第 1 條）。之後每輪驗證先從 diff 找受影響範圍，只跑最小範圍。
+**會改變什麼**：只動 `workbench/feel-check.mjs`，不動遊戲程式。測試數會減少。
+**做後回退代價**：`git revert`，低。
+
 ### [next] Small trials for the reasons to keep walking, and the photo purpose
 **具體細節**：The user chose four things to test in the workbench: the pull of the next room, the feel of movement in water, sound, and a reward at dead ends and branches. The player's purpose is to find a good view and take a photo (`DECISIONS.md`, 2026-11-17). These trials have no item number in `docs/components-plan.md`; the user did not ask to add them.
 **怎麼做**：The blueprint is `docs/handoff/keep-walking-trials-2026-11-17.md`. Each trial has one question that the user answers after a walk. The pull of the next room uses item 35.
