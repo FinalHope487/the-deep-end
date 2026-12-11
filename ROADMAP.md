@@ -92,12 +92,6 @@
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
-### [next] Connection ports, the two-room light scene, and the joined-rooms walk (items 33 to 35)
-**具體細節**：The user wants the player to walk from room to room without end, and judges connections by flow, not by a fixed ratio (`DECISIONS.md`, 2026-11-17). The room file has no ports. The light test has no scene with two rooms in view.
-**怎麼做**：Item 33 design, with items 3 and 4: `docs/handoff/room-format-2-items-3-4-33-2026-12-09.md`. Item 34 is a scene for item 2. Item 35 follows item 30.
-**會改變什麼**：The room file format (`workbench/js/room.js`), one test scene, one joined set of rooms.
-**做後回退代價**：Ports are added keys; remove them and `git revert` the round. No stored data depends on them.
-
 ### [next] Small trials for the reasons to keep walking, and the photo purpose
 **具體細節**：The user chose four things to test in the workbench: the pull of the next room, the feel of movement in water, sound, and a reward at dead ends and branches. The player's purpose is to find a good view and take a photo (`DECISIONS.md`, 2026-11-17). These trials have no item number in `docs/components-plan.md`; the user did not ask to add them.
 **怎麼做**：The blueprint is `docs/handoff/keep-walking-trials-2026-11-17.md`. Each trial has one question that the user answers after a walk. The pull of the next room uses item 35.

@@ -7,20 +7,20 @@
 <!-- 條目照 ROADMAP.md 開頭的格式。做完的直接刪掉，不留「已完成」條目。 -->
 
 ### [later] 方法 2 光照貼圖在曲面上有三角形色塊（2026-12-11）
-**具體細節**：`workbench/js/kit/lightmap.js` `chartSurfaces` 把不在軸向平面上的三角形各自做一張小圖，每張自己取樣，相鄰三角形亮度不連續。曲牆（項目 16）、圓柱、斜坡都會出現。
+**具體細節**：`workbench/js/kit/lightmap.js` `chartSurfaces` 把不在軸向平面上的三角形各自做一張小圖，每張自己取樣。2026-12-11 量 `wall-paths`（`light-test-sky`）：相鄰三角形共用邊的亮度差，曲面中位數 6.3%、第 95 百分位 48.2%，軸向面 0%。曲牆、圓柱、斜坡都會出現。
 **怎麼做**：垂直擠出的曲面（曲牆、圓柱側面）依沿路長度與高度攤平成一張連續的圖。
 **會改變什麼**：方法 2 的畫面；方法 1 不變。
 **做後回退代價**：`git revert`。
 
 ### [later] 方法 2 的圓柱整根全黑（2026-12-11）
-**具體細節**：方法 2 下圓柱側面完全沒有光（`?sheet=lamp-gallery&camera=column-round-dry&method=m2`、`?sheet=lamp-light&camera=column-shadow&method=m2`）；方法 1 正常。25 後半之前就是這樣。
-**怎麼做**：查 `workbench/js/kit/lightmap.js` 對圓柱面的取樣點是否落在柱體內部。
+**具體細節**：`lamp-light` 的圓柱 336 個三角形在光照貼圖裡全是 0（2026-12-11 量），其他表面沒有。原因：取樣點只沿法線推 1 mm（`workbench/js/kit/lightmap.js` `buildLightmap` 的 `add`），圓柱網格的面中央比解析圓柱面內縮幾 mm，取樣點被判定在實心裡而跳過。
+**怎麼做**：`add` 裡取樣點落在實心時改推 1 cm 再試一次。在暫存副本試過：全黑三角形 336 → 0。色塊是另一條。
 **會改變什麼**：方法 2 的畫面；方法 1 不變。
 **做後回退代價**：`git revert`。
 
 ### [later] 視窗縮放後的畫面和重新載入不一樣（2026-12-11）
-**具體細節**：`lamp-gallery` 的 `lamps-dry` 從 900×700 縮到 600×800 後，畫面和直接用 600×800 開啟差很多（最大差 246 階）。25 後半之前就是這樣。
-**怎麼做**：查 `workbench/js/main.js` 的 `resize` 監聽漏了哪些依尺寸建立的東西（水的倒影目標等）。
+**具體細節**：只有水面倒影受影響：`workbench/js/kit/water.js` `createWater` 的倒影目標只在建立時依 `size` 開一次，`workbench/js/main.js` 的 `resize` 監聽沒有更新它。2026-12-11 量 `lamp-gallery` 的 `lamps-wet`（900×700 縮到 600×800，對照直接用 600×800 開）：68723 個像素不同、最大 144 階；加 `view=no-water` 後 0 個。量的時候每頁要各用一個瀏覽器，共用會出現假差異。
+**怎麼做**：水物件加 `resize`（`water.js`、`waters.js`），`main.js` 的監聽呼叫它並更新 `size`。在暫存副本試過：19 個像素、最大 1 階。
 **會改變什麼**：縮放視窗、手機轉向後的畫面。
 **做後回退代價**：`git revert`。
 
