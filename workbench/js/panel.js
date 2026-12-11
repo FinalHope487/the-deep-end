@@ -86,7 +86,7 @@ export function createPanel(hooks) {
     if (later) hooks.cancelLater?.(); // only a heavy change overtakes the one computing: any other would leave it without its result
     const done = (ms) => { if (ms !== null) { cost[kind] = ms; say(''); } };
     const fail = (err) => say(String(err.message || err));
-    const run = () => { try { if (later) hooks.applyLater(new Set([kind]), () => mine !== latest[kind]).then(done, fail); else done(hooks.apply(new Set([kind]))); } catch (err) { fail(err); } };
+    const run = () => { const now = hooks.applyLater && hooks.heavy?.(kind); try { if (now) hooks.applyLater(new Set([kind]), () => mine !== latest[kind]).then(done, fail); else done(hooks.apply(new Set([kind]))); } catch (err) { fail(err); } };
     if (later || (cost[kind] || 0) > 100) timers[kind] = setTimeout(run, 250); else run();
   }
   function setValue(kind, e, v) { look[kind][e.key] = v; refreshRow(kind, e); schedule(kind); markEdited(); }
@@ -260,14 +260,14 @@ export function createPanel(hooks) {
         keep = { look: clone(look[kind]), loaded: loaded[kind], id: ids[kind] }; // taken now, not before the wait: edits made while the file came are kept
         got = accepted[kind] = (accepted[kind] || 0) + 1; // only an accepted preset makes an earlier one's bake out of date; a refused one changes nothing
         changed = true;
-        ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p);
+        ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p); sel.value = want; // a refused or rolled-back earlier choice may have set it back
         refreshKind(kind); say(''); drawManager();
         if (hooks.applyLater && hooks.heavy?.(kind)) { // the light is computed beside the page; a preset that does not fit puts the old values back
           hooks.cancelLater?.();
           hooks.applyLater(new Set([kind]), () => got !== accepted[kind]).catch((err) => {
             if (got !== accepted[kind] || !same(look[kind], p)) { say(String(err.message || err)); return; } // newer values are not undone
             ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look);
-            sel.value = keep.id; refreshKind(kind); schedule(kind); say(String(err.message || err));
+            sel.value = keep.id; refreshKind(kind); schedule(kind); drawManager(); say(String(err.message || err));
           });
         } else hooks.apply(new Set([kind]));
       } catch (err) {

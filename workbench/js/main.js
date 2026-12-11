@@ -331,10 +331,11 @@ async function boot() {
       if (rebuild.has('light') || rebuild.has('material')) generation++; // only these make a pending applyLater out of date: a water build leaves the baked numbers as they were
       checkLight();
       checkMethodFits(look.light);
+      const keptKey = bakedKey; // a material build leaves the sky and sun as they were: what the last light build baked stays the reference
       if (rebuild.has('light') || rebuild.has('material')) bakedKey = null; // a build that stops halfway leaves the scene mixed: nothing may take the exposure shortcut until one has worked
       build(rebuild, pre);
       if (rebuild.has('light') || rebuild.has('material')) owed.clear();
-      if (rebuild.has('light') || rebuild.has('material')) bakedKey = bakedLight();
+      if (rebuild.has('light')) bakedKey = bakedLight(); else if (rebuild.has('material')) bakedKey = keptKey; // a light edit still waiting for its build must not look built
       if (rebuild.has('light') || rebuild.has('material')) renderMain(); // draws the new shadow map before the reflection pass
     }
     return performance.now() - t0;
