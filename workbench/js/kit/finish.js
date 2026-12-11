@@ -1,6 +1,6 @@
 // Item 27: finish the already-composited display image (after tone mapping, fog and water blending).
 // No offscreen scene rendering, no extra tone mapping or colour-space conversion.
-// Disabled means no extra pass and no allocation. Order: edge smoothing, then bloom (item 41), then grade.
+// Disabled means no extra pass and no allocation. Order: edge smoothing, then bloom (item 41), then grade, then shadow lift.
 import * as THREE from 'three';
 
 const VERT = /* glsl */`
@@ -14,7 +14,7 @@ uniform int uEdgeAA;
 uniform float uGradeStrength, uContrast, uSaturation;
 uniform vec3 uTint;
 uniform sampler2D tB0, tB1, tB2;
-uniform float uBloom, uRadius;
+uniform float uBloom, uRadius, uLift;
 varying vec2 vUv;
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 // A contrast-gated, directional five-tap filter. It adds to native AA; it is not FXAA.
@@ -43,6 +43,7 @@ void main() {
     vec3 graded = ((saturated - 0.5) * uContrast + 0.5) * uTint;
     c = clamp(mix(c, graded, uGradeStrength), 0.0, 1.0);
   }
+  c = pow(c, vec3(1.0 / uLift));
   gl_FragColor = vec4(c, source.a);
 }`;
 
@@ -115,6 +116,8 @@ function createBloom(renderer, w, h, quality) {
   return { run, textures: a.map((t) => t.texture), low, width: w, height: h, quality, dispose: () => made.forEach((x) => x.dispose()) };
 }
 
+export const liftEnabled = (p) => p.shadowLift > 1;
+
 export function gradeEnabled(p) {
   return p.gradeStrength > 0 && (p.gradeContrast !== 1 || p.gradeSaturation !== 1 || p.gradeTint.some((v) => v !== 1));
 }
@@ -135,7 +138,7 @@ export function createFinish(renderer) {
     const texture = makeTexture(w, h);
     const material = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, toneMapped: false, depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending,
-      uniforms: { tFrame: { value: texture }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uEdgeAA: { value: 0 }, uGradeStrength: { value: 0 }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, uBloom: { value: 0 }, uRadius: { value: 0 }, uContrast: { value: 1 }, uSaturation: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) } },
+      uniforms: { tFrame: { value: texture }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uEdgeAA: { value: 0 }, uGradeStrength: { value: 0 }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, uBloom: { value: 0 }, uRadius: { value: 0 }, uLift: { value: 1 }, uContrast: { value: 1 }, uSaturation: { value: 1 }, uTint: { value: new THREE.Vector3(1, 1, 1) } },
     });
     const geometry = new THREE.PlaneGeometry(2, 2), quad = new THREE.Mesh(geometry, material);
     quad.frustumCulled = false;
@@ -149,8 +152,8 @@ export function createFinish(renderer) {
   }
   // p: a finish preset. Call after the main scene render, on the default framebuffer.
   function render(p, quality = 'full') {
-    const grading = gradeEnabled(p), edge = p.postAA === 'edge', glow = bloomEnabled(p);
-    if (!grading && !edge && !glow) { dispose(); return; } // the legacy framebuffer stays exactly as drawn
+    const grading = gradeEnabled(p), edge = p.postAA === 'edge', glow = bloomEnabled(p), lift = liftEnabled(p);
+    if (!grading && !edge && !glow && !lift) { dispose(); return; } // the legacy framebuffer stays exactly as drawn
     if (renderer.getRenderTarget() !== null) throw new Error('finish: expected the completed default framebuffer');
     renderer.getDrawingBufferSize(size);
     const w = size.x, h = size.y, max = renderer.capabilities.maxTextureSize;
@@ -162,6 +165,7 @@ export function createFinish(renderer) {
     }
     const u = pass.material.uniforms;
     u.uEdgeAA.value = edge ? 1 : 0;
+    u.uLift.value = lift ? p.shadowLift : 1;
     u.uGradeStrength.value = grading ? p.gradeStrength : 0;
     u.uContrast.value = p.gradeContrast; u.uSaturation.value = p.gradeSaturation; u.uTint.value.set(...p.gradeTint);
     // three switches the texture unit only when a binding changes; after the bloom passes another unit may be active, and the copy would go there

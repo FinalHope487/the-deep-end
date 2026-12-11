@@ -178,6 +178,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   const sun = room.sources.find((s) => s.type === 'sun');
   const sd = sun ? new THREE.Vector3(...sun.dir).normalize() : new THREE.Vector3(0, -1, 0);
   const mirrorSize = (w, h) => [w, h].map((v) => Math.max(64, Math.floor(v * preset.reflectionScale)));
+  let viewSize = [size.x, size.y]; // the last size the mirror was made for
   const rt = new THREE.WebGLRenderTarget(...mirrorSize(size.x, size.y), { type: THREE.HalfFloatType, samples: 0 });
   rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
   const lin = (c) => { const k = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return new THREE.Vector3(k.r, k.g, k.b); };
@@ -248,5 +249,23 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   }
 
   // setReflect(false) is the low-cost form (item 4): tint and ripples, no mirror pass
-  return { mesh, renderReflection, setReflect(on) { mat.uniforms.reflStrength.value = on ? preset.reflection : 0; mat.uniforms.lowCost.value = on ? 0 : 1; }, setTime(t) { mat.uniforms.time.value = t; }, resize(w, h) { rt.setSize(...mirrorSize(w, h)); }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
+  return { mesh, renderReflection, setReflect(on) { mat.uniforms.reflStrength.value = on ? preset.reflection : 0; mat.uniforms.lowCost.value = on ? 0 : 1; }, setTime(t) { mat.uniforms.time.value = t; }, resize(w, h) { viewSize = [w, h]; rt.setSize(...mirrorSize(w, h)); },
+    // The panel moved a value: every value of the water preset and of the light it reads is a uniform, so set them again instead of making
+    // the water anew. False when the change is one of structure (deep tint switched on or off): then the water has to be made again.
+    update(p, l) {
+      if ((p.deepStrength > 0) !== deep) return false;
+      const u = mat.uniforms;
+      u.tint.value.copy(lin(p.tint));
+      u.bodyLight.value.set(...lin(l.skyHorizon).lerp(lin(l.skyTop), p.skyMix).toArray().map((c) => c * 0.5 * l.skyStrength + l.ambientFloor));
+      u.sunCol.value.copy(lin(l.sunColor)).multiplyScalar(l.sunStrength);
+      u.rStyle.value = { noise: 0, waves: 1, mixed: 2, warped: 3, 'warped-low': 4 }[p.rippleStyle] ?? 0;
+      u.absorb.value = p.absorption; u.tintWeight.value = p.tintWeight; u.haze.value = p.haze; u.ambientTint.value = p.ambientTint; u.f0.value = p.f0;
+      if (u.lowCost.value === 0) u.reflStrength.value = p.reflection;
+      u.rScale.value = p.rippleScale; u.rSpeed.value = p.rippleSpeed; u.rAmp.value = p.rippleAmp;
+      u.distort.value = p.distort; u.distortFalloff.value = p.distortFalloff ?? 0; u.glint.value = p.glint; u.glintSize.value = p.glintSize;
+      if (u.sunScatter) { u.sunScatter.value = p.sunScatter ?? 0; u.floorPathCap.value = p.floorPathCap ?? 16; }
+      if (deep) { u.deepTint.value.copy(lin(p.deepTint)); u.deepStrength.value = p.deepStrength; u.deepDepth.value = p.deepDepth; }
+      rt.setSize(...mirrorSize(...viewSize)); // reflectionScale; the same size costs nothing
+      return true;
+    }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
 }

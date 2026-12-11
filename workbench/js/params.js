@@ -80,12 +80,13 @@ export const PARAMS = {
     r('bloomStrength', 'Bloom strength', 'bloom', 0, 2, 0.01, 0), // item 41; 0 = off
     r('bloomThreshold', 'Bloom threshold', 'bloom', 0, 1, 0.01, 0.9),
     r('bloomRadius', 'Bloom radius', 'bloom', 0, 1, 0.01, 0.5),
+    r('shadowLift', 'Lift dark areas', 'brightness', 1, 3, 0.05, 1), // user 2026-12-12; 1 = off; black and white stay
     s('postAA', 'Additional anti-aliasing', 'anti-aliasing', ['off', 'edge'], 'off'),
   ],
   feel: [
     r('walkSpeed', 'Walk speed (m/s)', 'pace', 0.5, 6, 0.1, 2.2),
-    r('accel', 'Speed up (m/s^2)', 'pace', 2, 60, 1, 10),
-    r('decel', 'Slow down (m/s^2)', 'pace', 2, 60, 1, 12),
+    r('accel', 'Speed up (m/s^2)', 'pace', 2, 120, 1, 100),
+    r('decel', 'Slow down (m/s^2)', 'pace', 2, 120, 1, 100),
     r('radius', 'Body radius (m)', 'body', 0.15, 0.4, 0.01, 0.25, 'advanced'),
     r('eyeHeight', 'Eye height (m)', 'body', 1.2, 1.9, 0.01, 1.6),
     r('stepHeight', 'Step height (m)', 'body', 0.05, 0.6, 0.01, 0.35, 'advanced'),

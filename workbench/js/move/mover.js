@@ -17,7 +17,7 @@ function speedScale(depth, feel) { return 1; }
 export function initialState(world, x, z, eyeY, yaw, pitch) {
   const y = world.groundHeight(x, z);
   const wd = Math.max(0, world.waterLevelAt(x, z) - y);
-  return { x, z, y, vx: 0, vz: 0, vy: 0, yaw, pitch, grounded: true, eye: eyeY, bob: 0, bobPhase: 0, waterDepth: wd, waterDepthPrev: wd, underwater: eyeY < world.waterLevelAt(x, z) };
+  return { x, z, y, vx: 0, vz: 0, speed: 0, vy: 0, yaw, pitch, grounded: true, eye: eyeY, bob: 0, bobPhase: 0, waterDepth: wd, waterDepthPrev: wd, underwater: eyeY < world.waterLevelAt(x, z) };
 }
 
 export function step(s, intent, feel, world, dt) {
@@ -30,11 +30,16 @@ export function step(s, intent, feel, world, dt) {
   const sy = Math.sin(yaw), cy = Math.cos(yaw);
   const sp = feel.walkSpeed * speedScale(s.waterDepth, feel) * (intent.run ? RUN : 1);
   const wx = (-sy * mz + cy * mx) * sp, wz = (-cy * mz - sy * mx) * sp;
-  // accelerate toward the wish, or brake when there is none
+  // The direction is the wish at once (no momentum: a drift after a key change feels wrong); only the speed ramps, by accel or decel.
+  // `speed` is the commanded speed, kept apart from the velocity so that a wall does not slow the slide along it.
   let vx = s.vx, vz = s.vz;
-  const dvx = wx - vx, dvz = wz - vz, dl = Math.hypot(dvx, dvz);
-  const maxd = (ml > 0 ? feel.accel : feel.decel) * dt;
-  if (dl <= maxd) { vx = wx; vz = wz; } else { vx += (dvx / dl) * maxd; vz += (dvz / dl) * maxd; }
+  const target = Math.hypot(wx, wz), maxd = (ml > 0 ? feel.accel : feel.decel) * dt;
+  const speed = s.speed + Math.max(-maxd, Math.min(maxd, target - s.speed));
+  if (target > 0) { vx = (wx / target) * speed; vz = (wz / target) * speed; }
+  else { // braking: along the way it was going
+    const l = Math.hypot(vx, vz), k = l ? Math.min(l, speed) / l : 0;
+    vx *= k; vz *= k;
+  }
   // move, then push out of walls, too-high steps and doorways whose top is lower than the body (nominal eyeHeight, not the bobbing camera);
   // keep the velocity part that does not go into a wall
   const r = world.resolve(s.x + vx * dt, s.z + vz * dt, s.y, feel.radius, feel.stepHeight, feel.eyeHeight);
@@ -49,13 +54,13 @@ export function step(s, intent, feel, world, dt) {
   else if (s.grounded && y - g <= feel.stepHeight) { y = g; vy = 0; grounded = true; }
   else { vy -= G * dt; y += vy * dt; if (y <= g) { y = g; vy = 0; grounded = true; } else grounded = false; }
   // eye follows the feet with smoothing, so steps and ramps do not jolt
-  const target = y + feel.eyeHeight;
-  const eye = feel.stepSmooth > 0 ? s.eye + (target - s.eye) * (1 - Math.exp(-dt / feel.stepSmooth)) : target;
-  const speed = Math.hypot(vx, vz), frac = Math.min(1, speed / feel.walkSpeed);
+  const eyeTarget = y + feel.eyeHeight;
+  const eye = feel.stepSmooth > 0 ? s.eye + (eyeTarget - s.eye) * (1 - Math.exp(-dt / feel.stepSmooth)) : eyeTarget;
+  const frac = Math.min(1, Math.hypot(vx, vz) / feel.walkSpeed);
   const bobPhase = s.bobPhase + (grounded ? dt * feel.bobFreq * 2 * Math.PI * frac : 0);
   const bob = grounded ? feel.bobAmp * Math.sin(bobPhase) * frac : s.bob * 0.9;
   const waterDepth = Math.max(0, world.waterLevelAt(r.x, r.z) - y);
-  return { x: r.x, z: r.z, y, vx, vz, vy, yaw, pitch, grounded, eye, bob, bobPhase, waterDepth, waterDepthPrev: s.waterDepth, underwater: eye + bob < world.waterLevelAt(r.x, r.z) };
+  return { x: r.x, z: r.z, y, vx, vz, speed, vy, yaw, pitch, grounded, eye, bob, bobPhase, waterDepth, waterDepthPrev: s.waterDepth, underwater: eye + bob < world.waterLevelAt(r.x, r.z) };
 }
 
 // sim = { state, acc, frame }. Runs whole FIXED_DT steps; the look delta goes into the first step only.

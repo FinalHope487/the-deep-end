@@ -66,6 +66,16 @@ for (const [name, feel] of feels) {
     report(name, 'wall at 45 degrees keeps > half of the speed along the wall', touched && along > 0.5 * feel.walkSpeed, `along ${along.toFixed(2)} m/s of ${feel.walkSpeed}`);
   }
 
+  // 2b. no gliding (user, 2026-12-12): the body goes where the keys point within 1/20 s
+  {
+    const ahead = run(feel, start(4.6, 2.0, EAST), FWD, 0.2, null); // facing east: forward is +x, right is +z
+    const turned = run(feel, ahead, { ...NONE, moveX: 1 }, 0.05, null), stopped = run(feel, ahead, NONE, 0.05, null);
+    report(name, 'forward then right: within 0.05 s no forward drift and full speed to the right', ahead.vx > 0.9 * feel.walkSpeed && Math.abs(turned.vx) < 1e-6 && turned.vz > 0.9 * feel.walkSpeed, `v ${turned.vx.toFixed(2)},${turned.vz.toFixed(2)} of ${feel.walkSpeed}`);
+    const tick = run(feel, ahead, { ...NONE, moveX: 1 }, 1 / 120, null), back = run(feel, ahead, { ...NONE, moveZ: -1 }, 1 / 120, null);
+    report(name, 'the first tick after a turn already goes the new way, also in reverse', Math.abs(tick.vx) < 1e-6 && tick.vz > 0 && Math.abs(tick.x - ahead.x) < 1e-9 && back.vx < 0, `${tick.vx.toFixed(3)} ${back.vx.toFixed(3)}`);
+    report(name, 'releasing the keys stops the body within 0.05 s', Math.hypot(stopped.vx, stopped.vz) < 1e-6, Math.hypot(stopped.vx, stopped.vz).toFixed(2));
+  }
+
   // 3. a low step is climbed; a high block stops the body
   {
     const s1 = run(feel, start(4.4, 3.2, EAST), FWD, 2, (t) => t.x >= 6.0); // stop when the centre is on the step
@@ -1898,17 +1908,17 @@ const rayHit = (m, o, d, tmax) => {
 // ---- 28: image finish (item 27) ----
 {
   const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
-  const NEUTRAL = { gradeStrength: 0, gradeContrast: 1, gradeSaturation: 1, gradeTint: [1, 1, 1], bloomStrength: 0, bloomThreshold: 0.9, bloomRadius: 0.5, postAA: 'off' };
+  const NEUTRAL = { gradeStrength: 0, gradeContrast: 1, gradeSaturation: 1, gradeTint: [1, 1, 1], bloomStrength: 0, bloomThreshold: 0.9, bloomRadius: 0.5, shadowLift: 1, postAA: 'off' };
   const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
   const FIN = P.finish, keys = FIN ? FIN.map((e) => e.key) : [];
-  report('finish', 'PARAMS.finish has the eight keys, each once', !!FIN && keys.length === 8 && new Set(keys).size === 8 && ['gradeStrength', 'gradeContrast', 'gradeSaturation', 'gradeTint', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'postAA'].every((k) => keys.includes(k)));
+  report('finish', 'PARAMS.finish has the nine keys, each once', !!FIN && keys.length === 9 && new Set(keys).size === 9 && ['shadowLift', 'gradeStrength', 'gradeContrast', 'gradeSaturation', 'gradeTint', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'postAA'].every((k) => keys.includes(k)));
   report('finish', 'an empty finish preset is valid and fillDefaults gives the neutral values; the input is not changed', !!FIN && chk('finish', {}).length === 0 && JSON.stringify(fill('finish', {})) === JSON.stringify(NEUTRAL) && (() => { const i = {}; fill('finish', i); return Object.keys(i).length === 0; })());
   report('finish', 'neutral.json equals the defaults; demo.json is valid', JSON.stringify(readJson('looks/finish/neutral.json')) === JSON.stringify(NEUTRAL) && chk('finish', readJson('looks/finish/demo.json')).length === 0);
   report('finish', 'a partial preset keeps the given value and gets the neutral defaults for the rest', (() => { const f = fill('finish', { gradeContrast: 1.3 }); return f.gradeContrast === 1.3 && Object.keys(NEUTRAL).every((k) => k === 'gradeContrast' || JSON.stringify(f[k]) === JSON.stringify(NEUTRAL[k])); })());
   report('finish', 'the light preset keeps its exposure entry (0.2 to 3, default 1) and e5-aqua-glass still has 1.1', (() => { const e = P.light.find((x) => x.key === 'exposure'); return !!e && e.min === 0.2 && e.max === 3 && e.default === 1; })() && readJson('looks/light/e5-aqua-glass.json').exposure === 1.1);
   for (const [name, v] of [['null', null], ['an array', []], ['a string', 'neutral'], ['a number', 3]]) { let got; try { got = chk('finish', v).join(';'); } catch (e) { got = 'threw ' + e.message; } report('finish', `${name} as a preset is rejected: "finish preset must be an object"`, got === 'finish preset must be an object', got); }
   report('finish', 'an unknown key is rejected and named', chk('finish', { fxaa: 1 }).some((m) => m.includes('"fxaa"')));
-  for (const [key, lo, hi] of [['gradeStrength', 0, 1], ['gradeContrast', 0, 2], ['gradeSaturation', 0, 2], ['bloomStrength', 0, 2], ['bloomThreshold', 0, 1], ['bloomRadius', 0, 1]]) {
+  for (const [key, lo, hi] of [['gradeStrength', 0, 1], ['gradeContrast', 0, 2], ['gradeSaturation', 0, 2], ['bloomStrength', 0, 2], ['bloomThreshold', 0, 1], ['bloomRadius', 0, 1], ['shadowLift', 1, 3]]) {
     const named = (v) => chk('finish', { [key]: v }).some((m) => m.startsWith(key));
     report('finish', `${key}: ${lo} and ${hi} are valid; below, above, text, null, NaN and Infinity are rejected naming the key`, chk('finish', { [key]: lo }).length === 0 && chk('finish', { [key]: hi }).length === 0 && [lo - 0.01, hi + 0.01, String(hi), null, NaN, Infinity, -Infinity].every(named));
   }
@@ -1920,6 +1930,14 @@ const rayHit = (m, o, d, tmax) => {
     report('finish', 'the fog gallery sheet has no finish; the finish sheet differs only by finish demo', a.finish === undefined && b.finish === 'demo' && ['room', 'light', 'water', 'material', 'feel'].every((k) => a[k] === b[k]) && Object.keys(b).length === Object.keys(a).length + 1);
     const cg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'component-gallery.room.json'), 'utf8')), fg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'fog-gallery.room.json'), 'utf8'));
     report('finish', 'the component gallery still has 36 views and the fog gallery its dry/wet pair', Object.keys(cg.cameras).filter((n) => /-(dry|wet)$/.test(n)).length === 36 && !!fg.cameras['fog-dry'] && !!fg.cameras['fog-wet']); }
+}
+// ---- shadow lift (user, 2026-12-12): brighten the dark parts, black and white stay ----
+{
+  const { liftEnabled } = await import('./js/kit/finish.js');
+  report('lift', 'off at 1 (the framebuffer stays as drawn), on above it', typeof liftEnabled === 'function' && !liftEnabled({ shadowLift: 1 }) && liftEnabled({ shadowLift: 1.8 }), '');
+  const src = fs.readFileSync(path.join(here, 'js', 'kit', 'finish.js'), 'utf8');
+  report('lift', 'the preset value reaches the shader', /u\.uLift\.value = lift \? p\.shadowLift : 1;/.test(src), '');
+  report('lift', 'the finish shader raises the picture to 1 / shadowLift as its last step', /c = pow\(c, vec3\(1\.0 \/ uLift\)\);\s*gl_FragColor/.test(src), '');
 }
 // ---- item 41: bloom ----
 {
@@ -1936,7 +1954,7 @@ const rayHit = (m, o, d, tmax) => {
 // ---- light method switch (user, 2026-12-10) ----
 {
   const src = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  const build = src.slice(src.indexOf('function build(kinds)'), src.indexOf("build(new Set(['light', 'water', 'material']))"));
+  const build = src.slice(src.indexOf('function build(kinds, pre = null)'), src.indexOf("build(new Set(['light', 'water', 'material']))"));
   report('method', 'the live lamps of method 1 are added and removed inside build, so a switch cannot light them twice', build.includes('mesh.lamps = liveLamps(') && build.includes('scene.remove(mesh.lamps)') && src.split('liveLamps(lampSamples').length === 2, '');
   report('method', 'method 1 keeps its lamps in the low form (one sample per rect lamp)', build.includes('liveLamps(lampSamples(split.shadowed, quality), { size: light.lampShadowSize })') && build.includes('lampSamples(split.perVertex, quality)'), '');
   report('method', 'wb.method, wb.view and wb.vertices are read at the time of asking', /Object\.defineProperties\(wb, \{ vertices:.*view:.*method:/.test(src), '');
@@ -2017,6 +2035,16 @@ const rayHit = (m, o, d, tmax) => {
   const MAT = { floor: [0.8, 0.8, 0.8], wall: [0.7, 0.7, 0.7], ceiling: [0.6, 0.6, 0.6], tileSize: 0.3 };
   const LIGHT = (o = {}) => fill('light', { sunColor: [1, 1, 1], sunStrength: 2, skyTop: [0.5, 0.7, 1], skyHorizon: [0.8, 0.9, 1], skyStrength: 1, bounceGain: 1.5, ambientFloor: 0, ...o });
   const local = (r, o) => buildLocalIndirect(r, makeSolid(r), buildSurfaces(r, MAT), LIGHT(o), MAT);
+  { // the light is computed in a worker (user, 2026-12-12: the settings and the picture run apart): the same numbers as the page's own call, and the file needs no page
+    const { bake } = await import('./js/bake-worker.js');
+    const wr = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'light-test-c.room.json'), 'utf8')), lt = LIGHT({ bounceFalloff: 3 });
+    const direct = buildLocalIndirect(wr, makeSolid(wr), buildSurfaces(wr, MAT), lt, MAT), got = bake(wr, { method: 'm1', indirect: true, quality: 'low', light: lt, matLin: MAT, lamps: [], baked: [], shade: false, water: false });
+    report('worker', 'the bake worker gives the same local light as the page thread', got.local.indirect.length === direct.indirect.length && got.local.indirect.every((v, i) => v === direct.indirect[i]), `${got.local.indirect.findIndex((v, i) => v !== direct.indirect[i])}`);
+    const none = bake(wr, { method: 'm1', indirect: false, quality: 'low', light: lt, matLin: MAT, lamps: [], baked: [], shade: false, water: false });
+    report('worker', 'with no indirect light the bake worker makes nothing', none.local === undefined && none.lightmap === undefined && none.ind === undefined, '');
+    const wsrc = fs.readFileSync(path.join(here, 'js', 'bake-worker.js'), 'utf8');
+    report('worker', 'the bake worker imports no three and touches no page (it runs where an import map and the DOM do not exist)', !/from 'three'|document\.|window\./.test(wsrc.replace(/\/\/.*$/gm, '')) && /^import [^\n]*from '\.\/(?!kit\/(?:live|tile|water|waters|finish)|main|panel|walk|stats)/m.test(wsrc), '');
+  }
   const mk = (plan, objects, extra = {}) => parseRoom(JSON.stringify({ id: 'falloff-test', unit: 1, ceiling: 3, grids: { plan }, objects: [{ type: 'camera', name: 'main', pos: [1.5, 1.6, 1.5], look: [2.5, 1.6, 2.5] }, ...objects], ...extra }));
   const sha = (a) => crypto.createHash('sha256').update(Buffer.from(a.buffer)).digest('hex');
 
@@ -2110,7 +2138,7 @@ const rayHit = (m, o, d, tmax) => {
     report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
     report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
     report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
-    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
+    report('falloff', 'main.js: the local field only when bounceFalloff > 0, the water gets sampleWater only then, and a material change rebuilds the water when the field exists', mainSrc.includes("localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? fromBake(pre?.local) ?? buildLocalIndirect(") && mainSrc.includes('localIndirect ? localIndirect.sampleWater(plan) : null') && mainSrc.includes("(matChanged && localIndirect !== null)")); }
 }
 // ---- 31: sunlit water (sunScatter, floorPathCap; user 2026-12-10, docs/handoff/sunlit-water-2026-12-10.md) ----
 {
@@ -2196,7 +2224,7 @@ const rayHit = (m, o, d, tmax) => {
     report('light', 'lamps: irradiance falls with distance, is one-sided, stops at the range and when blocked', near > far && far > 0 && lampIrradiance([0, 5, 0], [0, -1, 0], full)[0] === 0 && lampIrradiance([0, -20, 0], up, full)[0] === 0 && lampIrradiance([0, 0, 0], up, full, () => false)[0] === 0, `${near} ${far}`);
   }
   // item 2 method 2: the light texture
-  { const { buildLightmap, chartSurfaces, LIGHTMAP_FORMS } = await import('./js/kit/lightmap.js');
+  { const { buildLightmap, buildLightmapAsync, chartSurfaces, LIGHTMAP_FORMS } = await import('./js/kit/lightmap.js');
     const { lampSamples } = await import('./js/kit/lamp-math.js');
     const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'light-test-a.room.json'), 'utf8'));
     const sheet = JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'light-test-a.json'), 'utf8'));
@@ -2247,6 +2275,60 @@ const rayHit = (m, o, d, tmax) => {
         under = lm.data[k * 4] + lm.data[k * 4 + 1] + lm.data[k * 4 + 2];
       }
       report('light', 'lightmap: floor under a 5 mm block gets no light', under === 0, `${under}`);
+    }
+    { // synthetic meshes: covered corners, and slivers
+      const cr = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'light-test-c.room.json'), 'utf8'));
+      const dim = { ambientFloor: 0.2, skyStrength: 0, sunStrength: 0, sunColor: [0, 0, 0], skyTop: [0, 0, 0], skyHorizon: [0, 0, 0], bounceFalloff: 3, bounceGain: 1 };
+      const mesh = (verts, n, idx) => ({ pos: Float32Array.from(verts.flat()), nor: Float32Array.from(verts.flatMap(() => n)), col: new Float32Array(verts.length * 3).fill(0.5), idx: Uint32Array.from(idx), cls: new Uint8Array(verts.length).fill(FACE.wall) });
+      // A B C is small and all three corners are covered; B A D has finer samples along its other edges
+      const V = [[2, 2, 2], [2.2, 2.2, 2], [2, 2, 2.2], [2, 2, 0]], r = Math.SQRT1_2;
+      const covered = (x, y, z) => V.slice(0, 3).some((v) => Math.hypot(x - v[0], y - v[1], z - v[2]) < 0.005);
+      const args = [cr, covered, mesh(V, [r, -r, 0], [0, 1, 2, 1, 0, 3]), dim, [], { texel: 0.5, rays: 4, bounces: 1 }];
+      const lm = buildLightmap(...args);
+      // the panel bakes in slices: the same numbers as the straight run, and a cancel stops it
+      const sliced = await buildLightmapAsync(() => false, ...args), stopped = await buildLightmapAsync(() => true, ...args);
+      report('light', 'lightmap: the sliced bake gives the same light texture, and a cancel returns null', sliced.data.length === lm.data.length && sliced.data.every((v, i) => v === lm.data[i]) && stopped === null, `${sliced.data.findIndex((v, i) => v !== lm.data[i])} of ${lm.data.length}, ${sliced.data.length}`);
+      const read = (u, v) => { const x = u * lm.width - 0.5, y = v * lm.height - 0.5, i = Math.floor(x), j = Math.floor(y); let s = 0; for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const w = (di ? x - i : 1 - x + i) * (dj ? y - j : 1 - y + j); if (w > 1e-9) s += w * lm.data[((j + dj) * lm.width + i + di) * 4]; } return s; };
+      const uv = (t, k) => [lm.uv[t * 6 + k * 2], lm.uv[t * 6 + k * 2 + 1]];
+      const got = [0.25, 0.5, 0.75].map((f) => [[uv(0, 0), uv(0, 1)], [uv(1, 1), uv(1, 0)]].map(([a, b]) => read(a[0] * (1 - f) + b[0] * f, a[1] * (1 - f) + b[1] * f)));
+      report('light', 'lightmap: a visible edge between covered corners is lit the same on both triangles', got.every(([a, b]) => a > 0.19 && Math.abs(a - b) <= 0.01 * Math.max(a, b)), got.map((g) => g.map((v) => v.toFixed(3)).join('/')).join(' '));
+      // 106 slivers, 20 m long and 14 mm wide: the cost of a chart must not grow with the square of the longest edge without limit
+      const slivers = [];
+      for (let k = 0; k < 106; k++) slivers.push([0, 0, k * 0.1], [20, 0, k * 0.1], [0, 0.014, k * 0.1 + 0.014]);
+      let out = '';
+      try {
+        const big = buildLightmap(cr, () => false, mesh(slivers, [0, -r, r], slivers.map((_, i) => i)), dim, [], LIGHTMAP_FORMS.full);
+        if (!big.data.every(Number.isFinite)) out = 'a value is not finite';
+      } catch (e) { out = e.message; }
+      report('light', 'lightmap: a mesh of long slivers stays inside both limits', out === '', out);
+    }
+    // curved surfaces: both sides of a shared edge read the same light (each triangle used to sample for itself: patches)
+    for (const [id, classes] of [['wall-paths', ['wall']], ['component-gallery', ['column', 'ramp', 'soffit', 'spiralStair']]]) {
+      const cr = parseRoom(fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8')), cs = buildSurfaces(cr, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 });
+      const sky = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'light', 'light-test-sky.json'), 'utf8'));
+      const lm = buildLightmap(cr, makeSolid(cr), cs, sky, lampSamples(cr.lamps), { ...LIGHTMAP_FORMS.low, rays: 24 });
+      // what the GPU reads: linear filter between texel centres
+      const read = (u, v) => { const x = u * lm.width - 0.5, y = v * lm.height - 0.5, i = Math.floor(x), j = Math.floor(y), s = [0, 0, 0]; for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const w = (di ? x - i : 1 - x + i) * (dj ? y - j : 1 - y + j), k = ((j + dj) * lm.width + i + di) * 4; if (w > 1e-9) for (let q = 0; q < 3; q++) s[q] += w * lm.data[k + q]; } return s; };
+      const curved = (t) => ![0, 1, 2].some((a) => [0, 1, 2].every((k) => Math.abs(cs.nor[cs.idx[t * 3 + k] * 3 + a]) > 0.999));
+      const edges = new Map(), steps = Object.fromEntries(classes.map((c) => [c, []]));
+      for (let t = 0; t < cs.idx.length / 3; t++) {
+        if (!curved(t)) continue;
+        for (let e = 0; e < 3; e++) {
+          const ends = [e, (e + 1) % 3].map((k) => { const v = cs.idx[t * 3 + k]; return { at: [0, 1, 2].map((a) => cs.pos[v * 3 + a].toFixed(4)).join(), n: [0, 1, 2].map((a) => cs.nor[v * 3 + a]), uv: [lm.uv[t * 6 + k * 2], lm.uv[t * 6 + k * 2 + 1]], cls: cs.cls[v] }; }).sort((p, q) => (p.at < q.at ? -1 : 1));
+          const key = `${ends[0].at}|${ends[1].at}`, o = edges.get(key);
+          if (!o) { edges.set(key, ends); continue; }
+          const name = classes.find((c) => FACE[c] === ends[0].cls);
+          if (!name || ends.some((p, i) => p.cls !== o[i].cls || p.n[0] * o[i].n[0] + p.n[1] * o[i].n[1] + p.n[2] * o[i].n[2] < 0.95)) continue; // a real corner may step
+          for (let f = 1 / 16; f < 1; f += 1 / 16) {
+            const [a, b] = [ends, o].map((q) => read(q[0].uv[0] * (1 - f) + q[1].uv[0] * f, q[0].uv[1] * (1 - f) + q[1].uv[1] * f));
+            steps[name].push(Math.max(...[0, 1, 2].map((q) => Math.abs(a[q] - b[q]) / Math.max(a[q], b[q], 0.02))));
+          }
+        }
+      }
+      for (const c of classes) {
+        const worst = steps[c].reduce((m, v) => Math.max(m, v), 0); // the largest, not a percentile: triangles of different sizes are the minority
+        report('light', `lightmap: no light step across the edges of the curved ${c} triangles (${id})`, steps[c].length > 100 && worst <= 0.01, `largest ${(100 * worst).toFixed(1)}% of ${steps[c].length}`);
+      }
     }
   }
   // item 2 method 3: live lights only
@@ -2633,7 +2715,7 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   report('lamp', 'with a cell of 0.5 m the lamp moves 8 cells by 4 m, not 8 m, and keeps its height', JSON.stringify(small.lamps[0].pos) === '[5,2,1]', JSON.stringify(small.lamps[0].pos));
   const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
   const calls = mainSrc.match(/lampSamples\([^),]*/g) || [];
-  report('lamp', 'main.js lights only with the lamps that light (at the preset gain, split for method 1), and marks them all', calls.length === 5 && calls.every((c) => /^lampSamples\((litNow|split\.(shadowed|perVertex))$/.test(c)) && mainSrc.includes('effectiveLamps(lightingLamps, light.lampGain)') && mainSrc.includes('lampMarks(lamps)') && mainSrc.includes('lamps.filter((l) => l.lights)'), calls.join(' '));
+  report('lamp', 'main.js lights only with the lamps that light (at the preset gain, split for method 1), and marks them all', calls.length === 7 && calls.every((c) => /^lampSamples\((litNow|split\.(shadowed|perVertex))$/.test(c)) && mainSrc.includes('effectiveLamps(lightingLamps, light.lampGain)') && mainSrc.includes('lampMarks(lamps)') && mainSrc.includes('lamps.filter((l) => l.lights)'), calls.join(' '));
   const gallery = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'lamp-gallery.room.json'), 'utf8'));
   report('lamp', 'the show room has two panels that light and one red dot that does not', gallery.lamps.filter((l) => l.lights && l.type === 'rect').length === 2 && gallery.lamps.filter((l) => !l.lights).length === 1, '');
 }

@@ -75,15 +75,36 @@ export function createPanel(hooks) {
   const refreshKind = (kind) => PARAMS[kind].forEach((e) => refreshRow(kind, e));
   const say = (m, ok = false) => { status.textContent = m || ''; status.classList.toggle('ok', ok); };
 
-  // one apply per kind; a kind that took more than 100 ms last time waits until the input has been quiet for 250 ms
+  // one apply per kind; a kind that took more than 100 ms last time waits until the input has been quiet for 250 ms. A heavy change
+  // (hooks.heavy) always waits, and is done in slices by hooks.applyLater, so the sliders keep moving while the picture catches up;
+  // the next input cancels the one in progress.
+  const latest = {}; // kind -> number of the latest input
   function schedule(kind) {
     clearTimeout(timers[kind]);
-    const run = () => { try { cost[kind] = hooks.apply(new Set([kind])); say(''); } catch (err) { say(String(err.message || err)); } };
-    if ((cost[kind] || 0) > 100) timers[kind] = setTimeout(run, 250); else run();
+    const mine = (latest[kind] = (latest[kind] || 0) + 1), later = hooks.applyLater && hooks.heavy?.(kind);
+    if (later) hooks.cancelLater?.(); // only a heavy change overtakes the one computing: any other would leave it without its result
+    const done = (ms) => { if (ms !== null) { cost[kind] = ms; say(''); } };
+    const fail = (err) => say(String(err.message || err));
+    const run = () => { try { if (later) hooks.applyLater(new Set([kind]), () => mine !== latest[kind]).then(done, fail); else done(hooks.apply(new Set([kind]))); } catch (err) { fail(err); } };
+    if (later || (cost[kind] || 0) > 100) timers[kind] = setTimeout(run, 250); else run();
   }
   function setValue(kind, e, v) { look[kind][e.key] = v; refreshRow(kind, e); schedule(kind); markEdited(); }
   let markTimer = 0;
-  const markEdited = () => { clearTimeout(markTimer); markTimer = setTimeout(drawManager, 300); };
+  const markEdited = () => { clearTimeout(markTimer); markTimer = setTimeout(drawManager, 300); autoSaveSoon(); };
+  // auto save all (user, 2026-12-12): off until switched on; the switch is kept in this browser, so a reload does not turn it off.
+  // It saves 1.5 s after the last edit, without the confirmation box (a box would stop the page), and again if more was edited meanwhile.
+  const AUTO_KEY = 'wb-auto-save-all';
+  const autoOn = () => { try { return localStorage.getItem(AUTO_KEY) === '1'; } catch { return false; } };
+  let autoTimer = 0, autoBusy = false;
+  function autoSaveSoon() {
+    clearTimeout(autoTimer);
+    if (!autoOn()) return;
+    autoTimer = setTimeout(async () => {
+      if (autoBusy) { autoSaveSoon(); return; }
+      autoBusy = true;
+      try { await saveAll(true); } finally { autoBusy = false; }
+    }, 1500);
+  }
 
   function widget(kind, e, get, put) {
     if (e.kind === 'range') {
@@ -155,16 +176,16 @@ export function createPanel(hooks) {
     for (const kind of Object.keys(PARAMS)) if (selects[kind]) setOptions(kind);
     drawManager();
   }
-  async function saveAll() {
+  async function saveAll(auto = false) {
     const kinds = Object.keys(PARAMS).filter(edited);
-    if (!kinds.length) { say('nothing changed'); return; }
+    if (!kinds.length) { if (!auto) say('nothing changed'); return; }
     try { index = await api('index', {}); } catch (err) { say(`not saved: ${err.message}`); return; }
     const lines = kinds.map((k) => { const n = (index[k].find((p) => p.id === ids[k])?.sheets || []).length; return `${k}: ${ids[k]}  (used by ${n} sheet${n === 1 ? '' : 's'})`; });
-    if (!confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
+    if (!auto && !confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
     try {
       const sent = kinds.map((k) => [k, ids[k], clone(look[k])]); // what was confirmed; a change made while saving stays "edited"
       for (const [k, id, values] of sent) { await api('save', { kind: k, id }, JSON.stringify(values)); if (ids[k] === id) loaded[k] = values; refreshKind(k); }
-      say(`saved: ${sent.map(([k, id]) => `${k} ${id}`).join(', ')}`, true);
+      say(`${auto ? 'auto-saved' : 'saved'}: ${sent.map(([k, id]) => `${k} ${id}`).join(', ')}`, true);
     } catch (err) { say(`not saved: ${err.message}`); }
     drawManager();
   }
@@ -322,9 +343,11 @@ export function createPanel(hooks) {
     const adv = el('input', { type: 'checkbox' });
     adv.addEventListener('input', () => root.classList.toggle('adv', adv.checked));
     const saveBtn = el('button', { className: 'save', textContent: 'save all' });
-    saveBtn.addEventListener('click', saveAll);
+    saveBtn.addEventListener('click', () => saveAll());
+    const auto = el('input', { type: 'checkbox', checked: autoOn() });
+    auto.addEventListener('input', () => { try { localStorage.setItem(AUTO_KEY, auto.checked ? '1' : '0'); } catch { /* private mode: the switch lasts for this page only */ } if (auto.checked) autoSaveSoon(); else clearTimeout(autoTimer); });
     manager = el('details', { className: 'mgr' });
-    root.append(el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('span', { textContent: '(P: open / close)' })), el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
+    root.append(el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('label', { title: 'save all by itself 1.5 s after each change (off by default)' }, auto, ' auto save all'), el('span', { textContent: '(P: open / close)' })), el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
     for (const kind of Object.keys(PARAMS)) {
       loaded[kind] = clone(look[kind]);
       root.append(kindBlock(kind, index[kind] || [ids[kind]]));

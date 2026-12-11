@@ -106,7 +106,21 @@ async function boot() {
   let lampStats = null; // item 25: method 1's shadowed and per-vertex lamps
   let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
   const caustics = createCaustics(room); // item 23: its uniforms live across rebuilds of the tile material
-  function build(kinds) {
+  const matLinOf = (matP) => ({ tileSize: matP.tileSize, wall: lin(matP.wall), ceiling: lin(matP.ceiling), floor: lin(matP.floor), groutWidth: matP.groutWidth, groutColor: lin(matP.groutColor),
+    componentFinish: matP.componentFinish, gloss: matP.gloss, glossRoughness: matP.glossRoughness,
+    finishes: Object.fromEntries(Object.entries({ ...COMPONENT_DEFAULTS, ...matP.finishes }).map(([n, f]) => [n, { ...f, colour: lin(f.colour), ...(f.groutColour ? { groutColour: lin(f.groutColour) } : null) }])) });
+  const shadeOn = (light) => (method === 'm1' || method === 'm2') && quality === 'full' && at('indirect') && light.cornerShade > 0;
+  // `pre`: the light texture of method 2, baked beforehand by applyLater from the same preset values
+  function splitFor(light, tile, shade, litNow) {
+    if (method !== 'm1' || !at('sun')) return null;
+    const gl = renderer.getContext();
+    const used = (room.sources.some((s) => s.type === 'sun') ? 1 : 0) + (tile.map ? 1 : 0) + (tile.bumpMap ? 1 : 0) + (shade ? 1 : 0);
+    const units = Math.min(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS));
+    return splitLamps(litNow, { quality, freeUnits: units - used, maxTextureSize: renderer.capabilities.maxTextureSize, shadowSize: light.lampShadowSize });
+  }
+  function build(kinds, pre = null) {
+    // what the bake worker made (see requestBake), in the shape the code below gets from the modules itself
+    const fromBake = (r) => r && { ...r, sampleWater: (plan) => { const w = pre.water[plan.pos[1]]; if (!w) throw new Error('the bake worker made no water light for this level'); return w; } };
     const lightChanged = kinds.has('light'), matChanged = kinds.has('material');
     const { light, material: matP, water: waterP } = look;
     renderer.toneMappingExposure = light.exposure;
@@ -127,9 +141,7 @@ async function boot() {
     }
     if (lightChanged || matChanged) {
       // room surfaces (K1) + indirect (K5)
-      const matLin = { tileSize: matP.tileSize, wall: lin(matP.wall), ceiling: lin(matP.ceiling), floor: lin(matP.floor), groutWidth: matP.groutWidth, groutColor: lin(matP.groutColor),
-        componentFinish: matP.componentFinish, gloss: matP.gloss, glossRoughness: matP.glossRoughness,
-        finishes: Object.fromEntries(Object.entries({ ...COMPONENT_DEFAULTS, ...matP.finishes }).map(([n, f]) => [n, { ...f, colour: lin(f.colour), ...(f.groutColour ? { groutColour: lin(f.groutColour) } : null) }])) };
+      const matLin = matLinOf(matP);
       const surf = buildSurfaces(room, matLin);
       const solid = makeSolid(room);
       const nVert = surf.pos.length / 3;
@@ -139,17 +151,10 @@ async function boot() {
       const tile = createTileMaterial(matP, perFace); // made first: its maps take texture units from the lamp shadows
       // item 25: the lamps at this preset's gain; the corner shade of methods 1 and 2 (full form only; method 3 has its own)
       const litNow = effectiveLamps(lightingLamps, light.lampGain);
-      const shade = (method === 'm1' || method === 'm2') && quality === 'full' && at('indirect') && light.cornerShade > 0;
-      // method 1: which lamps are live and cast shadows; the others are lit per vertex
-      let split = null;
-      if (method === 'm1' && at('sun')) {
-        const gl = renderer.getContext();
-        const used = (room.sources.some((s) => s.type === 'sun') ? 1 : 0) + (tile.map ? 1 : 0) + (tile.bumpMap ? 1 : 0) + (shade ? 1 : 0);
-        const units = Math.min(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS));
-        split = splitLamps(litNow, { quality, freeUnits: units - used, maxTextureSize: renderer.capabilities.maxTextureSize, shadowSize: light.lampShadowSize });
-      }
+      const shade = shadeOn(light);
+      const split = splitFor(light, tile, shade, litNow); // method 1: which lamps are live and cast shadows; the others are lit per vertex
       const baked = split ? lampSamples(split.perVertex, quality) : [];
-      const lightmap = method === 'm2' && at('indirect') ? buildLightmap(room, solid, surf, light, lampSamples(litNow), LIGHTMAP_FORMS[quality], shade) : null;
+      const lightmap = method === 'm2' && at('indirect') ? fromBake(pre?.lightmap) ?? buildLightmap(room, solid, surf, light, lampSamples(litNow), LIGHTMAP_FORMS[quality], shade) : null;
       window.__lightStats = lightmap?.stats; // none after a switch away from the light texture
       // method 3: no gather at all; every light is live, one ambient value stands for the bounces
       let live = null;
@@ -158,10 +163,10 @@ async function boot() {
         live = { samples, ambient: ambientOf(room, surf, light, samples) };
         live.sampleWater = liveWater(room, solid, surf, light, samples, live.ambient);
       }
-      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(litNow) : [], baked) : null);
+      localIndirect = live ? (at('indirect') ? live : null) : lightmap ?? (at('indirect') && light.bounceFalloff > 0 ? fromBake(pre?.local) ?? buildLocalIndirect(room, solid, surf, light, matLin, method === 'm1' ? lampSamples(litNow) : [], baked) : null);
       // before the "indirect" stage there is no gather, but the per-vertex lamps are part of the direct light
       const lampDirect = localIndirect?.lampDirect ?? (split && !at('indirect') ? lampDirectAt(surf, baked) : null);
-      const ind = at('indirect') ? (live ? Float32Array.from({ length: nVert * 3 }, (_, i) => live.ambient[i % 3] + light.ambientFloor) : lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
+      const ind = at('indirect') ? (live ? Float32Array.from({ length: nVert * 3 }, (_, i) => live.ambient[i % 3] + light.ambientFloor) : lightmap ? new Float32Array(nVert * 3) : localIndirect ? localIndirect.indirect : pre?.ind ?? computeIndirect(room, solid, surf, light, matLin)) : new Float32Array(nVert * 3).fill(at('sun') ? 0.08 : 0.55);
       let geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(surf.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(surf.nor, 3));
@@ -275,6 +280,9 @@ async function boot() {
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change
   }
   build(new Set(['light', 'water', 'material']));
+  // the light preset as it was built, without exposure: exposure only scales the finished picture, so a change of it alone must not bake again
+  const bakedLight = () => JSON.stringify({ ...look.light, exposure: 0 });
+  let bakedKey = bakedLight();
   const marks = lamps.length ? lampMarks(lamps) : null;
   if (marks) scene.add(marks);
   // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
@@ -306,14 +314,57 @@ async function boot() {
   }
 
   // One entry for the panel: apply the preset kinds in `look`. Feel and finish need nothing: the walker and renderMain read the live objects.
-  function apply(kinds) {
+  let generation = 0; // each apply makes a pending applyLater out of date
+  function apply(kinds, pre = null) {
     const t0 = performance.now();
     const rebuild = new Set([...kinds].filter((k) => k === 'light' || k === 'water' || k === 'material')); // feel and finish are read live
-    if (rebuild.size) {
+    if (rebuild.size === 1 && rebuild.has('light') && bakedLight() === bakedKey) renderer.toneMappingExposure = look.light.exposure;
+    else if (rebuild.size === 1 && rebuild.has('water') && mesh.water?.update(look.water, look.light)) { if (caustics.set(look.water) && mesh.tile) mesh.tile.needsUpdate = true; } // water values are uniforms: no rebuild
+    else if (rebuild.size) {
+      generation++; // only a build makes a pending applyLater out of date: the others leave the baked numbers as they were
       checkLight();
-      build(rebuild);
+      build(rebuild, pre);
+      if (rebuild.has('light') || rebuild.has('material')) bakedKey = bakedLight();
       if (rebuild.has('light') || rebuild.has('material')) renderMain(); // draws the new shadow map before the reflection pass
     }
+    return performance.now() - t0;
+  }
+
+  // The panel's way to apply a light or material change while the settings stay alive (user, 2026-12-12: settings and picture run
+  // apart). The light is computed in a worker (js/bake-worker.js); this thread keeps drawing the old picture and answering the panel, then
+  // builds the new one from the worker's numbers. A newer change ends the worker at once. Returns the cost in ms, or null when this change
+  // was overtaken. Method 3 and a page without workers apply in one go, as before.
+  const heavy = (kind) => typeof Worker !== 'undefined' && method !== 'm3' && (kind === 'light' || kind === 'material');
+  let job = null;
+  const cancelLater = () => { job?.stop(); job = null; };
+  const keyNow = () => JSON.stringify([look.light, look.material, look.water.deepStrength > 0, method, quality]);
+  function bakeInWorker(request) {
+    cancelLater();
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./bake-worker.js', import.meta.url), { type: 'module' });
+      const mine = { stop() { worker.terminate(); resolve(null); } };
+      job = mine;
+      const done = (fn) => (v) => { worker.terminate(); if (job === mine) job = null; fn(v); };
+      worker.onmessage = done(({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.out)));
+      worker.onerror = done((e) => reject(new Error(e.message || 'the bake worker failed')));
+      worker.postMessage({ sheet, request });
+    });
+  }
+  async function applyLater(kinds, cancelled) {
+    const t0 = performance.now();
+    if (kinds.size !== 1 || ![...kinds].every(heavy) || !at('indirect') || (kinds.has('light') && bakedLight() === bakedKey)) return apply(kinds);
+    const { light, material: matP } = look, g = generation, key = keyNow();
+    const matLin = matLinOf(matP), litNow = effectiveLamps(lightingLamps, light.lampGain);
+    let baked = [];
+    if (method === 'm1' && at('sun')) { // the split of the lamps needs the texture units of the tile material: a probe, then gone
+      const surf = buildSurfaces(room, matLin), tile = createTileMaterial(matP, !!surf.grout);
+      const split = splitFor(light, tile, shadeOn(light), litNow);
+      tile.map?.dispose(); tile.bumpMap?.dispose(); tile.dispose();
+      baked = split ? lampSamples(split.perVertex, quality) : [];
+    }
+    const out = await bakeInWorker({ method, indirect: true, quality, light, matLin, lamps: method === 'm1' || method === 'm2' ? lampSamples(litNow) : [], baked, shade: shadeOn(light), water: at('water') && { deep: look.water.deepStrength > 0 } });
+    if (!out || cancelled() || g !== generation || key !== keyNow()) return null;
+    apply(kinds, out);
     return performance.now() - t0;
   }
 
@@ -326,6 +377,7 @@ async function boot() {
     if ((next === 'm1' || next === 'm2') && !(look.light.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0');
     const prev = method;
     method = next;
+    bakedKey = null; // the new method needs its own light
     let ms;
     try { ms = apply(new Set(['light'])); } catch (err) {
       method = prev;
@@ -361,7 +413,7 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
 
   Object.assign(wb, {
-    room, sheet, stage: STAGE, camera, look, apply, ids, loadPreset, setView, setMethod,
+    room, sheet, stage: STAGE, camera, look, apply, applyLater, cancelLater, heavy, bakePending: () => job !== null, ids, loadPreset, setView, setMethod,
     glRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     // render cost per frame, measured back to back with a GPU sync (not capped by the display refresh)
     measure(n = 300, warm = 30) {
@@ -394,7 +446,7 @@ async function boot() {
       const walkWanted = at('final');
       const { createPanel } = await import('./panel.js');
       panel = await createPanel({
-        look, ids, apply, loadPreset,
+        look, ids, apply, applyLater, cancelLater, heavy, loadPreset,
         listPresets: () => getJSON('/presets.json'),
         // the user keeps methods 1 and 2 (2026-12-10); the method the page started with stays selectable
         choices: [{ kind: 'light', label: 'light method', get: () => method, set: setMethod, options: [...new Set([method, 'm1', 'm2'])].map((id) => [id, { legacy: 'legacy', m1: '1 (live lamps)', m2: '2 (light texture)', m3: '3 (all live)' }[id]]) }],
