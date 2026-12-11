@@ -3,6 +3,7 @@
 // other triangle has its own. Each texel gathers cosine rays against the real mesh: sky through the openings, and from a hit the
 // sun, the lamps and the previous pass at the hit's texel, attenuated like method 1 (bounceFalloff, bounceGain).
 // The texture holds what method 1 holds per vertex (radiance before albedo) plus the lamps' direct light; the sun stays live.
+import { FACE } from '../geometry.js';
 import { createSurfaceTracer } from './surface-trace.js';
 import { makeRoomExit } from './indirect.js';
 import { lampIrradiance } from './lamp-math.js';
@@ -75,7 +76,11 @@ export function buildLightmap(room, solid, surf, light, lamps, form, separateDir
   const tracer = createSurfaceTracer(surf);
   const add = (c, tr, k, w0, w1, w2) => {
     const ids = [idx[tr.t * 3], idx[tr.t * 3 + 1], idx[tr.t * 3 + 2]], mix = (a, q) => w0 * a[ids[0] * 3 + q] + w1 * a[ids[1] * 3 + q] + w2 * a[ids[2] * 3 + q];
-    const n = unit([mix(nor, 0), mix(nor, 1), mix(nor, 2)]), p = [mix(pos, 0) + n[0] * 1e-3, mix(pos, 1) + n[1] * 1e-3, mix(pos, 2) + n[2] * 1e-3];
+    const n = unit([mix(nor, 0), mix(nor, 1), mix(nor, 2)]), off = (d) => [mix(pos, 0) + n[0] * d, mix(pos, 1) + n[1] * d, mix(pos, 2) + n[2] * d];
+    let p = off(1e-3);
+    // a face of a faceted round column lies up to 8 mm inside the true circle: step out further, unless another surface is in the way.
+    // Only for columns: anywhere else "solid" means the texel is covered, and a longer step could climb over a thin cover.
+    if (surf.cls[ids[0]] === FACE.column && solid(p[0], p[1], p[2]) && tracer.trace(p, n, 9e-3) === null) p = off(1e-2);
     if (solid(p[0], p[1], p[2])) return;
     owner[k] = recv.length;
     recv.push({ k, p, n, chart: c });

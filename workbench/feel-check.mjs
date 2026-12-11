@@ -2214,6 +2214,40 @@ const rayHit = (m, o, d, tmax) => {
     for (let j = 0; j < plan.pos.length / 3; j++) { const k = `${plan.pos[j * 3].toFixed(2)},${plan.pos[j * 3 + 2].toFixed(2)}`, v = w[j * 4] + w[j * 4 + 1] + w[j * 4 + 2]; if (v === 0) continue; top = Math.max(top, v); if (at.has(k)) seam = Math.max(seam, Math.abs(at.get(k) - v)); else at.set(k, v); }
     report('light', 'lightmap: water vertices at one point get about the same light', w.every(Number.isFinite) && seam < 0.05 * top, `largest step ${seam.toFixed(4)} of brightest ${top.toFixed(3)}`);
     report('light', 'lightmap: the same input gives the same texture, and the lamps add light', a.data.every((v, i) => v === b.data[i]) && a.data.every(Number.isFinite) && sum(a) > sum(dark) * 1.2 && a.uv.every((v) => v >= 0 && v <= 1), `${sum(a).toFixed(1)} vs ${sum(dark).toFixed(1)}`);
+    // a faceted round column lies a few mm inside its true circle: its texels must not be dropped as "inside the column" (they stayed black)
+    for (const shape of ['round', 'funnel']) {
+      const json = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'lamp-light.room.json'), 'utf8'));
+      Object.assign(json.objects.find((o) => o.type === 'column'), shape === 'funnel' ? { shape, baseSize: 0.6, topSize: 1.6 } : { shape });
+      const cr = parseRoom(JSON.stringify(json)), cs = buildSurfaces(cr, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 });
+      const lm = buildLightmap(cr, makeSolid(cr), cs, light, lampSamples(cr.lamps), { ...LIGHTMAP_FORMS.low, rays: 8 });
+      let tris = 0, black = 0, got = 0;
+      for (let t = 0; t < cs.idx.length / 3; t++) {
+        if (cs.cls[cs.idx[t * 3]] !== FACE.column) continue;
+        const [u, v] = [0, 1].map((q) => (lm.uv[t * 6 + q] + lm.uv[t * 6 + 2 + q] + lm.uv[t * 6 + 4 + q]) / 3);
+        const k = Math.floor(v * lm.height) * lm.width + Math.floor(u * lm.width);
+        const sum3 = lm.data[k * 4] + lm.data[k * 4 + 1] + lm.data[k * 4 + 2];
+        tris++; got += sum3 / 3; if (!(sum3 > 0)) black++;
+      }
+      report('light', `lightmap: no triangle of a ${shape} column is left black, and the lamps light it`, black === 0 && light.ambientFloor > 0 && got / tris > 2 * light.ambientFloor, `${black} of ${tris} black, mean ${(got / tris).toFixed(3)}`);
+    }
+    // the 1 cm step is for column faces only: floor under a 5 mm block stays covered (its texels must not climb on top of it into the lamp light)
+    { const json = JSON.parse(fs.readFileSync(path.join(here, 'rooms', 'lamp-light.room.json'), 'utf8'));
+      json.objects.push({ type: 'prop', kind: 'block', center: [5, 3], width: 3, depth: 3, height: 0.005 });
+      const br = parseRoom(JSON.stringify(json)), bs = buildSurfaces(br, { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 });
+      const lm = buildLightmap(br, makeSolid(br), bs, light, lampSamples(br.lamps), { ...LIGHTMAP_FORMS.low, rays: 8 });
+      let under = null;
+      for (let t = 0; t < bs.idx.length / 3 && under === null; t++) {
+        if (bs.cls[bs.idx[t * 3]] !== FACE.floor) continue;
+        const [a, b, c] = [0, 1, 2].map((k) => { const v = bs.idx[t * 3 + k]; return [bs.pos[v * 3], bs.pos[v * 3 + 2]]; });
+        const det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        const w1 = ((5 - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (3 - a[1])) / det, w2 = ((b[0] - a[0]) * (3 - a[1]) - (5 - a[0]) * (b[1] - a[1])) / det;
+        if (w1 < 0 || w2 < 0 || w1 + w2 > 1) continue;
+        const [u, v] = [0, 1].map((q) => (1 - w1 - w2) * lm.uv[t * 6 + q] + w1 * lm.uv[t * 6 + 2 + q] + w2 * lm.uv[t * 6 + 4 + q]);
+        const k = Math.floor(v * lm.height) * lm.width + Math.floor(u * lm.width);
+        under = lm.data[k * 4] + lm.data[k * 4 + 1] + lm.data[k * 4 + 2];
+      }
+      report('light', 'lightmap: floor under a 5 mm block gets no light', under === 0, `${under}`);
+    }
   }
   // item 2 method 3: live lights only
   { const { fillLamps, ambientOf, liveWater } = await import('./js/kit/live-light.js');

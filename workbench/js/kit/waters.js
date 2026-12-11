@@ -19,6 +19,7 @@ export function createWaters(parts) { // parts: [{ level, plan, water }]
     mesh,
     choose,
     setTime(t) { for (const p of parts) p.water.setTime(t); },
+    resize(w, h) { for (const p of parts) p.water.resize(w, h); },
     renderReflection(scene, camera) {
       const on = new Set(choose(camera));
       const shown = mesh.visible;

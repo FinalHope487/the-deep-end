@@ -177,8 +177,8 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   geo.setIndex(plan.idx);
   const sun = room.sources.find((s) => s.type === 'sun');
   const sd = sun ? new THREE.Vector3(...sun.dir).normalize() : new THREE.Vector3(0, -1, 0);
-  const rtW = Math.max(64, Math.floor(size.x * preset.reflectionScale)), rtH = Math.max(64, Math.floor(size.y * preset.reflectionScale));
-  const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: 0 });
+  const mirrorSize = (w, h) => [w, h].map((v) => Math.max(64, Math.floor(v * preset.reflectionScale)));
+  const rt = new THREE.WebGLRenderTarget(...mirrorSize(size.x, size.y), { type: THREE.HalfFloatType, samples: 0 });
   rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
   const lin = (c) => { const k = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return new THREE.Vector3(k.r, k.g, k.b); };
   const texMat = new THREE.Matrix4(), uvToPlane = new THREE.Matrix3();
@@ -248,5 +248,5 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
   }
 
   // setReflect(false) is the low-cost form (item 4): tint and ripples, no mirror pass
-  return { mesh, renderReflection, setReflect(on) { mat.uniforms.reflStrength.value = on ? preset.reflection : 0; mat.uniforms.lowCost.value = on ? 0 : 1; }, setTime(t) { mat.uniforms.time.value = t; }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
+  return { mesh, renderReflection, setReflect(on) { mat.uniforms.reflStrength.value = on ? preset.reflection : 0; mat.uniforms.lowCost.value = on ? 0 : 1; }, setTime(t) { mat.uniforms.time.value = t; }, resize(w, h) { rt.setSize(...mirrorSize(w, h)); }, dispose() { rt.dispose(); wetTex.dispose(); mat.dispose(); geo.dispose(); } };
 }
