@@ -325,17 +325,17 @@ async function boot() {
   function apply(kinds, pre = null) {
     const t0 = performance.now();
     const rebuild = new Set([...kinds].filter((k) => k === 'light' || k === 'water' || k === 'material')); // feel and finish are read live
+    const keptKey = bakedKey; // every build below reads look.light as it is now: the key holds afterwards only if that is the light it stands for
     if (rebuild.size === 1 && rebuild.has('light') && bakedLight() === bakedKey) renderer.toneMappingExposure = look.light.exposure;
-    else if (rebuild.size === 1 && rebuild.has('water') && mesh.water?.update(look.water, look.light)) { if (caustics.set(look.water) && mesh.tile) mesh.tile.needsUpdate = true; } // water values are uniforms: no rebuild
+    else if (rebuild.size === 1 && rebuild.has('water') && mesh.water?.update(look.water, look.light)) { if (caustics.set(look.water) && mesh.tile) mesh.tile.needsUpdate = true; if (keptKey !== bakedLight()) bakedKey = null; } // water values are uniforms: no rebuild
     else if (rebuild.size) {
       if (rebuild.has('light') || rebuild.has('material')) generation++; // only these make a pending applyLater out of date: a water build leaves the baked numbers as they were
       checkLight();
       checkMethodFits(look.light);
-      const keptKey = bakedKey; // a material build leaves the sky and sun as they were: what the last light build baked stays the reference
-      if (rebuild.has('light') || rebuild.has('material')) bakedKey = null; // a build that stops halfway leaves the scene mixed: nothing may take the exposure shortcut until one has worked
+      bakedKey = null; // a build that stops halfway leaves the scene mixed: nothing may take the exposure shortcut until one has worked
       build(rebuild, pre);
       if (rebuild.has('light') || rebuild.has('material')) owed.clear();
-      if (rebuild.has('light')) bakedKey = bakedLight(); else if (rebuild.has('material')) bakedKey = keptKey === bakedLight() ? keptKey : null; // the material build read the light as it is now: the old key holds only if that is the light it was baked from // a light edit still waiting for its build must not look built
+      bakedKey = rebuild.has('light') || keptKey === bakedLight() ? bakedLight() : null; // a light build bakes what it read; any other build keeps the key only if the light it read is the one the key stands for
       if (rebuild.has('light') || rebuild.has('material')) renderMain(); // draws the new shadow map before the reflection pass
     }
     return performance.now() - t0;
