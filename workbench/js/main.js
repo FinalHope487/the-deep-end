@@ -68,9 +68,9 @@ async function boot() {
   };
   const look = {};
   for (const kind of Object.keys(ids)) look[kind] = await loadPreset(kind, ids[kind]);
-  const checkLight = () => {
-    if (look.light.sunStrength > 0 && !room.sources.some((s) => s.type === 'sun')) throw new Error('light preset has a sun but the room declares no object of type "sun"');
-    if (look.light.skyStrength > 0 && !room.sources.some((s) => s.type === 'opening') && room.ceilingOpeningCells.size === 0) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
+  const checkLight = (l = look.light) => {
+    if (l.sunStrength > 0 && !room.sources.some((s) => s.type === 'sun')) throw new Error('light preset has a sun but the room declares no object of type "sun"');
+    if (l.skyStrength > 0 && !room.sources.some((s) => s.type === 'opening') && room.ceilingOpeningCells.size === 0) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
   };
   checkLight();
 
@@ -314,6 +314,9 @@ async function boot() {
   }
 
   // One entry for the panel: apply the preset kinds in `look`. Feel and finish need nothing: the walker and renderMain read the live objects.
+  const checkMethodFits = (l) => { if ((method === 'm1' || method === 'm2') && !(l.bounceFalloff > 0)) throw new Error('this light method needs a light preset with bounceFalloff above 0'); };
+  // the panel asks before it puts a loaded preset into `look`: a preset that cannot be built is refused with nothing changed
+  const fits = (kind, preset) => { if (kind === 'light') { checkLight(preset); checkMethodFits(preset); } };
   let generation = 0; // each apply makes a pending applyLater out of date
   function apply(kinds, pre = null) {
     const t0 = performance.now();
@@ -321,9 +324,12 @@ async function boot() {
     if (rebuild.size === 1 && rebuild.has('light') && bakedLight() === bakedKey) renderer.toneMappingExposure = look.light.exposure;
     else if (rebuild.size === 1 && rebuild.has('water') && mesh.water?.update(look.water, look.light)) { if (caustics.set(look.water) && mesh.tile) mesh.tile.needsUpdate = true; } // water values are uniforms: no rebuild
     else if (rebuild.size) {
-      if (rebuild.has('light') || rebuild.has('material')) { generation++; owed.clear(); } // only these make a pending applyLater out of date: a water build leaves the baked numbers as they were
+      if (rebuild.has('light') || rebuild.has('material')) generation++; // only these make a pending applyLater out of date: a water build leaves the baked numbers as they were
       checkLight();
+      checkMethodFits(look.light);
+      if (rebuild.has('light') || rebuild.has('material')) bakedKey = null; // a build that stops halfway leaves the scene mixed: nothing may take the exposure shortcut until one has worked
       build(rebuild, pre);
+      if (rebuild.has('light') || rebuild.has('material')) owed.clear();
       if (rebuild.has('light') || rebuild.has('material')) bakedKey = bakedLight();
       if (rebuild.has('light') || rebuild.has('material')) renderMain(); // draws the new shadow map before the reflection pass
     }
@@ -356,7 +362,8 @@ async function boot() {
   async function applyLater(kinds, cancelled) {
     const t0 = performance.now();
     for (const k of kinds) if (heavy(k)) owed.add(k);
-    if (kinds.size !== 1 || ![...kinds].every(heavy) || !at('indirect') || (kinds.has('light') && bakedLight() === bakedKey)) return apply(kinds);
+    if (kinds.size !== 1 || ![...kinds].every(heavy) || !at('indirect')) { const ms = apply(new Set([...kinds, ...owed])); return ms; }
+    if (owed.size === 1 && owed.has('light') && bakedLight() === bakedKey) { owed.clear(); return apply(kinds); } // the exposure alone: no bake
     const { light, material: matP } = look, g = generation, key = keyNow();
     const matLin = matLinOf(matP), litNow = effectiveLamps(lightingLamps, light.lampGain);
     let baked = [];
@@ -451,7 +458,7 @@ async function boot() {
       const walkWanted = at('final');
       const { createPanel } = await import('./panel.js');
       panel = await createPanel({
-        look, ids, apply, applyLater, cancelLater, heavy, loadPreset,
+        look, ids, apply, applyLater, cancelLater, heavy, fits, loadPreset,
         listPresets: () => getJSON('/presets.json'),
         // the user keeps methods 1 and 2 (2026-12-10); the method the page started with stays selectable
         choices: [{ kind: 'light', label: 'light method', get: () => method, set: setMethod, options: [...new Set([method, 'm1', 'm2'])].map((id) => [id, { legacy: 'legacy', m1: '1 (live lamps)', m2: '2 (light texture)', m3: '3 (all live)' }[id]]) }],

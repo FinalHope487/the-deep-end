@@ -177,13 +177,15 @@ export function createPanel(hooks) {
     drawManager();
   }
   async function saveAll(auto = false) {
+    if (auto && previewing) return;
     const kinds = Object.keys(PARAMS).filter(edited);
     if (!kinds.length) { if (!auto) say('nothing changed'); return; }
+    const sent = kinds.map((k) => [k, ids[k], clone(look[k])]); // fixed now: what a later A/B swap or edit does not change
     try { index = await api('index', {}); } catch (err) { say(`not saved: ${err.message}`); return; }
+    if (auto && previewing) return;
     const lines = kinds.map((k) => { const n = (index[k].find((p) => p.id === ids[k])?.sheets || []).length; return `${k}: ${ids[k]}  (used by ${n} sheet${n === 1 ? '' : 's'})`; });
     if (!auto && !confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
     try {
-      const sent = kinds.map((k) => [k, ids[k], clone(look[k])]); // what was confirmed; a change made while saving stays "edited"
       for (const [k, id, values] of sent) { await api('save', { kind: k, id }, JSON.stringify(values)); if (ids[k] === id) loaded[k] = values; refreshKind(k); }
       say(`${auto ? 'auto-saved' : 'saved'}: ${sent.map(([k, id]) => `${k} ${id}`).join(', ')}`, true);
     } catch (err) { say(`not saved: ${err.message}`); }
@@ -249,10 +251,13 @@ export function createPanel(hooks) {
     sel.addEventListener('change', async () => {
       const want = sel.value, mine = (seq[kind] = (seq[kind] || 0) + 1); // only the latest choice may change the state
       const keep = { look: clone(look[kind]), loaded: loaded[kind], id: ids[kind] };
+      let changed = false;
       try {
         const p = await hooks.loadPreset(kind, want);
         if (mine !== seq[kind]) return;
+        hooks.fits?.(kind, p); // a preset the room or the method cannot use is refused here, with nothing changed
         clearTimeout(timers[kind]);
+        changed = true;
         ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p);
         refreshKind(kind); say(''); drawManager();
         if (hooks.applyLater && hooks.heavy?.(kind)) { // the light is computed beside the page; a preset that does not fit puts the old values back
@@ -265,9 +270,8 @@ export function createPanel(hooks) {
         } else hooks.apply(new Set([kind]));
       } catch (err) {
         if (mine !== seq[kind]) return;
-        // a bad file or a preset that does not fit the room: put the old values back
-        ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look);
-        try { hooks.apply(new Set([kind])); } catch { /* the old values were applied before */ }
+        // a bad file or a preset that does not fit the room: nothing was changed, or the old values are put back
+        if (changed) { ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look); schedule(kind); }
         sel.value = keep.id; refreshKind(kind); say(String(err.message || err));
       }
     });
