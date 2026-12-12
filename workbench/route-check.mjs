@@ -27,12 +27,14 @@ const feel = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'feel', `${shee
 const world = createWorld(room), u = room.unit, W = room.w, D = room.d;
 let bad = false;
 
-// Walk graph: points every h = unit/4 metres where the body (feel radius) stands without touching anything, as the mover tests it.
+// Walk graph: points every h = 0.25 m (whatever the cell size: a 2-point step must carry the body over the band next to a drop
+// where it cannot stand) where the body (feel radius) stands without touching anything, as the mover tests it.
 // An edge to a neighbour point (see NB) counts when the mover, walking straight there from rest, gets within 0.05 m.
-const h = u / 4, NX = W * 4, NZ = D * 4, R = feel.radius, climb = feel.stepHeight, body = feel.eyeHeight;
+const h = 0.25, NX = Math.ceil(W * u / h), NZ = Math.ceil(D * u / h), R = feel.radius, climb = feel.stepHeight, body = feel.eyeHeight;
 const ground = (x, z) => world.groundHeight(x, z);
 const freeAt = (x, z) => Number.isFinite(ground(x, z)) && !world.blocked(x, z, ground(x, z), R, climb, body);
 const pos = (n) => [((n % NX) + 0.5) * h, (Math.floor(n / NX) + 0.5) * h];
+const cellOf = (n) => { const [x, z] = pos(n); return [Math.floor(x / u), Math.floor(z / u)]; };
 const free = new Uint8Array(NX * NZ);
 for (let n = 0; n < free.length; n++) free[n] = freeAt(...pos(n)) ? 1 : 0;
 function walks(x0, z0, x1, z1) {
@@ -55,7 +57,9 @@ function reach(seeds, box = [0, 0, W, D]) {
     const a = queue[i], ax = a % NX, az = Math.floor(a / NX);
     for (const [dx, dz] of NB) {
       const bx = ax + dx, bz = az + dz, b = bz * NX + bx;
-      if (bx < box[0] * 4 || bz < box[1] * 4 || bx >= box[2] * 4 || bz >= box[3] * 4 || !free[b] || seen.has(b) || !canStep(a, b)) continue;
+      if (bx < 0 || bz < 0 || bx >= NX || bz >= NZ || !free[b] || seen.has(b)) continue;
+      const [cx, cz] = cellOf(b);
+      if (cx < box[0] || cz < box[1] || cx >= box[2] || cz >= box[3] || !canStep(a, b)) continue;
       seen.set(b, seen.get(a) + h * Math.hypot(dx, dz)); queue.push(b);
     }
   }
@@ -71,6 +75,7 @@ if (!main.ok) { console.log('the start camera "main" is not on free floor inside
 const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, ...pos(n)));
 if (!seeds.length) { console.log('the start camera "main" cannot walk to any point of the walk graph'); process.exit(1); }
 const dist = reach(seeds);
+if (dist.size < 2) { console.log('the start camera "main" has nowhere to walk'); process.exit(1); }
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
 // 2b. walk back: points from which the start can be reached (the same edges, followed backwards)
 const home = near(main.x, main.z).filter((n) => dist.has(n) && walks(...pos(n), main.x, main.z));
@@ -86,7 +91,7 @@ for (let i = 0; i < queue.length; i++) {
 const trapped = [...dist.keys()].filter((n) => !back.has(n));
 if (trapped.length) {
   bad = true;
-  const cells = [...new Set(trapped.map((n) => `(${Math.floor((n % NX) / 4)},${Math.floor(n / NX / 4)})`))];
+  const cells = [...new Set(trapped.map((n) => `(${cellOf(n).join(',')})`))];
   console.log(`  NO WAY BACK to the start from ${trapped.length} points, in cells ${cells.slice(0, 8).join(' ')}${cells.length > 8 ? ' ...' : ''}`);
 }
 for (const [cam, c] of Object.entries(room.cameras)) {
@@ -109,7 +114,9 @@ for (const r of sheet.assembly?.rooms ?? []) {
     const along = p.wall === 'N' || p.wall === 'S', edgeCell = p.wall === 'N' || p.wall === 'W' ? 0 : (along ? own.d : own.w) - 1, pts = [];
     for (let c = p.from; c < p.to; c++) {
       const [cx, cz] = along ? [c + off[0], edgeCell + off[1]] : [edgeCell + off[0], c + off[1]];
-      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const n = (cz * 4 + j) * NX + cx * 4 + i; if (free[n]) pts.push(n); }
+      for (let j = Math.floor(cz * u / h); j < Math.min(NZ, Math.ceil((cz + 1) * u / h)); j++) for (let i = Math.floor(cx * u / h); i < Math.min(NX, Math.ceil((cx + 1) * u / h)); i++) {
+        const n = j * NX + i, [px, pz] = cellOf(n); if (free[n] && px === cx && pz === cz) pts.push(n);
+      }
     }
     return { name: p.name, pts };
   });
@@ -133,7 +140,7 @@ for (const form of ['full', 'low']) {
 if (!fits.low) bad = true;
 
 if (mapFile) {
-  const walked = new Set([...dist.keys()].map((n) => Math.floor(n / NX / 4) * W + Math.floor((n % NX) / 4)));
+  const walked = new Set([...dist.keys()].map((n) => { const [x, z] = cellOf(n); return z * W + x; }));
   const rows = room.plan.map((row, z) => [...row].map((_, x) => (walked.has(z * W + x) ? (room.ceilingOpeningCells.has(z * W + x) ? '*' : '.') : ' ')).join(''));
   const sx = Math.floor(main.x / u), sz = Math.floor(main.z / u);
   rows[sz] = rows[sz].slice(0, sx) + 'S' + rows[sz].slice(sx + 1);
