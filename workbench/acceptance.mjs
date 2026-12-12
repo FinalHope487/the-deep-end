@@ -29,7 +29,7 @@ const ITEMS = [
   ['元件', '38+39', '池梯扶手彎回池岸、截圖比例', cams('pool1-grab', ['main']), [], 'pool1.jpg', '扶手頂端彎回池岸；畫面是 16:9、視角像圖。'],
   ['房間', '3', '每面材質', cams('finish-demo', ['main']), [], null, '不同面的磁磚分得清楚；牆腳色帶高度一致；池邊收邊在對的位置；水面下是池磚。'],
   ['房間', '4', '多個水位', cams('two-pools', ['main']), [], null, '兩個池水面高度不同，各自有倒影。'],
-  ['房間', '35', '接合預做房間（要自己走）', cams('joined-demo', ['hall-main', 'pool-main', 'gallery-main']), [], null, '走過大廳、水池、藝廊；門洞接得順、沒卡住。再回答：只用預做房間夠不夠有流動性。'],
+  ['房間', '35', '接合預做房間（要自己走）', cams('joined-demo', ['hall-main', 'pool-main', 'gallery-main']), [], null, '走過大廳、水池、藝廊；門洞接得順、沒卡住（流動性改用長路線試作判斷）。'],
   ['房間', '30', '早期組裝一張圖', cams('pool1', ['main']), [], 'pool1.jpg', '只用現有元件能不能組出這張圖的構圖（外觀還沒調）。'],
   ['房間', '37', '元件材質', cams('component-gallery', ['railing-dry', 'ladder-wet']), ['item37-before-after.png'], null, '欄杆、池梯、格柵是金屬，螺旋梯是素色，分得出來；已知金屬在暗房間接近黑色。'],
   ['光照', '2', '光照方法 1、2 切換', [{ q: 'sheet=light-test-a&method=m1', label: '方法 1' }, { q: 'sheet=light-test-a&method=m2', label: '方法 2' }], [], 'pool12.jpg', '側邊欄 Light 的 light method 切換不出錯；兩種方法下畫面都合理。'],

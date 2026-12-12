@@ -101,7 +101,7 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **做後回退代價**：`git revert` each trial. Trials are separate rooms and parts.
 
 ### [next] Water: ripple styles, deep tint, caustics, then the final look by the user (items 21 to 24)
-**具體細節**：Items 21, 22 and 23 are done (see the done table); item 22 is a mechanism, off by default; over a floor hole (item 17) its depth uses the floor height under the hole, decide with item 4 (more than one water body). Water colour is tint times ambient light, so it follows the light choice. Parked preset sets G, H, K are not committed and not verified. Each effect needs a low-cost form (example from the user: no reflection, but the water still shows change).
+**具體細節**：Items 21, 22 and 23 are done (see the done table); item 22 is a mechanism, off by default; over a floor hole (item 17) its depth uses the floor height under the hole, decide with item 4 (more than one water body). Water colour is tint times ambient light, so it follows the light choice. Parked preset sets G, H, K (`workbench/sheets/m1-pool15-g*`, `-k*`) are committed (2026-12-13); they render without errors, the look is not judged. Each effect needs a low-cost form (example from the user: no reflection, but the water still shows change).
 **怎麼做**：Then the user tunes with the sidebar (`?panel=1`) and saves with "save all" (written back into the preset file; "saved looks" manages the files).
 **會改變什麼**：`workbench/js/kit/water.js`, `workbench/js/params.js`, water presets.
 **做後回退代價**：`git revert`; exported presets stay valid only if the parameter keys stay.
