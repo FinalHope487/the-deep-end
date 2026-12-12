@@ -4,7 +4,6 @@
 //   3. the method 2 lightmap fits (texels x 128 rays within the bake limit) at quality "full" and "low".
 //   node workbench/route-check.mjs <sheet> [--map=<file>]   exit 1 when 1 or 2 fails, or even "low" does not fit
 // --map writes a top-down text map: "." floor, "*" under a skylight, "S" the start.
-// A step between neighbour cells counts when the mover, walking straight from one cell centre for at most 1 s, reaches the other.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,66 +25,75 @@ const feel = JSON.parse(fs.readFileSync(path.join(here, 'looks', 'feel', `${shee
 const world = createWorld(room), u = room.unit, W = room.w, D = room.d;
 let bad = false;
 
-// one step from cell a to neighbour cell b, by the mover; cached
-const inGrid = (x, z) => x >= 0 && z >= 0 && x < W && z < D;
-const standable = (x, z) => inGrid(x, z) && Number.isFinite(world.groundHeight((x + 0.5) * u, (z + 0.5) * u));
-const stepCache = new Map();
-function canStep(ax, az, bx, bz) {
-  const key = `${ax},${az},${bx},${bz}`;
-  if (stepCache.has(key)) return stepCache.get(key);
-  let ok = false;
-  if (standable(ax, az) && standable(bx, bz)) {
-    const x0 = (ax + 0.5) * u, z0 = (az + 0.5) * u, x1 = (bx + 0.5) * u, z1 = (bz + 0.5) * u;
-    const sim = createSim(initialState(world, x0, z0, world.groundHeight(x0, z0) + feel.eyeHeight, Math.atan2(-(x1 - x0), -(z1 - z0)), 0));
-    for (let t = 0; t < 1 && !ok; t += 0.05) {
-      advance(sim, { moveX: 0, moveZ: 1, lookDX: 0, lookDY: 0, run: false }, feel, world, 0.05);
-      ok = Math.hypot(sim.state.x - x1, sim.state.z - z1) < 0.15 * u;
-    }
+// Walk graph: points every h = unit/4 metres where the body (feel radius) stands without touching anything, as the mover tests it.
+// An edge to one of the 8 neighbour points counts when the mover, walking straight there from rest, gets within 0.05 m.
+const h = u / 4, NX = W * 4, NZ = D * 4, R = feel.radius, climb = feel.stepHeight, body = feel.eyeHeight;
+const ground = (x, z) => world.groundHeight(x, z);
+const freeAt = (x, z) => Number.isFinite(ground(x, z)) && !world.blocked(x, z, ground(x, z), R, climb, body);
+const pos = (n) => [((n % NX) + 0.5) * h, (Math.floor(n / NX) + 0.5) * h];
+const free = new Uint8Array(NX * NZ);
+for (let n = 0; n < free.length; n++) free[n] = freeAt(...pos(n)) ? 1 : 0;
+function walks(x0, z0, x1, z1) {
+  const sim = createSim(initialState(world, x0, z0, ground(x0, z0) + feel.eyeHeight, Math.atan2(-(x1 - x0), -(z1 - z0)), 0));
+  for (let t = 0; t < 0.6; t += 0.02) {
+    advance(sim, { moveX: 0, moveZ: 1, lookDX: 0, lookDY: 0, run: false }, feel, world, 0.02);
+    if (Math.hypot(sim.state.x - x1, sim.state.z - z1) < 0.05) return true;
   }
-  stepCache.set(key, ok);
-  return ok;
+  return false;
 }
-// cells reachable from start, staying inside box [x0,x1) x [z0,z1)
-function reach(start, box = [0, 0, W, D]) {
-  const seen = new Map([[start[1] * W + start[0], 0]]), queue = [start];
-  while (queue.length) {
-    const [x, z] = queue.shift(), d = seen.get(z * W + x);
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx, nz = z + dz, k = nz * W + nx;
-      if (nx < box[0] || nz < box[1] || nx >= box[2] || nz >= box[3] || seen.has(k) || !canStep(x, z, nx, nz)) continue;
-      seen.set(k, d + 1); queue.push([nx, nz]);
+const edge = new Map();
+const canStep = (a, b) => { const k = a * free.length + b; if (!edge.has(k)) edge.set(k, walks(...pos(a), ...pos(b))); return edge.get(k); };
+const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+// points reachable from the seed points, staying inside box [x0,x1) x [z0,z1) in cells; value: path length in metres (8-neighbour BFS order)
+function reach(seeds, box = [0, 0, W, D]) {
+  const seen = new Map(seeds.map((n) => [n, 0])), queue = [...seeds];
+  for (let i = 0; i < queue.length; i++) {
+    const a = queue[i], ax = a % NX, az = Math.floor(a / NX);
+    for (const [dx, dz] of NB) {
+      const bx = ax + dx, bz = az + dz, b = bz * NX + bx;
+      if (bx < box[0] * 4 || bz < box[1] * 4 || bx >= box[2] * 4 || bz >= box[3] * 4 || !free[b] || seen.has(b) || !canStep(a, b)) continue;
+      seen.set(b, seen.get(a) + h * Math.hypot(dx, dz)); queue.push(b);
     }
   }
   return seen;
 }
-const cell = (p) => [Math.floor(p[0] / u), Math.floor(p[2] / u)];
+// a camera stands where the body fits; it joins the graph through the points within 0.4 m that the mover walks to or from
+const near = (x, z) => { const out = []; for (let n = 0; n < free.length; n++) if (free[n]) { const [px, pz] = pos(n); if (Math.hypot(px - x, pz - z) <= 0.4) out.push(n); } return out; };
+const camPoint = (c) => ({ x: c.pos[0], z: c.pos[2], ok: c.pos[0] >= 0 && c.pos[2] >= 0 && c.pos[0] < W * u && c.pos[2] < D * u && freeAt(c.pos[0], c.pos[2]) });
 
 // 1. cameras
-const start = cell(room.cameras.main.pos);
-if (!standable(...start)) { console.log('the start camera "main" does not stand on floor inside the grid'); process.exit(1); }
-const dist = reach(start);
+const main = camPoint(room.cameras.main);
+if (!main.ok) { console.log('the start camera "main" is not on free floor inside the grid'); process.exit(1); }
+const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, ...pos(n)));
+const dist = reach(seeds);
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
 for (const [cam, c] of Object.entries(room.cameras)) {
   if (cam === 'main') continue;
-  const [x, z] = cell(c.pos), steps = standable(x, z) ? dist.get(z * W + x) : undefined;
-  if (steps === undefined) bad = true;
-  console.log(`  ${cam.padEnd(20)} ${!standable(x, z) ? 'NOT ON FLOOR INSIDE THE GRID' : steps === undefined ? 'NOT REACHABLE' : `${steps} m from the start (shortest)`}`);
+  const p = camPoint(c);
+  const via = p.ok ? near(p.x, p.z).filter((n) => dist.has(n) && walks(...pos(n), p.x, p.z)) : [];
+  const m = via.length ? Math.min(...via.map((n) => dist.get(n))) : undefined;
+  if (m === undefined) bad = true;
+  console.log(`  ${cam.padEnd(20)} ${!p.ok ? 'NOT ON FREE FLOOR INSIDE THE GRID' : m === undefined ? 'NOT REACHABLE' : `about ${Math.round(m)} m from the start (shortest)`}`);
 }
 
-// 2. port to port inside each room. A room's offset is how far the join moved its "main" camera.
+// 2. port to port inside each room: from any free point in one doorway to any free point in the other, both ways, without leaving the room.
+// A room's offset is how far the join moved its "main" camera.
 for (const r of sheet.assembly?.rooms ?? []) {
   const own = parseRoom(read(r.room)), moved = room.cameras[`${r.id}-main`], mine = own.cameras.main;
   if (!moved || !mine) { console.log(`room "${r.id}": needs a camera "main" for this check`); bad = true; continue; }
   const off = [Math.round((moved.pos[0] - mine.pos[0]) / u), Math.round((moved.pos[2] - mine.pos[2]) / u)];
   const box = [off[0], off[1], off[0] + own.w, off[1] + own.d];
-  const inner = own.ports.map((p) => {
-    const c = Math.floor((p.from + p.to - 1) / 2), along = p.wall === 'N' || p.wall === 'S';
-    const lx = along ? c : p.wall === 'W' ? 1 : own.w - 2, lz = along ? (p.wall === 'N' ? 1 : own.d - 2) : c;
-    return { name: p.name, at: [lx + off[0], lz + off[1]] };
+  const doors = own.ports.map((p) => {
+    const along = p.wall === 'N' || p.wall === 'S', edgeCell = p.wall === 'N' || p.wall === 'W' ? 0 : (along ? own.d : own.w) - 1, pts = [];
+    for (let c = p.from; c < p.to; c++) {
+      const [cx, cz] = along ? [c + off[0], edgeCell + off[1]] : [edgeCell + off[0], c + off[1]];
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const n = (cz * 4 + j) * NX + cx * 4 + i; if (free[n]) pts.push(n); }
+    }
+    return { name: p.name, pts };
   });
-  for (const a of inner) {
-    const got = reach(a.at, box);
-    for (const b of inner) if (a !== b && !got.has(b.at[1] * W + b.at[0])) { bad = true; console.log(`  room "${r.id}": cannot walk from port "${a.name}" to port "${b.name}" inside the room`); }
+  for (const a of doors) {
+    const got = reach(a.pts, box);
+    for (const b of doors) if (a !== b && !b.pts.some((n) => got.has(n))) { bad = true; console.log(`  room "${r.id}": cannot walk from port "${a.name}" to port "${b.name}" inside the room`); }
   }
 }
 
@@ -103,8 +111,10 @@ for (const form of ['full', 'low']) {
 if (!fits.low) bad = true;
 
 if (mapFile) {
-  const rows = room.plan.map((row, z) => [...row].map((_, x) => (dist.has(z * W + x) ? (room.ceilingOpeningCells.has(z * W + x) ? '*' : '.') : ' ')).join(''));
-  rows[start[1]] = rows[start[1]].slice(0, start[0]) + 'S' + rows[start[1]].slice(start[0] + 1);
+  const walked = new Set([...dist.keys()].map((n) => Math.floor(n / NX / 4) * W + Math.floor((n % NX) / 4)));
+  const rows = room.plan.map((row, z) => [...row].map((_, x) => (walked.has(z * W + x) ? (room.ceilingOpeningCells.has(z * W + x) ? '*' : '.') : ' ')).join(''));
+  const sx = Math.floor(main.x / u), sz = Math.floor(main.z / u);
+  rows[sz] = rows[sz].slice(0, sx) + 'S' + rows[sz].slice(sx + 1);
   fs.writeFileSync(mapFile, rows.map((r) => r.trimEnd()).join('\n') + '\n');
 }
 console.log(bad ? 'FAIL' : 'OK');
