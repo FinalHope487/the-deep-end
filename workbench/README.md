@@ -1,7 +1,7 @@
 # Sample-room workbench
 
 ## Pictures
-`node workbench/route-check.mjs <sheet> [--map=<file>]` checks a joined route: every room camera reachable on foot from the start, and the method 2 lightmap size at quality full and low.
+`node workbench/route-check.mjs <sheet> [--map=<file>]` checks a joined route: every room camera reachable on foot from the start, every walkable spot able to walk back to the start, each room's ports joined inside the room, and the method 2 lightmap size at quality full and low. Points are 0.25 m apart: passages under about 0.7 m clear may be reported closed, and with a cell size that is not a multiple of 0.25 m a narrow pit may be missed (it prints a warning).
 `node workbench/shots.mjs <sheet> --stage=final --out=<name>` writes `workbench/out/<name>.png`
 (render left, benchmark right, frame time in the footer).
 

@@ -5,6 +5,8 @@
 //   3. the method 2 lightmap fits (texels x 128 rays within the bake limit) at quality "full" and "low".
 //   node workbench/route-check.mjs <sheet> [--map=<file>]   exit 1 when 1 or 2 fails, or even "low" does not fit
 // Limit: points are 0.25 m apart, so a passage narrower than about 0.7 m clear may be reported closed even when the body fits.
+// Limit: points line up with the cells only when the cell size is a multiple of 0.25 m (it says so otherwise); with any other size a pit
+// or ledge a little wider than the body can fall between points and be missed (example: cells of 0.36 m, a pit two cells wide).
 // --map writes a top-down text map: "." floor, "*" under a skylight, "S" the start.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,6 +79,7 @@ if (!seeds.length) { console.log('the start camera "main" cannot walk to any poi
 const dist = reach(seeds);
 if (dist.size < 2) { console.log('the start camera "main" has nowhere to walk'); process.exit(1); }
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
+if (Math.abs(u / h - Math.round(u / h)) > 1e-9) console.log(`  WARNING: cell size ${u} m is not a multiple of ${h} m, so a pit or ledge a little wider than the body may be missed`);
 // 2b. walk back: points from which the start can be reached (the same edges, followed backwards)
 const home = near(main.x, main.z).filter((n) => dist.has(n) && walks(...pos(n), main.x, main.z));
 const back = new Set(home), queue = [...home];
