@@ -60,14 +60,15 @@ function reach(seeds, box = [0, 0, W, D]) {
   }
   return seen;
 }
-// a camera stands where the body fits; it joins the graph through the points within 0.4 m that the mover walks to or from
-const near = (x, z) => { const out = []; for (let n = 0; n < free.length; n++) if (free[n]) { const [px, pz] = pos(n); if (Math.hypot(px - x, pz - z) <= 0.4) out.push(n); } return out; };
+// a camera stands where the body fits; it joins the graph through the points within h (any spot has one within h/sqrt 2) that the mover walks to or from
+const near = (x, z) => { const out = []; for (let n = 0; n < free.length; n++) if (free[n]) { const [px, pz] = pos(n); if (Math.hypot(px - x, pz - z) <= h) out.push(n); } return out; };
 const camPoint = (c) => ({ x: c.pos[0], z: c.pos[2], ok: c.pos[0] >= 0 && c.pos[2] >= 0 && c.pos[0] < W * u && c.pos[2] < D * u && freeAt(c.pos[0], c.pos[2]) });
 
 // 1. cameras
 const main = camPoint(room.cameras.main);
 if (!main.ok) { console.log('the start camera "main" is not on free floor inside the grid'); process.exit(1); }
 const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, ...pos(n)));
+if (!seeds.length) { console.log('the start camera "main" cannot walk to any point of the walk graph'); process.exit(1); }
 const dist = reach(seeds);
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
 // 2b. walk back: points from which the start can be reached (the same edges, followed backwards)
