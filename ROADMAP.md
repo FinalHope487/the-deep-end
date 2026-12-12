@@ -92,11 +92,11 @@
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
-### [next] 長路線試作：長主線＋環路＋支線，測流動性（user，2026-12-12）
-**具體細節**：三間示範房（`joined-demo`，全程約 35 公尺）只測得出畫面美感。user 選了這種試作（`DECISIONS.md` 2026-12-12）。限制：光照貼圖最大 1024×2048、8 百萬條光線連結（`workbench/js/kit/lightmap.js`），全場最多 16 盞燈（`workbench/js/kit/lamp-math.js`），房間只能平移相接、不能旋轉。
-**怎麼做**：約 6～8 間新房間檔加一份接觸表設定，用 `assembly` 接成主線＋一個環路＋兩條死路；窄暗走道與大亮廳交替，每個出口先看到下一間的一角光，死路盡頭放值得拍的景。照 `docs/handoff/keep-walking-trials-2026-11-17.md` 的共通形狀：只問 user 一句話，最多兩輪。先烘一次確認沒撞上光照貼圖上限，撞上就拆兩段。
-**會改變什麼**：只新增 `workbench/rooms/` 與 `workbench/sheets/` 的檔。不動遊戲本體。
-**做後回退代價**：刪檔，低。
+### [next] 長路線試作：佈置九間房的內部（user，2026-12-12）
+**具體細節**：骨架已做（Opus）：`workbench/sheets/long-route.json` 接九間 `workbench/rooms/route-*.room.json`，主線 112 公尺、全走約 240 公尺，有環路與兩條死路，烘光照（方法 2）在 full 畫質剛好放得下。剩下的是每間房的內部：水、階梯、柱子、拍照點。
+**怎麼做**：Sonnet 規劃與施工、ChatGPT 審查，照 `docs/handoff/long-route-trial-2026-12-12.md`。每間做完跑 `node workbench/route-check.mjs long-route`。
+**會改變什麼**：只改 `route-*.room.json` 的內部。房間大小、連接口、關鍵天窗不動。
+**做後回退代價**：`git revert`，低。
 
 ### [now] 清掉 `feel-check.mjs` 裡測實作細節的測試，驗證只跑受影響範圍（user，2026-12-12）
 **具體細節**：user 質疑跑了哪些測試、為什麼寫特定測試。查證與已拍板的決定在 `DECISIONS.md` 2026-12-12 那一行。`workbench/feel-check.mjs` 還有約 80 處對 `main.js`、`water.js`、`finish.js` 等原始碼做 `includes(...)`、`.test(src)` 的字串比對測試；本輪只刪了 `shadowLift` shader 與 uniform、`main.js` 區域光場、`lampSamples` 呼叫數三處。
