@@ -10,6 +10,3 @@ user 答得不清楚時，刪掉原題，把未決的問題點寫成新的問題
 規則見 `docs/procedures/questions.md`。
 
 ---
-
-## 只用預做房間接起來，流動性夠嗎？
-三間示範房接好了（`node workbench/serve.mjs`，網址 `index.html?sheet=joined-demo&panel=1`）。走過才知道要不要加隨機生成。
