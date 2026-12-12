@@ -10,6 +10,3 @@ user 答得不清楚時，刪掉原題，把未決的問題點寫成新的問題
 規則見 `docs/procedures/questions.md`。
 
 ---
-
-### 要把「開工檢查 kit 新版」的逾時風險回報給 collab-kit-init 嗎？
-`tools/hooks/collab_hook.py:763-777` 先把待答題記為「已列給 user」，再連網查新版，最後才輸出。網路和機器都很慢、超過 hook 的 10 秒上限時，那一次開工會看不到待答題，結束時也不會再提醒。這是 kit 的檔，在本專案改會被重裝蓋掉。
