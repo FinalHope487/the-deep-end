@@ -85,18 +85,13 @@
 | 12 下沉泳池＋19 水井（泳池不需新物件：高台、較低的第二水體、樓梯；水井是地板洞加 `depth`，格式 2，最深 20 m）。看：`?sheet=pool-shaft`，鏡頭 `pool-dry`、`pool-wet`、`shaft-dry`、`shaft-wet` | 2026-12-10 | `553b553` | feel-check 956/956；原有 33 張畫面逐像素不變；ChatGPT 三輪審查後 PASS；示範房放在新房間（不改元件展示房）、0.5 m 格；載入約 17 秒（光照方法 1） |
 | 36 磁磚光澤（磁磚反射房間的亮開口：牆上開口、通到外面的窗列、天窗；鍵 `gloss` 0–5、`glossRoughness`，放飾面或 material 預設，預設關；只在格式 2，元件不反射。看：`?sheet=gloss-demo&camera=gloss-dry&panel=1`、`gloss-strong`；對照 `workbench/out/item36-strong-vs-ppool12.png`，本機） | 2026-12-11 | `68f1627`、`e2d9bcc` | feel-check 1007/1007；抽 12 張舊畫面逐像素比對，11 張不變（方法 2 那張未改程式也會變）；四種光照方法高低畫質都能編譯；ChatGPT 三輪審查後 DONE；沒有遮擋（柱子擋不住窗的反光）；幀時間差在雜訊內，手機未量；gloss 1 以下亮度追不上 `ppool12`，所以上限放到 5 |
 | 16 曲牆、斜牆（格式 2 物件 `wallPath`：中心線的點與每段 `bulge`、厚度、高度、端頭 `flat`／`round`；首尾同點＝環牆。網格、光照的實心判斷、碰撞讀同一個外形）。看：`?sheet=wall-paths`，相機 `paths-dry`、`paths-wet`、`pool12`；並排圖 `workbench/out/item16-vs-pool12.png` | 2026-12-11 | `44a580a` | feel-check 1044/1044（新增 33 項）；原有 9 張畫面逐像素不變；ChatGPT 審查三輪後 DONE；m1、m2、m3、legacy、低畫質都載入無錯；方法 2 曲面有三角形色塊（見 `ROADMAP/later.md`）；legacy 光線步長 0.3 m，薄於 0.6 m 的牆可能漏光 |
+| 長路線試作：九間房佈置好（水、階梯、柱、欄杆、各一台 `<房>-photo` 相機）。走看：`node workbench/serve.mjs`，網址 `index.html?sheet=long-route&panel=1`，全部至少走兩遍，回答一句：「走這條路線時，你有沒有想看下一間、有沒有自己走進支線？」 | 2026-12-12 | `c7ee6b9`..`d3ed191` | `route-check` exit 0；走得到的點都走得回起點；燈 5/16；ChatGPT 審查一輪（浮空燈球已修）；烘光照（方法 2）full 超限，本路線用 low 畫質；手機未量，外觀只由 user 驗收 |
 
 ## 待辦項目
 
 <!-- 條目照本檔開頭的格式。做完的移到上面〈已做完，等 user 驗收〉。 -->
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
-
-### [next] 長路線試作：佈置九間房的內部（user，2026-12-12）
-**具體細節**：骨架已做（Opus）：`workbench/sheets/long-route.json` 接九間 `workbench/rooms/route-*.room.json`，主線 112 公尺、全走約 240 公尺，有環路與兩條死路，烘光照（方法 2）在 full 畫質剛好放得下。剩下的是每間房的內部：水、階梯、柱子、拍照點。
-**怎麼做**：Sonnet 規劃與施工、ChatGPT 審查，照 `docs/handoff/long-route-trial-2026-12-12.md`。每間做完跑 `node workbench/route-check.mjs long-route`。
-**會改變什麼**：只改 `route-*.room.json` 的內部。房間大小、連接口、關鍵天窗不動。
-**做後回退代價**：`git revert`，低。
 
 ### [now] 清掉 `feel-check.mjs` 裡測實作細節的測試，驗證只跑受影響範圍（user，2026-12-12）
 **具體細節**：user 質疑跑了哪些測試、為什麼寫特定測試。查證與已拍板的決定在 `DECISIONS.md` 2026-12-12 那一行。`workbench/feel-check.mjs` 還有約 80 處對 `main.js`、`water.js`、`finish.js` 等原始碼做 `includes(...)`、`.test(src)` 的字串比對測試；本輪只刪了 `shadowLift` shader 與 uniform、`main.js` 區域光場、`lampSamples` 呼叫數三處。
