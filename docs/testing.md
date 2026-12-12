@@ -1,10 +1,40 @@
-# Test Policy
+# 測試選擇與退場
 
-This file defines resident guard tests, one-time acceptance tests and retained phase tests.
+## 先決定跑到哪裡就停
 
-`AGENTS.md` uses this file for test scope and run commands.
+先看本輪完整 diff（含新增檔），說出「這處改動可能讓哪個可觀察結果出錯」。沿實際依賴找消費者，選能抓到錯誤的最小入口。混合改動取聯集、去重。只改測試時，從測試往使用它的案例追，別把它匯入的產品模組當成也被修改。下表列的是停止條件。
 
-The decision record is `docs/decisions/2026-10-31-resident-guard-tests.md`.
+| 改動 | 驗到這裡就停 | 不要順手跑 |
+|---|---|---|
+| 只改說明、註解，無執行差異 | T0，`git diff --check` 與相關文件檢查 | 任何行為測試、建置 |
+| 只改測試案例、斷言、預期值或案例專用資料 | 跑新增或改動的案例，確認有被選中、執行且結果正確。改名要核對篩選器。改斷言要能說明會抓到哪個錯誤 | 同模組其他案例、被測產品的全部消費端、其他層 |
+| 只改測試共用 helper、fixture、setup | 只跑直接與間接使用它的案例。若會改共享狀態或順序，合跑受影響的組 | 沒用到它的組、其他環境 |
+| 只改測試探索、篩選、runner 或測試指令 | 核對入選清單、數量及排除項。只變選取時用清單或代表例確認；改執行語意時跑所有受影響的組，核對失敗會傳出非零退出碼 | 不受設定控制的套件、發布建置 |
+| 只移除或合併測試 | 依下節核對保護範圍、入口與殘留引用，執行替代案例。純刪過期案例且無共用變更時只核對剩餘清單 | 為湊回舊數量重跑整套 |
+| 產品程式、執行設定、正式資料或建置輸入也變了 | 依 `docs/procedures/verification.md` T1–T3 加入受影響的行為、契約與消費端 | 以「有改測試」縮掉產品驗證，或因檔名含 test 就當成測試專用資料 |
+
+- 只有全域影響或沿依賴追查仍無法界定才升 T4。先列出追過的依賴、未知範圍與為何小集合抓不到。單一入口不能切分時只跑該入口，說明限制；不得擴到別套。另有 user 明示或階段驗收要求時照指定範圍。
+- 失敗後只重跑失敗案例與修法新影響的案例。已通過且相關輸入、環境未變的證據沿用到 commit / push。任務收尾、時間充裕、測試很多都不構成擴跑理由。必要案例漏選、跳過或失敗不能算通過。
+
+## 本專案的最小入口
+
+| 觸發條件 | 入口與邊界 |
+|---|---|
+| 遊戲常駐 Node 案例或受保護的行為變動 | 單案入口例如 `node --test --test-name-pattern="N22:" tests/unit/save.test.mjs`。整檔受影響就省略名稱篩選。只有整層受影響才跑 `npm run test:unit`。該指令已指定檔案，尾接檔名不會縮小範圍 |
+| 只改發布版 Chromium 案例，或影響 v1 單檔啟動與輸入 | `npm run test:e2e`，已自建暫存版。不要再跑 `npm run build` 或額外跑 Node。建置本身的案例也只用測試自己的暫存輸出 |
+| 兩層常駐防護全部受影響 | `npm run test:fast`（`npm test` 同義）。只影響部分 Node 加 Chromium 時分別聚焦。這兩個別名都不含工作臺、階段測試或 v2 真瀏覽器驗收 |
+| 工作臺碰撞、房間解析、預設值契約、主程式、面板、水與光照行為，或修改 feel-check 案例 | `node workbench/feel-check.mjs` 目前沒有案例篩選，只跑此入口一次。互動或外觀另取該情境操作或截圖證據。純調色、手感或構圖未動上述契約時只驗該畫面或操作 |
+| 工作臺特定流程或對應測試變動 | 只選命中的入口。伺服器存取用 `node workbench/serve-check.mjs`，視窗縮放用 `node workbench/resize-check.mjs`，點燈陰影用 `node workbench/shadow-check.mjs`，串接路線可達性與光照貼圖大小用 `node workbench/route-check.mjs <sheet>`。不成套連跑，不連帶跑遊戲 |
+| 階段規格要求的驗收或改動影響保留的階段目標 | 依下方 Phase Tests 用對應的 `npm run test:p0` 或 `npm run test:p1`。目前依 `STATE.md` 暫停，不為一般工作重啟。v2 真 Worker 只依下方觸發條件驗收 |
+
+## 哪些測試值得寫與保留
+
+- 核心運算、碰撞邊界、存檔往返、狀態轉移、錯誤復原測公開結果與不變量。新契約先證明能失敗，修缺陷先重現再轉綠；已有案例能重現就沿用。重構只補缺少的保護。外部接線只在真邊界留必要的契約或煙霧測試。
+- 不為每個房間、種子、預設或 bug 複製同一斷言。禁止以原始碼字串、shader 排列、私有呼叫次數、巨量 mock 或複製實作當答案。明定的匯入禁令可直接檢查依賴邊界。視覺喜好、手感數字與探索原型留一次性證據，不鎖成快照。元件展示仍需依 `docs/components-plan.md` 驗碰撞，可共用案例。
+- 每次增改測試先查現有覆蓋，指出新增能獨立抓到的失敗與保留期限。優先擴充共用不變量。一次性驗收通過後移除腳本，保留結果。只在特定流程有價值的慢測試獨立按需執行，不掛進預設測試或建置。遊戲常駐另須符合下方四項條件。改變常駐防護的判定邏輯時，只對變動的故障做下方 Mutation Validation；改名、排版不重做。
+- 新增常跑案例、同一入口可比實測時間持續上升、超出下方預算或功能退役時，檢視該入口。用既有日誌對照相同環境、範圍與耗時，分清建置、啟動和案例成本。缺資料就從下次必要執行開始記，不為盤點重跑全套。
+- 逐條對照「仍有效的契約 → 唯一能抓的故障 → 成本」。先刪失效目標與無效斷言，合併重複覆蓋，保留不同邊界。能下移就用低成本測試重現同一故障，保留必要的真實接線。仍有獨立價值但不必常跑的改為條件觸發，寫明入口與觸發條件。只拆檔或參數化而仍執行所有資料列，不算減少執行量。
+- 退場前列出移除理由、替代案例或目標失效依據、失去的覆蓋；替代案例須證明能抓到同一故障。同步更新指令、清單與數量，記錄相關結果和可比耗時。禁止因慢、紅燈或數量多直接刪除、永久 skip、放寬斷言或加大 timeout。有效核心保護不能消失。階段測試優先遵守下方移交與刪除限制。
 
 ## Resident Guard Criteria
 
@@ -50,15 +80,6 @@ Do not describe these unit tests as a substitute for real browser Worker activat
 
 ## Run Commands and Limits
 
-Run the resident suite before each commit:
-
-    npm run test:fast
-
-The command runs:
-
-    npm run test:unit
-    npm run test:e2e
-
 The limits include process startup, build time, and browser startup.
 
 | Command | Maximum wall-clock time |
@@ -67,15 +88,13 @@ The limits include process startup, build time, and browser startup.
 | `npm run test:e2e` | 35 seconds |
 | `npm run test:fast` | 60 seconds |
 
-The expected result is:
+Only for a full resident run, expect:
 
 - Node: nine passed, zero failed, zero skipped.
 - Chromium: one passed, zero failed, zero skipped.
 - Total: ten tests.
 
 For a commit that changes code or behavior covered by a retained phase test, run every affected retained test through its official acceptance command before the commit. Do not commit when a required test fails or has not run.
-
-Before push, confirm that the last green `test:fast` run covers the final source state. Confirm that every affected retained phase test ran after the last code or behavior change that could affect its guarded goal. Run a test again if its evidence is stale. Do not push with a failed or unrun required test. Record actual commands, results and elapsed times. Complete any review the project requires before push. Do not run unrelated slow tests solely for the push.
 
 Do not increase a timeout to hide slow tests.
 
@@ -226,7 +245,7 @@ A killed mutation proves sensitivity to that fault. It does not prove full cover
 
 The initial consolidation uses ten mutations, M01-M10.
 
-Future commits run the resident suite. They do not repeat all mutations unless a guard changes.
+When a resident guard changes, validate only its affected faults. Do not repeat the initial audit for unrelated changes.
 
 ## Safe Release Build Testing
 
@@ -270,7 +289,7 @@ Do not claim that a timeout alone proves either cause.
 
 If a test uses an API that does not exist, report the exact error.
 
-Do not skip a resident guard.
+Do not skip a selected resident guard.
 
 Do not change production code to make a test consolidation pass.
 
@@ -305,11 +324,11 @@ Report the commands and actual outputs.
 
 Report pass, fail, and skip counts.
 
-Record the three wall-clock measurements.
+Record wall-clock time for commands actually run.
 
-Record mutation results and the clean source check.
+For mutation audits, record results and the clean source check.
 
-Record deleted test files and the retained inventory.
+When retiring tests, record deletions and the retained inventory.
 
 Do not report a test as passed unless it ran.
 

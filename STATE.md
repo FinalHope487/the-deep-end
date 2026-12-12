@@ -59,10 +59,11 @@
 | `DESIGN.md` | 人、agent | 涉及 UI、UX、樣式、版面或視覺元件時先讀 |
 | `docs/handoff/` | agent | 被委派該里程碑時 |
 | `workbench/README.md` | 人、agent | 操作工作臺時 |
-| `docs/testing.md`、`docs/project-rules.md` | agent | 只在動到 `workbench/` 以外的程式時 |
+| `docs/testing.md` | agent | 選測試、寫測試或淘汰測試時，含工作臺 |
+| `docs/project-rules.md` | agent | 查專案工具、環境與授權時 |
 | `docs/process-slimming.md` | 人、agent | 要把這套結構搬到範本時 |
 | `archive/` | 無 | 不是現行文件 |
 
 ## 測試
 
-工作臺：`node workbench/feel-check.mjs`。遊戲本體：見 `docs/testing.md`。
+先讀 `docs/testing.md` 開頭的選測表與最小入口。只改測試程式碼時，驗到受影響的案例就停。commit、push 不加跑。

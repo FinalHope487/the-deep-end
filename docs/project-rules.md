@@ -13,11 +13,7 @@
 
 ## 驗證指令
 
-| 層 | 指令 | 說明 |
-|---|---|---|
-| 內層 | `npm run test:unit` | 7 個檔案、9 條核心防護，實測上限 15 秒 |
-| user 層 | `npm run test:e2e` | 1 條真 Chromium 發布版防護；使用專用暫存輸出，上限 35 秒 |
-| commit 前 | `npm run test:fast` | 執行上述兩層，完整上限 60 秒；一次性驗收另依功能風險執行 |
+選測、入口與時間上限見 `docs/testing.md`。Pages 工作流在推送 main 時自動建置，沒有測試步驟。
 
 - 真依賴：Three.js 走 jsDelivr CDN（測試需要網路）；Chromium 用 GPU（`--use-angle=d3d11`）
 - 替身：中階手機用「390×844、DPR 3、觸控、CPU 降速 4 倍」近似；實機 60fps 由 user 人工驗收
