@@ -1,6 +1,7 @@
 # Sample-room workbench
 
 ## Pictures
+`node workbench/route-check.mjs <sheet> [--map=<file>]` checks a joined route: every room camera reachable on foot from the start, and the method 2 lightmap size at quality full and low.
 `node workbench/shots.mjs <sheet> --stage=final --out=<name>` writes `workbench/out/<name>.png`
 (render left, benchmark right, frame time in the footer).
 
