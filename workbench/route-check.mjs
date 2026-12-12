@@ -71,7 +71,8 @@ const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, ...pos(n)
 const dist = reach(seeds);
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
 // 2b. walk back: points from which the start can be reached (the same edges, followed backwards)
-const back = new Set(seeds), queue = [...seeds];
+const home = near(main.x, main.z).filter((n) => dist.has(n) && walks(...pos(n), main.x, main.z));
+const back = new Set(home), queue = [...home];
 for (let i = 0; i < queue.length; i++) {
   const b = queue[i], bx = b % NX, bz = Math.floor(b / NX);
   for (const [dx, dz] of NB) {
