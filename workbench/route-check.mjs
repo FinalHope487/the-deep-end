@@ -3,6 +3,7 @@
 //   2. inside every room, each port can be walked to from each other port without leaving the room (a loop stays a loop);
 //   3. the method 2 lightmap fits (texels x 128 rays within the bake limit) at quality "full" and "low".
 //   node workbench/route-check.mjs <sheet> [--map=<file>]   exit 1 when 1 or 2 fails, or even "low" does not fit
+// Limit: points are 0.25 m apart, so a passage narrower than about 0.7 m clear may be reported closed even when the body fits.
 // --map writes a top-down text map: "." floor, "*" under a skylight, "S" the start.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,7 +74,7 @@ for (const [cam, c] of Object.entries(room.cameras)) {
   const via = p.ok ? near(p.x, p.z).filter((n) => dist.has(n) && walks(...pos(n), p.x, p.z)) : [];
   const m = via.length ? Math.min(...via.map((n) => dist.get(n))) : undefined;
   if (m === undefined) bad = true;
-  console.log(`  ${cam.padEnd(20)} ${!p.ok ? 'NOT ON FREE FLOOR INSIDE THE GRID' : m === undefined ? 'NOT REACHABLE' : `about ${Math.round(m)} m from the start (shortest)`}`);
+  console.log(`  ${cam.padEnd(20)} ${!p.ok ? 'NOT ON FREE FLOOR INSIDE THE GRID' : m === undefined ? 'NOT REACHABLE' : `about ${Math.round(m)} m from the start`}`);
 }
 
 // 2. port to port inside each room: from any free point in one doorway to any free point in the other, both ways, without leaving the room.
