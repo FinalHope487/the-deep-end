@@ -95,10 +95,10 @@
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
 ### [next] 工作臺測試改驗渲染結果，盤點重複的房間處理成本
-**具體細節**：`workbench/feel-check.mjs` 的 fog、caustics、gloss 等檢查鎖住 shader 字串。房間解析、水面、表面分類和三角形檢查各自遍歷房間，尚無可比耗時。
-**怎麼做**：獨立委派退場專責 agent，依 `docs/test-retirement.md` 先證明替代檢查能抓到同一故障再移除字串斷言。下次必要執行時分段計時。只有重複準備確實耗時且資料不會互相污染，才共用解析結果。
-**會改變什麼**：保留各自的行為與邊界防護，避免只因掃過同一批房間就刪案。
-**做後回退代價**：還原對應檢查與資料準備步驟。
+**具體細節**：`workbench/feel-check.mjs` 裡混在 shader 字串斷言中的資料接線（fog、gloss、corner shade）2026-12-13 已改驗實際物件。剩下的 fog、caustics、gloss、layer views、corner shade 字串斷言驗的是 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。同日取樣：整支約 545 秒，房間解析 0.5 秒、建表面 5.8 秒，不做解析結果共用。
+**怎麼做**：要退掉剩下的字串斷言，先有真實渲染的檢查（開瀏覽器比像素），再依 `docs/test-retirement.md` 證明抓得到同一故障。
+**會改變什麼**：需要在 Node 之外另開一個渲染檢查入口。
+**做後回退代價**：還原對應檢查。
 
 ### [next] Small trials for the reasons to keep walking, and the photo purpose
 **具體細節**：The user chose four things to test in the workbench: the pull of the next room, the feel of movement in water, sound, and a reward at dead ends and branches. The player's purpose is to find a good view and take a photo (`DECISIONS.md`, 2026-11-17). These trials have no item number in `docs/components-plan.md`; the user did not ask to add them.

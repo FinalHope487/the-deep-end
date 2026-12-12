@@ -1879,12 +1879,19 @@ const rayHit = (m, o, d, tmax) => {
     report('fog', 'without fog the shader strings and uniforms are untouched', JSON.stringify(m) === before); }
   { const m = mock(); applyRoomFog(m, rad, '#include <project_vertex>', 'mvPosition.xyz');
     const fi = m.fragmentShader.indexOf('roomFogAmount'), ci = m.fragmentShader.indexOf('#include <colorspace_fragment>');
-    report('fog', 'radial fog uses the length of a view vector, the mix comes after the colour space chunk, every old chunk and uniform stays', m.fragmentShader.includes('length(vRoomFogView)') && !m.vertexShader.includes('vRoomFogDepth') && ci >= 0 && fi > ci && m.fragmentShader.includes('#include <tonemapping_fragment>') && m.vertexShader.includes('#include <project_vertex>') && m.uniforms.existing.value === 123 && m.uniforms.uRoomFogStrength === rad.uniforms.uRoomFogStrength);
+    report('fog', 'radial fog uses the length of a view vector, the mix comes after the colour space chunk, every old chunk stays', m.fragmentShader.includes('length(vRoomFogView)') && !m.vertexShader.includes('vRoomFogDepth') && ci >= 0 && fi > ci && m.fragmentShader.includes('#include <tonemapping_fragment>') && m.vertexShader.includes('#include <project_vertex>'));
     report('fog', 'the fog mix is premultiplied: the colour is scaled by the fragment alpha', m.fragmentShader.includes('uRoomFogColor * gl_FragColor.a')); }
   { const m = mock(); applyRoomFog(m, dep, '#include <project_vertex>', 'mvPosition.xyz');
     report('fog', 'depth fog uses a scalar varying interpolated signed (no max in the vertex shader), clamps it per fragment and has no length()', m.fragmentShader.includes('max(vRoomFogDepth, 0.0)') && !m.fragmentShader.includes('length(') && !m.vertexShader.includes('vRoomFogView') && m.vertexShader.includes('vRoomFogDepth = -(mvPosition.xyz).z;') && !m.vertexShader.includes('max(')); }
-  { const a = mock(), b = mock(); applyRoomFog(a, rad, '#include <project_vertex>', 'mvPosition.xyz'); applyRoomFog(b, rad, '#include <project_vertex>', 'x');
-    report('fog', 'two materials share one strength uniform object', a.uniforms.uRoomFogStrength === b.uniforms.uRoomFogStrength); }
+  { const bound = (mode) => { const want = { color: [0.3, 0.5, 0.7], near: 3, far: 11, strength: 0.6, mode }, config = structuredClone(want); // its own values: earlier checks handed the shared FOG to the product
+      const fog = createRoomFog(config), sh = mock(), existing = sh.uniforms.existing; // a fresh runtime: its first patch is under test too
+      applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
+      const u = sh.uniforms; // read after the patch: what the renderer is handed
+      return u.existing === existing && existing.value === 123 && Object.keys(fog.uniforms).every((k) => u[k] === fog.uniforms[k]) && JSON.stringify(u.uRoomFogColor?.value) === JSON.stringify(want.color) && u.uRoomFogNear?.value === want.near && u.uRoomFogFar?.value === want.far && u.uRoomFogStrength?.value === want.strength; };
+    report('fog', 'both fog modes bind the configured uniforms and keep the ones already there', bound('radial') && bound('depth')); }
+  { const f = createRoomFog(FOG), a = mock(), b = mock(); applyRoomFog(a, f, '#include <project_vertex>', 'mvPosition.xyz'); applyRoomFog(b, f, '#include <project_vertex>', 'x');
+    const both = (v) => [a, b].every((sh) => sh.uniforms.uRoomFogStrength.value === v), before = both(FOG.strength), during = withoutRoomFog(f, () => both(0));
+    report('fog', 'two materials switch their fog off and back on together', before && during && both(FOG.strength)); }
   for (const [name, mut] of [['a missing vertex anchor', (m) => { m.vertexShader = 'void main() {}'; }], ['a duplicated vertex anchor', (m) => { m.vertexShader += '\n#include <project_vertex>'; }], ['a missing fragment anchor', (m) => { m.fragmentShader = 'void main() {}'; }], ['a duplicated fragment anchor', (m) => { m.fragmentShader += '\n#include <colorspace_fragment>'; }]]) {
     const m = mock(); mut(m); const before = JSON.stringify(m); let msg = null; try { applyRoomFog(m, createRoomFog(FOG), '#include <project_vertex>', 'mvPosition.xyz'); } catch (e) { msg = e.message; }
     report('fog', `${name} stops with a clear error and leaves the shader untouched`, msg !== null && msg.includes('expected exactly one shader anchor') && JSON.stringify(m) === before, msg || 'no error'); }
@@ -2862,11 +2869,13 @@ const waterRig = await (async () => {
   report('gloss', 'per vertex: the finish value wins (an explicit 0 too), the preset fills the rest, nothing leaks between finishes', mixed.gloss?.length === n2 && mixed.glossRough?.length === n2 && mixed.finish.every((f, i) => mixed.gloss[i] === want(f)[0] && mixed.glossRough[i] === want(f)[1]) && mixed.idx.length === none.idx.length, `${n2} vertices`);
   const plain = JSON.parse(src); delete plain.format; plain.objects = plain.objects.filter((o) => !['finish', 'band', 'rim'].includes(o.type));
   report('gloss', 'a format 1 room gets no gloss', !buildSurfaces(parseRoom(JSON.stringify(plain)), { ...fmat, gloss: 0.6 }).gloss, '');
-  const V3 = class { constructor(...a) { this.a = a; } };
   const shader = () => ({ uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_fragment_end>' });
-  const full = shader(); glossPatch(full, rects, true, { Vector3: V3 });
-  report('gloss', 'the patch adds 5 uniform arrays of the rectangle count, the parallel-ray and behind-the-plane guards, the grout mask, and the stretch in the full form', ['glossC', 'glossA', 'glossB', 'glossN', 'glossL'].every((k) => full.uniforms[k].value.length === 8) && full.fragmentShader.includes('#define GLOSS_N 8') && full.fragmentShader.includes('abs(rn) < 1e-3') && full.fragmentShader.includes('if (gt <= 0.0) continue;') && full.fragmentShader.includes('max(abs(rn), 0.2)') && full.fragmentShader.includes('* tileM;'), '');
-  const lowSh = shader(); glossPatch(lowSh, low, false, { Vector3: V3 });
+  const wantFull = structuredClone(rects), wantLow = structuredClone(low); // taken before the patch can touch them
+  const full = shader(); glossPatch(full, rects, true, THREE);
+  report('gloss', 'the patch has the parallel-ray and behind-the-plane guards, the grout mask, and the stretch in the full form', full.fragmentShader.includes('#define GLOSS_N 8') && full.fragmentShader.includes('abs(rn) < 1e-3') && full.fragmentShader.includes('if (gt <= 0.0) continue;') && full.fragmentShader.includes('max(abs(rn), 0.2)') && full.fragmentShader.includes('* tileM;'), '');
+  const lowSh = shader(); glossPatch(lowSh, low, false, THREE);
+  const boundRects = (sh, want) => [['glossC', 'c'], ['glossA', 'a'], ['glossB', 'b'], ['glossN', 'n'], ['glossL', 'L']].every(([u, k]) => { const v = sh.uniforms[u]?.value; return Array.isArray(v) && v.length === want.length && want.every((r, i) => v[i]?.isVector3 === true && v[i].toArray().every((n, j) => Math.abs(n - r[k][j]) < 1e-9)); }); // walk `want`: every() on v would skip holes
+  report('gloss', 'the full and low forms bind every bright rectangle with its centre, axes, normal and radiance', wantFull.length === 8 && boundRects(full, wantFull) && boundRects(lowSh, wantLow), '');
   report('gloss', 'the low form has no stretch', !lowSh.fragmentShader.includes('max(abs(rn), 0.2)') && lowSh.fragmentShader.includes('#define GLOSS_N 4'), '');
   const withCol = JSON.parse(src); withCol.objects.push({ type: 'column', shape: 'square', center: [2, 6], height: 2, baseSize: 0.7, topSize: 0.7 });
   const cs = buildSurfaces(parseRoom(JSON.stringify(withCol)), { ...fmat, gloss: 0.6, componentFinish: { column: 'wall' } });
@@ -3048,8 +3057,12 @@ const waterRig = await (async () => {
   report('lamp2', 'the new light keys and their defaults', key('lampGain').default === 1 && key('lampGain').max === 8 && key('lampShadowSize').default === 512 && key('lampGloss').default === false && key('cornerShade').default === 0 && key('cornerRadius').default === 0.35, '');
   const { createCornerShade } = await import('./js/kit/corner-shade.js');
   const cs = createCornerShade(null, new THREE.PerspectiveCamera(), new THREE.Vector2(8, 8), new THREE.BufferGeometry()), anchor = 'diffuseColor.rgb * vInd;';
-  const patched = (fragmentShader) => { const sh = { fragmentShader, uniforms: {} }; try { cs.patch(sh); return sh.fragmentShader; } catch (e) { return `error: ${e.message}`; } };
-  report('lamp2', 'corner shade patch: a missing or repeated anchor is an error, a single one is shaded', ['x', anchor + anchor].every((f) => patched(f).startsWith('error: corner shade: the shader does not have exactly one')) && ((out) => out.includes('float cornerShade()') && out.includes('diffuseColor.rgb * vInd * cornerShade();'))(patched(`#include <common>\n${anchor}`)), patched('x'));
+  const refusal = (fragmentShader) => { try { cs.patch({ fragmentShader, uniforms: {} }); return ''; } catch (e) { return e.message; } };
+  report('lamp2', 'corner shade patch: a missing or repeated anchor is an error', ['x', anchor + anchor].every((f) => refusal(f).startsWith('corner shade: the shader does not have exactly one')), refusal('x'));
+  const existing = { value: 123 }, shaded = { fragmentShader: `#include <common>\n${anchor}`, uniforms: { existing } }; cs.patch(shaded);
+  const used = ['csDepth', 'csSize', 'csNear', 'csFar', 'csScale', 'csEye', 'csStrength', 'csRadius']; // what cornerShade() reads
+  report('lamp2', 'corner shade patch binds its live uniforms and keeps the ones already there', shaded.uniforms.existing === existing && existing.value === 123 && used.every((k) => cs.uniforms[k] !== undefined && shaded.uniforms[k] === cs.uniforms[k]), '');
+  report('lamp2', 'corner shade patch: a single anchor gets the shade on the ambient term', shaded.fragmentShader.includes('float cornerShade()') && shaded.fragmentShader.includes('diffuseColor.rgb * vInd * cornerShade();'), '');
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
