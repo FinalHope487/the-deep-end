@@ -37,7 +37,8 @@ const free = new Uint8Array(NX * NZ);
 for (let n = 0; n < free.length; n++) free[n] = freeAt(...pos(n)) ? 1 : 0;
 function walks(x0, z0, x1, z1) {
   const sim = createSim(initialState(world, x0, z0, ground(x0, z0) + feel.eyeHeight, Math.atan2(-(x1 - x0), -(z1 - z0)), 0));
-  for (let t = 0; t < 0.6; t += 0.02) {
+  const limit = 0.3 + 2 * Math.hypot(x1 - x0, z1 - z0) / feel.walkSpeed; // twice the walking time plus the start-up, at any cell size
+  for (let t = 0; t < limit; t += 0.02) {
     advance(sim, { moveX: 0, moveZ: 1, lookDX: 0, lookDY: 0, run: false }, feel, world, 0.02);
     if (Math.hypot(sim.state.x - x1, sim.state.z - z1) < 0.05) return true;
   }
