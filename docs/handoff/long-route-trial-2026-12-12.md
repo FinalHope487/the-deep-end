@@ -54,7 +54,7 @@ Dress each room inside its footprint, one room per step. Follow its role. Use on
 
 After each room:
 
-1. `node workbench/route-check.mjs long-route`. Exit 0 required: every camera stands free and is reachable, every room passable port to port both ways, lightmap `low` fits. Keep every walkway at least 0.75 m clear: the check may report narrower ones closed.
+1. `node workbench/route-check.mjs long-route`. Exit 0 required: every camera stands free and is reachable, every room passable port to port both ways, every point you can reach has a way back to the start, lightmap `low` fits. Keep every walkway at least 0.75 m clear: the check may report narrower ones closed.
 2. If lightmap `full` reports TOO BIG, keep going: write in the report "this route bakes method 2 at quality low". Do not shrink the skeleton.
 3. Look at the room in the viewer: `node workbench/serve.mjs`, then `index.html?sheet=long-route&camera=<room>-main`.
 4. `node workbench/feel-check.mjs` only if you changed anything outside `workbench/rooms/` and `workbench/sheets/`.

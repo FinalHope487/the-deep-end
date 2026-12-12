@@ -1,6 +1,7 @@
 // Checks a joined route sheet before anyone walks it, with the real mover (js/move/, feel preset of the sheet):
 //   1. every room camera stands on floor inside the grid and is reachable on foot from the start camera ("main");
 //   2. inside every room, each port can be walked to from each other port without leaving the room (a loop stays a loop);
+//   2b. every point reachable from the start can walk back to it (no pit or ledge a player drops into and cannot leave);
 //   3. the method 2 lightmap fits (texels x 128 rays within the bake limit) at quality "full" and "low".
 //   node workbench/route-check.mjs <sheet> [--map=<file>]   exit 1 when 1 or 2 fails, or even "low" does not fit
 // Limit: points are 0.25 m apart, so a passage narrower than about 0.7 m clear may be reported closed even when the body fits.
@@ -27,7 +28,7 @@ const world = createWorld(room), u = room.unit, W = room.w, D = room.d;
 let bad = false;
 
 // Walk graph: points every h = unit/4 metres where the body (feel radius) stands without touching anything, as the mover tests it.
-// An edge to one of the 8 neighbour points counts when the mover, walking straight there from rest, gets within 0.05 m.
+// An edge to a neighbour point (see NB) counts when the mover, walking straight there from rest, gets within 0.05 m.
 const h = u / 4, NX = W * 4, NZ = D * 4, R = feel.radius, climb = feel.stepHeight, body = feel.eyeHeight;
 const ground = (x, z) => world.groundHeight(x, z);
 const freeAt = (x, z) => Number.isFinite(ground(x, z)) && !world.blocked(x, z, ground(x, z), R, climb, body);
@@ -44,7 +45,8 @@ function walks(x0, z0, x1, z1) {
 }
 const edge = new Map();
 const canStep = (a, b) => { const k = a * free.length + b; if (!edge.has(k)) edge.set(k, walks(...pos(a), ...pos(b))); return edge.get(k); };
-const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+// neighbours 1 and 2 points away: a 2-point walk carries the body over an edge into a pit whose first point touches the higher floor
+const NB = [1, 2].flatMap((k) => [[k, 0], [-k, 0], [0, k], [0, -k], [k, k], [k, -k], [-k, k], [-k, -k]]);
 // points reachable from the seed points, staying inside box [x0,x1) x [z0,z1) in cells; value: path length in metres (8-neighbour BFS order)
 function reach(seeds, box = [0, 0, W, D]) {
   const seen = new Map(seeds.map((n) => [n, 0])), queue = [...seeds];
@@ -68,6 +70,22 @@ if (!main.ok) { console.log('the start camera "main" is not on free floor inside
 const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, ...pos(n)));
 const dist = reach(seeds);
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
+// 2b. walk back: points from which the start can be reached (the same edges, followed backwards)
+const back = new Set(seeds), queue = [...seeds];
+for (let i = 0; i < queue.length; i++) {
+  const b = queue[i], bx = b % NX, bz = Math.floor(b / NX);
+  for (const [dx, dz] of NB) {
+    const ax = bx + dx, az = bz + dz, a = az * NX + ax;
+    if (ax < 0 || az < 0 || ax >= NX || az >= NZ || !free[a] || back.has(a) || !dist.has(a) || !canStep(a, b)) continue;
+    back.add(a); queue.push(a);
+  }
+}
+const trapped = [...dist.keys()].filter((n) => !back.has(n));
+if (trapped.length) {
+  bad = true;
+  const cells = [...new Set(trapped.map((n) => `(${Math.floor((n % NX) / 4)},${Math.floor(n / NX / 4)})`))];
+  console.log(`  NO WAY BACK to the start from ${trapped.length} points, in cells ${cells.slice(0, 8).join(' ')}${cells.length > 8 ? ' ...' : ''}`);
+}
 for (const [cam, c] of Object.entries(room.cameras)) {
   if (cam === 'main') continue;
   const p = camPoint(c);
