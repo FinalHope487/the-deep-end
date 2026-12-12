@@ -1,6 +1,6 @@
 # 現況
 
-最後更新：2026-12-12。只寫現在生效的事。理由與沿革在 git 與 `DECISIONS.md`。上限 6 KiB。
+最後更新：2026-12-13。只寫現在生效的事。理由與沿革在 git 與 `DECISIONS.md`。上限 6 KiB。
 
 ## 目標
 
@@ -25,10 +25,9 @@
 
 ## 下一步
 
-- user 2026-12-09 要求：照 `docs/components-plan.md` 的順序，逐項做標給 Sonnet＋ChatGPT 的項目（Sonnet 規劃、ChatGPT 審查）。做完一項就在 `ROADMAP.md`〈已做完，等 user 驗收〉標記並更新相關文件，再做下一項。已做完：2、3、4、5、6、7、8、9、10、11、12、13、14、15、17、18、19、20、21、22、23、26、27、28、30、31、32、33、34、35、37、38、39、40、41、25 前半、36、16、25 後半。標給 Sonnet＋ChatGPT 的項目做到這裡。
+- user 2026-12-09 要求：由 Sonnet 規劃、ChatGPT 審查的元件批次已做完並推上 main，待驗收清單見 `ROADMAP.md`〈已做完，等 user 驗收〉。
 - 其餘項目開工要 user 在對話中說。
 - 長路線試作（測流動性）：九間房已佈置，等 user 走看回答（走法在 `ROADMAP.md`〈已做完，等 user 驗收〉）；回答記一行到 `DECISIONS.md`，最多兩輪（`docs/handoff/long-route-trial-2026-12-12.md`）。
-- 接手點（2026-12-11）：上述完成項目都已推上遠端 `main`。
 - 項目與順序：`docs/components-plan.md`。待辦：`ROADMAP.md`。
 - Fable 可先寫光照設計的基礎（user 2026-11-17）。
 
@@ -48,7 +47,7 @@
 
 | 檔案 | 讀者 | 何時讀 |
 |---|---|---|
-| `AGENTS.md`、`STATE.md` | 人、agent | 每次開工自動載入 |
+| `AGENTS.md`、`STATE.md` | 人、agent | 每次開工，已完整載入就不重讀 |
 | `DECISIONS.md` | 人、agent | 對某個決定有疑問時 |
 | `ROADMAP.md`、`ROADMAP/` | 人、agent | 選工作時 |
 | `QUESTIONS.md` | 人、agent | 有待決問題時 |

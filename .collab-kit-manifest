@@ -1,20 +1,20 @@
 # collab-kit-init 安裝清單：kit 擁有、每次整份覆寫的檔（md5，去 CR）。專案不要改這個檔
 # option: hooks=1 design=1 allow-push-main=1 quota-notice=1 layout=root
-# kit: 5e1d5b40a9b2ecaeaffb230e5913c03682fa26ec https://github.com/FinalHope487/collab-kit-init.git
+# kit: e0313fc0e070cd00b649a362dcf6bdcb6b49d170 https://github.com/FinalHope487/collab-kit-init.git
 22a2d5df9460d95bef558eab5545760d  .claude/skills/quota-notice/.claude-plugin/plugin.json
 dd2e47dc7b69fe8655b40763b35227e0  .claude/skills/quota-notice/.gitignore
 fe84519d7a9fd3ce61615dc24f89a4ba  .claude/skills/quota-notice/hooks/hooks.json
-96915040479f65a66cc32110b01c278e  .claude/skills/quota-notice/hooks/register.ts
+0dca3763890010d77266fbb7701372a4  .claude/skills/quota-notice/hooks/register.ts
 036cfec8b44209255f2bbd2ad75051a4  .claude/skills/quota-notice/types/index.d.ts
-a41a7499741936f3e06a64827e553b42  .collab-kit-version
-11bb290f38a59f8bfff8db4fc417ad70  AGENTS.md
-66ab4f9c09c69eba33f02b4e602c8637  docs/procedures/chores.md
-71d99e3be78a062ce7fa60b69954dd79  docs/procedures/close-round.md
+5916e4143ec040d5a37040a65c0c428c  .collab-kit-version
+2d7e6d59f19b7996d52527a06bf7aa17  AGENTS.md
+7872aeec89ab83d08e60e08151158495  docs/procedures/chores.md
+c75e7c02988bf64b68d5ceebbaa5d2bc  docs/procedures/close-round.md
 761dfd91bdf09a3ae32b3149ad4775a1  docs/procedures/data-format.md
-bf49dc1e757c1d1b456afbdaad9876c2  docs/procedures/delegation.md
-2bc538af4e56e96c3f4e96627f7df12e  docs/procedures/questions.md
-ba6a0e487a206f6d07ffdb2ed41fe7b4  docs/procedures/verification.md
+59e09eb12a385fa6bba399a26f5acd22  docs/procedures/delegation.md
+198a0383cbcfbc64ad5d9bcce48d5c03  docs/procedures/questions.md
+810529795b8972e97d711dfd3a046edb  docs/procedures/verification.md
 519114f5ae586275a0b4b6c6f96ffb19  docs/procedures/workflow.md
 1294b85a8a2f42e3c4a4bd8e619a9e83  tools/hooks/collab_adapters.py
-c61d33d015c528718f9aaa2493e4b1ca  tools/hooks/collab_hook.py
+a575fdb38deb73ad8f3fdaa5783d6552  tools/hooks/collab_hook.py
 c23aa6609b07b411bef7deb375706997  tools/hooks/doc_check.py
