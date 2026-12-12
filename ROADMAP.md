@@ -86,18 +86,13 @@
 | 36 磁磚光澤（磁磚反射房間的亮開口：牆上開口、通到外面的窗列、天窗；鍵 `gloss` 0–5、`glossRoughness`，放飾面或 material 預設，預設關；只在格式 2，元件不反射。看：`?sheet=gloss-demo&camera=gloss-dry&panel=1`、`gloss-strong`；對照 `workbench/out/item36-strong-vs-ppool12.png`，本機） | 2026-12-11 | `68f1627`、`e2d9bcc` | feel-check 1007/1007；抽 12 張舊畫面逐像素比對，11 張不變（方法 2 那張未改程式也會變）；四種光照方法高低畫質都能編譯；ChatGPT 三輪審查後 DONE；沒有遮擋（柱子擋不住窗的反光）；幀時間差在雜訊內，手機未量；gloss 1 以下亮度追不上 `ppool12`，所以上限放到 5 |
 | 16 曲牆、斜牆（格式 2 物件 `wallPath`：中心線的點與每段 `bulge`、厚度、高度、端頭 `flat`／`round`；首尾同點＝環牆。網格、光照的實心判斷、碰撞讀同一個外形）。看：`?sheet=wall-paths`，相機 `paths-dry`、`paths-wet`、`pool12`；並排圖 `workbench/out/item16-vs-pool12.png` | 2026-12-11 | `44a580a` | feel-check 1044/1044（新增 33 項）；原有 9 張畫面逐像素不變；ChatGPT 審查三輪後 DONE；m1、m2、m3、legacy、低畫質都載入無錯；方法 2 曲面有三角形色塊（見 `ROADMAP/later.md`）；legacy 光線步長 0.3 m，薄於 0.6 m 的牆可能漏光 |
 | 長路線試作：九間房佈置好（水、階梯、柱、欄杆、各一台 `<房>-photo` 相機）。走看：`node workbench/serve.mjs`，網址 `index.html?sheet=long-route&panel=1`，全部至少走兩遍，回答一句：「走這條路線時，你有沒有想看下一間、有沒有自己走進支線？」 | 2026-12-12 | `c7ee6b9`..`d3ed191` | `route-check` exit 0；走得到的點都走得回起點；燈 5/16；ChatGPT 審查一輪（浮空燈球已修）；烘光照（方法 2）full 超限，本路線用 low 畫質；手機未量，外觀只由 user 驗收 |
+| 清掉 `feel-check.mjs` 裡測實作細節的測試（讀 `js/` 原始碼比對字串的測試刪掉，能測行為的改成呼叫 `createWater`、`createCornerShade`；只留「`room.js`、`geometry.js` 不匯入 `layer-views`」這一項邊界檢查） | 2026-12-12 | 本列所在的 commit | feel-check 改前 1085/1085、改後 1072/1072；刪 16 項、改寫 3 項（連同新增的一項 `distortFalloff` 行為測試共 7 項）、保留 1 項邊界檢查；在暫存副本弄壞 8 處程式，改寫的測試各自變紅；失去的涵蓋：`main.js` 的接線與 shader 原始碼順序不再有自動檢查 |
 
 ## 待辦項目
 
 <!-- 條目照本檔開頭的格式。做完的移到上面〈已做完，等 user 驗收〉。 -->
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
-
-### [now] 清掉 `feel-check.mjs` 裡測實作細節的測試，驗證只跑受影響範圍（user，2026-12-12）
-**具體細節**：user 質疑跑了哪些測試、為什麼寫特定測試。查證與已拍板的決定在 `DECISIONS.md` 2026-12-12 那一行。`workbench/feel-check.mjs` 還有約 80 處對 `main.js`、`water.js`、`finish.js` 等原始碼做 `includes(...)`、`.test(src)` 的字串比對測試；本輪只刪了 `shadowLift` shader 與 uniform、`main.js` 區域光場、`lampSamples` 呼叫數三處。
-**怎麼做**：逐條檢視剩下的字串比對測試。能改成測公開行為或不變量的就改，不能的刪掉（`docs/procedures/verification.md`〈寫測試時〉第 1 條）。之後每輪驗證先從 diff 找受影響範圍，只跑最小範圍。
-**會改變什麼**：只動 `workbench/feel-check.mjs`，不動遊戲程式。測試數會減少。
-**做後回退代價**：`git revert`，低。
 
 ### [next] Small trials for the reasons to keep walking, and the photo purpose
 **具體細節**：The user chose four things to test in the workbench: the pull of the next room, the feel of movement in water, sound, and a reward at dead ends and branches. The player's purpose is to find a good view and take a photo (`DECISIONS.md`, 2026-11-17). These trials have no item number in `docs/components-plan.md`; the user did not ask to add them.

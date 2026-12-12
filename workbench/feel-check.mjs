@@ -1937,7 +1937,6 @@ const rayHit = (m, o, d, tmax) => {
 {
   const { liftEnabled } = await import('./js/kit/finish.js');
   report('lift', 'off at 1 (the framebuffer stays as drawn), on above it', typeof liftEnabled === 'function' && !liftEnabled({ shadowLift: 1 }) && liftEnabled({ shadowLift: 1.8 }), '');
-  const src = fs.readFileSync(path.join(here, 'js', 'kit', 'finish.js'), 'utf8');
 }
 // ---- item 41: bloom ----
 {
@@ -1946,19 +1945,16 @@ const rayHit = (m, o, d, tmax) => {
   report('bloom', 'off at strength 0 and at threshold 1, on otherwise', bloomEnabled(p) && !bloomEnabled({ ...p, bloomStrength: 0 }) && !bloomEnabled({ ...p, bloomThreshold: 1 }), '');
   report('bloom', 'level sizes are floor(size / 2^k) and never below 1', JSON.stringify([bloomSize(887, 901, 1), bloomSize(887, 901, 3), bloomSize(3, 1, 3)]) === '[[443,450],[110,112],[1,1]]', '');
 }
-{
-  // the bloom passes leave another texture unit active, and three does not switch back for an unchanged binding
-  const src = fs.readFileSync(path.join(here, 'js', 'kit', 'finish.js'), 'utf8');
-  report('bloom', 'the frame copy selects texture unit 0 first', /state\.activeTexture\(renderer\.getContext\(\)\.TEXTURE0\);\s*renderer\.copyFramebufferToTexture/.test(src), '');
-}
-// ---- light method switch (user, 2026-12-10) ----
-{
-  const src = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  const build = src.slice(src.indexOf('function build('), src.indexOf("build(new Set(['light', 'water', 'material']))"));
-  report('method', 'the live lamps of method 1 are added and removed inside build, so a switch cannot light them twice', build.includes('mesh.lamps = liveLamps(') && build.includes('scene.remove(mesh.lamps)') && src.split('liveLamps(lampSamples').length === 2, '');
-  report('method', 'method 1 keeps its lamps in the low form (one sample per rect lamp)', build.includes('liveLamps(lampSamples(split.shadowed, quality), { size: light.lampShadowSize })') && build.includes('lampSamples(split.perVertex, quality)'), '');
-  report('method', 'wb.method, wb.view and wb.vertices are read at the time of asking', /Object\.defineProperties\(wb, \{ vertices:.*view:.*method:/.test(src), '');
-}
+// createWater runs in node with a stand-in renderer: the dark-test room's water, the light-test-sky light
+const THREE = await import('three');
+const waterRig = await (async () => {
+  const { createWater } = await import('./js/kit/water.js'), { fillDefaults } = await import('./js/params.js');
+  const read = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
+  const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'dark-test.room.json'), 'utf8')), light = fillDefaults('light', read('looks/light/light-test-sky.json'));
+  const plan = buildWaterPlan(room, true, room.waterLevel), preset = read('looks/water/env-haze.json');
+  const make = (p, { localLight = null, waterPlan = plan } = {}) => createWater(room, waterPlan, p, light, { capabilities: { maxTextureSize: 4096 } }, new THREE.Vector2(64, 64), null, localLight).mesh;
+  return { room, plan, preset, make };
+})();
 // ---- 29: deep water tint (item 22) ----
 {
   const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('./js/params.js');
@@ -2011,12 +2007,19 @@ const rayHit = (m, o, d, tmax) => {
   { const named = (v) => chk('water', { deepTint: v }).some((m) => m.startsWith('deepTint'));
     report('deep', 'deepTint: [0,1,0.5] is valid; 2 components, a text component, NaN, below 0 and above 1 are rejected naming the key', chk('water', { deepTint: [0, 1, 0.5] }).length === 0 && [[1, 1], [1, '1', 1], [NaN, 1, 1], [-0.01, 1, 1], [1, 1.01, 1], 'blue', null].every(named)); }
 
-  // shader and wiring text: off = no define, no attribute, no uniforms; the depth is interpolated signed and clamped per fragment
-  { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-    const outside = src.replace(/#ifdef DEEP_TINT[\s\S]*?#endif/g, '');
-    const vert = src.slice(src.indexOf('const VERT'), src.indexOf('const FRAG'));
-    report('deep', 'every deep-tint line of the shaders is inside #ifdef DEEP_TINT; the vertex shader passes aDepth without max(); the fragment clamps with max(vDepth, 0.0) and multiplies by bl', !/aDepth|vDepth|deepTint|deepStrength|deepDepth/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && vert.includes('vDepth = aDepth;') && !vert.includes('max(') && src.includes('smoothstep(0.0, deepDepth, max(vDepth, 0.0))') && src.includes('mix(body, bl*deepTint, deepK)'));
-    report('deep', 'createWater adds the define, the attribute and the uniforms only when deepStrength > 0, converts deepTint with lin(), and rejects a plan without one finite depth per vertex; main.js asks for depth only then', src.includes('const deep = preset.deepStrength > 0;') && src.includes("...(deep ? { DEEP_TINT: 1 } : {})") && src.includes("if (deep) geo.setAttribute('aDepth'") && src.includes('deepTint: { value: lin(preset.deepTint) }') && src.includes('d.length !== plan.pos.length / 3') && src.includes('!Number.isFinite(d[i]) || !Number.isFinite(Math.fround(d[i]))') && mainSrc.includes('buildWaterPlan(room, waterP.deepStrength > 0, level)')); }
+  // createWater: off = no define, no attribute, no uniforms; on = all of them; a plan without one finite depth per vertex is refused
+  { const { room, plan, preset, make } = waterRig, KEYS = ['deepTint', 'deepStrength', 'deepDepth'], tint = [0.17, 0.42, 0.73];
+    const on = { ...preset, deepTint: tint, deepStrength: 0.5, deepDepth: 3.7 };
+    const flat = { pos: plan.pos, idx: plan.idx }, localLight = new Float32Array((plan.pos.length / 3) * 4), offs = [null, localLight].map((l) => make({ ...on, deepStrength: 0 }, { waterPlan: flat, localLight: l })), signed = { ...plan, depth: plan.depth.map((d, i) => (i < 4 ? -0.3 : d)) }, ons = [null, localLight].map((l) => make(on, { waterPlan: signed, localLight: l }));
+    report('deep', 'createWater at deepStrength 0: no DEEP_TINT define, no aDepth attribute, no deep uniforms (with or without a local light), and a plan without depth is enough', offs.every((off) => !('DEEP_TINT' in (off.material.defines ?? {})) && !off.geometry.getAttribute('aDepth') && KEYS.every((k) => !(k in off.material.uniforms))));
+    const lin = new THREE.Color().setRGB(...tint, THREE.SRGBColorSpace), good = (deep) => { const u = deep.material.uniforms, a = deep.geometry.getAttribute('aDepth');
+    return deep.material.defines?.DEEP_TINT === 1 && !!a && a.count === plan.pos.length / 3 && signed.depth.every((d, i) => near(a.array[i], d, 1e-6)) && !!u.deepTint && eq(u.deepTint.value.toArray(), lin.toArray()) && u.deepStrength?.value === 0.5 && u.deepDepth?.value === 3.7; };
+    report('deep', 'createWater above 0 (with or without a local light): DEEP_TINT, one aDepth per vertex with the signed plan depth, deepTint in linear colour, deepStrength and deepDepth as given', ons.every(good));
+    const withDepth = (v) => ({ ...plan, depth: plan.depth.map((d, i) => (i === 0 ? v : d)) });
+    const holed = plan.depth.slice(); delete holed[0];
+    const bad = [{ ...plan, depth: holed }, { pos: plan.pos, idx: plan.idx }, { ...plan, depth: plan.depth.slice(1) }, withDepth(NaN), withDepth(null), withDepth('1'), withDepth(1e39)];
+    const msgs = bad.map((waterPlan) => { try { make(on, { waterPlan }); return ''; } catch (e) { return e.message; } });
+    report('deep', 'createWater refuses a missing, short, holed, NaN, null, text or too large depth with an error naming the room', msgs.every((m) => m.includes(`room "${room.id}"`) && m.includes('depth')), msgs.join(' | ')); }
 
   // the evidence room
   { const dg = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'deep-gallery.room.json'), 'utf8')), gw = createWorld(dg), d = dg.cameras['deep-dry'], wt = dg.cameras['deep-wet'];
@@ -2130,13 +2133,6 @@ const rayHit = (m, o, d, tmax) => {
     const bad = [-1, 1.5, NaN, Infinity, '5'].map((n) => { try { rays(n); return false; } catch { return true; } });
     report('falloff', 'local ray policy: a negative, fractional, NaN, infinite or text vertex count is refused', bad.every(Boolean)); }
 
-  // wiring text: off adds nothing to the water shader; main builds the local field only for falloff > 0 and refreshes the water on a material change
-  { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-    const outside = src.replace(/#ifdef LOCAL_WATER_LIGHT[\s\S]*?#endif/g, '');
-    report('falloff', 'every local-water-light line of the water shaders is inside #ifdef LOCAL_WATER_LIGHT; it replaces bodyLight as the ambient and gates the glint by sun visibility', !/aLocalLight|vLocalLight/.test(outside.slice(outside.indexOf('const VERT'), outside.indexOf('export function'))) && src.includes('vec3 ambient = vLocalLight.rgb;') && src.includes('sp *= clamp(vLocalLight.a, 0.0, 1.0);'));
-    report('falloff', 'water reflection: a rippled sample whose water-plane point is not over water falls back to the undistorted sample (wet mask per cell, uv -> plane = inverse of the texture matrix on y = waterLevel), and the mirror keeps 3 cm of wall under the waterline', src.includes('vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;') && src.includes('all(lessThan(pc, vec2(1.0)))') && src.includes('THREE.NearestFilter, THREE.NearestFilter') && src.includes('uvToPlane.set(...row(0), ...row(1), ...row(3)).invert();') && src.includes('const CLIP_SKIRT = 0.03;') && src.includes('-(room.waterLevel - CLIP_SKIRT)'));
-    report('falloff', 'shadow shell: main.js adds a shadow-only copy of the room surfaces pushed back along their normals by min(0.3, unit x 0.45), without ceilings, drawn into the shadow map only (no light leak along corners)', mainSrc.includes('const push = Math.min(0.3, room.unit * 0.45)') && mainSrc.includes('if (surf.nor[surf.idx[k] * 3 + 1] > -0.5) shellIdx.push(') && mainSrc.includes('mesh.shell.castShadow = true; mesh.shell.receiveShadow = false;') && mainSrc.includes('colorWrite: false, depthWrite: false'));
-  }
 }
 // ---- 31: sunlit water (sunScatter, floorPathCap; user 2026-12-10, docs/handoff/sunlit-water-2026-12-10.md) ----
 {
@@ -2157,12 +2153,10 @@ const rayHit = (m, o, d, tmax) => {
     report('sunwater', 'sheet dark-test-d3-sunwater differs from dark-test-d3 only by water: sunwater-demo', a.water === 'env-haze' && b.water === 'sunwater-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
   { const r = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'dark-test.room.json'), 'utf8')), c = r.cameras['south-to-window'];
     report('sunwater', 'dark-test has the camera south-to-window at [4.5, 1.4, 12.5] looking at [3.5, 2.6, 0.5], with no -dry/-wet suffix (the gallery pairs ignore it)', !!c && JSON.stringify(c.pos) === '[4.5,1.4,12.5]' && JSON.stringify(c.look) === '[3.5,2.6,0.5]'); }
-  { const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), frag = src.slice(src.indexOf('const FRAG'), src.indexOf('const CLIP_SKIRT'));
-    const outside = frag.replace(/#ifdef LOCAL_WATER_LIGHT[\s\S]*?#endif/g, '');
-    const iDeep = frag.indexOf('mix(body, bl*deepTint, deepK)'), iScat = frag.indexOf('body += tint * sunCol * sunScatter'), iR = frag.indexOf('vec3 R = reflect(-sunToward, N);'), iPrem = frag.indexOf('vec3 prem =');
-    report('sunwater', 'the old path line stays exactly once: float path = depth / max(V.y, 0.06); the cap block follows it and runs only for floorPathCap < 16, a sun colour above 0 and a sun mask above 0', frag.split('float path = depth / max(V.y, 0.06);').length === 2 && frag.indexOf('floorPathCap < 16.0') > frag.indexOf('float path = depth / max(V.y, 0.06);') && frag.indexOf('floorPathCap < 16.0') < frag.indexOf('float T = exp(') && frag.includes('any(greaterThan(sunCol, vec3(0.0)))') && frag.includes('if (sunMask > 0.0)') && frag.includes('mix(0.06, 1.0 / floorPathCap, sunMask)'));
-    report('sunwater', 'the scatter term sits after the deep tint and before the sun glint and the final colour, scaled by tint, sun colour, sunScatter and the sun mask', iDeep > 0 && iScat > iDeep && iScat < iR && iR < iPrem && frag.includes('if (sunScatter > 0.0) body += tint * sunCol * sunScatter * clamp(vLocalLight.a, 0.0, 1.0);'));
-    report('sunwater', 'every sunScatter / floorPathCap line of the fragment shader is inside #ifdef LOCAL_WATER_LIGHT (Method 1 off keeps the old shader), and the uniforms are added only when the local light exists', !/sunScatter|floorPathCap/.test(outside) && src.includes('...(localLight !== null ? { sunScatter: { value: preset.sunScatter ?? 0 }, floorPathCap: { value: preset.floorPathCap ?? 16 } } : {})')); }
+  { const { plan, preset, make } = waterRig, n = plan.pos.length / 3, localLight = Float32Array.from({ length: n * 4 }, () => 1), bare = { ...preset };
+    delete bare.sunScatter; delete bare.floorPathCap;
+    const without = make({ ...preset, sunScatter: 0.25, floorPathCap: 2 }).material.uniforms, set = make({ ...preset, sunScatter: 0.25, floorPathCap: 2 }, { localLight }).material.uniforms, unset = make(bare, { localLight }).material.uniforms;
+    report('sunwater', 'createWater adds the sunScatter and floorPathCap uniforms only with a local light (values as given, 0 and 16 when the preset has none)', !('sunScatter' in without) && !('floorPathCap' in without) && set.sunScatter?.value === 0.25 && set.floorPathCap?.value === 2 && unset.sunScatter?.value === 0 && unset.floorPathCap?.value === 16); }
 }
 // ---- distortion distance falloff ----
 {
@@ -2173,11 +2167,9 @@ const rayHit = (m, o, d, tmax) => {
   report('distfalloff', 'distortFalloff: 0 and 1 are valid; below, above, text, null, NaN and Infinity are rejected naming the key', chkW({ distortFalloff: 0 }).length === 0 && chkW({ distortFalloff: 1 }).length === 0 && [-0.01, 1.01, '1', null, NaN, Infinity].every((v) => chkW({ distortFalloff: v }).some((m) => m.startsWith('distortFalloff'))));
   { const presets = fs.readdirSync(path.join(here, 'looks', 'water')).filter((n) => n.endsWith('.json')).map((n) => readJson(`looks/water/${n}`)), omitted = presets.filter((p) => !Object.hasOwn(p, 'distortFalloff'));
     report('distfalloff', `every water preset without the key (${omitted.length}) is filled with 0, so its picture is unchanged; a preset that sets it keeps its value`, omitted.length > 0 && omitted.every((p) => fillW(p).distortFalloff === 0) && fillW({ distortFalloff: 0.25 }).distortFalloff === 0.25); }
-  const src = fs.readFileSync(path.join(here, 'js', 'kit', 'water.js'), 'utf8'), frag = src.slice(src.indexOf('const FRAG'), src.indexOf('`;', src.indexOf('const FRAG')) > 0 ? src.indexOf('`;', src.indexOf('const FRAG')) : undefined);
-  const iDecl = frag.indexOf('float uvDistort = distort;'), iGuard = frag.indexOf('if (distortFalloff > 0.0) uvDistort /= max(1.0, length(cameraPosition - vW) * distortFalloff);'), iUv = frag.indexOf('vec2 uv = tc.xy/tc.w + N.xz*uvDistort;'), iWet = frag.indexOf('float wet = 0.0;');
-  { const parts = { declared: iDecl > 0, guarded: iGuard > iDecl, usedByUv: iUv > iGuard, beforeWet: iWet > iUv, noRawOffset: !frag.includes('N.xz*distort'), uniform: /uniform float [^;]*distortFalloff/.test(frag) }, bad = Object.keys(parts).filter((k) => !parts[k]);
-    report('distfalloff', 'fragment shader: uvDistort starts as distort, is divided by max(1.0, camera distance x distortFalloff) only when distortFalloff > 0, feeds the uv, and all of it comes before the wet-mask sampling', bad.length === 0, bad.join(', ') || 'all in order'); }
-  report('distfalloff', 'the old offset line is gone, the normal N, V and the reflection fetch are untouched, and the uniform is wired with ?? 0', !frag.includes('vec2 uv = tc.xy/tc.w + N.xz*distort;') && frag.includes('vec3 N = normalize(vec3(-g.x*rAmp, 1.0, -g.y*rAmp));') && frag.includes('vec3 V = normalize(cameraPosition - vW);') && frag.includes('texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb') && src.includes('distortFalloff: { value: preset.distortFalloff ?? 0 }'));
+  { const { preset, make } = waterRig, bare = { ...preset }; delete bare.distortFalloff;
+    const got = [make(bare), make({ ...preset, distortFalloff: 0.25 })].map((m) => m.material.uniforms.distortFalloff?.value);
+    report('distfalloff', 'createWater gives the distortFalloff uniform 0 without the key and the preset value with it', got[0] === 0 && got[1] === 0.25, `${got}`); }
 }
 // ---- 23: caustics (docs/handoff/item-23-caustics-2026-12-10.md) and 30: early assembly of pool1 ----
 {
@@ -2484,9 +2476,6 @@ const rayHit = (m, o, d, tmax) => {
     for (const [label, sill, head] of [['partly', 0.15, 0.9], ['fully', 0.1, 0.2]]) { const x = win(sill, head).room, s = x && buildSurfaces(x, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 }); let n = 0; for (let t = 0; s && t < s.idx.length; t += 3) { const i = [s.idx[t], s.idx[t + 1], s.idx[t + 2]], c = [0, 1, 2].map((k) => i.reduce((a, v) => a + s.pos[3 * v + k], 0) / 3); if (c[2] < 0.999 && c[1] < Math.min(0.3, head) - 1e-3 && i.every((v) => s.finish[v] === 'pool')) n++; } report('water', `window niche ${label} under water: its submerged faces take the pool finish`, n > 0, `${n} triangles`); }
     report('water', 'two-pool room: every wet face carries the level of its own pool, dry faces none', (() => { const s = buildSurfaces(r, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 0.25 }); const lv = new Set(s.water); const wrong = s.water.filter((l, i) => l > -1000 && (s.pos[3 * i] < 5.001 ? l !== 0.3 : s.pos[3 * i] > 6.999 ? l !== 1.1 : false)).length; return lv.size === 3 && wrong === 0; })(), '');
   }
-  { const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-    const iT = mainSrc.indexOf('caustics.uniforms.uCausticTime.value = simTime;'), iR = mainSrc.indexOf('mesh.water.renderReflection(scene, camera)');
-    report('caustics', 'main.js: uniforms always in the tile shader, code only while on, the cache key says so, a toggle recompiles, and the time is set before the reflection pass', mainSrc.includes('Object.assign(sh.uniforms, caustics.uniforms);') && mainSrc.includes('if (caustics.on) caustics.patch(sh, THREE.ShaderChunk.lights_fragment_begin, perFace);') && mainSrc.includes("${caustics.on ? '|caustics' : ''}") && mainSrc.includes('if (caustics.set(waterP) && mesh.tile) mesh.tile.needsUpdate = true;') && iT > 0 && iT < iR); }
   { const room = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'pool1.room.json'), 'utf8')), a = readJson('sheets/pool1.json'), b = readJson('sheets/pool1-caustics.json');
     report('pool1', 'item 30: room pool1 (ref pictures/pool1.jpg) is made only of built components: 2 round columns, 1 ladder, 1 through window row, 1 platform deck, a sun', room.ref === 'pictures/pool1.jpg' && room.columns.length === 2 && room.columns.every((c) => c.shape === 'round') && room.ladders.length === 1 && room.windowRows.length === 1 && room.windowRows[0].mode === 'through' && room.platforms.length === 1 && room.sources.some((s) => s.type === 'sun'));
     report('pool1', 'sheet pool1-caustics differs from sheet pool1 only by water: caustics-demo', b.water === 'caustics-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
@@ -2585,7 +2574,6 @@ const rayHit = (m, o, d, tmax) => {
     });
     report('face', 'classes 8 to 12: each equals the vertices its component adds to the gallery, and nothing else', ok, out.join(', '));
   }
-  report('face', 'main.js puts the classes on the room geometry as aFace', fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8').includes("geo.setAttribute('aFace', new THREE.Float32BufferAttribute(surf.cls, 1));"), '');
 }
 {
   // item 5: dedicated checks for the faces that ramps, window mouths and floor openings add
@@ -2617,8 +2605,6 @@ const rayHit = (m, o, d, tmax) => {
     report('face', 'floor openings: a bottomless hole has reveal walls; a shaft has wall sides and a floor bottom', holes.length > 0 && holes.every(Boolean) && shafts.length > 0 && shafts.every(Boolean), `hole ${holes.filter(Boolean).length}/${holes.length}; shaft ${shafts.filter(Boolean).length}/${shafts.length}`);
   }
 }
-// the frame time step is never negative (a stale first time stamp froze walking for as long as the load took)
-report('walk', 'main.js clamps the frame time step to zero or more', /const dt = Math\.max\(0, Math\.min\(0\.1, \(now - last\) \/ 1000\)\)/.test(fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8')), '');
 // item 28: layer views
 {
   const VIEWS = ['final', 'faces', 'surface', 'direct', 'indirect', 'no-water', 'no-fog', 'no-finish'];
@@ -2640,8 +2626,7 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   report('view', 'faces reads aFace and picks every class colour after the colour space conversion', picks && f.vertexShader.includes('vLayerFace = aFace;') && f.fragmentShader.indexOf('gl_FragColor = vec4(faceCol') > f.fragmentShader.indexOf('#include <colorspace_fragment>'), '');
   const threw = (sh) => { try { patchLayerView(sh, 'direct'); return false; } catch (err) { return /direct/.test(err.message) && /opaque_fragment/.test(err.message); } };
   report('view', 'a missing or repeated shader anchor is an error that names the view and the anchor', threw({ vertexShader: '', fragmentShader: '' }) && threw({ vertexShader: '', fragmentShader: '#include <opaque_fragment>#include <opaque_fragment>' }), '');
-  const m = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  report('view', 'main.js: the shader patch runs, the cache key names a surface view, and neither rooms nor components import the module', m.includes('patchLayerView(sh, view);') && m.includes("${surfaceView(view) ? `|layer:${view}` : ''}") && ['room.js', 'geometry.js'].every((n) => !fs.readFileSync(path.join(here, 'js', n), 'utf8').includes('layer-views')), '');
+  report('view', 'room.js and geometry.js do not import layer-views', ['room.js', 'geometry.js'].every((n) => !fs.readFileSync(path.join(here, 'js', n), 'utf8').includes('layer-views')), '');
 }
 // item 33 (room format 2): ports and footprint
 {
@@ -2711,7 +2696,6 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   const half = (port, more) => JSON.stringify({ id: `half-${port.wall}`, format: 2, unit: 0.5, ceiling: 3, grids: { plan: ['########', '#......#', '#......#', '#......#', '#......#', '########'] }, objects: [{ type: 'sun', dir: [0.5, -1, 0.3] }, { type: 'camera', name: 'main', pos: [2, 1.6, 1.5], look: [3, 1.6, 1.5] }, { type: 'port', name: 'p', from: 2, to: 4, height: 2, ...port }, ...more] });
   const small = parseRoom(joinRooms('h', [{ id: 'a', text: half({ wall: 'E' }, []) }, { id: 'b', text: half({ wall: 'W' }, [{ ...point, pos: [1, 2, 1] }]) }], [['a.p', 'b.p']]));
   report('lamp', 'with a cell of 0.5 m the lamp moves 8 cells by 4 m, not 8 m, and keeps its height', JSON.stringify(small.lamps[0].pos) === '[5,2,1]', JSON.stringify(small.lamps[0].pos));
-  const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
   const gallery = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'lamp-gallery.room.json'), 'utf8'));
   report('lamp', 'the show room has two panels that light and one red dot that does not', gallery.lamps.filter((l) => l.lights && l.type === 'rect').length === 2 && gallery.lamps.filter((l) => !l.lights).length === 1, '');
 }
@@ -2902,8 +2886,6 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
   const many = post(Array.from({ length: 20 }, (_, k) => ({ type: 'opening', wall: 'N', from: 1 + 2 * k, to: 3 + 2 * k, sill: 0.5, head: 0.6 + 0.05 * k })), wide);
   const big = glossRects(many, sky, id), small = glossRects(many, sky, id, GLOSS_LOW);
   report('gloss', 'more than 16 rectangles: full keeps the 16 largest, low the 4 largest', big.length === 16 && small.length === 4 && Math.min(...big.map((r) => r.area)) > 2 * 0.05 * 4 && small.every((r, i) => r.area === big[i].area) && small[0].area > small[3].area, `${big.length} / ${small.length}`);
-  const mainSrc = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  report('gloss', 'main.js adds the gloss code only when a vertex has gloss and there is a rectangle', mainSrc.includes('surf.gloss?.some((g) => g > 0) ? glossRects(') && mainSrc.includes('if (rects.length) glossPatch(sh, rects,') && mainSrc.includes('|gloss:${rects.length}:${quality}'), '');
 }
 
 // item 3 (room format 2): material per surface
@@ -3064,8 +3046,10 @@ report('walk', 'main.js clamps the frame time step to zero or more', /const dt =
 
   const key = (k) => PARAMS.light.find((e) => e.key === k);
   report('lamp2', 'the new light keys and their defaults', key('lampGain').default === 1 && key('lampGain').max === 8 && key('lampShadowSize').default === 512 && key('lampGloss').default === false && key('cornerShade').default === 0 && key('cornerRadius').default === 0.35, '');
-  const cs = fs.readFileSync(path.join(here, 'js', 'kit', 'corner-shade.js'), 'utf8'), mj = fs.readFileSync(path.join(here, 'js', 'main.js'), 'utf8');
-  report('lamp2', 'corner shade: nothing is made in methods 1 and 2 at 0, and the patch refuses a missing anchor', mj.includes("&& at('indirect') && light.cornerShade > 0") && cs.includes('split(anchor).length !== 2) throw'), '');
+  const { createCornerShade } = await import('./js/kit/corner-shade.js');
+  const cs = createCornerShade(null, new THREE.PerspectiveCamera(), new THREE.Vector2(8, 8), new THREE.BufferGeometry()), anchor = 'diffuseColor.rgb * vInd;';
+  const patched = (fragmentShader) => { const sh = { fragmentShader, uniforms: {} }; try { cs.patch(sh); return sh.fragmentShader; } catch (e) { return `error: ${e.message}`; } };
+  report('lamp2', 'corner shade patch: a missing or repeated anchor is an error, a single one is shaded', ['x', anchor + anchor].every((f) => patched(f).startsWith('error: corner shade: the shader does not have exactly one')) && ((out) => out.includes('float cornerShade()') && out.includes('diffuseColor.rgb * vInd * cornerShade();'))(patched(`#include <common>\n${anchor}`)), patched('x'));
 }
 console.log(`\n${total - fails}/${total} PASS${fails ? `, ${fails} FAIL` : ''}`);
 process.exit(fails ? 1 : 0);
