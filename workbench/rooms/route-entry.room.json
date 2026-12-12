@@ -1,0 +1,69 @@
+{
+ "id": "route-entry",
+ "note": "Long-route trial (2026-12-12), skeleton by Opus: footprint, ports and key skylights are fixed; role: start. Small and dim; the only bright thing is the doorway east.",
+ "format": 2,
+ "unit": 1,
+ "ceiling": 4,
+ "waterLevel": 0.4,
+ "floorStep": 0.3,
+ "grids": {
+  "plan": [
+   "#########",
+   "#.......#",
+   "#.......#",
+   "#.......#",
+   "#.......#",
+   "#.......#",
+   "#.......#",
+   "#.......#",
+   "#########"
+  ],
+  "floor": [
+   "222222222",
+   "222222222",
+   "222222222",
+   "222222222",
+   "222222222",
+   "222222222",
+   "222222222",
+   "222222222",
+   "222222222"
+  ]
+ },
+ "objects": [
+  {
+   "type": "port",
+   "name": "east",
+   "wall": "E",
+   "from": 4,
+   "to": 7,
+   "height": 2.4
+  },
+  {
+   "type": "surfaceOpening",
+   "surface": "ceiling",
+   "x": [
+    2,
+    2
+   ],
+   "z": [
+    2,
+    2
+   ]
+  },
+  {
+   "type": "camera",
+   "name": "main",
+   "pos": [
+    2,
+    2.2,
+    5.5
+   ],
+   "look": [
+    8,
+    1.8,
+    5.5
+   ]
+  }
+ ]
+}
