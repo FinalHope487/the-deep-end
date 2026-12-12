@@ -59,13 +59,14 @@
 | `DESIGN.md` | 人、agent | 涉及 UI、UX、樣式、版面或視覺元件時先讀 |
 | `docs/handoff/` | agent | 被委派該里程碑時 |
 | `workbench/README.md` | 人、agent | 操作工作臺時 |
-| `docs/testing.md` | agent | 選測試、寫測試或淘汰測試時，含工作臺 |
+| `docs/testing.md` | agent | 選測、寫測試或提報退場候選 |
+| `docs/test-retirement.md` | agent | 專責退場或階段移交時 |
 | `docs/project-rules.md` | agent | 查專案工具、環境與授權時 |
 | `docs/process-slimming.md` | 人、agent | 要把這套結構搬到範本時 |
 | `archive/` | 無 | 不是現行文件 |
 
 ## 測試
 
-委派測試設計或退場審查時，在題目明寫「先讀 STATE.md 與 docs/testing.md，附專案依據」。即使是假設題，也要核對本專案的保留條件。
+委派測試設計或退場時明寫「先讀 STATE.md 與 docs/testing.md，附專案依據」。退場另派專責 agent，依同檔分工。
 
-選測先讀 `docs/testing.md` 開頭的選測表與最小入口。新增、審查或縮減測試時，先讀同檔〈哪些測試值得寫與保留〉，逐案交代獨有故障、保留期限與退場證據。只改測試程式碼時，驗到受影響的案例就停。commit、push 不加跑。
+選測先讀 `docs/testing.md` 開頭的選測表與最小入口。新增時讀同檔〈哪些測試值得寫與保留〉。只改測試程式碼時，驗到受影響的案例就停。commit、push 不加跑。

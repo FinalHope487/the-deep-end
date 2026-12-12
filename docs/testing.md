@@ -2,6 +2,8 @@
 
 ## 先決定跑到哪裡就停
 
+依現行入口和案例判斷。N01–N26 取消的是逐號永久保留的要求。仍在執行的 N03、N22 等案例照常驗證。
+
 第一次選測看本輪完整 diff（含新增檔），說出「這處改動可能讓哪個可觀察結果出錯」。沿實際依賴找消費者，選能抓到錯誤的最小入口。混合改動取聯集、去重。只改測試時，從測試往使用它的案例追，別把它匯入的產品模組當成也被修改。
 
 重試只補尚未通過的必要案例，加上自上次驗證後受新改動或環境影響的案例。例：`test:fast` 在 Node 的 N03 失敗，僅修其專用資料，就跑 N03，再補被 `&&` 擋下的 Chromium。若 Chromium 已獨立通過且輸入未變，連這一步也省下。commit / push 沿用有效結果，不重跑原套件。
@@ -13,7 +15,7 @@
 | 只改測試案例、斷言、預期值或案例專用資料 | 跑新增或改動的案例，確認有被選中、執行且結果正確。常駐防護判定有變時依 Mutation Validation 只驗受影響故障 | 改名只核對篩選與執行，不做 mutation。不要連跑同模組其他案例、被測產品的全部消費端或其他層 |
 | 只改測試共用 helper、fixture、setup | 只跑直接與間接使用它的案例。若會改共享狀態或順序，合跑受影響的組 | 沒用到它的組、其他環境 |
 | 只改測試探索、篩選、runner 或測試指令 | 核對入選清單、數量及排除項。只變選取時用清單或代表例確認；改執行語意時跑所有受影響的組，核對失敗會傳出非零退出碼 | 不受設定控制的套件、發布建置 |
-| 只移除或合併測試 | 依〈哪些測試值得寫與保留〉核對保護範圍、入口與殘留引用，執行替代案例。純刪過期案例且無共用變更時只核對剩餘清單 | 為湊回舊數量重跑整套 |
+| 只移除或合併測試 | 依 `docs/test-retirement.md` 核對保護範圍、入口與殘留引用，執行替代案例。純刪過期案例且無共用變更時只核對剩餘清單 | 為湊回舊數量重跑整套 |
 | 產品程式、執行設定、正式資料或建置輸入也變了 | 依 `docs/procedures/verification.md` T1–T3 加入受影響的行為、契約與消費端 | 以「有改測試」縮掉產品驗證，或因檔名含 test 就當成測試專用資料 |
 
 - 只有全域影響或沿依賴追查仍無法界定才升 T4。先列出追過的依賴、未知範圍與為何小集合抓不到。單一入口不能切分時只跑該入口，說明限制；不得擴到別套。另有 user 明示或階段驗收要求時照指定範圍。
@@ -33,16 +35,21 @@
 
 ## 哪些測試值得寫與保留
 
-審查現有測試時，逐項看斷言。同一案裡可能同時有有效和脆弱的檢查。例如 shader 的輸入資料長度正確，不能替逐字比對公式背書。先證明替代檢查能抓到原故障，再換掉字串斷言。多組檢查遍歷同一批房間時，分開看讀檔、解析與各組獨有的行為，別把重複準備當作重複覆蓋。
+交代驗證計畫時，寫出如何判定成功。修缺陷要看同一案例在修正前因目標故障失敗、修正後通過。改常駐判定要說明如何隔離單一故障、確認失敗原因、還原後轉綠且產品無殘留改動。
 
 - 核心運算、碰撞邊界、存檔往返、狀態轉移、錯誤復原測公開結果與不變量。新契約先證明能失敗，修缺陷先重現再轉綠；已有案例能重現就沿用。重構只補缺少的保護。外部接線只在真邊界留必要的契約或煙霧測試。
 - 不為每個房間、種子、預設或 bug 複製同一斷言。禁止以原始碼字串、shader 排列、私有呼叫次數、巨量 mock 或複製實作當答案。明定的匯入禁令可直接檢查依賴邊界。視覺喜好、手感數字與探索原型留一次性證據，不鎖成快照。元件展示仍需依 `docs/components-plan.md` 驗碰撞，可共用案例。
 - 每次增改測試先查現有覆蓋，指出新增能獨立抓到的失敗與保留期限。優先擴充共用不變量。一次性驗收通過後移除腳本，保留結果。只在特定流程有價值的慢測試獨立按需執行，不掛進預設測試或建置。遊戲常駐另須符合下方四項條件。改變常駐防護的判定邏輯時，只對變動的故障做下方 Mutation Validation；改名、排版不重做。
-- 新增常跑案例、同一入口可比實測時間持續上升、超出下方預算或功能退役時，檢視該入口。用既有日誌對照相同環境、範圍與耗時，分清建置、啟動和案例成本。缺資料就從下次必要執行開始記，不為盤點重跑全套。
-- 逐條對照「仍有效的契約 → 唯一能抓的故障 → 成本」。先刪失效目標與無效斷言，合併重複覆蓋，保留不同邊界。能下移就用低成本測試重現同一故障，保留必要的真實接線。仍有獨立價值但不必常跑的改為條件觸發，寫明入口與觸發條件。只拆檔或參數化而仍執行所有資料列，不算減少執行量。
-- 退場前列出移除理由、替代案例或目標失效依據、失去的覆蓋；替代案例須證明能抓到同一故障。同步更新指令、清單與數量，記錄相關結果和可比耗時。禁止因慢、紅燈或數量多直接刪除、永久 skip、放寬斷言或加大 timeout。有效核心保護不能消失。階段測試優先遵守下方移交與刪除限制。
+
+## 何時交給退場專責 agent
+
+新增常跑案例時先查重。發現重複或失效覆蓋、同一入口可比耗時持續上升、超出預算或功能退役時，把入口、疑點與已有證據合併到 `ROADMAP.md` 對應待辦。日常開發不順手清理既有測試，不因提交或建置自動開代理。當次一次性驗收腳本由原作者用完即清，不必另派。
+
+使用者明確授權後，依 `docs/procedures/delegation.md` 另派不帶開發對話的專責 agent。一次只交一個入口的退場工作，明列唯讀或可修改範圍，指定先讀 `docs/test-retirement.md`。沒有授權就保留候選，不自行刪減。階段移交依該檔專節辦理。
 
 ## Resident Guard Criteria
+
+這四項只決定是否加入遊戲的 `test:fast`。工作臺的碰撞邊界等回歸案例留在對應入口，直到契約失效或替代案例已證明能抓到同一故障。不要因為未達遊戲常駐門檻就刪除。
 
 Put a test in the resident guard suite only when all conditions are true.
 
@@ -137,7 +144,7 @@ Run it during feature acceptance.
 
 For phase work that adopts the Phase Tests section, follow that section.
 
-For all other work, remove a one-time test after acceptance unless it meets all four Resident Guard Criteria.
+Remove the one-time script and its invocation after acceptance. Keep any independent regression coverage in the appropriate suite.
 
 Keep the test result and Git history.
 
@@ -147,7 +154,7 @@ Do not require one permanent test for each former N01-N26 invariant.
 
 Apply this section to each phase of work whose approved spec or user decision names this section.
 
-Each phase test guards a goal of the approved spec. Keep the test while that goal remains valid. Remove obsolete tests only during the approved phase transition described below.
+Each phase test guards a goal of the approved spec. Keep the test while that goal remains valid. Remove obsolete tests only during the approved phase transition in `docs/test-retirement.md`.
 
 ### Test authorship
 
@@ -190,22 +197,6 @@ Do not omit a required test because it is slow. Do not increase the resident lim
 Record each test file, check identifier, command, result, elapsed time and execution output.
 
 Keep frame-rate, network-speed and real-browser checks as separate acceptance procedures when they do not meet all four resident criteria. Keep their evidence in the phase report.
-
-### Removal at a phase transition
-
-Do not delete a phase test during a phase or immediately after its acceptance.
-
-Use this order at every transition:
-
-1. Finish the current phase and obtain the user's acceptance.
-2. Obtain the user's approval of the changes to the next phase spec.
-3. Have the independent reviewer compare every resident and retained phase test with the full approved goals of the next phase, including goals inherited from earlier phases.
-4. Have the reviewer identify each test whose guarded goal was removed or contradicted. Keep tests whose goals remain valid. Do not treat an inherited protection as removed only because it is not a new feature.
-5. Delete all identified tests before development of the next phase. Do not allow a grace period.
-6. Commit the deletions. Record each deleted test and its last run log in a dated decision file.
-7. Start the next phase only after the deletions and record are complete.
-
-If a file holds both obsolete and valid test cases, have the reviewer deliver a full replacement file and SHA-256 that keeps the valid cases. Save it as delivered during the phase transition. Record the removed test cases, guarded check identifiers and last run logs. Do not let the implementer author a test change.
 
 ## Conditional V2 Browser Acceptance
 
@@ -334,8 +325,6 @@ Record wall-clock time for commands actually run.
 
 For mutation audits, record results and the clean source check.
 
-When retiring tests, record deletions and the retained inventory.
-
 Do not report a test as passed unless it ran.
 
 Do not claim v2 browser coverage from the v1 resident test.
@@ -345,8 +334,6 @@ Do not modify unrelated user files.
 Keep the resident policy small. Any expansion needs a specific game-wide failure and a test that can detect it.
 
 ## Retired Test Policy
-
-The former N01-N26 retention rule is retired.
 
 The old smoke, full unit, full desktop, and automatic performance tiers are retired.
 
