@@ -1,4 +1,5 @@
 import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({ options: {
@@ -30,6 +31,24 @@ const knownGroups = new Set([...cases.values()].map(c => c.group));
 for (const group of groups) if (!knownGroups.has(group)) throw new Error(`Unknown group "${group}". Use --list.`);
 for (const id of ids) if (!cases.has(id)) throw new Error(`Unknown case "${id}". Use --list.`);
 if (!selected.length) throw new Error('No cases selected');
+
+// Check each selected file once, before any expensive case runs.
+if (!values.list) {
+  const files = new Set(selected.map(([, { group }]) =>
+    fileURLToPath(new URL(group + '.cases.mjs', dir))));
+  try {
+    const { ESLint } = await import('eslint');
+    const lint = new ESLint({ cwd: fileURLToPath(new URL('../', import.meta.url)) });
+    const results = await lint.lintFiles([...files]);
+    for (const { filePath, messages } of results) {
+      for (const m of messages) {
+        console.error(`${filePath}:${m.line ?? 0}:${m.column ?? 0} ${m.ruleId ?? 'lint'} ${m.message}`);
+      }
+    }
+  } catch (error) {
+    console.error('feel-check: ESLint 檢查未完成，繼續執行選定案例。', error);
+  }
+}
 
 let total = 0, fails = 0;
 function report(preset, name, ok, detail) {

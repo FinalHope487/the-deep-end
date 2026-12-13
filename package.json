@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "深水區 The Deep End — poolcore exploration web sim",
   "scripts": {
+    "lint": "eslint --pass-on-no-patterns",
     "serve": "node tools/serve.mjs 8080",
     "build": "node tools/build.mjs",
     "package:version": "node tools/package-version.mjs",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.64.0",
+    "eslint": "^10.17.0",
     "three": "0.170.0"
   }
 }

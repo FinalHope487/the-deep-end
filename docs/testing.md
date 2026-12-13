@@ -32,6 +32,10 @@
 
 ## 本專案的最小入口
 
+JS 改動先用 `npm run lint -- <實檔路徑...>`，例如 `npm run lint -- workbench/checks/lamps.cases.mjs`。不帶路徑不掃描。遇到 `kit/indexed-call` 先查輸入、成本與副作用，別直接跑慢案。它只辨識逐項回呼中以當前索引讀取簡單外部呼叫結果的寫法，別名與間接呼叫仍需人工查。
+
+`feel-check` 在選案後、執行前自動檢查入選案例所在檔案，每檔一次。提示可能來自同檔其他案例，不擴大選測。只列清單跳過。工具故障會報錯並繼續，不能當成 lint 通過。
+
 | 觸發條件 | 入口與邊界 |
 |---|---|
 | 遊戲常駐 Node 案例或受保護的行為變動 | 單案入口例如 `node --test --test-name-pattern="N22:" tests/unit/save.test.mjs`。整檔受影響就省略名稱篩選。只有整層受影響才跑 `npm run test:unit`。該指令已指定檔案，尾接檔名不會縮小範圍 |
