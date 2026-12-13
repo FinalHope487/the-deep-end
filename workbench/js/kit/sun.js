@@ -18,13 +18,20 @@ export function addSun(scene, room, preset) {
   sh.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
   sh.camera.left = -radius; sh.camera.right = radius; sh.camera.top = radius; sh.camera.bottom = -radius;
   sh.camera.near = radius * 0.9; sh.camera.far = radius * 3.2;
-  sh.bias = -0.00015; sh.normalBias = 0.008;
+  // The normal offset grows with the texel: a joined route (long-route, radius ~56 m) has texels five times wider than one room,
+  // and a fixed 0.008 m left stripes across sunlit floors there (user, 2026-12-13). 1.5 texels was the smallest clean value.
+  const texel = (2 * radius) / preset.shadowMapSize;
+  sh.bias = -0.00015; sh.normalBias = 1.5 * texel;
   sh.radius = preset.shadowSoftness;
-  // shadow-only lid just above the wall tops: stops light creeping over the top 1-2 cm of walls
-  // With ceiling openings (item 17) the lid is built from strips that leave the openings out, at the ceiling plane itself so that an oblique ray is not shifted past the edge.
+  // shadow-only lid above the wall tops: stops light creeping over the top of walls. A texel's depth is off by up to about a texel
+  // along the slanted sun, so a lid at the ceiling plane let a jagged line of sun onto the top of lit walls; the lift is in texels for that reason.
+  // With ceiling openings (item 17) the lid is built from strips that leave the openings out and is moved towards the sun along the sun ray,
+  // so each hole edge stays on the ray through the opening's edge and the sunlit patch below does not move.
+  const lift = Math.max(0.04, 2.5 * texel);
   const lidMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
   const lid = new THREE.Mesh(room.ceilingOpeningCells.size ? lidStrips(room) : new THREE.PlaneGeometry(W, D), lidMat);
-  if (room.ceilingOpeningCells.size) lid.position.set(0, 0, 0); else { lid.rotation.x = Math.PI / 2; lid.position.set(W / 2, room.ceiling + 0.04, D / 2); }
+  if (room.ceilingOpeningCells.size) lid.position.set(dir.y < -0.05 ? dir.x * lift / dir.y : 0, lift, dir.y < -0.05 ? dir.z * lift / dir.y : 0); // a sun near or below the horizon: no shift (it would run off the map)
+  else { lid.rotation.x = Math.PI / 2; lid.position.set(W / 2, room.ceiling + lift, D / 2); }
   lid.castShadow = true; lid.renderOrder = -2;
   scene.add(light, light.target, lid);
   light.userData.lid = lid; // so that the caller can remove the lid together with the light
