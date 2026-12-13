@@ -519,4 +519,33 @@ export default [
     const gallery = fitOf(parseRoom(await read('component-gallery')));
     report('sun-box', 'component-gallery: window cells and the lid over them are inside the sun shadow camera', gallery.cellsOut === 0 && gallery.wins > 0 && gallery.lidOut === 0, JSON.stringify(gallery));
   }],
+  ['sun-mask', async (report) => {
+    // exact sun through ceiling openings (user, 2026-12-13): the CPU copy of the shader's test, on long-route's light wells (depth 1)
+    const { sunOpenings, sunOpenAt } = await import('../js/kit/sun-mask.js'), { loadSheetRoom } = await import('../js/join-rooms.js');
+    const read = async (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8');
+    const room = await loadSheetRoom(JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'long-route.json'), 'utf8')), read);
+    const rects = sunOpenings(room), objs = new Set(room.ceilingOpeningCells.values());
+    report('sun-mask', 'long-route: one rectangle per ceiling opening, each a light well 1 m deep', rects?.length === objs.size && rects.every((r) => near(r[4], room.ceiling + 1, 1e-9)), JSON.stringify(rects?.slice(0, 2)));
+    const r = rects[0], dir = [-0.4, -0.8, -0.2], l = dir.map((v) => -v), H = room.ceiling, fall = H / l[1];
+    // a floor point whose ray meets the ceiling plane at (x, z)
+    const floorUnder = (x, z) => [x - l[0] * fall, 0, z - l[2] * fall];
+    const slip = (r[4] - H) * l[0] / l[1], zMid = (r[1] + r[3]) / 2 - (r[4] - H) * l[2] / l[1] / 2; // how far the ray moves in x between the ceiling and the well top
+    report('sun-mask', 'a ray through the middle of the opening and its well top gets the sun', sunOpenAt(room, rects, floorUnder((r[0] + r[2] - slip) / 2, zMid), dir));
+    report('sun-mask', 'a ray meeting the ceiling 1 cm outside the opening is blocked', !sunOpenAt(room, rects, floorUnder(r[0] - 0.01, zMid), dir));
+    report('sun-mask', 'a ray inside the opening at the ceiling but outside it at the well top is blocked (the well wall)', !sunOpenAt(room, rects, floorUnder(r[2] - slip / 2, zMid), dir) && sunOpenAt(room, rects, floorUnder(r[2] - slip - 0.01, zMid), dir), `slip ${slip.toFixed(3)}, opening ${(r[2] - r[0]).toFixed(2)} x ${(r[3] - r[1]).toFixed(2)} m`);
+    const W = room.w * room.unit;
+    report('sun-mask', 'a ray that meets the ceiling plane outside the plan (out of a window) is not blocked', sunOpenAt(room, rects, [W - 0.1, 0, 5], [-0.8, -0.5, 0]));
+    const wall = [r[0], H + 0.5, (r[1] + r[3]) / 2]; // a point on the well's x0 wall, half way up; with this sun (light towards -x) it faces the sun
+    report('sun-mask', 'a point on a light well wall, above the ceiling, facing the sun, gets the sun (the ceiling test does not count there)', sunOpenAt(room, rects, wall, dir));
+    const two = { w: 10, d: 2, unit: 1, ceiling: 3 }, wells = [[1, 0, 2, 1, 4], [4, 0, 5, 1, 4]];
+    report('sun-mask', 'a well wall point whose ray hits its own well\'s far wall stays dark even if it would come out of the next well', !sunOpenAt(two, wells, [1, 3.5, 0.5], [-7, -1, 0]) && sunOpenAt(two, wells, [1, 3.5, 0.5], [-1, -1, 0]));
+    const { createSunMask } = await import('../js/kit/sun-mask.js'), mask = createSunMask();
+    const sun = room.sources.find((s) => s.type === 'sun'), was = sun.dir;
+    const on = mask.set(room, true) !== null && mask.on; sun.dir = [1, -0.03, 0]; const low = mask.set(room, true) === null && !mask.on; sun.dir = was;
+    report('sun-mask', 'the mask is on for long-route and off (back to the shadow map) for a sun under 0.05 high', on && low && mask.set(room, false) === null);
+    const o = {}, fake = { w: 4, d: 4, unit: 1, ceiling: 3, ceilingOpeningCells: new Map([[0, o], [1, o], [4, o]]) };
+    report('sun-mask', 'an opening that is not a rectangle of cells turns the mask off (null)', sunOpenings(fake) === null);
+    const a1 = { topY: 4 }, b1 = { topY: 7 }, mixed = { w: 8, d: 1, unit: 1, ceiling: 3, ceilingOpeningCells: new Map([[2, a1], [5, b1]]) };
+    report('sun-mask', 'light wells with tops at different heights turn the mask off (a ray out of the lower top could meet the taller well)', sunOpenings(mixed) === null && sunOpenings({ ...mixed, ceilingOpeningCells: new Map([[2, a1], [5, { topY: 4 }]]) })?.length === 2);
+  }],
 ];

@@ -28,6 +28,8 @@ export const PARAMS = {
     r('cornerRadius', 'Corner shade radius (m)', 'corner', 0.1, 1, 0.05, 0.35, 'advanced'),
     r('shadowSoftness', 'Shadow softness', 'shadow', 0, 10, 0.5, 3, 'advanced'),
     s('shadowMapSize', 'Shadow map size', 'shadow', [512, 1024, 2048, 4096], 2048, 'advanced'),
+    // exact: sun patches through ceiling openings have straight edges (sun-mask.js); map: the shadow map draws them, the low form (user, 2026-12-13)
+    s('sunEdges', 'Sun patch edges', 'shadow', ['exact', 'map'], 'exact', 'advanced'),
   ],
   water: [
     c('tint', 'Tint colour', 'colour', [0.8, 0.9, 1]),
