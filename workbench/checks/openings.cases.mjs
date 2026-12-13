@@ -481,4 +481,42 @@ export default [
         && !gs(5.2, gp.ceiling + 0.1, 5.5) && gs(4.4, gp.ceiling + 0.1, 5.5) && !gs(13.2, gp.ceiling + 0.1, 5.5) && !gs(6.5, -0.1, 5.5) && gs(5.5, -0.1, 5.5) && !gs(14.5, -0.1, 5.5)
         && gw.groundHeight(6.5, 5.5) === Infinity && gw.groundHeight(14.5, 5.5) === Infinity && gw.groundHeight(5.5, 5.5) !== Infinity && gp.cameras['surface-opening-dry'] && gp.cameras['surface-opening-wet'], `${gp.surfaceOpenings.length} holes`); }
   }],
+  ['sun-box', async (report) => {
+    // shadow plan B (user, 2026-12-13): the sun's real shadow camera, as addSun sets it up, holds every open cell and every window cell (grown by one
+    // cell), the whole lid also at a low sun, and is smaller than the old sphere round the plan
+    const THREE = await import('three'), { addSun } = await import('../js/kit/sun.js'), { loadSheetRoom } = await import('../js/join-rooms.js');
+    const read = async (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8');
+    const preset = { sunColor: [1, 1, 1], sunStrength: 1, shadowMapSize: 2048, shadowSoftness: 1 };
+    // the lid is checked where it matters, over every open and window cell (at its real offset), not by its merged strips' end points
+    const fitOf = (room, mapSize = 2048) => {
+      const scene = new THREE.Scene(), light = addSun(scene, room, { ...preset, shadowMapSize: mapSize }), off = light.userData.lid.userData.offset, sh = light.shadow;
+      scene.updateMatrixWorld(true); sh.camera.updateProjectionMatrix(); sh.updateMatrices(light);
+      const ok = (c) => c >= -1e-6 && c <= 1 + 1e-6, inside = (v) => { const q = v.clone().applyMatrix4(sh.matrix); return ok(q.x) && ok(q.y) && ok(q.z); };
+      let cells = 0, cellsOut = 0, wins = 0, lidOut = 0; const p = new THREE.Vector3(), u = room.unit;
+      for (let z = 0; z < room.d; z++) for (let x = 0; x < room.w; x++) {
+        const win = room.windowCells.has(z * room.w + x); if (room.plan[z][x] === '#' && !win) continue;
+        if (win) wins++;
+        for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+          for (const y of [0, room.ceiling]) { cells++; if (!inside(p.set((x + dx) * u, y, (z + dz) * u))) cellsOut++; }
+          if (!inside(p.set((x + dx) * u, room.ceiling, (z + dz) * u).add(off))) lidOut++;
+        }
+      }
+      const side = Math.max(sh.camera.right - sh.camera.left, sh.camera.top - sh.camera.bottom);
+      return { cells, cellsOut, wins, lidOut, side, biasM: sh.bias * (sh.camera.far - sh.camera.near) / (side / mapSize) };
+    };
+    const route = await loadSheetRoom(JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'long-route.json'), 'utf8')), read);
+    const r = fitOf(route);
+    report('sun-box', 'long-route: every corner of every open and window cell, floor and ceiling, and the lid over them is inside the sun shadow camera', r.cellsOut === 0 && r.wins > 0 && r.lidOut === 0, JSON.stringify(r));
+    const sphere = Math.hypot(route.w * route.unit, route.d * route.unit, route.ceiling) + 4; // the old box side: twice the old radius
+    report('sun-box', 'long-route: the depth bias is a third of a texel in metres (-0.35 texel)', near(r.biasM, -0.35, 1e-9), r.biasM);
+    report('sun-box', 'long-route: the fitted box is smaller than the old sphere (smaller texels)', r.side < 0.8 * sphere, `${r.side.toFixed(1)} m vs ${sphere.toFixed(1)} m`);
+    route.sources.find((s) => s.type === 'sun').dir = [0.95, -0.06, 0.3];
+    const low = fitOf(route);
+    report('sun-box', 'long-route, a sun 3.4 degrees up: the lid over the room, moved far along the sun ray, is still inside the camera', low.lidOut === 0 && low.cellsOut === 0, JSON.stringify(low));
+    const wide = parseRoom(JSON.stringify({ id: 'wide-test', unit: 1, ceiling: 4, grids: { plan: Array.from({ length: 5 }, (_, z) => (z === 0 || z === 4 ? '#'.repeat(602) : '#' + '.'.repeat(600) + '#')) }, objects: [{ type: 'sun', dir: [0, -1, 0] }, { type: 'camera', name: 'main', pos: [1.5, 1.6, 1.5], look: [2.5, 1.6, 2.5] }] }));
+    const w = fitOf(wide, 512);
+    report('sun-box', 'a 600 m room, no ceiling openings, the sun straight down, a 512 map: the lid (lifted ~3 m) is inside the camera', w.lidOut === 0 && w.cellsOut === 0, JSON.stringify(w));
+    const gallery = fitOf(parseRoom(await read('component-gallery')));
+    report('sun-box', 'component-gallery: window cells and the lid over them are inside the sun shadow camera', gallery.cellsOut === 0 && gallery.wins > 0 && gallery.lidOut === 0, JSON.stringify(gallery));
+  }],
 ];
