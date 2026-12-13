@@ -96,8 +96,8 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [next] 工作臺測試改驗渲染結果，盤點重複的房間處理成本
 **具體細節**：`workbench/feel-check.mjs` 裡混在 shader 字串斷言中的資料接線（fog、gloss、corner shade）2026-12-13 已改驗實際物件。剩下的 fog、caustics、gloss、layer views、corner shade 字串斷言驗的是 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。同日取樣：整支約 545 秒，房間解析 0.5 秒、建表面 5.8 秒，不做解析結果共用。
-**怎麼做**：要退掉剩下的字串斷言，先有真實渲染的檢查（開瀏覽器比像素），再依 `docs/test-retirement.md` 證明抓得到同一故障。
-**會改變什麼**：需要在 Node 之外另開一個渲染檢查入口。
+**怎麼做**：先定位主要耗時。查既有紀錄，缺分段數據留到下次必要執行再量。依 `docs/test-retirement.md` 比較同一改動前後的實跑量與耗時。要退掉剩下的字串斷言，先證明真實渲染檢查能抓到同一故障。
+**會改變什麼**：優先減少局部改動牽連的無關工作。資料接線改寫增加 4 筆報告，尚無降本證據。真實渲染若需另開入口，計入整體成本。
 **做後回退代價**：還原對應檢查。
 
 ### [next] Small trials for the reasons to keep walking, and the photo purpose
