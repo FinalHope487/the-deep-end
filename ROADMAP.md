@@ -95,10 +95,10 @@
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
 ### [next] 靜態分析補強
-**具體細節**：在慢測試前找出可重現的缺陷。
-**怎麼做**：見 [分級交接計畫](docs/plans/2026-12-13-static-analysis.md) 步驟 1–6。
-**會改變什麼**：指定檔案的診斷。
-**做後回退代價**：失去對應提示。
+**具體細節**：步驟 1–6 已做完。剩下三個測試斷言缺口（水面比較沒查非空與長度、表面分類可通過越界索引、預設值檢查沒查鍵是否填齊）、型別檢查試驗與架構依賴邊界。
+**怎麼做**：見 [分級交接計畫](docs/plans/2026-12-13-static-analysis.md)〈結果〉。型別檢查要 user 同意裝工具；依賴邊界要 user 確認契約。
+**會改變什麼**：三個工作臺案例的斷言；另兩項視 user 決定。
+**做後回退代價**：還原對應斷言。
 
 ### [next] 工作臺測試改驗渲染結果，盤點重複的房間處理成本
 **具體細節**：2026-12-13 取樣（檔案拆分前）：`workbench/feel-check.mjs` 整支 425 秒，其中間接光求解（`buildLocalIndirect`）380 秒；房間解析不到 1 秒，不做解析結果共用。同樣的 15 個求解呼叫點，另一次取樣只用 165 秒，所以秒數受同機其他工作影響，不能當比較基準。fog、caustics、gloss、layer views、corner shade 的字串斷言驗 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。未補的覆蓋缺口（退場任務不補測，要補另案）：fog 的 uniform 數值與 depth 模式接線、gloss 矩形陣列內容、corner shade 綁定的 uniform。這三項的寫法在提交 `3218f40`。

@@ -2,7 +2,7 @@
 
 ## 目標與狀態
 
-進行中，已規劃，未開始實作。先讓開發者在執行慢測試前看見可重現的錯誤，保留指定檔案的低成本入口。依 [驗證程序](../procedures/verification.md)〈靜態分析〉與 [選測規定](../testing.md) 判斷。沒有可靠案例就交回缺口，不為湊數新增規則。
+步驟 1–6 已做完（2026-12-13），結果與未決項見〈結果〉。先讓開發者在執行慢測試前看見可重現的錯誤，保留指定檔案的低成本入口。依 [驗證程序](../procedures/verification.md)〈靜態分析〉與 [選測規定](../testing.md) 判斷。沒有可靠案例就交回缺口，不為湊數新增規則。
 
 ## 改動邊界
 
@@ -22,6 +22,57 @@
 | 6. 架構依賴邊界 | M3 · Opus／Sol／Gemini 4 Neon | 唯讀參考 tests/unit/p1-boundaries.test.mjs。依 STATE.md 的工作臺契約列合法與越界依賴，分清直接與間接引用。未確認的設計假設交回決定，不據此阻擋。 |
 
 步驟 4、5 的 M2 候選同 2。派工前列明可改的規則與樣本路徑、正反例及停止條件。驗證責任依驗證程序另列，實作交接不附全套測試。每條提示需能區分壞例、修正例與合法近例，記錄位置、退出碼及額外耗時。評估項交付可追溯的證據與採用條件即可。
+
+## 結果
+
+步驟 1、2 由主 session 做，3–6 由 ChatGPT 唯讀評估（沒有執行測試）。歷史掃描＝git 裡 1186 個 JS 版本（不含 vendor、dist、archive）在記憶體中跑 ESLint。
+
+### 1. 既有規則與命中
+
+| 規則 | 壞例 | 修正 | 歷史命中 |
+|---|---|---|---|
+| `kit/indexed-call`（warn，`eb69701` 加入） | 舊 `workbench/feel-check.mjs:3032:120`，`every` 回呼裡呼叫 `sampleWater` | `ad4ff51`，現在在 `workbench/checks/lamps.cases.mjs:122` | 只有這 1 處 |
+
+### 2. 基礎正確性提示
+
+- 加了 `no-restricted-syntax`（warn）：沒有大括號、也沒有自己 `else` 的外層 `if` 裡有帶 `else` 的 `if`。實例是 `workbench/checks/room.cases.mjs` 的 `defaults` 案，補預設值那段檢查從未執行，本次一併修好。歷史上只命中這一個缺陷。只涵蓋直接巢狀與中間隔一層迴圈，兩層迴圈、標籤等寫法抓不到。
+- 驗證（`npm run lint -- <檔>`；改前未啟用、退出碼 0）：
+
+| 樣本 | 提示 | 退出碼 |
+|---|---|---|
+| `if (a) if (b) f(); else g();` | 1:8 | 0 |
+| 隔一層 `for` 的壞例 | 3:5 | 0 |
+| 舊版 `room.cases.mjs` | 51:53 | 0 |
+| 修正例、新版 `room.cases.mjs` | 無 | 0 |
+| 合法近例：`else if` 串、迴圈內 `if/else`、早期 return、有大括號、外層自己有 `else` | 無 | 0 |
+
+- 耗時：單檔 lint 改前 838–1041 ms，加規則後 968–1051 ms。
+- `defaults` 修正：在隔離副本讓 `fillDefaults` 多回傳一個未登記的鍵。舊寫法 7/7 通過（漏掉），新寫法 3/7 通過、4 項失敗；還原後 7/7。實際專案 `--case defaults` 7/7。
+- 不加重複鍵、不可達程式等內建規則：掃描零命中。
+- 不加 `no-undef`：回報的名字全是 Node 或瀏覽器全域。
+- 不加 `curly`：現有檔案 222–334 個排版警告。
+- 不加 `no-self-assign`：只命中兩個沒有作用的敘述（`materials.cases.mjs:252`、`openings.cases.mjs:51`），沒有造成錯誤。
+- 有命中但屬刻意寫法：`no-self-compare`（判斷 NaN）、`no-promise-executor-return`、`require-atomic-updates`。
+
+### 3. 型別檢查
+
+暫不導入。要試就從 `workbench/js/door-profile.js`（80 行、無外部相依）加一個呼叫端開始，用 JSDoc 與 `checkJs`、`noEmit`、`strictNullChecks`。裝 TypeScript 要 user 同意。若多數警告來自沒標型別的舊資料或要大量 `any`，就不導入。診斷數量與耗時沒量過。
+
+### 4. 重算漏報
+
+現有規則抓不到：一般 `for` 迴圈、先存進區域變數、包一層函式、以名稱傳入回呼。沒找到值得為此擴充的昂貴實例，規則不改。小型重複準備：`workbench/checks/rails.cases.mjs:97`（3 次）。
+
+### 5. 測試品質缺口
+
+- 懸掛 `else`：已修（步驟 2）。
+- `lamps.cases.mjs:123`：沒檢查非空與兩邊長度一致，回傳空陣列或較短的前綴仍會通過。
+- `defaults` 案只查填入後沒有未知鍵，沒查預設鍵是否都填了。
+- `materials.cases.mjs:46–54`：三角形索引超出範圍時，分類比較仍相等。
+- 不做通用的「`every` 前要檢查長度」規則：空集合常是合法結果。
+
+### 6. 架構依賴邊界
+
+不加規則。「可進遊戲的部分不得依賴工作臺部分」在 `STATE.md` 是推論，user 未確認。現行只在 `finish.cases.mjs:70` 用字串查直接引用，間接引用抓不到。沒找到實際越界（未做完整依賴圖）。
 
 ## 切換與回退
 

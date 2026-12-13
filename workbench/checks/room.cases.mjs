@@ -48,8 +48,11 @@ export default [
         const p = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
         for (const k of Object.keys(p)) if (!keys.has(k)) problems.push(`${f}: key "${k}" is not in the table`);
         for (const e of table) if (p[e.key] !== undefined) for (const m of checkValue(e, p[e.key])) problems.push(`${f}: ${m}`);
-        if (kind === 'feel') for (const e of table) if (p[e.key] === undefined) problems.push(`${f}: missing key "${e.key}"`);
-        else if (kind !== 'feel') for (const k of Object.keys(fillDefaults(kind, p))) if (!keys.has(k)) problems.push(`${f}: filled key "${k}"`);
+        if (kind === 'feel') {
+          for (const e of table) if (p[e.key] === undefined) problems.push(`${f}: missing key "${e.key}"`);
+        } else {
+          for (const k of Object.keys(fillDefaults(kind, p))) if (!keys.has(k)) problems.push(`${f}: filled key "${k}"`);
+        }
       }
       report('params', `looks/${kind}: ${files.length} files use only table keys with valid values`, !problems.length, problems.slice(0, 4).join('; ') || 'ok');
     }
