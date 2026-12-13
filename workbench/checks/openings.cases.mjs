@@ -541,11 +541,42 @@ export default [
     report('sun-mask', 'a well wall point whose ray hits its own well\'s far wall stays dark even if it would come out of the next well', !sunOpenAt(two, wells, [1, 3.5, 0.5], [-7, -1, 0]) && sunOpenAt(two, wells, [1, 3.5, 0.5], [-1, -1, 0]));
     const { createSunMask } = await import('../js/kit/sun-mask.js'), mask = createSunMask();
     const sun = room.sources.find((s) => s.type === 'sun'), was = sun.dir;
-    const on = mask.set(room, true) !== null && mask.on; sun.dir = [1, -0.03, 0]; const low = mask.set(room, true) === null && !mask.on; sun.dir = was;
-    report('sun-mask', 'the mask is on for long-route and off (back to the shadow map) for a sun under 0.05 high', on && low && mask.set(room, false) === null);
+    const on = mask.set(room, true) !== null && mask.ceilingOn; sun.dir = [1, -0.03, 0]; const low = mask.set(room, true) === null && !mask.ceilingOn && mask.walls.length > 0; sun.dir = was;
+    report('sun-mask', 'the ceiling part is on for long-route and off (back to the shadow map) for a sun under 0.05 high; the outer-wall openings stay exact', on && low && mask.set(room, false) === null && !mask.on);
     const o = {}, fake = { w: 4, d: 4, unit: 1, ceiling: 3, ceilingOpeningCells: new Map([[0, o], [1, o], [4, o]]) };
     report('sun-mask', 'an opening that is not a rectangle of cells turns the mask off (null)', sunOpenings(fake) === null);
     const a1 = { topY: 4 }, b1 = { topY: 7 }, mixed = { w: 8, d: 1, unit: 1, ceiling: 3, ceilingOpeningCells: new Map([[2, a1], [5, b1]]) };
     report('sun-mask', 'light wells with tops at different heights turn the mask off (a ray out of the lower top could meet the taller well)', sunOpenings(mixed) === null && sunOpenings({ ...mixed, ceilingOpeningCells: new Map([[2, a1], [5, { topY: 4 }]]) })?.length === 2);
+    // the outer-wall openings (windows and "=" openings the sun comes in by)
+    const { sunWalls, sunWallAt, sunCutBoxes } = await import('../js/kit/sun-mask.js');
+    const gal = await loadSheetRoom(JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'component-gallery.json'), 'utf8')), read), gw = sunWalls(gal);
+    const nOut = gal.windowApertures.filter((x) => x.mode === 'through' && x.exterior).length, nOps = new Set(gal.openings.values()).size;
+    report('sun-mask', `component-gallery: every through window to the outside (${nOut}) and every "=" opening (${nOps}) is exact`, gw.length === nOut + nOps && nOut > 0 && nOps > 0, JSON.stringify(gw.map((o) => [o.axis, o.inner, o.outer, o.a0, o.a1])));
+    const lw = sunWalls(room);
+    report('sun-mask', 'long-route: the outlook room\'s three "=" openings are exact', lw.length === 3);
+    const op = gw.find((o) => o.axis === 'z' && o.outer === 0 && o.sill > 0); // a "=" opening in the north wall
+    const wdir = [0, -0.5, 1], wl = [0, 0.5 / Math.hypot(0.5, 1), -1 / Math.hypot(0.5, 1)];
+    const from = (x, y, back = 2) => [x, y - wl[1] * back / -wl[2], op.inner + back]; // a point whose ray crosses the inner face at (x, y)
+    const xm = (op.a0 + op.a1) / 2, ym = (op.sill + op.head) / 2, rise = (op.inner - op.outer) * 0.5;
+    report('sun-mask', 'a ray through the middle of a "=" opening gets the sun', sunWallAt(gal, gw, from(xm, ym), wdir));
+    report('sun-mask', 'a ray crossing the inner face 1 cm beside the mouth (the post) is blocked', !sunWallAt(gal, gw, from(op.a0 - 0.01, ym), wdir));
+    report('sun-mask', 'a ray in at the mouth but out above the head (the tunnel\'s ceiling) is blocked', !sunWallAt(gal, gw, from(xm, op.head - rise / 2), wdir) && sunWallAt(gal, gw, from(xm, op.head - rise - 0.01), wdir));
+    report('sun-mask', 'a ray crossing the inner face beyond the posts, or above the ceiling, is left to the shadow map', sunWallAt(gal, gw, from(op.a0 - gal.unit - 0.1, ym), wdir) && sunWallAt(gal, gw, from(xm, gal.ceiling + 0.2), wdir));
+    const mid = (op.inner + op.outer) / 2;
+    report('sun-mask', 'a point inside the tunnel gets the sun only if its ray leaves by the outer mouth', sunWallAt(gal, gw, [xm, op.sill, mid], wdir) && !sunWallAt(gal, gw, [xm, op.head - 0.01, mid], wdir));
+    const plan = ['#==##', '#...#', '#####'], tiny = (p0) => ({ w: 5, d: 3, unit: 1, ceiling: 3, plan: p0, windowApertures: [], openings: new Map([[1, wop], [2, wop]]) }), wop = { wall: 'N', sill: 0, head: 2 };
+    report('sun-mask', 'a "=" opening without a wall cell on each side is left to the shadow map', sunWalls(tiny(plan)).length === 1 && sunWalls(tiny(['.==##', ...plan.slice(1)])).length === 0);
+    // every dropped caster lies where the shader answers: each cut box inside its opening's r0..r1 and wall, also with a 1 mm cell
+    const inside = (rm, ws) => sunCutBoxes(rm, ws).every(([lo, hi], i) => { const o = ws[i], a = o.axis === 'x' ? 2 : 0; return lo[a] > o.r0 && hi[a] < o.r1 && hi[1] <= rm.ceiling + 1e-3; });
+    const mop = { wall: 'N', sill: 0, head: 0.002 }, mm = { ...tiny(plan), unit: 0.001, ceiling: 0.003, openings: new Map([[1, mop], [2, mop]]) }, mmw = sunWalls(mm);
+    report('sun-mask', 'a 1 mm cell: a point just beside the tunnel, whose ray crosses the inner face at the post, stays dark (the on-surface slack follows the cell)', !sunWallAt(mm, mmw, [0.00325, 0, 0.0015], [0.2, -0.5, 1]));
+    report('sun-mask', 'the boxes that stop casting lie inside the stretch the shader answers for (component-gallery, long-route, a 1 mm cell)', inside(gal, gw) && inside(room, lw) && mmw.length === 1 && inside(mm, mmw));
+    // a window through a 1.5 m wall, the sun coming in from outside at a slant: the side reveal stops a ray that came in at the mouth
+    const win = gw.find((o) => o.axis === 'z' && Math.abs(o.outer - o.inner) > 1), sdir = [0.6, -0.3, -Math.sign(win.outer - win.inner)];
+    const sn = Math.hypot(...sdir), sl = sdir.map((v) => -v / sn), across = Math.abs(win.outer - win.inner) * Math.abs(sl[0] / sl[2]);
+    const wfrom = (x, y, back = 1) => [x - sl[0] * back / Math.abs(sl[2]), y - sl[1] * back / Math.abs(sl[2]), win.inner - Math.sign(win.outer - win.inner) * back];
+    const wy = (win.sill + win.head) / 2 - 0.2, xOut = Math.sign(sl[0]) > 0 ? win.a1 : win.a0; // the reveal the slant runs towards
+    report('sun-mask', `a slanting ray through a 1.5 m thick window: in near the far reveal it gets out, in ${across.toFixed(2)} m before it the reveal stops it`,
+      sunWallAt(gal, gw, wfrom(xOut - Math.sign(sl[0]) * (across + 0.05), wy), sdir) && !sunWallAt(gal, gw, wfrom(xOut - Math.sign(sl[0]) * (across - 0.05), wy), sdir), JSON.stringify(win));
   }],
 ];

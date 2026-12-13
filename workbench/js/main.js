@@ -106,7 +106,7 @@ async function boot() {
   const mesh = { sky: null, room: null, shell: null, sun: null, water: null, tile: null, vertices: 0 };
   let lampStats = null; // item 25: method 1's shadowed and per-vertex lamps
   let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
-  const sunMask = createSunMask(); // exact sun through the ceiling openings (user, 2026-12-13); its uniforms live across rebuilds too
+  const sunMask = createSunMask(); // exact sun through the ceiling and outer-wall openings (user, 2026-12-13); its uniforms live across rebuilds too
   const caustics = createCaustics(room); // item 23: its uniforms live across rebuilds of the tile material
   const matLinOf = (matP) => ({ tileSize: matP.tileSize, wall: lin(matP.wall), ceiling: lin(matP.ceiling), floor: lin(matP.floor), groutWidth: matP.groutWidth, groutColor: lin(matP.groutColor),
     componentFinish: matP.componentFinish, gloss: matP.gloss, glossRoughness: matP.glossRoughness,
@@ -250,7 +250,7 @@ async function boot() {
         patchLayerView(sh, view); // item 28: only the surface views change the shader
       };
       const baseKey = tile.customProgramCacheKey();
-      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${directTex ? '|lmdirect' : ''}${lampDirect ? '|lampdirect' : ''}${caustics.on ? '|caustics' : ''}${sunMask.on ? '|sunmask' : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}${rects.length ? `|gloss:${rects.length}:${quality}` : ''}`;
+      tile.customProgramCacheKey = () => `${baseKey}${lightTex ? '|lightmap' : ''}${corner ? '|corner' : ''}${directTex ? '|lmdirect' : ''}${lampDirect ? '|lampdirect' : ''}${caustics.on ? '|caustics' : ''}${sunMask.on ? `|sunmask${sunMask.key}` : ''}${fog !== null ? `|room-fog:${fog.mode}` : ''}${surfaceView(view) ? `|layer:${view}` : ''}${perFace ? `|grout:${matP.bump}` : ''}${painted ? '|component' : ''}${varied ? '|tilevar' : ''}${rects.length ? `|gloss:${rects.length}:${quality}` : ''}`;
       if (mesh.room) { scene.remove(mesh.room); mesh.room.geometry.dispose(); mesh.tile.map?.dispose(); mesh.tile.bumpMap?.dispose(); mesh.lightTex?.dispose(); mesh.directTex?.dispose(); mesh.tile.dispose(); }
       mesh.tile = tile; mesh.vertices = nVert; mesh.lightTex = lightTex; mesh.directTex = directTex;
       mesh.room = new THREE.Mesh(geo, tile);
@@ -260,7 +260,7 @@ async function boot() {
       // does their work. The lamps' passes are unchanged. (three 0.170 tests an object's layers against the viewing camera, not the shadow camera.)
       const sunCam = () => mesh.sun?.shadow.camera;
       mesh.sunDepth?.forEach((m) => m.dispose()); mesh.sunDepth = [];
-      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.room, room.ceiling - 1e-3, sunCam));
+      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.room, sunCam));
       // shadow-only shell: every surface again, pushed back along its normal into the solid behind it. The shadow map holds only the room's
       // inner surfaces, so the soft-shadow filter next to a wall almost parallel to the sun sampled the empty space behind it and lit a strip
       // along the corner (a bright line in the dark). The shell fills that space; it keeps the openings' holes, and the push stays inside a
@@ -275,7 +275,7 @@ async function boot() {
       mesh.shell = new THREE.Mesh(shellGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
       mesh.shell.castShadow = true; mesh.shell.receiveShadow = false; mesh.shell.renderOrder = -2;
       scene.add(mesh.shell);
-      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.shell, room.ceiling - 1e-3, sunCam));
+      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.shell, sunCam));
       // method 1: the chosen lamps as live lights with shadows; the low form takes one sample per rect lamp (user, 2026-12-10: keep the lamps)
       lampStats = split && { shadowed: split.shadowed.length, samples: split.units, atlasPixels: split.pixels, perVertex: split.perVertex.length };
       if (mesh.lamps) { scene.remove(mesh.lamps); mesh.lamps.traverse((o) => o.dispose?.()); mesh.lamps = null; }
@@ -284,7 +284,7 @@ async function boot() {
     if (lightChanged && at('sun')) {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
       mesh.sun = addSun(scene, room, light);
-      mesh.lidDepth?.dispose(); mesh.lidDepth = mesh.sun && sunMask.on ? sunMask.castFor(mesh.sun.userData.lid, -Infinity, () => mesh.sun?.shadow.camera) : null; // the lid still casts for the lamps
+      mesh.lidDepth?.dispose(); mesh.lidDepth = mesh.sun && sunMask.ceilingOn ? sunMask.castFor(mesh.sun.userData.lid, () => mesh.sun?.shadow.camera, true) : null; // the lid still casts for the lamps
     }
     if ((lightChanged || kinds.has('water') || (matChanged && localIndirect !== null)) && at('water')) {
       if (mesh.water) { scene.remove(mesh.water.mesh); mesh.water.dispose(); mesh.water = null; } // a failed rebuild leaves no disposed water in the frame loop
