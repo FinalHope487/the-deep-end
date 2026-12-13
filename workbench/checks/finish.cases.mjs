@@ -8,7 +8,7 @@ export default [
   ['finish', async (report) => {
     // ---- 28: image finish (item 27) ----
     const { PARAMS: P, checkPreset: chk, fillDefaults: fill } = await import('../js/params.js');
-    const NEUTRAL = { gradeStrength: 0, gradeContrast: 1, gradeSaturation: 1, gradeTint: [1, 1, 1], bloomStrength: 0, bloomThreshold: 0.9, bloomRadius: 0.5, shadowLift: 1, postAA: 'off' };
+    const NEUTRAL = { gradeStrength: 0, gradeContrast: 1, gradeSaturation: 1, gradeTint: [1, 1, 1], bloomStrength: 0, bloomThreshold: 0.9, bloomRadius: 0.5, shadowLift: 1.4, postAA: 'off' }; // shadowLift 1.4 in every scene (user, 2026-12-13)
     const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(here, rel), 'utf8'));
     const FIN = P.finish, keys = FIN ? FIN.map((e) => e.key) : [];
     report('finish', 'PARAMS.finish has the nine keys, each once', !!FIN && keys.length === 9 && new Set(keys).size === 9 && ['shadowLift', 'gradeStrength', 'gradeContrast', 'gradeSaturation', 'gradeTint', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'postAA'].every((k) => keys.includes(k)));

@@ -87,7 +87,8 @@
    "z": [
     11,
     11
-   ]
+   ],
+   "depth": 1
   },
   {
    "type": "surfaceOpening",
@@ -99,7 +100,8 @@
    "z": [
     1,
     2
-   ]
+   ],
+   "depth": 1
   },
   {
    "type": "camera",

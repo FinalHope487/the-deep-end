@@ -135,11 +135,22 @@ export function computeIndirect(room, solid, surf, light, mat) {
 export function makeRoomExit(room) {
   const u = room.unit, W = room.w * u, D = room.d * u, H = room.ceiling, openings = room.sources.filter((s) => s.type === 'opening');
   const low = Math.min(0, ...[...(room.floorOpeningCells?.values() ?? [])].map((o) => o.bottomY ?? 0)); // item 19: shafts reach below the floor plane
+  // a light well over a skylight (ceiling hole with depth) reaches above the ceiling: the box goes up to the highest well top, so the well's own walls are inside it
+  // and a ray up through a well leaves at its top; elsewhere the mesh (the ceiling) stops a ray before it gets there
+  const top = Math.max(H, ...[...(room.ceilingOpeningCells?.values() ?? [])].map((o) => o.topY ?? H));
+  // o must already be pushed off its surface along the normal: a point exactly on a cell edge is judged in the higher-index cell
   return function exitOf(o, d) {
-    if (!(o[0] >= 0 && o[0] <= W && o[1] >= low && o[1] <= H && o[2] >= 0 && o[2] <= D)) return { t: 0, sky: false };
+    if (!(o[0] >= 0 && o[0] <= W && o[1] >= low && o[1] <= top && o[2] >= 0 && o[2] <= D)) return { t: 0, sky: false };
     const hits = [];
     const tryFace = (a, plane, f) => { if (d[a] !== 0) hits.push([Math.max(0, (plane - o[a]) / d[a]), f]); };
-    tryFace(0, d[0] > 0 ? W : 0, d[0] > 0 ? 'E' : 'W'); tryFace(1, d[1] > 0 ? H : low, d[1] > 0 ? 'top' : 'bottom'); tryFace(2, d[2] > 0 ? D : 0, d[2] > 0 ? 'S' : 'N');
+    // the top a ray going up is judged at: the top of the opening it goes up through (where it crosses the ceiling, or the well it starts in), else the ceiling
+    let up = H;
+    if (d[1] > 0 && top > H) {
+      const tc = Math.max(0, (H - o[1]) / d[1]), cx = Math.floor((o[0] + d[0] * tc) / u), cz = Math.floor((o[2] + d[2] * tc) / u);
+      const op = cx >= 0 && cx < room.w && cz >= 0 && cz < room.d ? room.ceilingOpeningCells.get(cz * room.w + cx) : undefined;
+      up = op?.topY ?? H;
+    }
+    tryFace(0, d[0] > 0 ? W : 0, d[0] > 0 ? 'E' : 'W'); tryFace(1, d[1] > 0 ? up : low, d[1] > 0 ? 'top' : 'bottom'); tryFace(2, d[2] > 0 ? D : 0, d[2] > 0 ? 'S' : 'N');
     if (hits.length === 0) return { t: 0, sky: false };
     const t = Math.min(...hits.map((h) => h[0])), x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
     const skyThrough = (face) => {

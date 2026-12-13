@@ -80,7 +80,7 @@ export const PARAMS = {
     r('bloomStrength', 'Bloom strength', 'bloom', 0, 2, 0.01, 0), // item 41; 0 = off
     r('bloomThreshold', 'Bloom threshold', 'bloom', 0, 1, 0.01, 0.9),
     r('bloomRadius', 'Bloom radius', 'bloom', 0, 1, 0.01, 0.5),
-    r('shadowLift', 'Lift dark areas', 'brightness', 1, 3, 0.05, 1), // user 2026-12-12; 1 = off; black and white stay
+    r('shadowLift', 'Lift dark areas', 'brightness', 1, 3, 0.05, 1.4), // user 2026-12-12; 1 = off; black and white stay; default 1.4 in every scene (user, 2026-12-13)
     s('postAA', 'Additional anti-aliasing', 'anti-aliasing', ['off', 'edge'], 'off'),
   ],
   feel: [

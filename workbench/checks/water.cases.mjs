@@ -64,8 +64,8 @@ export default [
     report('deep', 'water table: deepTint colour default [0.1,0.24,0.6]; deepStrength 0..1 default 0; deepDepth 0.1..10 default 2', !!ent('deepTint') && ent('deepTint').kind === 'colour' && JSON.stringify(ent('deepTint').default) === '[0.1,0.24,0.6]' && !!ent('deepStrength') && ent('deepStrength').min === 0 && ent('deepStrength').max === 1 && ent('deepStrength').default === 0 && !!ent('deepDepth') && ent('deepDepth').min === 0.1 && ent('deepDepth').max === 10 && ent('deepDepth').default === 2);
     { const presets = fs.readdirSync(path.join(here, 'looks', 'water')).filter((n) => n.endsWith('.json')).map((n) => readJson(`looks/water/${n}`)), omitted = presets.filter((p) => !Object.hasOwn(p, 'deepStrength'));
       report('deep', `every water preset without deepStrength (${omitted.length}) is filled with 0, so its picture is unchanged; a preset that sets it keeps its value`, omitted.length > 0 && omitted.every((p) => fill('water', p).deepStrength === 0) && fill('water', { deepStrength: 0.35 }).deepStrength === 0.35); }
-    { const demo = readJson('looks/water/deep-demo.json'), eh = readJson('looks/water/env-haze.json'), rest = { ...demo }; delete rest.deepTint; delete rest.deepStrength; delete rest.deepDepth;
-      report('deep', 'deep-demo is valid and is env-haze plus deepTint, deepStrength 0.8, deepDepth 2', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(eh) && demo.deepStrength === 0.8 && demo.deepDepth === 2 && JSON.stringify(demo.deepTint) === '[0.1,0.24,0.6]'); }
+    { const demo = readJson('looks/water/deep-demo.json'), eh = readJson('looks/water/env-haze.json'), rest = { ...demo }, base = { ...eh }; for (const k of ['deepTint', 'deepStrength', 'deepDepth']) { delete rest[k]; delete base[k]; }
+      report('deep', 'deep-demo is valid and is env-haze plus deepTint, deepStrength 0.8, deepDepth 2', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(base) && demo.deepStrength === 0.8 && demo.deepDepth === 2 && JSON.stringify(demo.deepTint) === '[0.1,0.24,0.6]'); }
     for (const [key, lo, hi] of [['deepStrength', 0, 1], ['deepDepth', 0.1, 10]]) {
       const named = (v) => chk('water', { [key]: v }).some((m) => m.startsWith(key));
       report('deep', `${key}: ${lo} and ${hi} are valid; below, above, text, null, NaN and Infinity are rejected naming the key`, chk('water', { [key]: lo }).length === 0 && chk('water', { [key]: hi }).length === 0 && [lo - 0.01, hi + 0.01, String(hi), null, NaN, Infinity].every(named));
@@ -110,8 +110,8 @@ export default [
     }
     { const presets = fs.readdirSync(path.join(here, 'looks', 'water')).filter((n) => n.endsWith('.json')).map((n) => readJson(`looks/water/${n}`)), omitted = presets.filter((p) => !Object.hasOwn(p, 'sunScatter') && !Object.hasOwn(p, 'floorPathCap'));
       report('sunwater', `every water preset without the new keys (${omitted.length}) is filled with 0 and 16, so its picture is unchanged; a preset that sets them keeps its values`, omitted.length > 0 && omitted.every((p) => fill('water', p).sunScatter === 0 && fill('water', p).floorPathCap === 16) && fill('water', { sunScatter: 0.4, floorPathCap: 3 }).sunScatter === 0.4 && fill('water', { sunScatter: 0.4, floorPathCap: 3 }).floorPathCap === 3); }
-    { const demo = readJson('looks/water/sunwater-demo.json'), eh = readJson('looks/water/env-haze.json'), rest = { ...demo }; delete rest.sunScatter; delete rest.floorPathCap;
-      report('sunwater', 'sunwater-demo is valid and is env-haze plus sunScatter 0.25 and floorPathCap 2', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(eh) && demo.sunScatter === 0.25 && demo.floorPathCap === 2); }
+    { const demo = readJson('looks/water/sunwater-demo.json'), eh = readJson('looks/water/env-haze.json'), rest = { ...demo }, base = { ...eh }; for (const k of ['sunScatter', 'floorPathCap']) { delete rest[k]; delete base[k]; }
+      report('sunwater', 'sunwater-demo is valid and is env-haze plus sunScatter 0.25 and floorPathCap 2', chk('water', demo).length === 0 && JSON.stringify(rest) === JSON.stringify(base) && demo.sunScatter === 0.25 && demo.floorPathCap === 2); }
     { const a = readJson('sheets/dark-test-d3.json'), b = readJson('sheets/dark-test-d3-sunwater.json');
       report('sunwater', 'sheet dark-test-d3-sunwater differs from dark-test-d3 only by water: sunwater-demo', a.water === 'env-haze' && b.water === 'sunwater-demo' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k === 'water' || a[k] === b[k])); }
     { const r = parseRoom(fs.readFileSync(path.join(here, 'rooms', 'dark-test.room.json'), 'utf8')), c = r.cameras['south-to-window'];
@@ -174,8 +174,19 @@ export default [
       const hole = room.floorOpeningCells.get(11 * room.w + 21);
       report('shaft', 'a floor opening with depth has a bottom 4 m below the floor', hole?.bottomY === -4, String(hole?.bottomY));
       const bad = (change) => { const j = JSON.parse(src); change(j.objects.find((o) => o.depth !== undefined), j); try { parseRoom(JSON.stringify(j)); return ''; } catch (e) { return e.message; } };
-      const errors = [bad((o) => { o.depth = 20.01; }), bad((o) => { o.depth = -1; }), bad((o) => { o.surface = 'ceiling'; o.x = [12, 12]; }), bad((o, j) => { j.format = 1; })];
-      report('shaft', 'depth is refused above 20 m, when not positive, on a ceiling and in format 1', /at most 20/.test(errors[0]) && /depth/.test(errors[1]) && /floor/.test(errors[2]) && /format 2/.test(errors[3]), errors.join(' | ').slice(0, 220));
+      const errors = [bad((o) => { o.depth = 20.01; }), bad((o) => { o.depth = -1; }), bad((o, j) => { j.format = 1; })];
+      report('shaft', 'depth is refused above 20 m, when not positive and in format 1', /at most 20/.test(errors[0]) && /depth/.test(errors[1]) && /format 2/.test(errors[2]), errors.join(' | ').slice(0, 220));
+      { // a ceiling hole with depth is a light well (user, 2026-12-13): walls from the ceiling up to ceiling + depth on the hole's edges, none without depth
+        const well = (depth) => { const j = JSON.parse(src); const o = j.objects.find((q) => q.depth !== undefined); o.surface = 'ceiling'; o.x = [12, 12]; if (depth === null) delete o.depth; else o.depth = depth; return parseRoom(JSON.stringify(j)); };
+        const deep = well(0.8), flat = well(null), cell = [...deep.ceilingOpeningCells.values()][0];
+        const above = (r) => { const p = buildSurfaces(r, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 }).pos; let n = 0; for (let i = 1; i < p.length; i += 3) if (p[i] > r.ceiling + 1e-6) n++; return n; };
+        report('shaft', 'a ceiling hole with depth 0.8 m has its top at ceiling + 0.8 and wall vertices above the ceiling; without depth it has none', cell?.topY === deep.ceiling + 0.8 && above(deep) > 0 && above(flat) === 0, `topY ${cell?.topY}, above ${above(deep)} / ${above(flat)}`);
+        const exit = makeRoomExit(deep), mid = [(cell.bounds.x0 + cell.bounds.x1) / 2, deep.ceiling + 0.4, (cell.bounds.z0 + cell.bounds.z1) / 2], up = exit(mid, [0, 1, 0]);
+        report('shaft', 'a ray straight up from inside the light well leaves at the well top as sky (the room box reaches the well top)', up.sky === true && Math.abs(up.t - 0.4) < 1e-9, JSON.stringify(up));
+        // a plain skylight in a room that also has a deeper well: a slanted ray through it is sky where it crosses the ceiling, not judged at the well top (cold review 2026-12-13)
+        const plain = [...deep.ceilingOpeningCells.values()].find((q) => q.topY === undefined), slant = plain && exit([plain.bounds.x1 - 0.5, deep.ceiling - 0.1, (plain.bounds.z0 + plain.bounds.z1) / 2], [Math.SQRT1_2, Math.SQRT1_2, 0]);
+        report('shaft', 'beside a deeper well, a slanted ray through a plain skylight is sky where it crosses the ceiling', !!plain && slant.sky === true && Math.abs(slant.t - 0.1 * Math.SQRT2) < 1e-9, JSON.stringify(slant));
+      }
       const solid = makeSolid(room);
       report('shaft', 'inside the shaft it is empty down to the bottom and solid below, and solid beside it below the floor', !solid(10.5, -3.9, 5.5) && solid(10.5, -4.1, 5.5) && solid(9.5, -1, 5.5));
       report('shaft', 'a ray into the shaft does not end in a void at the floor plane', verticalBoundaryCrossing(room, [10.5, 0.2, 5.5], [10.5, -0.2, 5.5]) === null && makeRoomExit(room)([10.5, -2, 5.5], [0, -1, 0]).t === 2);

@@ -158,6 +158,9 @@ export function buildSurfaces(room, mat) {
           const edge = dx === 1 ? { o: [x0 + u, eh, z0], a: [0, 0, u] } : dx === -1 ? { o: [x0, eh, z0], a: [0, 0, u] }
             : dz === 1 ? { o: [x0, eh, z0 + u], a: [u, 0, 0] } : { o: [x0, eh, z0], a: [u, 0, 0] };
           const n = [-dx, 0, -dz];
+          // a light well over a skylight with depth: the wall from the ceiling up to its top, on every edge that leaves the hole, looking into it
+          const well = room.ceilingOpeningCells.get(key);
+          if (well?.topY !== undefined && room.ceilingOpeningCells.get((cz + dz) * room.w + cx + dx) !== well) quad([edge.o[0], top, edge.o[2]], edge.a, [0, well.topY - top, 0], n, FACE.reveal);
           // item 17: the edge of a floor hole (face class `reveal`): a wall from the bottom (y 0) up to the floor beside it, looking into the hole
           const nh = nc === '.' && !room.floorOpeningCells.has(cz * room.w + cx) ? room.floorOpeningCells.get((cz + dz) * room.w + cx + dx) : undefined, bottom = nh?.bottomY ?? 0;
           if (nh && y00 - bottom > 1e-6) { quad(dx === 1 ? [x0 + u, bottom, z0] : dx === -1 ? [x0, bottom, z0] : dz === 1 ? [x0, bottom, z0 + u] : [x0, bottom, z0], edge.a, [0, y00 - bottom, 0], [dx, 0, dz], nh.bottomY === undefined ? FACE.reveal : FACE.wall); continue; }
