@@ -51,7 +51,9 @@ export default [
         if (kind === 'feel') {
           for (const e of table) if (p[e.key] === undefined) problems.push(`${f}: missing key "${e.key}"`);
         } else {
-          for (const k of Object.keys(fillDefaults(kind, p))) if (!keys.has(k)) problems.push(`${f}: filled key "${k}"`);
+          const filled = fillDefaults(kind, p);
+          for (const k of Object.keys(filled)) if (!keys.has(k)) problems.push(`${f}: filled key "${k}"`);
+          for (const e of table) if (filled[e.key] === undefined) problems.push(`${f}: unfilled key "${e.key}"`);
         }
       }
       report('params', `looks/${kind}: ${files.length} files use only table keys with valid values`, !problems.length, problems.slice(0, 4).join('; ') || 'ok');

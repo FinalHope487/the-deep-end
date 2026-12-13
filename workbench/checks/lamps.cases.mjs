@@ -120,7 +120,8 @@ export default [
     const { one, none } = splitLighting();
     const plan = buildWaterPlan(parsed, false, waterLevels(parsed)[0]);
     const wetOne = one.sampleWater(plan), wetNone = none.sampleWater(plan); // once each: a call solves the whole water surface
-    report('lamp2', 'the water gets the same lamp light whatever the split', wetOne.every((x, i) => x === wetNone[i]), '');
+    const want = plan.pos.length / 3 * 4; // RGBA per water vertex
+    report('lamp2', 'the water gets the same lamp light whatever the split', want > 0 && wetOne.length === want && wetNone.length === want && wetOne.every((x, i) => x === wetNone[i]), `${wetOne.length} ${wetNone.length} of ${want}`);
   }],
 
   ['lamp-map', async (report) => {

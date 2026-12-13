@@ -45,6 +45,7 @@ export default [
     for (const name of rooms) {
       const room = parseRoom(text(name)), m = buildSurfaces(room, MAT), n = m.pos.length / 3, world = createWorld(room);
       if (!(Array.isArray(m.cls) && m.cls.length === n && Array.from(m.cls).every((c) => Number.isInteger(c) && c >= 0 && c <= 12))) { badAttr.push(`${name}: length or id`); continue; }
+      if (m.idx.length % 3 || !Array.from(m.idx).every((i) => Number.isInteger(i) && i >= 0 && i < n)) { badAttr.push(`${name}: triangle index`); continue; }
       for (let t = 0; t < m.idx.length; t += 3) if (m.cls[m.idx[t]] !== m.cls[m.idx[t + 1]] || m.cls[m.idx[t]] !== m.cls[m.idx[t + 2]]) { badAttr.push(`${name}: mixed triangle`); break; }
       m.cls.forEach((c, i) => { seen.add(c); const ny = m.nor[3 * i + 1]; if (((c === 0) && !(ny > 0.5)) || ((c === 3) && !(ny < -0.5))) badNormal.push(`${name}#${i}`); });
       let ramps = false;
