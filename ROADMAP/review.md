@@ -44,4 +44,4 @@
 | 長路線試作：九間房佈置好（水、階梯、柱、欄杆、各一台 `<房>-photo` 相機）。走看：`node workbench/serve.mjs`，網址 `index.html?sheet=long-route&panel=1`，全部至少走兩遍，回答一句：「走這條路線時，你有沒有想看下一間、有沒有自己走進支線？」 | 2026-12-12 | `c7ee6b9`..`d3ed191` | `route-check` exit 0；走得到的點都走得回起點；燈 5/16；ChatGPT 審查一輪（浮空燈球已修）；烘光照（方法 2）full 超限，本路線用 low 畫質；手機未量，外觀只由 user 驗收 |
 | 清掉 `feel-check.mjs` 裡測實作細節的測試（讀 `js/` 原始碼比對字串的測試刪掉，能測行為的改成呼叫 `createWater`、`createCornerShade`；只留「`room.js`、`geometry.js` 不匯入 `layer-views`」這一項邊界檢查） | 2026-12-12 | 本列所在的 commit | feel-check 改前 1085/1085、改後 1072/1072；刪 16 項、改寫 3 項（連同新增的一項 `distortFalloff` 行為測試共 6 項）、保留 1 項邊界檢查；在暫存副本弄壞 8 處程式，改寫的測試各自變紅；失去的涵蓋：`main.js` 的接線與 shader 原始碼順序不再有自動檢查 |
 | 長路線修正：陽光地板條紋、牆頂亮線、天窗加 1 m 光井；陽光陰影範圍貼合房間，鋸齒約縮小三分之一（2026-12-13）（看：`?sheet=long-route&camera=hall-photo`、`corridor-photo`） | 2026-12-13 | 本列所在的 commit | feel-check 見回報；兩個新案例各被突變抓到 |
-
+| 天窗光斑精算（試作第一步：天花板開口與光井的陽光光斑邊緣是平整直線；窗、門洞仍用陰影圖。側邊欄 Light 的 `Sun patch edges` 可切回 `map` 對照。看：`?sheet=long-route&camera=corridor-photo`、`hall-photo`） | 2026-12-13 | 本列所在的 commit | feel-check 與 `sun-mask` 案例見回報；陽光關掉時 exact／map 截圖逐像素相同（燈的陰影不變） |

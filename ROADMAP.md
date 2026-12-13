@@ -55,7 +55,7 @@
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
 ### [next] 陽光光斑邊緣精算成平整多邊形（user，2026-12-13）
-**具體細節**：陽光穿過天窗、門窗的光斑，邊緣現在是陰影圖的格子階梯。user 要邊緣平整的多邊形。
+**具體細節**：陽光穿過天窗、門窗的光斑，邊緣原本是陰影圖的格子階梯。user 要邊緣平整的多邊形。天花板開口與光井已做（2026-12-13，`workbench/js/kit/sun-mask.js`）；剩窗、門洞、拱門。
 **怎麼做**：見 `docs/handoff/exact-sun-patches-2026-12-13.md`。
 **會改變什麼**：有陽光的房間，光斑邊緣變直；柱子、欄杆等物體的影子不變。
 **做後回退代價**：`git revert`。
