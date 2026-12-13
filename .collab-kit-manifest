@@ -1,17 +1,18 @@
 # collab-kit-init 安裝清單：kit 擁有、每次整份覆寫的檔（md5，去 CR）。專案不要改這個檔
 # option: hooks=1 design=1 allow-push-main=1 quota-notice=1 layout=root
-# kit: 1c3089098dbf15c75fdf4d6bf9a1dd769196ba51 https://github.com/FinalHope487/collab-kit-init.git
+# kit: 258771734a582ccf541e0bf4386fd6b903b6a2c0 https://github.com/FinalHope487/collab-kit-init.git
 22a2d5df9460d95bef558eab5545760d  .claude/skills/quota-notice/.claude-plugin/plugin.json
 dd2e47dc7b69fe8655b40763b35227e0  .claude/skills/quota-notice/.gitignore
 fe84519d7a9fd3ce61615dc24f89a4ba  .claude/skills/quota-notice/hooks/hooks.json
 0dca3763890010d77266fbb7701372a4  .claude/skills/quota-notice/hooks/register.ts
 036cfec8b44209255f2bbd2ad75051a4  .claude/skills/quota-notice/types/index.d.ts
-6ad6f680799e659b810db69018f49bf5  .collab-kit-version
-2d7e6d59f19b7996d52527a06bf7aa17  AGENTS.md
+372c9c47cb6e6f2238fd1f0acb6cf780  .collab-kit-version
+99cea90e519b1dc4bcbff470bf5956d0  AGENTS.md
 7872aeec89ab83d08e60e08151158495  docs/procedures/chores.md
 c75e7c02988bf64b68d5ceebbaa5d2bc  docs/procedures/close-round.md
 761dfd91bdf09a3ae32b3149ad4775a1  docs/procedures/data-format.md
-85acbc6ae749edb0acf3343290e1a6bf  docs/procedures/delegation.md
+0a9040c9ae9070df3bde2f6fcd22277a  docs/procedures/delegation.md
+4dd4b0c8986e1a616d8e762e0ef01f57  docs/procedures/model-selection.md
 198a0383cbcfbc64ad5d9bcce48d5c03  docs/procedures/questions.md
 3b3d9de69d3af4531506a1c620af85b8  docs/procedures/verification.md
 519114f5ae586275a0b4b6c6f96ffb19  docs/procedures/workflow.md
