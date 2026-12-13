@@ -61,8 +61,8 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **做後回退代價**：`git revert`。
 
 ### [next] 靜態分析補強
-**具體細節**：步驟 1–6 已做完。剩下型別檢查試驗與架構依賴邊界。
-**怎麼做**：見 [分級交接計畫](docs/plans/2026-12-13-static-analysis.md)〈結果〉。型別檢查要 user 同意裝工具；依賴邊界要 user 確認契約。
+**具體細節**：步驟 1–6 與型別檢查試驗已做完。剩下是否逐檔導入型別檢查，以及架構依賴邊界。
+**怎麼做**：見 [分級交接計畫](docs/plans/2026-12-13-static-analysis.md)〈結果〉。型別檢查的導入要 user 決定；依賴邊界要 user 確認契約。
 **會改變什麼**：視 user 決定。
 **做後回退代價**：移除對應的工具或檢查。
 

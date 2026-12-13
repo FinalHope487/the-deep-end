@@ -56,7 +56,21 @@
 
 ### 3. 型別檢查
 
-暫不導入。要試就從 `workbench/js/door-profile.js`（80 行、無外部相依）加一個呼叫端開始，用 JSDoc 與 `checkJs`、`noEmit`、`strictNullChecks`。裝 TypeScript 要 user 同意。若多數警告來自沒標型別的舊資料或要大量 `any`，就不導入。診斷數量與耗時沒量過。
+已試（user 2026-12-13 同意安裝）。TypeScript 7.0.2 裝在 session 暫存區，專案沒加相依套件。是否導入待 user 決定。
+
+參數：`tsc --allowJs --checkJs --noEmit --strict false --strictNullChecks true --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom`。
+
+| 範圍（`workbench/js/`） | 診斷數 |
+|---|---|
+| `door-profile.js` 單檔 | 0（約 0.3 秒） |
+| 加呼叫端 `move/world.js` | 581，多數在牽進來的 `room.js` |
+| 全部 38 檔（不含 vendor） | 844，其中 `room.js` 571；19 檔無診斷 |
+| 改用 `--checkJs false`，只在 `door-profile.js`、`move/world.js`、`kit/lamp-math.js` 加 `// @ts-check` | 1（誤報） |
+
+- 抽看約 20 個少見錯誤碼的診斷，沒有真 bug。
+- 在副本對 `door-profile.js` 注入四種誤用（沒查 null、少一個參數、傳字串、參數對調）：不寫 JSDoc 抓到 1 種，寫了抓到 4 種。
+- 建議（ChatGPT 與執行者一致）：不做全目錄檢查。要導入就逐檔 `// @ts-check` 加 JSDoc 試行，只挑穩定的純函數與共用介面，不加入建置或阻擋條件。
+- 沒量過：實際缺陷命中率、JSDoc 維護成本。
 
 ### 4. 重算漏報
 
