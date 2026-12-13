@@ -5,6 +5,7 @@
 
 | 日期 | 決定 | user 原話 | 反悔代價 |
 |---|---|---|---|
+| 2026-12-13 | 陽光光斑邊緣要精算成平整多邊形（user 選）；陰影圖範圍先貼合房間（B）。`PCFShadowMap` 試過邊緣更糟，不換。 | 選了「邊緣平整的多邊形」；設計見 `docs/handoff/exact-sun-patches-2026-12-13.md` | `git revert` |
 | 2026-12-13 | 天窗要看得出是天窗：天花板開口加 `depth` 光井，長路線的天窗都 1 m；陽光照樣斜射。 | 選項「天窗要看得出是天窗」 | 刪掉房間檔的 `depth` |
 | 2026-12-13 | 暗部提亮 `shadowLift` 預設 1.4，所有場景都套用。 | 選項「所有場景都提亮」 | 預設改回 1，`workbench/looks/finish/neutral.json` 一起改 |
 | 2026-12-13 | user 存的 `env-haze`（水）與 `light-test-sky`（陽光、天空變白）套用到所有用它們的場景；`deep-demo`、`sunwater-demo` 從新的 `env-haze` 重做。 | 選項「全部跟著改」「全部跟著變」 | 從 git 取回舊預設檔 |

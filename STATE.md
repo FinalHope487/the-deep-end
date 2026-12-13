@@ -25,9 +25,9 @@
 
 ## 下一步
 
-- user 2026-12-09 要求：由 Sonnet 規劃、ChatGPT 審查的元件批次已做完並推上 main，待驗收清單見 `ROADMAP.md`〈已做完，等 user 驗收〉。
+- user 2026-12-09 要求：由 Sonnet 規劃、ChatGPT 審查的元件批次已做完並推上 main，待驗收清單見 `ROADMAP/review.md`。
 - 其餘項目開工要 user 在對話中說。
-- 長路線試作（測流動性）：九間房已佈置，等 user 走看回答（走法在 `ROADMAP.md`〈已做完，等 user 驗收〉）；回答記一行到 `DECISIONS.md`，最多兩輪（`docs/handoff/long-route-trial-2026-12-12.md`）。
+- 長路線試作（測流動性）：九間房已佈置，等 user 走看回答（走法在 `ROADMAP/review.md`）；回答記一行到 `DECISIONS.md`，最多兩輪（`docs/handoff/long-route-trial-2026-12-12.md`）。
 - 項目與順序：`docs/components-plan.md`。待辦：`ROADMAP.md`。
 - Fable 可先寫光照設計的基礎（user 2026-11-17）。
 
