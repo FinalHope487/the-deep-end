@@ -9,9 +9,10 @@ export const isTile = (f) => (f.kind ?? 'tile') === 'tile';
 const BY_CLASS = { column: 'wall', prop: 'wall', grille: 'metal', spiralStair: 'plain', railing: 'metal', ladder: 'metal' };
 const warned = new Set();
 
-// marks: [first vertex, object, class] per component, in mesh order. Returns the finish name per vertex (null: the face keeps
+// marks: [first vertex, object, class] per component, in mesh order; the last one ends at end (vertices after it, like wall paths, are no
+// component). Returns the finish name per vertex (null: the face keeps
 // the rule of its class), or null when no vertex has one.
-export function componentFinishes(marks, count, mat, finishes) {
+export function componentFinishes(marks, count, mat, finishes, end = count) {
   const own = new Array(count).fill(null), preset = mat.componentFinish || {};
   let any = false;
   marks.forEach(([first, o, cls], i) => {
@@ -22,7 +23,7 @@ export function componentFinishes(marks, count, mat, finishes) {
       if (!warned.has(name)) { warned.add(name); console.warn(`unknown finish "${name}": the wall finish is used`); }
       name = 'wall';
     }
-    own.fill(name, first, i + 1 < marks.length ? marks[i + 1][0] : count);
+    own.fill(name, first, i + 1 < marks.length ? marks[i + 1][0] : end);
     any = true;
   });
   return any ? own : null;

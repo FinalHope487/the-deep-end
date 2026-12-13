@@ -444,7 +444,7 @@ export function buildSurfaces(room, mat) {
   const part = new Array(pos.length / 3).fill(-1);
   marks.forEach(([first], i) => part.fill(i, first, i + 1 < marks.length ? marks[i + 1][0] : partsEnd));
   const surf = { pos, nor, uv, col, idx, cls, part, marks };
-  const finishes = resolveFinishes(mat), own = componentFinishes(marks, pos.length / 3, mat, finishes); // item 37
+  const finishes = resolveFinishes(mat), own = componentFinishes(marks, pos.length / 3, mat, finishes, partsEnd); // item 37
   // item 3; a format 1 preset that gives a component its own tile needs the per-face grout too
   const ownTile = !!own && own.some((n) => n && (n !== 'wall' || Object.hasOwn(mat.finishes ?? {}, n)) && isTile(finishes[n]));
   if (room.format === 2 || ownTile) return applyFinishes(room, { ...surf, wraps, own }, mat);

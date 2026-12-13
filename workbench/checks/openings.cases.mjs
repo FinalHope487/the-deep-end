@@ -576,6 +576,11 @@ export default [
       const sqN = buildSurfaces(parseRoom(JSON.stringify(only)), { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 }).cls.filter((k) => k === FACE.column).length;
       let sqAll = 0, sqOwn = 0, rdOwn = 0, seen = 0;
       for (let v = 0; v < ts.cls.length; v++) if (ts.cls[v] === FACE.column) { if (seen++ < sqN) { sqAll++; sqOwn += to[v]; } else rdOwn += to[v]; }
+      { // the last component's finish stops where the components end: wall paths, built after the props, keep their own
+        const { componentFinishes } = await import('../js/component-finishes.js');
+        const own = componentFinishes([[0, { kind: 'grille' }, 'prop']], 10, {}, { metal: {}, wall: {} }, 4);
+        report('sun-mask', 'component finishes: a grille\'s metal stops at the end of the components, not on the wall paths after it', own && own.slice(0, 4).every((n) => n === 'metal') && own.slice(4).every((n) => n === null), JSON.stringify(own));
+      }
       report('sun-mask', 'boxes: a square column touching a round one: all its vertices are taken, none of the round column\'s', sqAll > 0 && sqOwn === sqAll && rdOwn === 0, JSON.stringify({ sqAll, sqOwn, rdOwn }));
     }
     const kinds = (ws) => ws.reduce((c, o) => ({ ...c, [o.kind]: (c[o.kind] ?? 0) + 1 }), {});
