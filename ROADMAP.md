@@ -95,9 +95,9 @@
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
 ### [next] 工作臺測試改驗渲染結果，盤點重複的房間處理成本
-**具體細節**：2026-12-13 取樣：`workbench/feel-check.mjs` 整支 425 秒，其中間接光求解（`buildLocalIndirect`）380 秒；房間解析不到 1 秒，不做解析結果共用。fog、caustics、gloss、layer views、corner shade 的字串斷言驗 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。未補的覆蓋缺口（退場任務不補測，要補另案）：fog 的 uniform 數值與 depth 模式接線、gloss 矩形陣列內容、corner shade 綁定的 uniform。這三項的寫法在提交 `3218f40`。
-**怎麼做**：下一個降本目標是重複的間接光求解，先盤點哪些呼叫的房間、燈與參數完全相同。依 `docs/test-retirement.md` 比較同一改動前後的實跑量與耗時。要退掉剩下的字串斷言，先證明真實渲染檢查能抓到同一故障。
-**會改變什麼**：局部改動牽連的整支耗時。真實渲染若需另開入口，計入整體成本。
+**具體細節**：2026-12-13 取樣（檔案拆分前）：`workbench/feel-check.mjs` 整支 425 秒，其中間接光求解（`buildLocalIndirect`）380 秒；房間解析不到 1 秒，不做解析結果共用。同樣的 15 個求解呼叫點，另一次取樣只用 165 秒，所以秒數受同機其他工作影響，不能當比較基準。fog、caustics、gloss、layer views、corner shade 的字串斷言驗 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。未補的覆蓋缺口（退場任務不補測，要補另案）：fog 的 uniform 數值與 depth 模式接線、gloss 矩形陣列內容、corner shade 綁定的 uniform。這三項的寫法在提交 `3218f40`。
+**怎麼做**：下一個降本目標是重複的間接光求解，先盤點哪些呼叫的房間、燈與參數完全相同。依 `docs/test-retirement.md` 比較同一改動前後的實跑量與耗時，量基準時不要同時跑其他工作。要退掉剩下的字串斷言，先證明真實渲染檢查能抓到同一故障。
+**會改變什麼**：用到間接光求解的案例與整支的耗時。真實渲染若需另開入口，計入整體成本。
 **做後回退代價**：還原對應檢查。
 
 ### [next] Small trials for the reasons to keep walking, and the photo purpose
