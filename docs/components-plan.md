@@ -98,7 +98,7 @@ Item 1 (phone frame time) is not in the order: the user measures it at any time.
 ## 3. Evidence for a component
 
 - A picture of the component in the gallery room, dry and in water.
-- Its collision check in `node workbench/feel-check.mjs`.
+- Its collision check via `node workbench/feel-check.mjs --case <id>`. Reuse an existing check when it covers the behavior. See [adding cases](testing.md#怎麼新增案例).
 - No check of a picture against a 90 % mark.
 
 ## 4. Basis and reverse cost

@@ -63,7 +63,7 @@ Room lamps (item 25, first part): format 2 object `lamp` with `kind` `point`|`sp
 `rooms/component-gallery.room.json` (sheet `component-gallery`) is the evidence room for each shape component: the left zone is dry, the right zone is in water, and every component stands in both, 16 cells apart.
 - Walk in it: `?sheet=component-gallery`. Open one view: add `&camera=ramp-wet` (any named camera of the room; an unknown name is an error that lists the known ones).
 - Contact sheet: `node workbench/shots.mjs component-gallery --gallery --stage=final --out=component-gallery` writes `workbench/out/component-gallery.png`, one row per camera pair, dry left, wet right. The row names come from the camera names.
-- A new component needs one object in each zone, a camera pair `<name>-dry` and `<name>-wet`, and collision evidence in `feel-check.mjs`. Reuse the gallery checks where they cover the same behavior. See [test selection and retention](../docs/testing.md).
+- A new component needs one object in each zone, a camera pair `<name>-dry` and `<name>-wet`, and collision evidence in `checks/*.cases.mjs`. Reuse the gallery checks where they cover the same behavior. See [test selection and retention](../docs/testing.md).
 
 ## Feel test room (M2)
 Three sheets use the test room with one feel preset each: `m2-feel-heavy`, `m2-feel-mid`, `m2-feel-light`.
@@ -72,7 +72,7 @@ The room has a 0.15 m step, a 0.45 m block, a ramp, a 0.75 m door, a pool edge a
 - Desktop: `node workbench/serve.mjs`, open `http://127.0.0.1:8080/index.html?sheet=m2-feel-mid&stats=1`. Drag with the left mouse button to look, W A S D to walk, hold Shift to run. Or click the picture once (no drag) to lock the mouse, then move it to look; Esc frees it. The Claude app's built-in browser refuses the lock: use the drag there.
 - Phone: `node workbench/serve.mjs --lan`, open the printed `phone:` URL but with `sheet=m2-feel-mid` (or `-heavy`, `-light`). Left half drag = walk, right half drag = look.
 - Preset files: `workbench/looks/feel/*.json`. A sheet picks one with a `"feel"` key. Without the key the viewer uses `mid`.
-- Check without a browser: `node workbench/feel-check.mjs` (prints PASS or FAIL per rule and preset).
+- List checks with `node workbench/feel-check.mjs --list`. Run one with `node workbench/feel-check.mjs --case fog-radial` or a whole group with `--group fog`. Omitting selectors runs every group. See [how to add cases](../docs/testing.md#怎麼新增案例).
 - Point lamp shadows, rendered: `node workbench/shadow-check.mjs` (needs `npm ci` for the browser; not part of feel-check).
 - Window resize, rendered: `node workbench/resize-check.mjs` (a resized viewer equals a freshly loaded one; same needs, not part of feel-check).
 - Design: `docs/handoff/m2-movement-architecture-2026-11-11.md`.
