@@ -46,7 +46,7 @@ const CSS = `
 #wbp .ic{width:28px;min-height:26px;padding:0}
 #wbp .bar{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
 #wbp .rst{width:32px;visibility:hidden}
-#wbp .row.changed .rst{visibility:visible}
+#wbp .row.offdef .rst{visibility:visible}
 #wbp .msg{color:#f88;white-space:pre-wrap}
 #wbp .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
 `;
@@ -59,7 +59,7 @@ export function createPanel(hooks) {
   const openBtn = el('button', { id: 'wbp-open', textContent: '☰', title: 'parameters (P)' });
   document.body.append(root, openBtn);
 
-  const loaded = {};            // kind -> copy of the preset as loaded (reset target)
+  const loaded = {};            // kind -> copy of the preset as loaded or last saved (what counts as edited)
   const ids = { ...hooks.ids }; // kind -> id of the loaded preset
   const rows = {};              // kind -> key -> { row, set(value), entry }
   const cost = {};              // kind -> ms of the last apply
@@ -70,8 +70,11 @@ export function createPanel(hooks) {
 
   const refreshRow = (kind, e) => {
     const r = rows[kind][e.key], v = look[kind][e.key];
-    r.set(v); r.row.classList.toggle('changed', !same(v, loaded[kind][e.key]));
+    r.set(v); r.row.classList.toggle('changed', !same(v, loaded[kind][e.key])); // edited since loaded or saved
+    r.row.classList.toggle('offdef', resettable(e) && !same(v, e.default)); // the ↺ shows where the value is not the table's default
   };
+  // the panel cannot edit finishes (read only, edited in the preset file), so it never resets them either
+  const resettable = (e) => e.kind !== 'finishes' && e.kind !== 'componentFinish';
   const refreshKind = (kind) => PARAMS[kind].forEach((e) => refreshRow(kind, e));
   const say = (m, ok = false) => { status.textContent = m || ''; status.classList.toggle('ok', ok); };
 
@@ -149,7 +152,7 @@ export function createPanel(hooks) {
 
   function entryRow(entry, get, put, reset) {
     const w = widget(null, entry, get, put);
-    const rst = el('button', { className: 'rst', textContent: '↺', title: 'reset to the loaded value' });
+    const rst = el('button', { className: 'rst', textContent: '↺', title: 'reset to the default' });
     rst.addEventListener('click', reset);
     const row = el('div', { className: 'row' + (entry.level === 'advanced' ? ' adv' : '') }, el('span', { className: 'lab', textContent: entry.label }), w.node, rst);
     return { row, set: w.set };
@@ -277,8 +280,12 @@ export function createPanel(hooks) {
         sel.value = ids[kind]; refreshKind(kind); say(String(err.message || err));
       }
     });
-    const resetAll = el('button', { textContent: 'reset all' });
-    resetAll.addEventListener('click', () => { replaceIn(look[kind], loaded[kind]); refreshKind(kind); schedule(kind); drawManager(); });
+    const resetAll = el('button', { textContent: 'reset all', title: 'every value back to the default' });
+    resetAll.addEventListener('click', () => { // every value the panel edits back to the table's default
+      const next = clone(look[kind]);
+      for (const e of PARAMS[kind]) if (resettable(e)) next[e.key] = clone(e.default);
+      replaceIn(look[kind], next); refreshKind(kind); schedule(kind); drawManager();
+    });
     d.append(el('div', { className: 'bar' }, sel, resetAll));
     for (const c of (hooks.choices || []).filter((x) => x.kind === kind)) { // a setting of the viewer, not a preset value
       const pick = el('select', {}, ...c.options.map(([value, text]) => el('option', { value, textContent: text })));
@@ -299,7 +306,7 @@ export function createPanel(hooks) {
     for (const [group, entries] of groupsOf(PARAMS[kind])) {
       d.append(el('h4', { textContent: group }));
       for (const e of entries) {
-        const r = entryRow(e, null, (v) => setValue(kind, e, v), () => setValue(kind, e, clone(loaded[kind][e.key])));
+        const r = entryRow(e, null, (v) => setValue(kind, e, v), () => setValue(kind, e, clone(e.default)));
         rows[kind][e.key] = { ...r, entry: e };
         d.append(r.row);
       }

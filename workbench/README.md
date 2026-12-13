@@ -98,7 +98,7 @@ The room has a 0.15 m step, a 0.45 m block, a ramp, a 0.75 m door, a pool edge a
 Open `http://127.0.0.1:8080/index.html?sheet=m1-pool15-e5&panel=1` (add `&panel=1` to any sheet URL). A button at the top right (or the key P) opens the side panel. On a phone it is a drawer; touch walk and look are off while it is open.
 
 - One section for each preset kind: light, water, material, feel. Entries are grouped. The switch "advanced" shows the rare entries.
-- A change applies at once. A changed entry is yellow and has a reset button. "reset all" resets one kind. The select in each section loads another preset of that kind.
+- A change applies at once. An entry changed since the preset was loaded or saved is yellow. An entry whose value is not the default of `js/params.js` has a reset button (↺), which sets the default; "reset all" sets every entry of one kind to its default (finishes stay as the file has them). The select in each section loads another preset of that kind.
 - "keep as A", then hold "hold: show A" to see A. Release to see the current values.
 - Type a value: double-click the number next to a slider, type, then Enter (or click elsewhere). Esc cancels. A value outside the slider's range is set to the nearest end.
 - "save all" writes every changed kind back into the preset file it was loaded from (`workbench/looks/<kind>/<id>.json`), after a confirm that lists the presets and how many sheets use each. Every sheet that uses a preset sees the new values.
