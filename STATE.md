@@ -60,7 +60,7 @@
 | `workbench/README.md` | 人、agent | 操作工作臺時 |
 | `docs/testing.md` | agent | 選測、寫測試或提報退場候選 |
 | `docs/test-retirement.md` | agent | 專責退場或階段移交時 |
-| `docs/project-rules.md` | agent | 查專案工具、環境與授權時。改程式或測試時先看〈靜態分析（AST 與 lint）〉 |
+| `docs/project-rules.md` | agent | 查專案工具、環境與授權時 |
 | `docs/process-slimming.md` | 人、agent | 要把這套結構搬到範本時 |
 | `archive/` | 無 | 不是現行文件 |
 
