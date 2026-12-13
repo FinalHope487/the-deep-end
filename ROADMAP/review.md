@@ -46,3 +46,4 @@
 | 長路線修正：陽光地板條紋、牆頂亮線、天窗加 1 m 光井；陽光陰影範圍貼合房間，鋸齒約縮小三分之一（2026-12-13）（看：`?sheet=long-route&camera=hall-photo`、`corridor-photo`） | 2026-12-13 | 本列所在的 commit | feel-check 見回報；兩個新案例各被突變抓到 |
 | 天窗光斑精算（試作第一步：天花板開口與光井的陽光光斑邊緣是平整直線；窗、門洞仍用陰影圖。側邊欄 Light 的 `Sun patch edges` 可切回 `map` 對照。看：`?sheet=long-route&camera=corridor-photo`、`hall-photo`） | 2026-12-13 | 本列所在的 commit | feel-check 與 `sun-mask` 案例見回報；陽光關掉時 exact／map 截圖逐像素相同（燈的陰影不變） |
 | 外牆開口光斑精算（第二步：陽光穿過通到外面的窗、`=` 開口落在地上與牆上的光斑邊緣是直線；天窗的光斑邊緣改成真的一個像素寬的柔邊。室內門洞、拱門仍用陰影圖。看：`?sheet=component-gallery&camera=opening-dry`、`?sheet=long-route&camera=outlook-main`） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 21 項、突變測試；陽光關掉時 exact／map 逐像素相同 |
+| 室內門洞、拱門光斑精算（第三步：陽光穿過室內門洞、拱門、壁龕、port 的光斑邊緣是直線，拱門的是圓弧；一側台階高低不一等少數情況仍用陰影圖。看：`?sheet=light-test-d`，側邊欄 Light 的 `Sun patch edges` 切 `map` 對照） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 29 項、突變測試；陽光關掉時 exact／map 逐像素相同；ChatGPT 審查 5 輪後 DONE |

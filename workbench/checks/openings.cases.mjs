@@ -548,12 +548,14 @@ export default [
     const a1 = { topY: 4 }, b1 = { topY: 7 }, mixed = { w: 8, d: 1, unit: 1, ceiling: 3, ceilingOpeningCells: new Map([[2, a1], [5, b1]]) };
     report('sun-mask', 'light wells with tops at different heights turn the mask off (a ray out of the lower top could meet the taller well)', sunOpenings(mixed) === null && sunOpenings({ ...mixed, ceilingOpeningCells: new Map([[2, a1], [5, { topY: 4 }]]) })?.length === 2);
     // the outer-wall openings (windows and "=" openings the sun comes in by)
-    const { sunWalls, sunWallAt, sunCutBoxes } = await import('../js/kit/sun-mask.js');
+    const { sunWalls, sunWallAt, sunCutBoxes, sunMouthDist } = await import('../js/kit/sun-mask.js');
     const gal = await loadSheetRoom(JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'component-gallery.json'), 'utf8')), read), gw = sunWalls(gal);
-    const nOut = gal.windowApertures.filter((x) => x.mode === 'through' && x.exterior).length, nOps = new Set(gal.openings.values()).size;
-    report('sun-mask', `component-gallery: every through window to the outside (${nOut}) and every "=" opening (${nOps}) is exact`, gw.length === nOut + nOps && nOut > 0 && nOps > 0, JSON.stringify(gw.map((o) => [o.axis, o.inner, o.outer, o.a0, o.a1])));
+    const kinds = (ws) => ws.reduce((c, o) => ({ ...c, [o.kind]: (c[o.kind] ?? 0) + 1 }), {});
+    const want = { window: gal.windowApertures.filter((x) => x.mode === 'through' && x.exterior).length, niche: gal.windowApertures.filter((x) => x.mode === 'niche').length,
+      opening: new Set(gal.openings.values()).size, doorway: gal.doorways.filter((x) => !(x.archRise > 0)).length, arch: gal.arches.length };
+    report('sun-mask', 'component-gallery: every window, niche, "=" opening, doorway and arch is exact', JSON.stringify(kinds(gw)) === JSON.stringify(Object.fromEntries(Object.entries(want).filter(([, v]) => v))) && Object.values(want).every((v) => v > 0), JSON.stringify([kinds(gw), want]));
     const lw = sunWalls(room);
-    report('sun-mask', 'long-route: the outlook room\'s three "=" openings are exact', lw.length === 3);
+    report('sun-mask', 'long-route: its three "=" openings, nine doorways, arch and niche are exact', JSON.stringify(kinds(lw)) === JSON.stringify({ niche: 1, opening: 3, arch: 1, doorway: 9 }), JSON.stringify(kinds(lw)));
     const op = gw.find((o) => o.axis === 'z' && o.outer === 0 && o.sill > 0); // a "=" opening in the north wall
     const wdir = [0, -0.5, 1], wl = [0, 0.5 / Math.hypot(0.5, 1), -1 / Math.hypot(0.5, 1)];
     const from = (x, y, back = 2) => [x, y - wl[1] * back / -wl[2], op.inner + back]; // a point whose ray crosses the inner face at (x, y)
@@ -564,12 +566,55 @@ export default [
     report('sun-mask', 'a ray crossing the inner face beyond the posts, or above the ceiling, is left to the shadow map', sunWallAt(gal, gw, from(op.a0 - gal.unit - 0.1, ym), wdir) && sunWallAt(gal, gw, from(xm, gal.ceiling + 0.2), wdir));
     const mid = (op.inner + op.outer) / 2;
     report('sun-mask', 'a point inside the tunnel gets the sun only if its ray leaves by the outer mouth', sunWallAt(gal, gw, [xm, op.sill, mid], wdir) && !sunWallAt(gal, gw, [xm, op.head - 0.01, mid], wdir));
-    const plan = ['#==##', '#...#', '#####'], tiny = (p0) => ({ w: 5, d: 3, unit: 1, ceiling: 3, plan: p0, windowApertures: [], openings: new Map([[1, wop], [2, wop]]) }), wop = { wall: 'N', sill: 0, head: 2 };
+    const plan = ['#==##', '#...#', '#####'], tiny = (p0) => ({ w: 5, d: 3, unit: 1, ceiling: 3, plan: p0, windowApertures: [], openings: new Map([[1, wop], [2, wop]]), doorHeights: new Map(), ramps: [], floorOpeningCells: new Map(), ceilingOpeningCells: new Map(), doorways: [], ports: [] }), wop = { wall: 'N', sill: 0, head: 2 };
     report('sun-mask', 'a "=" opening without a wall cell on each side is left to the shadow map', sunWalls(tiny(plan)).length === 1 && sunWalls(tiny(['.==##', ...plan.slice(1)])).length === 0);
     // every dropped caster lies where the shader answers: each cut box inside its opening's r0..r1 and wall, also with a 1 mm cell
     const inside = (rm, ws) => sunCutBoxes(rm, ws).every(([lo, hi], i) => { const o = ws[i], a = o.axis === 'x' ? 2 : 0; return lo[a] > o.r0 && hi[a] < o.r1 && hi[1] <= rm.ceiling + 1e-3; });
     const mop = { wall: 'N', sill: 0, head: 0.002 }, mm = { ...tiny(plan), unit: 0.001, ceiling: 0.003, openings: new Map([[1, mop], [2, mop]]) }, mmw = sunWalls(mm);
     report('sun-mask', 'a 1 mm cell: a point just beside the tunnel, whose ray crosses the inner face at the post, stays dark (the on-surface slack follows the cell)', !sunWallAt(mm, mmw, [0.00325, 0, 0.0015], [0.2, -0.5, 1]));
+    // a tunnel through an inner wall, from either side: a sun at `slope` (rise per metre across) towards the face it is lit from
+    const through = (o, from, qa, qy, slope = 0.1, back = 1) => { // a point `back` m in front of face `from`, whose ray meets that face at (qa, qy)
+      const i = o.axis === 'x' ? 0 : 2, a2 = o.axis === 'x' ? 2 : 0, out = Math.sign(o[from === 'inner' ? 'outer' : 'inner'] - o[from]), p = [0, 0, 0], dir = [0, -slope, 0];
+      p[i] = o[from] - out * back; p[1] = qy - slope * back; p[a2] = qa; dir[i] = -out; return [p, dir];
+    };
+    const lit = (o, ...args) => sunWallAt(gal, [o], ...through(o, ...args));
+    const door = gw.find((o) => o.kind === 'doorway'), dm = (door.a0 + door.a1) / 2, dy = (door.sill + door.head) / 2;
+    report('sun-mask', 'a doorway lets the sun through its middle from either side, and not 1 cm beside it or above its head', lit(door, 'inner', dm, dy) && lit(door, 'outer', dm, dy)
+      && !lit(door, 'inner', door.a0 - 0.01, dy) && !lit(door, 'outer', door.a1 + 0.01, dy) && !lit(door, 'outer', dm, door.head + 0.01));
+    const arch = gw.find((o) => o.kind === 'arch'), am = (arch.a0 + arch.a1) / 2, corner = arch.a0 + 0.05, archLow = Math.min(arch.head - 0.05, arch.sill + 0.5 * (arch.head - arch.sill));
+    const spring = arch.head - arch.R + Math.sqrt(arch.R ** 2 - ((arch.a1 - arch.a0) / 2) ** 2), th = Math.abs(arch.outer - arch.inner);
+    report('sun-mask', 'an arch lets the sun in under its crown, but not in a top corner (inside the rectangle, outside the curve)', lit(arch, 'inner', am, arch.head - 0.02 - 0.1 * th) && lit(arch, 'outer', am, archLow)
+      && !lit(arch, 'inner', corner, arch.head - 0.05 - 0.1 * th) && lit(arch, 'inner', corner, spring - 0.02 - 0.1 * th), JSON.stringify({ R: arch.R, spring, head: arch.head }));
+    // the arch's head as counted never reaches past the mesh's segments (the polyline lies inside the arc)
+    const arcObj = gal.arches.find((x) => Math.abs((x.axis === 'x' ? x.x0 : x.z0) - arch.a0) < 1e-9 && Math.abs((x.axis === 'x' ? x.z0 : x.x0) - Math.min(arch.inner, arch.outer)) < 1e-9); // arch.axis: across the passage
+    const segPts = arcObj.profile.flatMap((pt, j, pr) => (j ? [pt, [(pt[0] + pr[j - 1][0]) / 2, (pt[1] + pr[j - 1][1]) / 2]] : [pt]));
+    const worst = Math.max(...segPts.map(([sx, hy]) => sunMouthDist(arch, arch.a0 + sx, arcObj.baseY + hy)));
+    report('sun-mask', 'every point of the arch mesh\'s profile is on or outside the opening the shader counts (at most 5 mm inside the arc)', worst <= 1e-6 && worst > -0.006, `worst ${worst}`);
+    // a point on the arch mesh's soffit (a profile vertex, on the arc, outside the circle counted) is inside the tunnel: a ray from it across
+    // to the other side of the arch is blocked; one from the same vertex on the inner face, out into the room, gets the sun
+    const vtx = arcObj.profile[Math.round(arcObj.profile.length * 0.8)], ia = arch.axis === 'x' ? 0 : 2, aa = 2 - ia, sg = Math.sign(arch.outer - arch.inner);
+    const pt = (depth) => { const q = [0, arcObj.baseY + vtx[1], 0]; q[aa] = arch.a0 + vtx[0]; q[ia] = arch.inner + sg * depth; return q; };
+    const dirOf = (la, ly, li) => { const d = [0, -ly, 0]; d[aa] = -la; d[ia] = -li * sg; return d; }; // the light's direction from l
+    report('sun-mask', 'on the arch soffit: a ray across to the other side is blocked; on its inner face at the rim, a ray into the room gets the sun',
+      sunMouthDist(arch, pt(0)[aa], pt(0)[1]) < -1e-4 && !sunWallAt(gal, [arch], pt(0.5), dirOf(-1, 0.1, 0.1)) && sunWallAt(gal, [arch], pt(0), dirOf(0, 0.1, -1)), JSON.stringify(vtx));
+    // a jamb point 0.5 mm short of the exit face with an almost parallel ray: it crosses the tunnel to the other jamb before it leaves
+    const box2 = { axis: 'z', inner: 3, outer: 4, a0: 2, a1: 4, sill: 0, sillIn: 0, sillOut: 0, head: 2, R: 0, gap: 0, closed: false, r0: 1.001, r1: 4.999 };
+    report('sun-mask', 'a grazing ray from a jamb just short of the exit face is blocked by the other jamb; from on the face it gets out',
+      !sunWallAt(gal, [box2], [2, 1, 3.9995], [-1, -0.1, -0.0001]) && sunWallAt(gal, [box2], [2, 1, 4], [-1, -0.1, -0.0001]));
+    // a doorway whose far floor is 0.6 m higher than the tunnel: the step is a riser in that face only
+    const step = JSON.parse(await read('light-test-d')); step.grids.floor = step.grids.floor.map((r, z) => (z >= 9 ? '2'.repeat(12) : '0'.repeat(12)));
+    const sr = parseRoom(JSON.stringify(step)), sw = sunWalls(sr).find((o) => o.kind === 'doorway'), sxm = (sw.a0 + sw.a1) / 2;
+    const ray = (slope) => sunWallAt(sr, [sw], [sxm, 0, sw.inner - 1], [0, -slope, -1]); // from 1 m before the low mouth, rising `slope` per metre
+    report('sun-mask', 'a doorway with a 0.6 m step at one mouth: a ray over the step gets through, one into the riser does not', sw.sillIn === 0 && Math.abs(sw.sillOut - 0.6) < 1e-9 && ray(0.45) && !ray(0.25), JSON.stringify(sw));
+    // a step along one mouth (one cell of the far floor higher than the others) is left to the shadow map
+    step.grids.floor = step.grids.floor.map((r, z) => (z === 9 ? '000000200000' : '0'.repeat(12)));
+    report('sun-mask', 'a doorway whose far mouth has floors of two heights is left to the shadow map', !sunWalls(parseRoom(JSON.stringify(step))).some((o) => o.kind === 'doorway'));
+    const niche = gw.find((o) => o.kind === 'niche'), nm = (niche.a0 + niche.a1) / 2, ny = (niche.sill + niche.head) / 2;
+    const ni = niche.axis === 'x' ? 0 : 2, inSide = [0, 0, 0], nOut = Math.sign(niche.outer - niche.inner);
+    inSide[ni] = (niche.inner + niche.outer) / 2; inSide[1] = niche.sill; inSide[niche.axis === 'x' ? 2 : 0] = nm;
+    const toRoom = [0, -0.3, 0], toBack = [0, -0.3, 0]; toRoom[ni] = nOut; toBack[ni] = -nOut; // light travelling from the room into the niche, and back
+    report('sun-mask', 'a niche is closed: no sun through its mouth from the room, and inside it only light coming from the room side', !lit(niche, 'inner', nm, ny)
+      && sunWallAt(gal, [niche], inSide, toRoom) && !sunWallAt(gal, [niche], inSide, toBack));
     report('sun-mask', 'the boxes that stop casting lie inside the stretch the shader answers for (component-gallery, long-route, a 1 mm cell)', inside(gal, gw) && inside(room, lw) && mmw.length === 1 && inside(mm, mmw));
     // a window through a 1.5 m wall, the sun coming in from outside at a slant: the side reveal stops a ray that came in at the mouth
     const win = gw.find((o) => o.axis === 'z' && Math.abs(o.outer - o.inner) > 1), sdir = [0.6, -0.3, -Math.sign(win.outer - win.inner)];

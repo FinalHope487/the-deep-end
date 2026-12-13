@@ -65,7 +65,7 @@
 | 4 多個水位 | `?sheet=two-pools` | 兩個池各自水位 | 兩個池水面高度不同，各自有倒影 |
 | 35 接合預做房間 | `?sheet=joined-demo&panel=1`，自己走 | 你的感覺：一間接一間走，想不想繼續走 | 走過大廳、水池、藝廊三間；門洞接得順、沒有卡住（流動性改用下一列的長路線判斷） |
 | 長路線試作 | `?sheet=long-route&panel=1`，自己走（不在驗收總覽頁） | 你的感覺：想不想繼續走 | 主線、環路、兩條死路全部至少走兩遍，寫下用的裝置；回答：走這條路線時，你有沒有想看下一間、有沒有自己走進支線？另看：天窗讀得出是往上的洞、陽光照到的地板沒有條紋、牆頂與天花板接縫沒有亮線 |
-| 天窗光斑精算 | `?sheet=long-route&camera=corridor-photo&panel=1`、`hall-photo`；Light → advanced → `Sun patch edges` 切 `exact`／`map` | 兩個設定互相對照 | 天窗、光井落在地上與牆上的光斑邊緣是直線、沒有階梯；柱子、欄杆影子還在；光井牆被照到的那面不會暗一半；通到外面的窗與牆上開口（`?sheet=component-gallery&camera=opening-dry`、長路線 `outlook-main`）的光斑邊緣也是直線；室內門洞、拱門的光斑仍是陰影圖 |
+| 天窗光斑精算 | `?sheet=long-route&camera=corridor-photo&panel=1`、`hall-photo`；Light → advanced → `Sun patch edges` 切 `exact`／`map` | 兩個設定互相對照 | 天窗、光井落在地上與牆上的光斑邊緣是直線、沒有階梯；柱子、欄杆影子還在；光井牆被照到的那面不會暗一半；通到外面的窗與牆上開口（`?sheet=component-gallery&camera=opening-dry`、長路線 `outlook-main`）的光斑邊緣也是直線；室內門洞、拱門照出的光斑也是直線，拱門的是圓弧 |
 | 30 早期組裝一張圖 | 本機圖 `pool1.png`，或 `?sheet=pool1` | `pictures/pool1` | 只用現有元件能不能組出這張圖的構圖（外觀還沒調） |
 | 37 元件材質 | 本機圖 `item37-before-after.png`；`?sheet=component-gallery` 的 `railing-*`、`ladder-*`、`props-*` | 欄杆、池梯、格柵是金屬；螺旋梯是素色 | 材質分得出來；已知金屬在暗房間接近黑色，要另外調 preset |
 
