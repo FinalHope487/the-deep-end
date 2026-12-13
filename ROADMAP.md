@@ -95,9 +95,9 @@
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
 ### [next] 工作臺測試改驗渲染結果，盤點重複的房間處理成本
-**具體細節**：`workbench/feel-check.mjs` 裡混在 shader 字串斷言中的資料接線（fog、gloss、corner shade）2026-12-13 已改驗實際物件。剩下的 fog、caustics、gloss、layer views、corner shade 字串斷言驗的是 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。同日取樣：整支約 545 秒，房間解析 0.5 秒、建表面 5.8 秒，不做解析結果共用。
-**怎麼做**：先定位主要耗時。查既有紀錄，缺分段數據留到下次必要執行再量。依 `docs/test-retirement.md` 比較同一改動前後的實跑量與耗時。要退掉剩下的字串斷言，先證明真實渲染檢查能抓到同一故障。
-**會改變什麼**：優先減少局部改動牽連的無關工作。資料接線改寫增加 4 筆報告，尚無降本證據。真實渲染若需另開入口，計入整體成本。
+**具體細節**：2026-12-13 取樣：`workbench/feel-check.mjs` 整支 425 秒，其中間接光求解（`buildLocalIndirect`）380 秒；房間解析不到 1 秒，不做解析結果共用。fog、caustics、gloss、layer views、corner shade 的字串斷言驗 GLSL 語意，Node 沒有 GPU，沒有等價替代，保留。未補的覆蓋缺口（退場任務不補測，要補另案）：fog 的 uniform 數值與 depth 模式接線、gloss 矩形陣列內容、corner shade 綁定的 uniform。這三項的寫法在提交 `3218f40`。
+**怎麼做**：下一個降本目標是重複的間接光求解，先盤點哪些呼叫的房間、燈與參數完全相同。依 `docs/test-retirement.md` 比較同一改動前後的實跑量與耗時。要退掉剩下的字串斷言，先證明真實渲染檢查能抓到同一故障。
+**會改變什麼**：局部改動牽連的整支耗時。真實渲染若需另開入口，計入整體成本。
 **做後回退代價**：還原對應檢查。
 
 ### [next] Small trials for the reasons to keep walking, and the photo purpose

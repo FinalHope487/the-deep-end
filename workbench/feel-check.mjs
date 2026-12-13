@@ -3029,7 +3029,8 @@ const waterRig = await (async () => {
   const other = buildLocalIndirect(parsed, solid, surf, { ...light, bounceGain: light.bounceGain * 2, bounceFalloff: light.bounceFalloff * 2 }, mat, samples, samples);
   report('lamp2', 'bounce gain and half-distance change the gathered light but not the per-vertex direct light', other.lampDirect.every((x, i) => x === one.lampDirect[i]) && other.indirect.some((x, i) => x !== one.indirect[i]), '');
   const plan = buildWaterPlan(parsed, false, waterLevels(parsed)[0]);
-  report('lamp2', 'the water gets the same lamp light whatever the split', one.sampleWater(plan).every((x, i) => x === none.sampleWater(plan)[i]), '');
+  const wetOne = one.sampleWater(plan), wetNone = none.sampleWater(plan); // once each: a call solves the whole water surface
+  report('lamp2', 'the water gets the same lamp light whatever the split', wetOne.every((x, i) => x === wetNone[i]), '');
 
   const form = { ...LIGHTMAP_FORMS.low, rays: 16 };
   const lm = buildLightmap(parsed, solid, surf, light, samples, form, true), plain = buildLightmap(parsed, solid, surf, light, samples, form);
