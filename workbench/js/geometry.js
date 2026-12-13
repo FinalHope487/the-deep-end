@@ -386,6 +386,7 @@ export function buildSurfaces(room, mat) {
       if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1, FACE.prop);
     });
   }
+  const partsEnd = pos.length / 3; // the components marked above end here (wall paths are not marked)
   // Wall paths (item 16): two sides offset by thickness / 2, the end caps, and a top when the wall stops under the ceiling. Sides and caps are
   // class `wall`, the top `floor`. Side normals are smooth along arcs and straight runs; a joint that turns by more than 20 degrees gets a
   // crease. Tiles run along the centre line (a ring has a whole number of them round, so its seam matches).
@@ -439,7 +440,10 @@ export function buildSurfaces(room, mat) {
       }
     }
   }
-  const surf = { pos, nor, uv, col, idx, cls };
+  // part: for each vertex, the index in marks of the component it belongs to, -1 for none (the sun mask tells its own boxes' objects by it)
+  const part = new Array(pos.length / 3).fill(-1);
+  marks.forEach(([first], i) => part.fill(i, first, i + 1 < marks.length ? marks[i + 1][0] : partsEnd));
+  const surf = { pos, nor, uv, col, idx, cls, part, marks };
   const finishes = resolveFinishes(mat), own = componentFinishes(marks, pos.length / 3, mat, finishes); // item 37
   // item 3; a format 1 preset that gives a component its own tile needs the per-face grout too
   const ownTile = !!own && own.some((n) => n && (n !== 'wall' || Object.hasOwn(mat.finishes ?? {}, n)) && isTile(finishes[n]));

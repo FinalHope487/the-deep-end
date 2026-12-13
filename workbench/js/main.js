@@ -260,7 +260,9 @@ async function boot() {
       // does their work. The lamps' passes are unchanged. (three 0.170 tests an object's layers against the viewing camera, not the shadow camera.)
       const sunCam = () => mesh.sun?.shadow.camera;
       mesh.sunDepth?.forEach((m) => m.dispose()); mesh.sunDepth = [];
-      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.room, sunCam));
+      const sunOwn = sunMask.on ? sunMask.owned(surf) : null; // the boxes' objects (sunBoxes): the shell's vertices are the same, in the same order
+      const roomOwn = sunOwn && !mesh.room.geometry.index ? Float32Array.from(surf.idx, (i) => sunOwn[i]) : sunOwn; // method 2 draws a corner per triangle
+      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.room, sunCam, false, roomOwn));
       // shadow-only shell: every surface again, pushed back along its normal into the solid behind it. The shadow map holds only the room's
       // inner surfaces, so the soft-shadow filter next to a wall almost parallel to the sun sampled the empty space behind it and lit a strip
       // along the corner (a bright line in the dark). The shell fills that space; it keeps the openings' holes, and the push stays inside a
@@ -275,7 +277,7 @@ async function boot() {
       mesh.shell = new THREE.Mesh(shellGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
       mesh.shell.castShadow = true; mesh.shell.receiveShadow = false; mesh.shell.renderOrder = -2;
       scene.add(mesh.shell);
-      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.shell, sunCam));
+      if (sunMask.on) mesh.sunDepth.push(sunMask.castFor(mesh.shell, sunCam, false, sunOwn));
       // method 1: the chosen lamps as live lights with shadows; the low form takes one sample per rect lamp (user, 2026-12-10: keep the lamps)
       lampStats = split && { shadowed: split.shadowed.length, samples: split.units, atlasPixels: split.pixels, perVertex: split.perVertex.length };
       if (mesh.lamps) { scene.remove(mesh.lamps); mesh.lamps.traverse((o) => o.dispose?.()); mesh.lamps = null; }

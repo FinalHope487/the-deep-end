@@ -10,9 +10,11 @@
 // through only by both mouths. Every test says "blocked" only where the ray really crosses solid wall, so the tests multiply: a ray through a
 // doorway and then a skylight is right too. Wall paths, columns, railings and the rest still cast as before.
 import * as THREE from 'three';
+import { columnTop } from '../column.js';
 
 export const MAX_SUN_RECTS = 32;
 export const MAX_SUN_WALLS = 32;
+export const MAX_SUN_BOXES = 48;
 // below this height of the sun (|dir.y| of the normalised direction) the mask is not used and the lid casts as before
 export const MIN_SUN_UP = 0.05;
 // How far off a surface a point may be and still count as on it (a well wall, a tunnel's sides): a small part of a cell, so that a point just
@@ -183,13 +185,14 @@ export function sunWallAt(room, walls, p, dir) {
 }
 
 // The arrays are as long as this room needs (a fixed 32 would cost every phone's fragment uniforms); the counts are in the program's cache key.
-const glsl = (nr, nw) => `
+const glsl = (nr, nw, nb) => `
 ${nr ? `uniform vec4 uSunRect[${nr}];
 uniform float uSunTop[${nr}];` : ''}
 ${nw ? `uniform vec4 uWallA[${nw}]; // inner, outer, a0, a1
 uniform vec4 uWallB[${nw}]; // inner mouth's sill, head, outer mouth's sill, R (an arch's radius; 0: a flat head)
 uniform vec4 uWallK[${nw}]; // across z, closed
 uniform float uWallM; // r0 = a0 - uWallM, r1 = a1 + uWallM` : ''}
+${nb ? `uniform vec3 uBoxMin[${nb}], uBoxMax[${nb}];` : ''}
 uniform vec3 uSunDir;
 uniform float uSunCeil;
 uniform float uSunTol; // sunTol
@@ -224,6 +227,18 @@ float sunMouth(vec2 q, vec4 A, vec4 B, float sill) { // signed distance to the m
   return min(side, B.w > 0.0 ? arch : B.y - q.y);
 }
 float sunCoverD(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-6), 0.0, 1.0); }
+// the boxes (sunBoxes): d is how far the ray runs inside a box beyond uSunTol, negative when it misses; it changes smoothly across the edge of
+// the shadow, so a pixel there gets the part of it in shadow. A point on a box's own lit face leaves at once (d about -uSunTol): lit.
+float sunBox(vec3 p) {
+  float m = 1.0;
+${nb ? `  vec3 l = -uSunDir, inv = 1.0 / mix(l, vec3(1e-6), step(abs(l), vec3(1e-6)));
+  for (int i = 0; i < ${nb}; i++) {
+    vec3 t0 = (uBoxMin[i] - p) * inv, t1 = (uBoxMax[i] - p) * inv, a = min(t0, t1), b = max(t0, t1);
+    float d = min(min(b.x, b.y), b.z) - max(max(max(a.x, a.y), a.z), uSunTol);
+    m = min(m, 1.0 - sunCoverD(d));
+  }` : ''}
+  return m;
+}
 float sunWall(vec3 p) {
   float m = 1.0;
 ${nw ? `  vec3 l = -uSunDir;
@@ -247,32 +262,61 @@ ${nw ? `  vec3 l = -uSunDir;
 }
 `;
 
+// Step 4 (user, 2026-12-13): the sun's shadows of square columns and of the parts of small props (blocks, grilles' slats), each an axis-aligned box
+// [x0, y0, z0, x1, y1, z1]. Whole objects up to MAX_SUN_BOXES boxes; the rest keep casting into the shadow map. owners: the objects taken.
+function boxesOf(room) {
+  const boxes = [], owners = new Set();
+  const take = (o, bs) => { if (boxes.length + bs.length > MAX_SUN_BOXES) return; boxes.push(...bs); owners.add(o); };
+  for (const c of room.columns) if (c.shape === 'square') { const h = c.baseSize / 2; take(c, [[c.center[0] - h, c.baseY, c.center[1] - h, c.center[0] + h, columnTop(c), c.center[1] + h]]); }
+  for (const p of room.props) take(p, p.parts.map((b) => [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1]));
+  return { boxes, owners };
+}
+export const sunBoxes = (room) => boxesOf(room).boxes;
+
+// CPU copy of sunBox: true when the ray from p towards the sun (dir: the sun's direction of travel) runs through none of the boxes
+export function sunBoxAt(room, boxes, p, dir) {
+  const n = Math.hypot(...dir), l = dir.map((v) => -v / n), T = sunTol(room);
+  return boxes.every((b) => {
+    let tn = T, tf = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const li = Math.abs(l[k]) < 1e-6 ? 1e-6 : l[k], t0 = (b[k] - p[k]) / li, t1 = (b[k + 3] - p[k]) / li;
+      tn = Math.max(tn, Math.min(t0, t1)); tf = Math.min(tf, Math.max(t0, t1));
+    }
+    return !(tf - tn > 0);
+  });
+}
+
 export function createSunMask() {
   const uniforms = {
-    uSunRect: { value: [] }, uSunTop: { value: [] }, uWallA: { value: [] }, uWallB: { value: [] }, uWallK: { value: [] }, uWallM: { value: 0 },
+    uSunRect: { value: [] }, uSunTop: { value: [] }, uBoxMin: { value: [] }, uBoxMax: { value: [] }, uWallA: { value: [] }, uWallB: { value: [] }, uWallK: { value: [] }, uWallM: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0, -1, 0) }, uSunCeil: { value: 0 }, uSunTol: { value: 1e-3 }, uSunPlan: { value: new THREE.Vector2() },
   };
   // the stretches of outer wall that do not cast for the sun (sunCutBoxes); the depth programs are built for their number
   const cutMin = { value: [] }, cutMax = { value: [] }, roomCut = { value: 1e30 };
   const pass = { value: 0 }; // 1 while the sun's shadow map is drawn
   const state = {
-    uniforms, on: false, ceilingOn: false, walls: [], key: '',
+    uniforms, on: false, ceilingOn: false, walls: [], boxes: [], owners: new Set(), key: '',
     // In the sun's shadow pass obj stops casting above the ceiling (when the ceiling openings are exact) and inside the outer-wall stretches;
     // whole: not at all (the lid). Returns its depth material, to dispose.
-    castFor(obj, sunCamera, whole = false) {
-      const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), n = whole ? 0 : cutMin.value.length;
+    // own (from owned(), for meshes whose vertices are the surfaces' own, in the same order, like the shell): the vertices of the boxes' objects,
+    // which then do not cast for the sun either; it is decided on the surfaces as built, never on moved positions (the shell is pushed inwards).
+    castFor(obj, sunCamera, whole = false, own = null) {
+      const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), n = whole ? 0 : cutMin.value.length, nb = own ? 1 : 0;
+      if (own) obj.geometry.setAttribute('aSunOwn', new THREE.Float32BufferAttribute(own, 1));
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, { uSunPass: pass, uSunCut: whole ? { value: -1e30 } : roomCut }, n ? { uCutMin: cutMin, uCutMax: cutMax } : {});
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vSW;${nb ? '\nattribute float aSunOwn;\nvarying float vSOwn;' : ''}`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\nvSW = (modelMatrix * vec4(transformed, 1.0)).xyz;${nb ? '\nvSOwn = aSunOwn;' : ''}`);
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vSW; uniform float uSunPass, uSunCut;${n ? ` uniform vec3 uCutMin[${n}], uCutMax[${n}];` : ''}
+varying vec3 vSW; uniform float uSunPass, uSunCut;${n ? ` uniform vec3 uCutMin[${n}], uCutMax[${n}];` : ''}${nb ? ' varying float vSOwn;' : ''}
 bool sunCut(vec3 p) {
-  if (p.y > uSunCut) return true;${n ? `
+  if (p.y > uSunCut) return true;${nb ? `
+  if (vSOwn > 0.5) return true;` : ''}${n ? `
   for (int i = 0; i < ${n}; i++) if (all(greaterThanEqual(p, uCutMin[i])) && all(lessThanEqual(p, uCutMax[i]))) return true;` : ''}
   return false;
 }`).replace('void main() {', 'void main() {\n  if (uSunPass > 0.5 && sunCut(vSW)) discard;');
       };
-      m.customProgramCacheKey = () => `sun-cut:${n}`;
+      m.customProgramCacheKey = () => `sun-cut:${n}:${nb}`;
       obj.customDepthMaterial = m;
       // called before each shadow draw of obj, with that pass's camera; the uniform is uploaded on the draw that follows (a new camera refreshes it)
       obj.onBeforeShadow = (renderer, object, camera, shadowCamera) => { pass.value = shadowCamera === sunCamera() ? 1 : 0; };
@@ -283,8 +327,9 @@ bool sunCut(vec3 p) {
     set(room, want) {
       const src = room.sources.find((s) => s.type === 'sun'), up = src ? -src.dir[1] / Math.hypot(...src.dir) : 0;
       const rects = want && up >= MIN_SUN_UP && room.ceilingOpeningCells.size ? sunOpenings(room) : null;
-      const walls = want && up > 1e-3 ? sunWalls(room) : [];
-      Object.assign(state, { on: !!rects || walls.length > 0, ceilingOn: !!rects, walls, key: `${rects?.length ?? 0}:${walls.length}` });
+      const walls = want && up > 1e-3 ? sunWalls(room) : [], { boxes, owners } = want && up > 1e-3 ? boxesOf(room) : { boxes: [], owners: new Set() };
+      Object.assign(state, { on: !!rects || walls.length > 0 || boxes.length > 0, ceilingOn: !!rects, walls, boxes, owners, key: `${rects?.length ?? 0}:${walls.length}:${boxes.length}` });
+      uniforms.uBoxMin.value = boxes.map((b) => new THREE.Vector3(b[0], b[1], b[2])); uniforms.uBoxMax.value = boxes.map((b) => new THREE.Vector3(b[3], b[4], b[5]));
       roomCut.value = rects ? room.ceiling - sunTol(room) : 1e30;
       uniforms.uSunRect.value = (rects ?? []).map((r) => new THREE.Vector4(r[0], r[1], r[2], r[3]));
       uniforms.uSunTop.value = (rects ?? []).map((r) => r[4]);
@@ -292,8 +337,8 @@ bool sunCut(vec3 p) {
       uniforms.uWallB.value = walls.map((o) => new THREE.Vector4(o.sillIn, o.head, o.sillOut, o.R));
       uniforms.uWallK.value = walls.map((o) => new THREE.Vector4(o.axis === 'z' ? 1 : 0, o.closed ? 1 : 0, o.sill, o.gap));
       uniforms.uWallM.value = walls.length ? walls[0].a0 - walls[0].r0 : 0;
-      const boxes = sunCutBoxes(room, walls);
-      cutMin.value = boxes.map(([a]) => new THREE.Vector3(...a)); cutMax.value = boxes.map(([, b]) => new THREE.Vector3(...b));
+      const cuts = sunCutBoxes(room, walls);
+      cutMin.value = cuts.map(([a]) => new THREE.Vector3(...a)); cutMax.value = cuts.map(([, b]) => new THREE.Vector3(...b));
       if (!state.on) return null;
       uniforms.uSunDir.value.set(...src.dir).normalize();
       uniforms.uSunCeil.value = room.ceiling;
@@ -301,14 +346,20 @@ bool sunCut(vec3 p) {
       uniforms.uSunPlan.value.set(room.w * room.unit, room.d * room.unit);
       return rects;
     },
+    // surf: the surfaces as built (buildSurfaces, its part and marks). 1 for each vertex of an object whose boxes are in the mask (square
+    // columns, props), else 0; null when there are none. By the object each vertex was built for, never by where it is.
+    owned(surf) {
+      if (!state.boxes.length) return null;
+      return Float32Array.from(surf.part, (k) => (k >= 0 && state.owners.has(surf.marks[k][1]) ? 1 : 0));
+    },
     // scales the directional (sun) light by the mask. Runs after caustics.patch: it opens lights_fragment_begin itself when nothing has yet.
     patch(sh, lightsChunk) {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSWorld;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       let fs = sh.fragmentShader.replace('#include <lights_fragment_begin>', lightsChunk);
       const at = fs.indexOf('NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), call = at < 0 ? -1 : fs.indexOf('RE_Direct( directLight', at);
       if (call < 0) throw new Error('sun mask: the directional light loop of lights_fragment_begin was not found');
-      fs = `${fs.slice(0, call)}directLight.color *= sunOpen(vSWorld) * sunWall(vSWorld);\n\t\t${fs.slice(call)}`;
-      sh.fragmentShader = fs.replace('#include <common>', `#include <common>\n${glsl(state.uniforms.uSunRect.value.length, state.walls.length)}`);
+      fs = `${fs.slice(0, call)}directLight.color *= sunOpen(vSWorld) * sunWall(vSWorld) * sunBox(vSWorld);\n\t\t${fs.slice(call)}`;
+      sh.fragmentShader = fs.replace('#include <common>', `#include <common>\n${glsl(state.uniforms.uSunRect.value.length, state.walls.length, state.boxes.length)}`);
     },
   };
   return state;

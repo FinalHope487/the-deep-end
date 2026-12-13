@@ -548,8 +548,36 @@ export default [
     const a1 = { topY: 4 }, b1 = { topY: 7 }, mixed = { w: 8, d: 1, unit: 1, ceiling: 3, ceilingOpeningCells: new Map([[2, a1], [5, b1]]) };
     report('sun-mask', 'light wells with tops at different heights turn the mask off (a ray out of the lower top could meet the taller well)', sunOpenings(mixed) === null && sunOpenings({ ...mixed, ceilingOpeningCells: new Map([[2, a1], [5, { topY: 4 }]]) })?.length === 2);
     // the outer-wall openings (windows and "=" openings the sun comes in by)
-    const { sunWalls, sunWallAt, sunCutBoxes, sunMouthDist } = await import('../js/kit/sun-mask.js');
+    const { sunWalls, sunWallAt, sunCutBoxes, sunMouthDist, sunBoxes, sunBoxAt } = await import('../js/kit/sun-mask.js');
     const gal = await loadSheetRoom(JSON.parse(fs.readFileSync(path.join(here, 'sheets', 'component-gallery.json'), 'utf8')), read), gw = sunWalls(gal);
+    { // step 4: square columns and the parts of props are boxes; a ray towards the sun through one is blocked, a point on a box's lit face is lit
+      const bx = sunBoxes(gal), sq = gal.columns.filter((c) => c.shape === 'square'), parts = gal.props.reduce((n, p) => n + p.parts.length, 0);
+      const c = sq[0], h = c.baseSize / 2, [cx, cz] = c.center, top = c.baseY + c.height, d = [0.3, -0.5, 0.8];
+      const behind = [cx + 0.3 * 1.5 / 0.5, c.baseY, cz + 0.8 * 1.5 / 0.5]; // a floor point whose ray to the sun meets the column 1.5 m up
+      const beside = [cx + h + 0.05 + 0.3 * 1.5 / 0.5 + 1, c.baseY, behind[2]];
+      const onTop = [cx, top - 1e-5, cz], back = [cx + h - 1e-5, 1, cz]; // back: the face the sun leaves (+x for this sun)
+      report('sun-mask', 'boxes: one per square column and per prop part; a floor point behind a column is blocked, beside it lit; its lit top is lit, its far face blocked',
+        bx.length === sq.length + parts && !sunBoxAt(gal, bx, behind, d) && sunBoxAt(gal, bx, beside, d) && sunBoxAt(gal, bx, onTop, d) && !sunBoxAt(gal, bx, back, d), JSON.stringify({ n: bx.length, sq: sq.length, parts }));
+      // a sun along x exactly (the ray parallel to four faces): level with the column it is blocked, beside it in z it is not
+      report('sun-mask', 'boxes: a ray parallel to a box\'s faces is blocked inside their slab and lit outside it',
+        !sunBoxAt(gal, bx, [cx + 2, c.baseY + 1, cz], [1, 0, 0]) && sunBoxAt(gal, bx, [cx + 2, c.baseY + 1, cz + h + 0.01], [1, 0, 0]));
+      // the shadow pass leaves out the vertices of the boxes' objects as built, so the shell (pushed inwards, out of a thin box) goes too
+      const { createSunMask } = await import('../js/kit/sun-mask.js'), { FACE } = await import('../js/geometry.js');
+      const mask = createSunMask(); mask.set(gal, true);
+      const surf = buildSurfaces(gal, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 }), own = mask.owned(surf);
+      const ownedCls = new Set(), cnt = [0, 0]; for (let v = 0; v < surf.cls.length; v++) if (own[v]) { ownedCls.add(surf.cls[v]); cnt[0]++; }
+      report('sun-mask', 'boxes: only column and prop vertices are left out of the sun\'s shadow pass, and some are', cnt[0] > 0 && [...ownedCls].every((k) => k === FACE.column || k === FACE.prop), JSON.stringify([...ownedCls]));
+      // a square column touching a round one: every vertex of the square is taken, none of the round one
+      const tj = JSON.parse(await read('light-test-d')); tj.objects = tj.objects.filter((o) => o.type !== 'doorway');
+      tj.objects.push({ type: 'column', center: [2.5, 3], shape: 'square', baseSize: 1, topSize: 1, height: 3 }, { type: 'column', center: [3.5, 3], shape: 'round', baseSize: 1, topSize: 1, height: 3 });
+      const tr = parseRoom(JSON.stringify(tj)), tm = createSunMask(); tm.set(tr, true);
+      const ts = buildSurfaces(tr, { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 }), to = tm.owned(ts);
+      const only = JSON.parse(JSON.stringify(tj)); only.objects.pop(); // the square column alone: its vertices come first (columns are built in file order)
+      const sqN = buildSurfaces(parseRoom(JSON.stringify(only)), { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 }).cls.filter((k) => k === FACE.column).length;
+      let sqAll = 0, sqOwn = 0, rdOwn = 0, seen = 0;
+      for (let v = 0; v < ts.cls.length; v++) if (ts.cls[v] === FACE.column) { if (seen++ < sqN) { sqAll++; sqOwn += to[v]; } else rdOwn += to[v]; }
+      report('sun-mask', 'boxes: a square column touching a round one: all its vertices are taken, none of the round column\'s', sqAll > 0 && sqOwn === sqAll && rdOwn === 0, JSON.stringify({ sqAll, sqOwn, rdOwn }));
+    }
     const kinds = (ws) => ws.reduce((c, o) => ({ ...c, [o.kind]: (c[o.kind] ?? 0) + 1 }), {});
     const want = { window: gal.windowApertures.filter((x) => x.mode === 'through' && x.exterior).length, niche: gal.windowApertures.filter((x) => x.mode === 'niche').length,
       opening: new Set(gal.openings.values()).size, doorway: gal.doorways.filter((x) => !(x.archRise > 0)).length, arch: gal.arches.length };

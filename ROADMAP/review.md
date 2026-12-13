@@ -47,3 +47,5 @@
 | 天窗光斑精算（試作第一步：天花板開口與光井的陽光光斑邊緣是平整直線；窗、門洞仍用陰影圖。側邊欄 Light 的 `Sun patch edges` 可切回 `map` 對照。看：`?sheet=long-route&camera=corridor-photo`、`hall-photo`） | 2026-12-13 | 本列所在的 commit | feel-check 與 `sun-mask` 案例見回報；陽光關掉時 exact／map 截圖逐像素相同（燈的陰影不變） |
 | 外牆開口光斑精算（第二步：陽光穿過通到外面的窗、`=` 開口落在地上與牆上的光斑邊緣是直線；天窗的光斑邊緣改成真的一個像素寬的柔邊。室內門洞、拱門仍用陰影圖。看：`?sheet=component-gallery&camera=opening-dry`、`?sheet=long-route&camera=outlook-main`） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 21 項、突變測試；陽光關掉時 exact／map 逐像素相同 |
 | 室內門洞、拱門光斑精算（第三步：陽光穿過室內門洞、拱門、壁龕、port 的光斑邊緣是直線，拱門的是圓弧；一側台階高低不一等少數情況仍用陰影圖。看：`?sheet=light-test-d`，側邊欄 Light 的 `Sun patch edges` 切 `map` 對照） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 29 項、突變測試；陽光關掉時 exact／map 逐像素相同；ChatGPT 審查 5 輪後 DONE |
+| 方柱與道具的影子精算（第四步：陽光下方柱、方塊、格柵的影子邊緣是直線；圓柱、欄杆等仍用陰影圖。目前的場景裡方柱都不在陽光裡，對照圖是臨時房間拍的；要看可在有陽光的房間放一根方柱，側邊欄 Light 的 `Sun patch edges` 切 `map` 對照） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 33 項、突變測試；陽光關掉時 exact／map 逐像素相同；0.1 m 薄道具在方法 1、2 都只有一道影子；ChatGPT 審查 4 輪後 DONE |
+| 側邊欄重設改回預設值（↺ 和 reset all 設成 `js/params.js` 的預設值，不是存檔值；黃色仍表示還沒存） | 2026-12-13 | e7a89f4 | 無頭瀏覽器實測：Exposure 存檔 1.10，按 ↺ 變 1.00；沒有寫檔請求 |

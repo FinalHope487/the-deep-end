@@ -151,18 +151,18 @@ export function applyFinishes(room, surf, mat) {
     return 'wall';
   };
 
-  const out = { pos: [], nor: [], uv: [], col: [], idx: [], cls: [], grout: [], groutCol: [], finish: [], water: [], rough: [], mottle: [], mottleSize: [] };
+  const out = { pos: [], nor: [], uv: [], col: [], idx: [], cls: [], grout: [], groutCol: [], finish: [], water: [], rough: [], mottle: [], mottleSize: [], part: [], marks: surf.marks };
   const seen = new Map();
-  const vertex = (p, name, cls, level, seed) => { // p = [x, y, z, nx, ny, nz, s, t, tiles around (0: no seam)]
+  const vertex = (p, name, cls, level, seed, part) => { // p = [x, y, z, nx, ny, nz, s, t, tiles around (0: no seam)]; part: as in buildSurfaces
     const f = finishes[name], tile = isTile(f), k = tile ? mat.tileSize / f.tileSize : 1;
     const vary = room.format === 2 && tile ? f.tileVariation ?? 0 : 0; // item 40
-    const key = `${name}|${cls}|${level}|${p.map((v) => v.toFixed(5)).join()}${vary > 0 ? `|${seed}` : ''}`;
+    const key = `${name}|${cls}|${part}|${level}|${p.map((v) => v.toFixed(5)).join()}${vary > 0 ? `|${seed}` : ''}`;
     let i = seen.get(key);
     if (i !== undefined) return i;
     i = out.pos.length / 3;
     const ks = p[8] ? Math.max(1, Math.round(p[8] * k)) / p[8] : k; // a column keeps a whole number of tiles around its seam
     out.pos.push(p[0], p[1], p[2]); out.nor.push(p[3], p[4], p[5]); out.uv.push(tile ? p[6] * ks : 0.5, tile ? p[7] * k : 0.5); // no grout: the middle of a tile
-    out.col.push(...f.colour); out.cls.push(cls); out.grout.push(tile ? f.groutWidth / f.tileSize : 0); out.groutCol.push(...(tile ? f.groutColour : [1, 1, 1]));
+    out.col.push(...f.colour); out.cls.push(cls); out.part.push(part); out.grout.push(tile ? f.groutWidth / f.tileSize : 0); out.groutCol.push(...(tile ? f.groutColour : [1, 1, 1]));
     const [r, m, s] = surfaceOf(f); out.rough.push(r); out.mottle.push(m); out.mottleSize.push(s); out.finish.push(name); out.water.push(level);
     if (vary > 0 && !out.tileVar) { out.tileVar = new Array(i).fill(0); out.tileSeed = new Array(i).fill(0); } // only a varied finish makes the arrays
     if (out.tileVar) { out.tileVar.push(vary); out.tileSeed.push(vary > 0 ? seed : 0); }
@@ -185,7 +185,7 @@ export function applyFinishes(room, surf, mat) {
       const l = levelOver(mean(0) + mean(3) * 1e-4 * room.unit, mean(2) + mean(5) * 1e-4 * room.unit);
       const level = !room.waterGrid ? room.waterLevel : l > -Infinity ? l : -1000; // one water: the plain level, no extra vertices
       const seed = planeSeed(poly, [mean(3), mean(4), mean(5)]);
-      const v = poly.map((p) => vertex(p, name, cls, level, seed));
+      const v = poly.map((p) => vertex(p, name, cls, level, seed, surf.part?.[ids[0]] ?? -1));
       for (let k = 1; k + 1 < v.length; k++) if (v[0] !== v[k] && v[k] !== v[k + 1] && v[0] !== v[k + 1]) out.idx.push(v[0], v[k], v[k + 1]);
     }
   }
