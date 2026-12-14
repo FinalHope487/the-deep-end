@@ -68,6 +68,7 @@
 | 天窗光斑精算 | `?sheet=long-route&camera=corridor-photo&panel=1`、`hall-photo`；Light → advanced → `Sun patch edges` 切 `exact`／`map` | 兩個設定互相對照 | 天窗、光井落在地上與牆上的光斑邊緣是直線、沒有階梯；柱子、欄杆影子還在；光井牆被照到的那面不會暗一半；通到外面的窗與牆上開口（`?sheet=component-gallery&camera=opening-dry`、長路線 `outlook-main`）的光斑邊緣也是直線；室內門洞、拱門照出的光斑也是直線，拱門的是圓弧；站在陽光裡的方柱、方塊、格柵，影子邊緣也是直線 |
 | 無限世界 | `?world=1&panel=1`（換種子：`world=2`；方法 2：`&method=m2`），自己往前走 | 你的感覺：能不能一直走下去、想不想看下一間 | 每走進一間，背景要重算光約 15–25 秒，算完才換上以這間為中心的一組房間，換的那一刻畫面停一下；走太快會走到還沒接上的牆；腳下位置不跳；側邊欄照常可調；走回頭路也正常 |
 | 30 早期組裝一張圖 | 本機圖 `pool1.png`，或 `?sheet=pool1` | `pictures/pool1` | 只用現有元件能不能組出這張圖的構圖（外觀還沒調） |
+| 29 還原參考圖（批次 A 前三張） | `?sheet=pool20&panel=1`、`?sheet=ppool12&panel=1`、`?sheet=pool5&panel=1`；本機對照圖 `pool20.png`、`ppool12.png`、`pool5.png`（左渲染、右原圖） | `pictures/` 同名圖 | 構圖：建築元素都在、位置比例對、水位對、倒影在、最亮的區域對。光、水、顏色是你用側邊欄調的範圍。ppool12、pool5 用的是和其他房間共用的預設，save all 會一起改到那些房間 |
 | 37 元件材質 | 本機圖 `item37-before-after.png`；`?sheet=component-gallery` 的 `railing-*`、`ladder-*`、`props-*` | 欄杆、池梯、格柵是金屬；螺旋梯是素色 | 材質分得出來；已知金屬在暗房間接近黑色，要另外調 preset |
 
 ## 光照
