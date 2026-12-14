@@ -1,6 +1,7 @@
 // Static server for the viewer (Node built-ins only).
-//   node workbench/serve.mjs [--lan] [--port=8080]
+//   node workbench/serve.mjs [--lan | --host=<address>] [--port=8080]
 // Default: 127.0.0.1 only. --lan: all interfaces, and the LAN URL(s) are printed for a phone on the same network.
+// --host=<address>: that address only, e.g. the PC's VPN (Tailscale) address: a phone on the VPN reaches it, the Wi-Fi does not.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +13,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
 const args = process.argv.slice(2);
 const lan = args.includes('--lan');
+const host = (args.find((a) => a.startsWith('--host=')) || '').slice(7);
+const remote = lan || host !== ''; // other devices can reach the server
 const port = Number((args.find((a) => a.startsWith('--port=')) || '').slice(7)) || 8080;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const roots = [['/vendor/', path.join(repo, 'tools', 'vendor')], ['/pictures/', path.join(repo, 'pictures')], ['/', here]];
@@ -38,7 +41,7 @@ const server = http.createServer((req, res) => {
   }
   res.writeHead(404); res.end('not found');
 });
-// The panel's preset manager (local only; every call is refused with --lan, where anyone on the Wi-Fi could reach it).
+// The panel's preset manager (local only; every call is refused with --lan or --host, where other devices could reach it).
 //   GET  /looks-api/index                       -> { kind: [{ id, sheets: [sheet ids], fixed: bool }] }
 //   POST /looks-api/save?kind=&id=   body JSON  -> writes looks/<kind>/<id>.json (new or in place); checked like a loaded preset
 //   POST /looks-api/rename?kind=&id=&to=        -> renames the file and rewrites every sheet that names it
@@ -68,7 +71,7 @@ function namedInCode(id) { // a quoted id in the workbench code (defaults, tests
 }
 function looksApi(op, req, res) {
   const reply = (code, body) => { res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'cache-control': 'no-store' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
-  if (lan) return reply(403, 'the preset manager is off with --lan: run node workbench/serve.mjs without --lan');
+  if (remote) return reply(403, 'the preset manager is off with --lan or --host: run node workbench/serve.mjs without them');
   const { host, origin } = req.headers;
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(host) || (origin !== undefined && origin !== `http://${host}`)) return reply(403, `the preset manager only answers the viewer opened at http://127.0.0.1:${port}`);
   const q = new URL(req.url, 'http://x').searchParams, kind = q.get('kind') || '', id = q.get('id') || '';
@@ -120,9 +123,10 @@ function looksApi(op, req, res) {
   reply(404, 'unknown operation');
 }
 
-server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => {
+server.listen(port, host || (lan ? '0.0.0.0' : '127.0.0.1'), () => {
   const q = '/index.html?sheet=m1-pool15-e5&stats=1';
-  console.log(`local: http://127.0.0.1:${port}${q}`);
+  if (host) console.log(`phone (VPN): http://${host}:${port}/index.html?world=1`);
+  else console.log(`local: http://127.0.0.1:${port}${q}`);
   if (lan) {
     for (const list of Object.values(os.networkInterfaces())) for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`phone: http://${i.address}:${port}${q}`);
     console.log('The phone must be on the same Wi-Fi. If it does not open, allow Node through the firewall.');
