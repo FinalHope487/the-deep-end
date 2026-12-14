@@ -1,7 +1,7 @@
 // Static server for the viewer (Node built-ins only).
 //   node workbench/serve.mjs [--lan | --host=<address>] [--port=8080]
 // Default: 127.0.0.1 only. --lan: all interfaces, and the LAN URL(s) are printed for a phone on the same network.
-// --host=<address>: that address only, e.g. the PC's VPN (Tailscale) address: a phone on the VPN reaches it, the Wi-Fi does not.
+// --host=<address>: that address (plus this PC's loopback) only, e.g. the PC's VPN (Tailscale) address: a phone on the VPN reaches it, the Wi-Fi does not.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -133,3 +133,6 @@ server.listen(port, host || (lan ? '0.0.0.0' : '127.0.0.1'), () => {
   }
   console.log('(press Ctrl+C to stop)');
 });
+// With --host, also answer on this PC's own loopback (the Wi-Fi still cannot reach it): the desktop app's
+// preview checks 127.0.0.1:<port> and stops a server that never answers there.
+if (host) http.createServer(server.listeners('request')[0]).listen(port, '127.0.0.1');
