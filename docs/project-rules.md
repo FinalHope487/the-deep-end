@@ -48,5 +48,7 @@
 
 ## 授權
 
+- 補裝本機缺少的專案既有套件免問。依 manifest、鎖檔或專案實際引用與版本證據還原，保留既有版本與本機資料。例如只缺 npm 套件 `three`，就依鎖檔補回該套件，不改依賴宣告。名稱或來源不明時先查證，避免誤裝同名套件。
+- 本輪驗證需要、現有工具無法滿足的免費測試套件，直接加到本專案的 `devDependencies`，同步鎖檔並核對差異。免問只涵蓋測試用途。移除、升級既有依賴、增加產品依賴、改工具鏈或 CI、付費與提權仍依原授權處理。
 - push `main` 放行（user 2026-11-20：「允許直推 main」）。push `main` 會立刻發布 GitHub Pages。force push 仍要先問。
 - 冷審查可用 ChatGPT（user 2026-12-09：「授權 ChatGPT」）：透過 agents-with-chatgpt 連接器，只讀，每次新開一個 ChatGPT 對話、審完刪除；用 user 的 ChatGPT 訂閱，不另設上限。它看不到已 commit 的 diff，所以在 commit 前送審（`git_diff` 讀工作區）。

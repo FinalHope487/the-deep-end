@@ -13,7 +13,7 @@
 
 - 消耗付費額度：LLM API、另外啟動的付費 LLM CLI agent、計量收費 API、雲端算力，含訂閱額度。`docs/project-rules.md` 明列核准的外部工具、操作與上限時，範圍內視為已同意，範圍外照樣要問。完全免費的本機測試、本 session 的 fork 與一般子代理不算，後兩者照 `docs/procedures/delegation.md`
 - 可能遺失資料：改資料格式且既有存檔讀不起來（見 `docs/procedures/data-format.md`）、建 migration／db push、刪除或覆蓋既有資料、批次改用戶資料、`git push --force`／`--force-with-lease`
-- 資安暴露：動加密演算法／金鑰處理／認證流程、改權限模型、新增或移除相依套件、deploy／改 production env
+- 資安暴露：動加密演算法／金鑰處理／認證流程、改權限模型、新增或移除相依套件（補裝既有依賴與新增測試套件依 `docs/project-rules.md`〈授權〉免問範圍辦理）、deploy／改 production env
 - 密鑰與環境變數：讀取、印出、寫入、提交 `.env` 或憑證類檔案，或把它們傳給外部服務
 - 對外發送：寄信、發訊息、發佈或留言等會讓其他人看到的動作
 - 刪除或停用雲端資源：儲存、資料庫、服務、DNS、帳號

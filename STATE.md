@@ -67,6 +67,8 @@
 
 ## 測試
 
+獨立入口依 [平行跑測試](docs/testing.md#平行跑測試) 同批啟動，避免逐項等待。缺套件先查 [免問範圍](docs/project-rules.md#授權)。
+
 委派測試設計或退場時明寫「先讀 STATE.md 與 docs/testing.md，附專案依據」。退場另派專責 agent，依同檔分工。
 
 選測先讀 `docs/testing.md` 開頭的選測表與最小入口。新增時讀同檔〈哪些測試值得寫與保留〉。只改測試程式碼時，驗到受影響的案例就停。commit、push 不加跑。
