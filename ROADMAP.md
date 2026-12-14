@@ -104,6 +104,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 
 ### [next] Light details, then the rebuild of the pictures (items 25, 29)
 **具體細節**：Glowing panels, local lamps, contact shade, fog, exposure and grade; the rest of item 25; then rooms for the 21 pictures made from the components. The user judges each room.
-**怎麼做**：After item 2 and the components. Tier B. Item 25 designs: `docs/handoff/item-25a-glow-objects-2026-12-10.md` (built), `docs/handoff/item-25b-lamp-light-2026-12-11.md` (built).
+**怎麼做**：After item 2 and the components. Tier B. Item 25 designs: `docs/handoff/item-25a-glow-objects-2026-12-10.md` (built), `docs/handoff/item-25b-lamp-light-2026-12-11.md` (built). Item 29 (rebuild of the 21 pictures): `docs/plans/2026-12-15-picture-rebuild.md`.
 **會改變什麼**：`workbench/js/kit/`, `workbench/rooms/`, `workbench/sheets/`.
 **做後回退代價**：`git revert` each round.
