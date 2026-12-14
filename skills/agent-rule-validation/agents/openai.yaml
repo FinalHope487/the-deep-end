@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent 規範盲測"
+  short_description: "用隔離盲測、前後對照與反例，驗證代理是否穩定遵守工作規範"
+  default_prompt: "使用 $agent-rule-validation 檢查這條規範，設計可觀察的正反例，在授權內盲測並回報首次行為與最終結果。"
