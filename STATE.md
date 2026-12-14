@@ -1,6 +1,6 @@
 # 現況
 
-最後更新：2026-12-13。只寫現在生效的事。理由與沿革在 git 與 `DECISIONS.md`。上限 6 KiB。
+最後更新：2026-12-14。只寫現在生效的事。理由與沿革在 git 與 `DECISIONS.md`。上限 6 KiB。
 
 ## 目標
 
@@ -14,6 +14,7 @@
 
 | 契約 | 內容 |
 |---|---|
+| 開工分工 | 每輪先讀 [分工與執行授權](docs/project-rules.md#分工與執行授權)，第一則回覆列出分工清單。建議模型與主模型不同的工作，等 user 明確指定範圍與執行方式才做。 |
 | 元件優先 | 先做圖中出現的元件，再用元件還原圖。不為單張圖安排系統。元件＝座標＋參數（參考，非硬性）。參數涵蓋圖中變體、在展示房輪廓清楚，就收手。 |
 | 工作臺定位 | 上限的快速測試場。房間檔、畫房間的元件、碰撞可進遊戲；側邊欄、圖層檢視、接觸表、伺服器不進。之後要能載入生成的地圖。所以前者不得依賴後者（Fable 的推論，user 未明說）。 |
 | 房間檔 | `workbench/rooms/<id>.room.json`。物件類型表是 `workbench/js/room.js` 的 `OBJECTS`。類型與參數鍵只增不改名（Fable 提案，user 未反對）。 |
@@ -60,7 +61,7 @@
 | `workbench/README.md` | 人、agent | 操作工作臺時 |
 | `docs/testing.md` | agent | 選測、寫測試或提報退場候選 |
 | `docs/test-retirement.md` | agent | 專責退場或階段移交時 |
-| `docs/project-rules.md` | agent | 查專案工具、環境與授權時 |
+| `docs/project-rules.md` | agent | 每輪開工讀〈分工與執行授權〉，其餘按需查工具、環境與授權 |
 | `docs/process-slimming.md` | 人、agent | 要把這套結構搬到範本時 |
 | `archive/` | 無 | 不是現行文件 |
 
