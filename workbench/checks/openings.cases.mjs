@@ -582,6 +582,13 @@ export default [
         report('sun-mask', 'component finishes: a grille\'s metal stops at the end of the components, not on the wall paths after it', own && own.slice(0, 4).every((n) => n === 'metal') && own.slice(4).every((n) => n === null), JSON.stringify(own));
       }
       report('sun-mask', 'boxes: a square column touching a round one: all its vertices are taken, none of the round column\'s', sqAll > 0 && sqOwn === sqAll && rdOwn === 0, JSON.stringify({ sqAll, sqOwn, rdOwn }));
+      { // the bake worker's surfaces reach the page as copies: after rebindMarks the page's mask takes the same vertices as from its own build
+        const { bake, rebindMarks } = await import('../js/bake-worker.js');
+        const out = structuredClone(bake(tr, { indirect: false, light: {}, matLin: { floor: [1, 0, 0], wall: [0, 1, 0], ceiling: [0, 0, 1], tileSize: 1 } }));
+        const copy = tm.owned(out.surf), back = rebindMarks(out.surf, out.surfRefs, tr), again = back && tm.owned(back);
+        report('sun-mask', 'boxes: the worker\'s surfaces, rebound to the page\'s room, give the same vertices as the page\'s own build (the copy alone gives none)',
+          !!again && again.length === to.length && again.every((v, k) => v === to[k]) && copy.every((v) => v === 0) && to.some((v) => v === 1), JSON.stringify({ copy: copy.reduce((a, b) => a + b, 0), again: again?.reduce((a, b) => a + b, 0), own: to.reduce((a, b) => a + b, 0) }));
+      }
     }
     const kinds = (ws) => ws.reduce((c, o) => ({ ...c, [o.kind]: (c[o.kind] ?? 0) + 1 }), {});
     const want = { window: gal.windowApertures.filter((x) => x.mode === 'through' && x.exterior).length, niche: gal.windowApertures.filter((x) => x.mode === 'niche').length,

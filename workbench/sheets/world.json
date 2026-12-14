@@ -1,0 +1,1 @@
+{"world":{"start":"route-entry","rooms":[{"room":"route-entry"},{"room":"route-corridor"},{"room":"route-hall"},{"room":"route-climb"},{"room":"route-return"},{"room":"route-terrace"},{"room":"route-cistern"},{"room":"route-grotto"},{"room":"route-outlook","deadEnd":true}]},"light":"light-test-sky","water":"env-haze","material":"pale-tile","method":"m1"}

@@ -1,20 +1,49 @@
 // The light computations of the viewer, on a thread of their own (user, 2026-12-12: the settings and the picture must run apart).
 // One request, one answer, then the page ends this worker; a newer change ends it earlier. Nothing here touches three or the page: the
 // modules below are the same ones feel-check runs in node.
-// request: { method, indirect, quality, light, matLin, lamps, baked, shade, water: false | { deep } }
-// answer:  { lightmap | local | ind, water: { [level]: Float32Array }, stats }
+// request: { method, indirect, quality, light, matLin, lamps, baked, shade, water: false | { deep }, fallback? }
+// answer:  { lightmap | local | ind, water: { [level]: Float32Array }, surf, surfRefs, stats }; surf: the room surfaces it lit (main.js
+//          builds the mesh from them instead of computing them again on the page's thread, after rebindMarks)
 import { loadSheetRoom } from './join-rooms.js';
 import { buildSurfaces, buildWaterPlan, waterLevels, makeSolid } from './geometry.js';
 import { buildLightmap, LIGHTMAP_FORMS } from './kit/lightmap.js';
 import { buildLocalIndirect, computeIndirect } from './kit/indirect.js';
 
+// The light texture of method 2 at `quality`. fallback (the endless world, whose windows of rooms differ in size): a window whose texture
+// at "full" is over a size limit of lightmap.js gets the "low" one (0.5 m texels, 1 bounce) instead of failing.
+export function lightmapFor(room, solid, surf, light, lamps, quality, shade, fallback) {
+  try { return buildLightmap(room, solid, surf, light, lamps, LIGHTMAP_FORMS[quality], shade); } catch (err) {
+    if (!fallback || quality === 'low' || !String(err.message).startsWith('lightmap: ')) throw err;
+    return buildLightmap(room, solid, surf, light, lamps, LIGHTMAP_FORMS.low, shade);
+  }
+}
+
+// surf.marks hold the room objects the surfaces were built for (the sun mask tells its boxes' objects by identity). They reach the page as
+// copies, so they also go as [key of the room, index]: rebindMarks puts the page's own objects back. null where an object is in no list.
+export function markRefs(room, surf) {
+  const where = new Map();
+  for (const [k, v] of Object.entries(room)) if (Array.isArray(v)) v.forEach((o, n) => { if (o && typeof o === 'object' && !where.has(o)) where.set(o, [k, n]); });
+  return surf.marks.map((m) => where.get(m[1]) ?? null);
+}
+// the worker's surf with the objects of `room` (the page's parse of the same room) in its marks; null when one cannot be found
+export function rebindMarks(surf, refs, room) {
+  if (!refs || refs.length !== surf.marks.length) return null;
+  const marks = [];
+  for (const [k, m] of surf.marks.entries()) {
+    const o = refs[k] && room[refs[k][0]]?.[refs[k][1]];
+    if (!o) return null;
+    marks.push([m[0], o, m[2]]);
+  }
+  return { ...surf, marks };
+}
+
 // the same choices as build() in main.js: method 2 gives the light texture; otherwise a local gather when bounceFalloff > 0, else the old one
 export function bake(room, req) {
-  const { light, matLin } = req, surf = buildSurfaces(room, matLin), solid = makeSolid(room), out = { water: {} };
+  const { light, matLin } = req, surf = buildSurfaces(room, matLin), solid = makeSolid(room), out = { water: {}, surf, surfRefs: markRefs(room, surf) };
   let sampleWater = null;
   if (!req.indirect) return out;
   if (req.method === 'm2') {
-    const lm = buildLightmap(room, solid, surf, light, req.lamps, LIGHTMAP_FORMS[req.quality], req.shade);
+    const lm = lightmapFor(room, solid, surf, light, req.lamps, req.quality, req.shade, req.fallback === true);
     out.lightmap = { width: lm.width, height: lm.height, data: lm.data, direct: lm.direct, uv: lm.uv, stats: lm.stats };
     sampleWater = lm.sampleWater;
   } else if (light.bounceFalloff > 0) {

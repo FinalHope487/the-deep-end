@@ -1,10 +1,13 @@
 // Viewer entry. Reads ?sheet=<name>[&shot=1][&stage=tile|sun|water|indirect|final][&camera=<name>][&view=<layer view>]. Everything else comes from data files.
 // camera: a named camera of the room (default "main").
+// ?world=<seed>[&reach=<hops>] in place of ?sheet: the endless world (sheet world.json): only the rooms within `reach` hops of the player's
+// room are built; walking into another room bakes the new window in the worker and swaps it in (js/world-stream.js).
 import * as THREE from 'three';
 import { loadSheetRoom } from './join-rooms.js';
 import { buildSurfaces, buildWaterPlan, waterLevels, makeSolid } from './geometry.js';
 import { createWaters } from './kit/waters.js';
 import { createWalker } from './walk.js';
+import { createWorld } from './move/world.js';
 import { createStats } from './stats.js';
 import { createTileMaterial, patchGrout, patchComponent } from './kit/tile.js';
 import { glossRects, glossPatch, GLOSS_MAX, GLOSS_LOW } from './kit/gloss.js';
@@ -17,15 +20,18 @@ import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { mergeLamps, lampSamples, effectiveLamps, splitLamps } from './kit/lamp-math.js';
 import { liveLamps, lampMarks } from './kit/lamps.js';
-import { buildLightmap, checkHalfRange, LIGHTMAP_FORMS } from './kit/lightmap.js';
+import { checkHalfRange } from './kit/lightmap.js';
+import { lightmapFor, rebindMarks } from './bake-worker.js';
 import { fillLamps, ambientOf, liveWater } from './kit/live-light.js';
 import { createCornerShade } from './kit/corner-shade.js';
 import { computeIndirect, buildLocalIndirect, lampDirectAt } from './kit/indirect.js';
 import { fillDefaults, checkPreset, checkValue, DIAGNOSTICS } from './params.js';
 import { patchLayerView, surfaceView, FACE_COLORS } from './layer-views.js';
+import { openWorld, decide, shiftOf, toWorld, cameraIn, windowSheet, DEFAULT_REACH } from './world-stream.js';
 
 const q = new URLSearchParams(location.search);
 const SHOT = q.has('shot');
+const WORLD = q.get('world'); // the seed of the endless world, or null
 const DEFAULT_FEEL = 'mid'; // used when a sheet has no "feel" key
 const STAGE = q.get('stage') || 'final';
 const STAGES = ['tile', 'sun', 'water', 'indirect', 'final'];
@@ -54,9 +60,20 @@ async function boot() {
   };
   let view = q.get('view') ?? 'final';
   checkView(view);
-  const sheet = await getJSON(`/sheets/${encodeURIComponent(q.get('sheet'))}.json`);
-  const room = await loadSheetRoom(sheet, (id) => getText(`/rooms/${encodeURIComponent(id)}.room.json`));
-  const fog = createRoomFog(room.fog); // null keeps every shader as it was
+  const sheet = await getJSON(`/sheets/${encodeURIComponent(WORLD === null ? q.get('sheet') : 'world')}.json`);
+  const readRoom = (id) => getText(`/rooms/${encodeURIComponent(id)}.room.json`);
+  // the endless world: `world` holds the gen and the built window; `roomSheet` is what loadSheetRoom and the bake worker read for the room
+  let world = null, roomSheet = sheet;
+  if (WORLD !== null) {
+    const reach = Number(q.get('reach') ?? DEFAULT_REACH);
+    if (!Number.isInteger(reach) || reach < 1 || reach > 4) throw new Error(`reach must be a whole number from 1 to 4, got "${q.get('reach')}"`); // 0 would close every way out
+    const { gen, current, win, sun } = await openWorld(WORLD, sheet, readRoom, reach);
+    world = { seed: WORLD, gen, reach, sun, current, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null };
+    roomSheet = windowSheet(win, sun);
+  }
+  // the room and what is made from it: replaced together when the endless world swaps its window (setRoom)
+  let room = await loadSheetRoom(roomSheet, readRoom);
+  let fog = createRoomFog(room.fog); // null keeps every shader as it was
   // The look presets live in `look`. The loader and the panel use the same two functions: loadPreset and build.
   const finishId = Object.hasOwn(sheet, 'finish') ? sheet.finish : 'neutral'; // a sheet without finish gets the neutral one
   if (typeof finishId !== 'string' || finishId.length === 0) throw new Error('sheet: key "finish" must be a non-empty preset id');
@@ -69,9 +86,9 @@ async function boot() {
   };
   const look = {};
   for (const kind of Object.keys(ids)) look[kind] = await loadPreset(kind, ids[kind]);
-  const checkLight = (l = look.light) => {
-    if (l.sunStrength > 0 && !room.sources.some((s) => s.type === 'sun')) throw new Error('light preset has a sun but the room declares no object of type "sun"');
-    if (l.skyStrength > 0 && !room.sources.some((s) => s.type === 'opening') && room.ceilingOpeningCells.size === 0) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
+  const checkLight = (l = look.light, r = room) => {
+    if (l.sunStrength > 0 && !r.sources.some((s) => s.type === 'sun')) throw new Error('light preset has a sun but the room declares no object of type "sun"');
+    if (l.skyStrength > 0 && !r.sources.some((s) => s.type === 'opening') && r.ceilingOpeningCells.size === 0) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
   };
   checkLight();
 
@@ -80,8 +97,8 @@ async function boot() {
   const quality = q.get('quality') ?? 'full';
   if (!['legacy', 'm1', 'm2', 'm3'].includes(method)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${method}"`);
   if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
-  const lamps = mergeLamps(sheet.lamps, room.lamps); // item 25: sheet and room together; every one has its mark
-  const lightingLamps = lamps.filter((l) => l.lights);
+  let lamps = mergeLamps(sheet.lamps, room.lamps); // item 25: sheet and room together; every one has its mark
+  let lightingLamps = lamps.filter((l) => l.lights);
   const aspect = sheet.view?.aspect; // item 39: same limits as shots.mjs
   if (aspect !== undefined && !(typeof aspect === 'number' && aspect >= 0.5 && aspect <= 2.4)) throw new Error('sheet: "view.aspect" must be a number from 0.5 to 2.4');
   const size = SHOT ? { x: aspect === undefined ? 888 : Math.round(900 * aspect), y: 900 } : { x: innerWidth, y: innerHeight };
@@ -107,19 +124,20 @@ async function boot() {
   let lampStats = null; // item 25: method 1's shadowed and per-vertex lamps
   let localIndirect = null; // the local bounce field of the last surface build, or null (bounceFalloff 0)
   const sunMask = createSunMask(); // exact sun through the ceiling and outer-wall openings (user, 2026-12-13); its uniforms live across rebuilds too
-  const caustics = createCaustics(room); // item 23: its uniforms live across rebuilds of the tile material
+  let caustics = createCaustics(room); // item 23: its uniforms live across rebuilds of the tile material (a new room gets new ones)
   const matLinOf = (matP) => ({ tileSize: matP.tileSize, wall: lin(matP.wall), ceiling: lin(matP.ceiling), floor: lin(matP.floor), groutWidth: matP.groutWidth, groutColor: lin(matP.groutColor),
     componentFinish: matP.componentFinish, gloss: matP.gloss, glossRoughness: matP.glossRoughness,
     finishes: Object.fromEntries(Object.entries({ ...COMPONENT_DEFAULTS, ...matP.finishes }).map(([n, f]) => [n, { ...f, colour: lin(f.colour), ...(f.groutColour ? { groutColour: lin(f.groutColour) } : null) }])) });
   const shadeOn = (light) => (method === 'm1' || method === 'm2') && quality === 'full' && at('indirect') && light.cornerShade > 0;
   // `pre`: the light texture of method 2, baked beforehand by applyLater from the same preset values
-  function splitFor(light, tile, shade, litNow) {
+  function splitFor(light, tile, shade, litNow, r = room) {
     if (method !== 'm1' || !at('sun')) return null;
     const gl = renderer.getContext();
-    const used = (room.sources.some((s) => s.type === 'sun') ? 1 : 0) + (tile.map ? 1 : 0) + (tile.bumpMap ? 1 : 0) + (shade ? 1 : 0);
+    const used = (r.sources.some((s) => s.type === 'sun') ? 1 : 0) + (tile.map ? 1 : 0) + (tile.bumpMap ? 1 : 0) + (shade ? 1 : 0);
     const units = Math.min(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS));
     return splitLamps(litNow, { quality, freeUnits: units - used, maxTextureSize: renderer.capabilities.maxTextureSize, shadowSize: light.lampShadowSize });
   }
+  let failMidBuild = false; // test hook (world.failNextBuild = 'mid'): the next build throws once the room's new mesh and textures exist
   function build(kinds, pre = null) {
     // what the bake worker made (see requestBake), in the shape the code below gets from the modules itself
     const fromBake = (r) => r && { ...r, sampleWater: (plan) => { const w = pre.water[plan.pos[1]]; if (!w) throw new Error('the bake worker made no water light for this level'); return w; } };
@@ -144,7 +162,8 @@ async function boot() {
     if (lightChanged || matChanged) {
       // room surfaces (K1) + indirect (K5)
       const matLin = matLinOf(matP);
-      const surf = buildSurfaces(room, matLin);
+      // the bake worker's copy is the same arrays, made from the same room and material; its marks get this page's room objects back
+      const surf = (pre?.surf && rebindMarks(pre.surf, pre.surfRefs, room)) ?? buildSurfaces(room, matLin);
       const solid = makeSolid(room);
       const nVert = surf.pos.length / 3;
       // bounceFalloff > 0: the local bounce (item 2, method 1); the water reads the same light field
@@ -156,7 +175,7 @@ async function boot() {
       const shade = shadeOn(light);
       const split = splitFor(light, tile, shade, litNow); // method 1: which lamps are live and cast shadows; the others are lit per vertex
       const baked = split ? lampSamples(split.perVertex, quality) : [];
-      const lightmap = method === 'm2' && at('indirect') ? fromBake(pre?.lightmap) ?? buildLightmap(room, solid, surf, light, lampSamples(litNow), LIGHTMAP_FORMS[quality], shade) : null;
+      const lightmap = method === 'm2' && at('indirect') ? fromBake(pre?.lightmap) ?? lightmapFor(room, solid, surf, light, lampSamples(litNow), quality, shade, world !== null) : null;
       window.__lightStats = lightmap?.stats; // none after a switch away from the light texture
       // method 3: no gather at all; every light is live, one ambient value stands for the bounces
       let live = null;
@@ -256,6 +275,7 @@ async function boot() {
       mesh.room = new THREE.Mesh(geo, tile);
       mesh.room.castShadow = mesh.room.receiveShadow = true;
       scene.add(mesh.room);
+      if (failMidBuild) { failMidBuild = false; throw new Error('a build failure injected by a test, halfway through the build'); }
       // With the sun mask, in the sun's shadow pass only, nothing at or above the ceiling casts (the ceiling, the light wells' walls): the mask
       // does their work. The lamps' passes are unchanged. (three 0.170 tests an object's layers against the viewing camera, not the shadow camera.)
       const sunCam = () => mesh.sun?.shadow.camera;
@@ -302,7 +322,7 @@ async function boot() {
   // the light preset as it was built, without exposure: exposure only scales the finished picture, so a change of it alone must not bake again
   const bakedLight = () => JSON.stringify({ ...look.light, exposure: 0 });
   let bakedKey = bakedLight();
-  const marks = lamps.length ? lampMarks(lamps) : null;
+  let marks = lamps.length ? lampMarks(lamps) : null;
   if (marks) scene.add(marks);
   // The completed picture, then the finish pass over it (nothing at all while the finish is neutral).
   const finish = createFinish(renderer);
@@ -366,35 +386,48 @@ async function boot() {
   const keyNow = () => JSON.stringify([look.light, look.material, method, quality]); // the water's own values do not change the light the bake makes
   // kinds asked for whose picture is not built yet (a newer input stopped their worker): the next build covers them all
   const owed = new Set();
+  // one bake on a worker of its own, for the room of `forSheet`: { done: Promise of the answer (null once stopped), stop() }
+  function startBake(forSheet, request) {
+    let stop = null;
+    const done = new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./bake-worker.js', import.meta.url), { type: 'module' });
+      let over = false;
+      const end = (fn) => (v) => { if (over) return; over = true; worker.terminate(); fn(v); };
+      stop = end(() => resolve(null));
+      worker.onmessage = end(({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.out)));
+      worker.onerror = end((e) => reject(new Error(e.message || 'the bake worker failed')));
+      worker.onmessageerror = end(() => reject(new Error('the bake worker sent an answer that could not be read')));
+      try { worker.postMessage({ sheet: forSheet, request }); } catch (err) { end(reject)(err); }
+    });
+    return { done, stop };
+  }
   function bakeInWorker(request) {
     cancelLater();
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL('./bake-worker.js', import.meta.url), { type: 'module' });
-      const mine = { stop() { worker.terminate(); resolve(null); } };
-      job = mine;
-      const done = (fn) => (v) => { worker.terminate(); if (job === mine) job = null; fn(v); };
-      worker.onmessage = done(({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.out)));
-      worker.onerror = done((e) => reject(new Error(e.message || 'the bake worker failed')));
-      worker.onmessageerror = done(() => reject(new Error('the bake worker sent an answer that could not be read')));
-      try { worker.postMessage({ sheet, request }); } catch (err) { done(reject)(err); }
-    });
+    const mine = startBake(roomSheet, request);
+    job = mine;
+    return mine.done.finally(() => { if (job === mine) job = null; });
+  }
+  // what the worker needs to bake the light of room r with the look and method of now
+  function bakeRequest(r) {
+    const { light, material: matP } = look;
+    const matLin = matLinOf(matP), litNow = effectiveLamps(mergeLamps(sheet.lamps, r.lamps).filter((l) => l.lights), light.lampGain);
+    let baked = [];
+    if (method === 'm1' && at('sun')) { // the split of the lamps needs the texture units of the tile material: a probe, then gone
+      const surf = buildSurfaces(r, matLin), tile = createTileMaterial(matP, !!surf.grout);
+      const split = splitFor(light, tile, shadeOn(light), litNow, r);
+      tile.map?.dispose(); tile.bumpMap?.dispose(); tile.dispose();
+      baked = split ? lampSamples(split.perVertex, quality) : [];
+    }
+    return { method, indirect: at('indirect'), quality, light, matLin, lamps: method === 'm1' || method === 'm2' ? lampSamples(litNow) : [], baked, shade: shadeOn(light), water: at('water') && { deep: look.water.deepStrength > 0 }, fallback: world !== null };
   }
   async function applyLater(kinds, cancelled) {
     const t0 = performance.now();
     for (const k of kinds) if (heavy(k)) owed.add(k);
     if (kinds.size !== 1 || ![...kinds].every(heavy) || !at('indirect')) { const ms = apply(new Set([...kinds, ...owed])); return ms; }
     if (owed.size === 1 && owed.has('light') && bakedLight() === bakedKey) { owed.clear(); return apply(kinds); } // the exposure alone: no bake
-    const { light, material: matP } = look, g = generation, key = keyNow();
-    const matLin = matLinOf(matP), litNow = effectiveLamps(lightingLamps, light.lampGain);
-    let baked = [];
-    if (method === 'm1' && at('sun')) { // the split of the lamps needs the texture units of the tile material: a probe, then gone
-      const surf = buildSurfaces(room, matLin), tile = createTileMaterial(matP, !!surf.grout);
-      const split = splitFor(light, tile, shadeOn(light), litNow);
-      tile.map?.dispose(); tile.bumpMap?.dispose(); tile.dispose();
-      baked = split ? lampSamples(split.perVertex, quality) : [];
-    }
-    const out = await bakeInWorker({ method, indirect: true, quality, light, matLin, lamps: method === 'm1' || method === 'm2' ? lampSamples(litNow) : [], baked, shade: shadeOn(light), water: at('water') && { deep: look.water.deepStrength > 0 } });
-    if (!out || cancelled() || g !== generation || key !== keyNow()) return null;
+    const g = generation, key = keyNow(), r = room;
+    const out = await bakeInWorker(bakeRequest(r));
+    if (!out || cancelled() || g !== generation || key !== keyNow() || r !== room) return null; // a swap of the world's window builds everything itself
     apply(new Set(owed), out); // what an overtaken input left undone is built now too
     return performance.now() - t0;
   }
@@ -425,9 +458,105 @@ async function boot() {
   const walker = createWalker(camera, renderer.domElement, room, look.feel);
   const cameraName = q.get('camera') ?? 'main';
   if (!Object.hasOwn(room.cameras, cameraName)) throw new Error(`room "${room.id}": unknown camera "${cameraName}" (known: ${Object.keys(room.cameras).join(', ')})`);
-  const cam = room.cameras[cameraName];
+  const cam = world && !q.has('camera') ? cameraIn(room, world.gen, world.current, world.origin) : room.cameras[cameraName]; // the world starts in its start room
   walker.lookFrom(cam.pos, cam.look);
   if (!SHOT && at('final')) walker.enable();
+
+  // The endless world's swap: the next window's light is baked in a worker of its own while this one keeps drawing and walking; then
+  // everything made from the room is built again from the worker's numbers, with the look and method of that moment, and the body moves
+  // into the new window's coordinates. A newer swap stops an older one; a look or method change during the bake bakes again.
+  let swapJob = null, worldTick = null;
+  // a swap that failed or was put off is tried again after 1 s, then 2, 4 ... up to 30 s: a lasting fault does not bake every tick
+  const RETRY_FIRST = 1000, RETRY_MAX = 30000;
+  if (world) Object.assign(world, { retryAt: 0, retryDelay: RETRY_FIRST, failures: 0, blocked: false });
+  const backOff = () => { world.retryAt = performance.now() + world.retryDelay; world.retryDelay = Math.min(world.retryDelay * 2, RETRY_MAX); };
+  const swapKey = () => JSON.stringify([{ ...look.light, exposure: 0 }, look.material, look.water.deepStrength > 0, method, quality]);
+  const stopSwap = () => { swapJob?.stop(); swapJob = null; world.pending = null; };
+  // the body is in a room of the window, on its floor, and its whole body fits there: the new window's walls would push it nowhere (a body
+  // half in a doorway the window closes would be shoved out of the new wall at the next step)
+  const standsIn = (win, made) => {
+    const s = walker.state, f = look.feel, [dx, dz] = shiftOf(world.origin, win.origin, room.unit), x = s.x + dx, z = s.z + dz;
+    if (!win.members.includes(world.gen.roomAt(...toWorld(s.x, s.z, world.origin, room.unit))) || !Number.isFinite(made.groundHeight(x, z))) return false;
+    const r = made.resolve(x, z, s.y, f.radius, f.stepHeight, f.eyeHeight);
+    return Math.abs(r.x - x) < 1e-6 && Math.abs(r.z - z) < 1e-6;
+  };
+  async function swapTo(win) {
+    swapJob?.stop();
+    const mine = { stopped: false, bake: null, stop() { mine.stopped = true; mine.bake?.stop(); } };
+    swapJob = mine; world.pending = win.members;
+    const t0 = performance.now();
+    try {
+      const forSheet = windowSheet(win, world.sun), next = await loadSheetRoom(forSheet, readRoom);
+      if (mine.stopped) return;
+      checkLight(look.light, next);
+      const made = createWorld(next);
+      let out = null, prep = performance.now() - t0, key;
+      for (;;) {
+        key = swapKey();
+        const tp = performance.now(), request = bakeRequest(next);
+        prep += performance.now() - tp;
+        mine.bake = world.failNextBuild === 'bake' ? { done: Promise.reject(new Error('a bake failure injected by a test')), stop() {} } : startBake(forSheet, request);
+        if (world.failNextBuild === 'bake') world.failNextBuild = false;
+        out = await mine.bake.done;
+        if (mine.stopped || !out) return;
+        while (!mine.stopped && !standsIn(win, made)) { world.blocked = true; await new Promise((ok) => setTimeout(ok, 100)); }
+        world.blocked = false;
+        if (mine.stopped) return;
+        if (key === swapKey()) break;
+      }
+      // the look of this moment must still build (a panel change during the bake may not): if not, no swap; the next tick asks again
+      try { checkLight(look.light, next); checkMethodFits(look.light); } catch (err) { console.warn(`world: swap put off: ${err.message}`); backOff(); return; }
+      swapJob = null; world.pending = null;
+      const t1 = performance.now(), before = toWorld(walker.state.x, walker.state.z, world.origin, room.unit);
+      const [dx, dz] = shiftOf(world.origin, win.origin, room.unit);
+      cancelLater(); // a panel bake of the old window has nothing left to draw on
+      // One commit: everything made from the room changes together. A build that fails puts the old window back, body and picture.
+      const prev = { room, roomSheet, fog, lamps, lightingLamps, caustics, marks };
+      const take = (v) => { ({ room, roomSheet, fog, lamps, lightingLamps, caustics } = v); };
+      if (marks) scene.remove(marks);
+      take({ room: next, roomSheet: forSheet, fog: createRoomFog(next.fog), lamps: mergeLamps(sheet.lamps, next.lamps), lightingLamps: null, caustics: createCaustics(next) });
+      lightingLamps = lamps.filter((l) => l.lights);
+      marks = lamps.length ? lampMarks(lamps) : null;
+      if (marks) scene.add(marks);
+      walker.setRoom(room, dx, dz, made);
+      try {
+        if (world.failNextBuild === 'before') { world.failNextBuild = false; throw new Error('a build failure injected by a test'); }
+        failMidBuild = world.failNextBuild === 'mid'; world.failNextBuild = false;
+        apply(new Set(['light', 'water', 'material']), out);
+      } catch (err) {
+        if (marks) { scene.remove(marks); marks.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
+        take(prev); marks = prev.marks;
+        if (marks) scene.add(marks);
+        walker.setRoom(room, -dx, -dz);
+        try { apply(new Set(['light', 'water', 'material'])); } catch (again) { throw Object.assign(new Error(`world: the swap failed (${err.message}) and the old rooms could not be built again (${again.message}): reload the page`, { cause: err }), { fatal: true }); }
+        console.error(`world: swap failed, the old rooms are back: ${err.message}`);
+        world.lastError = err.message; world.failures++;
+        backOff();
+        return;
+      }
+      world.retryAt = 0; world.retryDelay = RETRY_FIRST;
+      prev.marks?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+      Object.assign(world, { members: win.members, origin: win.origin, swaps: world.swaps + 1 });
+      world.lastSwap = { members: win.members, prepMs: prep, bakeMs: out.ms, swapMs: performance.now() - t1, totalMs: performance.now() - t0, before, after: toWorld(walker.state.x, walker.state.z, world.origin, room.unit) };
+    } catch (err) {
+      // loading the rooms, the first light check or the bake failed: nothing of the old window was touched, so it stays and the swap is
+      // tried again later. Only old rooms that cannot be built again end the page (and the world's tick).
+      if (mine.stopped) return;
+      if (err.fatal) { clearInterval(worldTick); fail(err); return; }
+      console.error(`world: swap failed, the old rooms stay: ${err.message}`);
+      world.lastError = err.message; world.failures++;
+      backOff();
+    } finally {
+      if (swapJob === mine) { swapJob = null; world.pending = null; }
+    }
+  }
+  // about every 0.25 s: the room the body is in, and the window that goes with it
+  function tickWorld() {
+    const s = walker.state, d = decide({ ...world, unit: room.unit, pendingMembers: world.pending }, s.x, s.z);
+    world.current = d.room;
+    if (d.act === 'swap' && performance.now() >= world.retryAt) swapTo(d.win);
+    else if (d.act === 'cancel') stopSwap();
+  }
 
   let simTime = 0;
   const frame = (dt) => {
@@ -445,7 +574,7 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
 
   Object.assign(wb, {
-    room, sheet, stage: STAGE, camera, look, apply, applyLater, cancelLater, heavy, bakePending: () => job !== null, ids, loadPreset, setView, setMethod,
+    sheet, stage: STAGE, camera, look, apply, applyLater, cancelLater, heavy, bakePending: () => job !== null, ids, loadPreset, setView, setMethod,
     glRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     // render cost per frame, measured back to back with a GPU sync (not capped by the display refresh)
     measure(n = 300, warm = 30) {
@@ -460,7 +589,16 @@ async function boot() {
     still(t = 4.0) { simTime = t; frame(0); sync(); return renderer.domElement.toDataURL('image/png'); },
   });
   // defined here, not in the object above: Object.assign would copy the value a getter had at that moment
-  Object.defineProperties(wb, { vertices: { get: () => mesh.vertices }, view: { get: () => view }, method: { get: () => method }, lampStats: { get: () => lampStats } });
+  if (world) {
+    wb.walker = walker; // tests stand the body somewhere with walker.place(x, z)
+    wb.world = Object.defineProperties({ tick: tickWorld, gen: world.gen, seed: world.seed, reach: world.reach }, Object.fromEntries(['current', 'members', 'origin', 'swaps', 'lastSwap', 'lastError', 'failures', 'blocked'].map((k) => [k, { get: () => world[k], enumerable: true }])));
+    Object.defineProperty(wb.world, 'pending', { get: () => world.pending !== null, enumerable: true });
+    Object.defineProperty(wb.world, 'pendingMembers', { get: () => world.pending, enumerable: true });
+    Object.defineProperty(wb.world, 'failNextBuild', { set: (v) => { world.failNextBuild = v === 'mid' || v === 'bake' ? v : v ? 'before' : false; }, enumerable: false }); // test hook: the next swap fails: its bake ('bake'), its build before it starts, or ('mid') halfway
+    if (!SHOT) worldTick = setInterval(tickWorld, 250);
+  }
+  wb.memory = () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0 });
+  Object.defineProperties(wb, { room: { get: () => room }, vertices: { get: () => mesh.vertices }, view: { get: () => view }, method: { get: () => method }, lampStats: { get: () => lampStats } });
   wb.ready = true;
 
   if (!SHOT) {

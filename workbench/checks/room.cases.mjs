@@ -122,6 +122,20 @@ export default [
       report('join', 'refused: a sheet with both "room" and "assembly"', /exactly one/.test(both), both);
       const turned = await loadSheetRoom({ assembly: { ...sheet.assembly, rooms: [...sheet.assembly.rooms].reverse() } }, read);
       report('join', 'the order of the rooms does not change the joined plan (rooms placed at negative offsets move to 0 and up)', turned.plan.join() === room.plan.join() && turned.cameras['hall-main'].pos.join() === room.cameras['hall-main'].pos.join(), '');
+      // the endless world's window (assembly.loose): ports left out stay wall, and one room is a window too
+      const two = { id: 'w', rooms: sheet.assembly.rooms.slice(0, 2), connections: [['hall.east', 'pool.west']] };
+      const pair = await loadSheetRoom({ assembly: { ...two, loose: true } }, read);
+      report('join', 'loose: a port left out of the connections stays wall; the connected one is a doorway', pair.w === 23 && pair.ports.length === 0 && [8, 9, 10].every((z) => pair.plan[z][22] === '#') && pair.plan[3][8] === '.' && pair.plan[3][9] === '.', `${pair.w} x ${pair.d}`);
+      const one = await loadSheetRoom({ assembly: { id: 'w', rooms: [sheet.assembly.rooms[0]], connections: [], loose: true } }, read), alone = parseRoom(await read('join-hall'));
+      report('join', 'loose: a window of one room is that room with its port walled up', one.w === alone.w && one.d === alone.d && one.ports.length === 0 && [2, 3, 4].every((z) => one.plan[z][8] === '#' && alone.plan[z][8] === '.') && !!one.cameras['hall-main'] && !!one.cameras.main, '');
+      const strict = ['', ''];
+      try { await loadSheetRoom({ assembly: two }, read); } catch (e) { strict[0] = e.message; }
+      try { await loadSheetRoom({ assembly: { id: 'w', rooms: [sheet.assembly.rooms[0]], connections: [] } }, read); } catch (e) { strict[1] = e.message; }
+      const lit = await loadSheetRoom({ assembly: { id: 'w', rooms: [{ id: 'e', room: 'route-entry' }], connections: [], loose: true, sun: [0.3, -0.8, 0.2] } }, read);
+      let clash = ''; try { await loadSheetRoom({ assembly: { ...sheet.assembly, loose: true, sun: [0.3, -0.8, 0.2] } }, read); } catch (e) { clash = e.message; }
+      const own = room.sources.find((s) => s.type === 'sun').dir, same = await loadSheetRoom({ assembly: { ...sheet.assembly, loose: true, sun: own } }, read);
+      report('join', 'assembly "sun": a window without a sun of its own gets it; the same sun joins, a different one is refused', JSON.stringify(lit.sources.filter((s) => s.type === 'sun').map((s) => s.dir)) === '[[0.3,-0.8,0.2]]' && same.sources.filter((s) => s.type === 'sun').length === 1 && /different suns/.test(clash), clash);
+      report('join', 'without loose: a port left out and a single room are still refused', /not connected/.test(strict[0]) && /at least 2/.test(strict[1]), strict.join(' | '));
     }
   }],
 

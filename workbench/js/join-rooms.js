@@ -24,10 +24,20 @@ const MOVE = {
 const OWN = ['camera', 'port', 'sun', 'opening', 'band', 'rim', 'water'];
 export const JOINABLE = [...Object.keys(MOVE), ...OWN];
 
+// is cell (x, z) of a room `parsed` one of the wall cells of `opening` o
+const covers = (o, x, z, parsed) => {
+  const along = o.wall === 'N' || o.wall === 'S' ? x : z, on = { N: z === 0, S: z === parsed.d - 1, W: x === 0, E: x === parsed.w - 1 }[o.wall];
+  return on && along >= o.from && along < o.to;
+};
+
 // entries: [{ id, text }] (text: a room file). connections: [["a.port", "b.port"], ...]. Returns the text of one format 2 room file.
-export function joinRooms(id, entries, connections) {
+// loose (the endless world's window of rooms): a port left out of `connections` is dropped (its cells stay wall), and one room is enough.
+//   An outer-wall opening or windowRow that another room of the window would face is dropped too (its "=" cells become wall): there the
+//   wall looks into the world, not outside.
+// sun: a sun direction for the joined room even when none of its rooms has one (the endless world's sun does not depend on the window).
+export function joinRooms(id, entries, connections, { loose = false, sun = null } = {}) {
   const fail = (msg) => { throw new Error(`assembly "${id}": ${msg}`); };
-  if (!Array.isArray(entries) || entries.length < 2) fail('"rooms" must list at least 2 rooms');
+  if (!Array.isArray(entries) || entries.length < (loose ? 1 : 2)) fail(`"rooms" must list at least ${loose ? 1 : 2} room${loose ? '' : 's'}`);
   const rooms = new Map();
   for (const e of entries) {
     if (typeof e.id !== 'string' || !e.id || e.id.includes('.') || rooms.has(e.id)) fail(`room id "${e.id}" must be a unique non-empty string without "."`);
@@ -54,7 +64,7 @@ export function joinRooms(id, entries, connections) {
     if (A.p.to - A.p.from !== B.p.to - B.p.from || A.p.height !== B.p.height) fail(`ports "${a}" and "${b}" must span the same number of cells at one height`);
     return { A, B };
   });
-  for (const r of list) for (const p of r.parsed.ports) if (!used.has(`${r.id}.${p.name}`)) fail(`port "${r.id}.${p.name}" is not connected`);
+  if (!loose) for (const r of list) for (const p of r.parsed.ports) if (!used.has(`${r.id}.${p.name}`)) fail(`port "${r.id}.${p.name}" is not connected`);
 
   // placement: the first room at the origin, the others so that their ports meet
   list[0].off = [0, 0];
@@ -83,6 +93,12 @@ export function joinRooms(id, entries, connections) {
     }
   }
 
+  // loose: the openings and window rows no longer on an outer wall of the joined room
+  const edge = (r, wall) => ({ N: r.off[1] === 0, S: r.off[1] + r.parsed.d === D, W: r.off[0] === 0, E: r.off[0] + r.parsed.w === W })[wall];
+  const innerRow = (r, o) => { const [x, z] = o.cell, { w, d } = r.parsed; return { N: z === d - 1 && r.off[1] + d !== D, S: z === 0 && r.off[1] !== 0, W: x === w - 1 && r.off[0] + w !== W, E: x === 0 && r.off[0] !== 0 }[o.side]; };
+  const dropped = new Set(); // objects of the room files left out
+  if (loose) for (const r of list) for (const o of r.src.objects || []) if ((o.type === 'opening' && !edge(r, o.wall)) || (o.type === 'windowRow' && innerRow(r, o))) dropped.add(o);
+
   // grids. Cells that no room covers are solid wall. Water bodies are told apart by their level only: one level, one letter.
   const plan = Array.from({ length: D }, () => Array(W).fill('#')), floor = Array.from({ length: D }, () => Array(W).fill('0')), water = Array.from({ length: D }, () => Array(W).fill('.'));
   const levels = [first.waterLevel];
@@ -92,6 +108,7 @@ export function joinRooms(id, entries, connections) {
     for (let z = 0; z < parsed.d; z++) {
       for (let x = 0; x < parsed.w; x++) {
         plan[oz + z][ox + x] = src.grids.plan[z][x];
+        if (plan[oz + z][ox + x] === '=' && [...dropped].some((o) => o.type === 'opening' && covers(o, x, z, parsed))) plan[oz + z][ox + x] = '#';
         if (src.grids.floor) floor[oz + z][ox + x] = src.grids.floor[z][x];
         const c = src.grids.water ? src.grids.water[z][x] : 'a';
         if (c !== '.') water[oz + z][ox + x] = letter(c === 'a' ? parsed.waterLevel : parsed.waterBodies.get(c));
@@ -100,12 +117,13 @@ export function joinRooms(id, entries, connections) {
   }
 
   // objects
-  const objects = [], suns = new Set(), rules = new Set();
+  const objects = [], suns = new Set(sun ? [JSON.stringify(sun)] : []), rules = new Set();
   let ruleList = null;
   for (const r of list) {
     const { src, parsed, off } = r, [ox, oz] = off, own = [];
     for (const o of src.objects || []) {
       if (!JOINABLE.includes(o.type)) fail(`room "${r.id}": object type "${o.type}" cannot be joined`);
+      if (dropped.has(o)) continue;
       if (o.type === 'sun') suns.add(JSON.stringify(o.dir));
       else if (o.type === 'band' || o.type === 'rim') own.push(JSON.stringify(o));
       else if (o.type === 'camera') {
@@ -168,5 +186,5 @@ export async function loadSheetRoom(sheet, readRoom) {
   if (typeof a?.id !== 'string' || !a.id || !Array.isArray(a.rooms)) throw new Error('sheet: "assembly" needs "id" and a list "rooms"');
   const entries = [];
   for (const r of a.rooms) entries.push({ id: r.id, text: await readRoom(r.room) });
-  return parseRoom(joinRooms(a.id, entries, a.connections));
+  return parseRoom(joinRooms(a.id, entries, a.connections, { loose: a.loose === true, sun: a.sun ?? null }));
 }

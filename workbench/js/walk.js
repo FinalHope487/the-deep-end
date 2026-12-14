@@ -5,7 +5,7 @@ import { createSim, advance, initialState, checkFeel } from './move/mover.js';
 
 export function createWalker(camera, canvas, room, feel) {
   checkFeel(feel);
-  const world = createWorld(room);
+  let world = createWorld(room); // replaced by setRoom (the endless world's window)
   const intent = createIntent(canvas);
   let sim = null;
 
@@ -17,8 +17,21 @@ export function createWalker(camera, canvas, room, feel) {
     sim = createSim(initialState(world, p[0], p[2], p[1], yaw, pitch));
   }
   return {
-    lookFrom, world,
+    lookFrom,
+    get world() { return world; },
     get state() { return sim.state; },
+    // the endless world: a new window of rooms; the body moves by (dx, dz) metres into its coordinates and keeps velocity, look and height
+    setRoom(next, dx, dz, made = createWorld(next)) {
+      world = made;
+      sim.state = { ...sim.state, x: sim.state.x + dx, z: sim.state.z + dz };
+      camera.position.x += dx; camera.position.z += dz;
+    },
+    // test hook: stand the body at (x, z) of the current room, on its floor, with the look it has
+    place(x, z) {
+      const s = sim.state, y = world.groundHeight(x, z);
+      sim = createSim({ ...initialState(world, x, z, y + feel.eyeHeight, s.yaw, s.pitch) });
+      camera.position.set(x, y + feel.eyeHeight, z);
+    },
     // water change over the last update's fixed steps: { steps, depthBefore, depthAfter, enteredWater, leftWater } (read-only)
     get frame() { return sim.frame; },
     enable() { intent.enable(); },
