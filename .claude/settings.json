@@ -24,6 +24,17 @@
             "statusMessage": "檢查 collab 規則"
           }
         ]
+      },
+      {
+        "matcher": "^mcp__ccd_session__(?:start_session|hand_off_to_session)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"deny\\\",\\\"permissionDecisionReason\\\":\\\"本專案禁止開新 session（user 2026-12-16）。要派工就用 SendMessage 交給既有的 session，或先問 user。\\\"}}\"",
+            "timeout": 5,
+            "statusMessage": "禁止開新 session"
+          }
+        ]
       }
     ],
     "PostToolUse": [
