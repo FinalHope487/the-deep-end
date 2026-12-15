@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>選房間 — workbench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #111; color: #ddd; font: 15px/1.4 system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 16px; background: #181818; border-bottom: 1px solid #2a2a2a; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  input[type=search] { flex: 1 1 200px; min-width: 0; padding: 8px 10px; border: 1px solid #444; border-radius: 6px; background: #0c0c0c; color: #eee; font: inherit; }
+  label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; cursor: pointer; }
+  main { padding: 8px 16px 32px; }
+  h2 { margin: 20px 0 8px; font-size: 13px; font-weight: 600; color: #8ab; letter-spacing: .04em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  a.room { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #2c2c2c; border-radius: 8px; background: #1b1b1b; color: #eee; text-decoration: none; }
+  a.room:hover, a.room:focus-visible { border-color: #6ab; outline: none; background: #222; }
+  a.room img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: #000; }
+  a.room span { padding: 8px 10px; font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
+  a.room.last { border-color: #c96; }
+  .empty { color: #888; }
+</style>
+</head>
+<body>
+<header>
+  <h1>選房間</h1>
+  <input type="search" id="q" placeholder="搜尋（例：pool、k4、light）" autofocus>
+  <label><input type="checkbox" id="panel"> 側邊欄</label>
+  <label><input type="checkbox" id="stats"> 幀時間</label>
+</header>
+<main id="list"><p class="empty">讀取中…</p></main>
+<script type="module">
+// Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
+const GROUPS = [
+  ['參考圖還原', (id) => /^p?pool\d+/.test(id)],
+  ['元件展示', (id) => /^k\d+-demo$/.test(id) || /gallery|-demo$|^wall-paths$|^two-pools$|^joined-demo$/.test(id)],
+  ['外觀與光照試驗', (id) => /^m1-|^light-|^dark-|^gloss|^fog|^bloom|^lamp|^tilevar/.test(id)],
+  ['手感與路線', (id) => /^m2-|^long-route$/.test(id)],
+  ['其他', () => true],
+];
+const $ = (id) => document.getElementById(id);
+const store = { get: (k) => localStorage.getItem('rooms.' + k), set: (k, v) => localStorage.setItem('rooms.' + k, v) };
+$('panel').checked = store.get('panel') !== '0';
+$('stats').checked = store.get('stats') === '1';
+for (const k of ['panel', 'stats']) $(k).addEventListener('change', () => { store.set(k, $(k).checked ? '1' : '0'); render(); });
+$('q').addEventListener('input', () => render());
+
+const href = (q) => { const p = new URLSearchParams(q); if ($('panel').checked) p.set('panel', '1'); if ($('stats').checked) p.set('stats', '1'); return '/index.html?' + p; };
+let rooms = [];
+function card(r) {
+  const a = document.createElement('a');
+  a.className = 'room' + (store.get('last') === r.id ? ' last' : '');
+  a.href = href(r.query ?? { sheet: r.id });
+  a.addEventListener('click', () => store.set('last', r.id));
+  if (r.picture) { const img = document.createElement('img'); img.src = '/pictures/' + r.picture; img.alt = ''; img.loading = 'lazy'; a.append(img); }
+  const s = document.createElement('span'); s.textContent = r.label ?? r.id; a.append(s);
+  return a;
+}
+function render() {
+  const f = $('q').value.trim().toLowerCase(), list = $('list'), left = rooms.filter((r) => r.id.toLowerCase().includes(f));
+  list.replaceChildren();
+  for (const [name, test] of GROUPS) {
+    const mine = left.filter((r) => !r.done && test(r.id));
+    mine.forEach((r) => (r.done = true));
+    if (!mine.length) continue;
+    const h = document.createElement('h2'); h.textContent = `${name}（${mine.length}）`;
+    const g = document.createElement('div'); g.className = 'grid'; g.append(...mine.map(card));
+    list.append(h, g);
+  }
+  rooms.forEach((r) => delete r.done);
+  if (!list.children.length) list.innerHTML = '<p class="empty">沒有符合的房間。</p>';
+}
+try {
+  const r = await fetch('/sheets.json');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  rooms = [...await r.json(), { id: 'world', label: '無限世界（world=1）', query: { world: '1' } }];
+  render();
+} catch (e) { $('list').innerHTML = `<p class="empty">讀不到房間清單（${e.message}）。請用 node workbench/serve.mjs 開工作臺。</p>`; }
+</script>
+</body>
+</html>

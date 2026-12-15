@@ -1,5 +1,8 @@
 # Sample-room workbench
 
+## Room picker
+`node workbench/serve.mjs`, then open `http://127.0.0.1:8080/` (or `/rooms.html`): every sheet grouped, with search and the side-panel / frame-time switches. In a room the 房間 button (or the key R) goes back. Typed URLs (`index.html?sheet=...`) still work as before.
+
 ## Pictures
 `node workbench/route-check.mjs <sheet> [--map=<file>]` checks a joined route: every room camera reachable on foot from the start, every walkable spot able to walk back to the start, each room's ports joined inside the room, and the method 2 lightmap size at quality full and low. Points are 0.25 m apart: passages under about 0.7 m clear may be reported closed, and with a cell size that is not a multiple of 0.25 m a narrow pit may be missed (it prints a warning).
 `node workbench/shots.mjs <sheet> --stage=final --out=<name>` writes `workbench/out/<name>.png`
