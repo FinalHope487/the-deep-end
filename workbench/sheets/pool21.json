@@ -1,1 +1,1 @@
-{"room": "pool21", "light": "light-test-lamps", "water": "h3-teal-light", "material": "gloss-demo", "feel": "mid", "method": "m2", "view": {"aspect": 1.0, "fov": 70}}
+{"room": "pool21", "light": "night-blue-lamps", "water": "h2-blue-light", "material": "pale-mosaic", "feel": "mid", "method": "m2", "view": {"aspect": 1.0, "fov": 70}}

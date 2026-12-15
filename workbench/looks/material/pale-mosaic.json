@@ -1,0 +1,1 @@
+{"tileSize": 0.1, "groutWidth": 0.006, "groutColor": [0.55, 0.62, 0.66], "wall": [0.32, 0.4, 0.45], "ceiling": [0.2, 0.24, 0.27], "floor": [0.72, 0.86, 0.92], "roughness": 0.4, "bump": 0.8, "gloss": 0.3, "glossRoughness": 0.1, "finishes": {"pool": {"colour": [0.7, 0.86, 0.93], "tileSize": 0.1, "groutWidth": 0.006, "groutColour": [0.5, 0.6, 0.66], "tileVariation": 0.15}}}
