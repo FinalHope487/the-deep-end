@@ -21,6 +21,7 @@ export const PARAMS = {
     r('bounceFalloff', 'Bounce half-distance (m)', 'bounce', 0, 14, 0.25, 0),
     r('ambientFloor', 'Ambient floor', 'bounce', 0, 0.2, 0.005, 0, 'advanced'),
     r('exposure', 'Exposure', 'exposure', 0.2, 3, 0.05, 1),
+    s('toneMapping', 'Tone mapping', 'exposure', ['aces', 'agx', 'neutral'], 'aces'), // aces washes bright warm light towards white; agx and neutral keep its hue
     r('lampGain', 'Lamp gain', 'lamps', 0, 8, 0.05, 1), // item 25 (second part)
     s('lampShadowSize', 'Lamp shadow map size', 'lamps', [256, 512, 1024, 2048], 512, 'advanced'),
     { key: 'lampGloss', label: 'Panels in the gloss', group: 'lamps', kind: 'toggle', default: false, level: 'common' },

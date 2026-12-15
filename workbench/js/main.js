@@ -105,8 +105,9 @@ async function boot() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(1);
   renderer.setSize(size.x, size.y);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = look.light.exposure;
+  const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
+  const setTone = (l) => { renderer.toneMapping = TONE[l.toneMapping] ?? THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = l.exposure; }; // three.js swaps the shaders itself when this changes
+  setTone(look.light);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false; // the sun and the room are static
@@ -143,7 +144,7 @@ async function boot() {
     const fromBake = (r) => r && { ...r, sampleWater: (plan) => { const w = pre.water[plan.pos[1]]; if (!w) throw new Error('the bake worker made no water light for this level'); return w; } };
     const lightChanged = kinds.has('light'), matChanged = kinds.has('material');
     const { light, material: matP, water: waterP } = look;
-    renderer.toneMappingExposure = light.exposure;
+    setTone(light);
     if (caustics.set(waterP) && mesh.tile) mesh.tile.needsUpdate = true; // turned on or off: recompile; the other caustic values are uniforms
     if (lightChanged) {
       // sky dome: gradient from the light preset, same radiance the indirect gather assumes
@@ -319,8 +320,8 @@ async function boot() {
     if (lightChanged || matChanged) renderer.shadowMap.needsUpdate = true; // the shadow map is drawn once per change
   }
   build(new Set(['light', 'water', 'material']));
-  // the light preset as it was built, without exposure: exposure only scales the finished picture, so a change of it alone must not bake again
-  const bakedLight = () => JSON.stringify({ ...look.light, exposure: 0 });
+  // the light preset as it was built, without exposure and tone mapping: they only change the finished picture, so a change of them alone must not bake again
+  const bakedLight = () => JSON.stringify({ ...look.light, exposure: 0, toneMapping: 0 });
   let bakedKey = bakedLight();
   let marks = lamps.length ? lampMarks(lamps) : null;
   if (marks) scene.add(marks);
@@ -361,7 +362,7 @@ async function boot() {
     const t0 = performance.now();
     const rebuild = new Set([...kinds].filter((k) => k === 'light' || k === 'water' || k === 'material')); // feel and finish are read live
     const keptKey = bakedKey; // every build below reads look.light as it is now: the key holds afterwards only if that is the light it stands for
-    if (rebuild.size === 1 && rebuild.has('light') && bakedLight() === bakedKey) renderer.toneMappingExposure = look.light.exposure;
+    if (rebuild.size === 1 && rebuild.has('light') && bakedLight() === bakedKey) setTone(look.light);
     else if (rebuild.size === 1 && rebuild.has('water') && mesh.water?.update(look.water, look.light)) { if (caustics.set(look.water) && mesh.tile) mesh.tile.needsUpdate = true; if (keptKey !== bakedLight()) bakedKey = null; } // water values are uniforms: no rebuild
     else if (rebuild.size) {
       if (rebuild.has('light') || rebuild.has('material')) generation++; // only these make a pending applyLater out of date: a water build leaves the baked numbers as they were
@@ -470,7 +471,7 @@ async function boot() {
   const RETRY_FIRST = 1000, RETRY_MAX = 30000;
   if (world) Object.assign(world, { retryAt: 0, retryDelay: RETRY_FIRST, failures: 0, blocked: false });
   const backOff = () => { world.retryAt = performance.now() + world.retryDelay; world.retryDelay = Math.min(world.retryDelay * 2, RETRY_MAX); };
-  const swapKey = () => JSON.stringify([{ ...look.light, exposure: 0 }, look.material, look.water.deepStrength > 0, method, quality]);
+  const swapKey = () => JSON.stringify([{ ...look.light, exposure: 0, toneMapping: 0 }, look.material, look.water.deepStrength > 0, method, quality]);
   const stopSwap = () => { swapJob?.stop(); swapJob = null; world.pending = null; };
   // the body is in a room of the window, on its floor, and its whole body fits there: the new window's walls would push it nowhere (a body
   // half in a doorway the window closes would be shoved out of the new wall at the next step)

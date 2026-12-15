@@ -4,6 +4,8 @@
 
 共用外觀（2026-12-15，user 要求「不能都用同一套」）：磚有 6 套、光有 8 套，相近的圖共用。磚：`pool20-cream`（pool20）、`dark-glaze` 深灰亮釉（ppool12、pool5）、`aqua-mosaic` 青綠馬賽克（pool12）、`pale-mosaic` 淺冰藍馬賽克（pool21）、`white-grid` 白磚灰縫（pool9、pool6、pool19、pool13、pool1）、`pale-tile`（pool15）。光：`pool20-lamps`、`dim-window` 暗廳窗光（ppool12、pool5）、`night-blue-lamps`（pool21）、`flash-dark`（pool12）、`grey-skylight`（pool9）、`white-lamps`（pool6）、`white-bright`（pool19、pool13、pool1）、`sunset-glow`（pool15）。建築沒動。
 
+色調映射（2026-12-15）：光照預設新增 `toneMapping`（`aces` 預設、`agx`、`neutral`，側邊欄 exposure 組可切）。原本固定的 ACES 會把亮的暖色洗成近白。只有 pool15 的 `sunset-glow` 改用 `neutral`：受光面從 241,193,176 變 244,163,145（原圖 229,156,120），曝光 1.0→1.12 補回中間調。其他預設試過 neutral：白色系幾乎無差、pool1 稍暗、暗廳失去深黑，都維持 ACES。
+
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
 | 29 還原 pool20（批次 A 第 1 張：長方池 4 x 11 m、方柱、15 盞矩形燈板、彎扶手池梯、池緣磚、後牆寬開口看到第二池、牆上格柵；新預設 `material/pool20-cream`（池磚、池緣磚）、`light/pool20-lamps`（`light-test-lamps` 調亮，避免 save all 改到共用預設）。看：`?sheet=pool20&panel=1`；本機圖 `pool20.png`） | 2026-12-15 | `feat(workbench): rebuild pool20` | 對照圖構圖對上：近右池梯、左遠方柱、中央寬柱、右後開口；已知差異：水面有深色斑（暗天花板的倒影，水的外觀待你調）、原圖整體偏黃綠；掉進池裡爬不回走道（池梯不能爬，route-check 報 NO WAY BACK，見 `ROADMAP.md`）；ChatGPT 唯讀審查：無格式違規；feel-check 指定 6 組 85/86（唯一失敗是 `deep-demo` 對 `env-haze`，起因是 `env-haze.json` 未提交的改動） |

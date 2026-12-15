@@ -1,1 +1,1 @@
-{"sunColor": [1.0, 0.3, 0.1], "sunStrength": 2.6, "skyTop": [0.7, 0.65, 0.85], "skyHorizon": [1, 0.72, 0.6], "skyStrength": 1.2, "bounceGain": 1.6, "ambientFloor": 0.055, "exposure": 1.0, "shadowSoftness": 5, "shadowMapSize": 2048}
+{"sunColor": [1.0, 0.3, 0.1], "sunStrength": 2.6, "skyTop": [0.7, 0.65, 0.85], "skyHorizon": [1, 0.72, 0.6], "skyStrength": 1.2, "bounceGain": 1.6, "ambientFloor": 0.055, "exposure": 1.12, "shadowSoftness": 5, "shadowMapSize": 2048, "toneMapping": "neutral"}
