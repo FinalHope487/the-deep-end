@@ -120,6 +120,9 @@ export default [
       delete bare.sunScatter; delete bare.floorPathCap;
       const without = make({ ...preset, sunScatter: 0.25, floorPathCap: 2 }).material.uniforms, set = make({ ...preset, sunScatter: 0.25, floorPathCap: 2 }, { localLight }).material.uniforms, unset = make(bare, { localLight }).material.uniforms;
       report('sunwater', 'createWater adds the sunScatter and floorPathCap uniforms only with a local light (values as given, 0 and 16 when the preset has none)', !('sunScatter' in without) && !('floorPathCap' in without) && set.sunScatter?.value === 0.25 && set.floorPathCap?.value === 2 && unset.sunScatter?.value === 0 && unset.floorPathCap?.value === 16); }
+    { const { preset, make } = waterRig, bare = { ...preset }; for (const k of ['rippleAngle', 'rippleStretch', 'reflectionBlur']) delete bare[k];
+      const u0 = make(bare).material.uniforms, u1 = make({ ...preset, rippleAngle: 90, rippleStretch: 3, reflectionBlur: 0.02 }).material.uniforms, f = fill('water', {});
+      report('sunwater', 'ripple direction keys: rippleAngle 0, rippleStretch 1 and reflectionBlur 0 by default (the identity turn and no blur, so the picture is as before); a preset that sets them reaches the shader (angle in radians)', f.rippleAngle === 0 && f.rippleStretch === 1 && f.reflectionBlur === 0 && u0.rAngle.value === 0 && u0.rStretch.value === 1 && u0.reflBlur.value === 0 && Math.abs(u1.rAngle.value - Math.PI / 2) < 1e-12 && u1.rStretch.value === 3 && u1.reflBlur.value === 0.02); }
   }],
 
   ['distortion', async (report) => {

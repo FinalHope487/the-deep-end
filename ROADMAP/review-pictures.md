@@ -6,6 +6,8 @@
 
 色調映射（2026-12-15）：光照預設新增 `toneMapping`（`aces` 預設、`agx`、`neutral`，側邊欄 exposure 組可切）。原本固定的 ACES 會把亮的暖色洗成近白。只有 pool15 的 `sunset-glow` 改用 `neutral`：受光面從 241,193,176 變 244,163,145（原圖 229,156,120），曝光 1.0→1.12 補回中間調。其他預設試過 neutral：白色系幾乎無差、pool1 稍暗、暗廳失去深黑，都維持 ACES。
 
+水面（2026-12-16）：水面預設新增 `rippleAngle`、`rippleStretch`（波紋在水平面上轉向、拉長）和 `reflectionBlur`（粗糙水面的柔和反射），預設值畫面不變。pool15 的 `rose-mirror` 改成斜向長條波（畫面上約 −10°，原圖約 −14°）。共用的 `h8-deepblue-mist`（pool13、pool12）和 `h2-blue-light`（pool21、pool6）從規律正弦波改成細噪聲加反射模糊、不設方向；h8 波紋高度降到 0.02，讓水面更平靜。
+
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
 | 29 還原 pool20（批次 A 第 1 張：長方池 4 x 11 m、方柱、15 盞矩形燈板、彎扶手池梯、池緣磚、後牆寬開口看到第二池、牆上格柵；新預設 `material/pool20-cream`（池磚、池緣磚）、`light/pool20-lamps`（`light-test-lamps` 調亮，避免 save all 改到共用預設）。看：`?sheet=pool20&panel=1`；本機圖 `pool20.png`） | 2026-12-15 | `feat(workbench): rebuild pool20` | 對照圖構圖對上：近右池梯、左遠方柱、中央寬柱、右後開口；已知差異：水面有深色斑（暗天花板的倒影，水的外觀待你調）、原圖整體偏黃綠；掉進池裡爬不回走道（池梯不能爬，route-check 報 NO WAY BACK，見 `ROADMAP.md`）；ChatGPT 唯讀審查：無格式違規；feel-check 指定 6 組 85/86（唯一失敗是 `deep-demo` 對 `env-haze`，起因是 `env-haze.json` 未提交的改動） |

@@ -28,6 +28,7 @@ uniform sampler2D tWet; uniform vec2 wetSize; uniform mat3 uvToPlane; // where t
 uniform vec3 tint, bodyLight, sunCol, sunToward;
 uniform int rStyle;
 uniform float lowCost, absorb, reflStrength, f0, depth, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
+uniform float rAngle, rStretch, reflBlur; // ripple direction (rad) and crest stretch (1 = round); reflection blur radius in uv (0 = off)
 varying vec3 vW;
 #ifdef DEEP_TINT
 uniform vec3 deepTint;
@@ -75,14 +76,28 @@ vec2 warpedSlope(vec2 q, float t, bool low){
   }
   return g;
 }
+// 1 where the reflection uv looks at a point of the water plane that is over water, else 0 (see main)
+float wetAt(vec2 uv){
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;
+  vec3 q = uvToPlane * vec3(uv, 1.0);
+  if (q.z <= 0.0) return 0.0;
+  vec2 pc = q.xy / q.z / wetSize;
+  if (any(lessThan(pc, vec2(0.0))) || any(greaterThanEqual(pc, vec2(1.0)))) return 0.0;
+  return texture2D(tWet, pc).r;
+}
 void main(){
   float t = time * rSpeed;
   vec2 g = vec2(0.0);
+  // the ripples are made in a turned and stretched copy of the water plane: P = M x; the slope goes back with M transposed
+  // (angle 0 and stretch 1 give M = identity exactly, so the picture is as before)
+  float ca = cos(rAngle), sa = sin(rAngle);
+  mat2 M = mat2(1.0, 0.0, 0.0, 1.0 / rStretch) * mat2(ca, sa, -sa, ca);
+  vec2 P = M * vW.xz;
   if (rStyle == 3 || rStyle == 4) {
-    g = warpedSlope(vW.xz * rScale, t, rStyle == 4) * rScale;
+    g = warpedSlope(P * rScale, t, rStyle == 4) * rScale;
   } else {
   if (rStyle != 1) { // noise (0) and the fine detail of mixed (2)
-    vec2 q = vW.xz * rScale;
+    vec2 q = P * rScale;
     // two layers: different frequency, direction and drift; small, broken, multi-directional
     vec3 n1 = vnoise(q * 1.0 + vec2( 0.8, 0.5) * t);
     vec3 n2 = vnoise(mat2(0.8,-0.6,0.6,0.8) * q * 2.3 + vec2(-0.6, 0.9) * t * 1.4 + 17.0);
@@ -90,10 +105,11 @@ void main(){
     if (rStyle == 2) g *= 0.25;
   }
   if (rStyle != 0) { // waves (1) and the base of mixed (2): 5 summed sines, finite-difference slope
-    float e = 0.04; float h0 = wh(vW.xz, t);
-    g += vec2(wh(vW.xz+vec2(e,0.0), t)-h0, wh(vW.xz+vec2(0.0,e), t)-h0) / e;
+    float e = 0.04; float h0 = wh(P, t);
+    g += vec2(wh(P+vec2(e,0.0), t)-h0, wh(P+vec2(0.0,e), t)-h0) / e;
   }
   }
+  g = vec2(dot(M[0], g), dot(M[1], g));
   vec3 N = normalize(vec3(-g.x*rAmp, 1.0, -g.y*rAmp));
   vec3 V = normalize(cameraPosition - vW);
   float nv = max(dot(N,V), 0.0);
@@ -107,15 +123,20 @@ void main(){
   // the rippled sample reflects another point of the water plane; if that point is not over water (inside a wall), the mirror pass saw through
   // the wall cut away by the clip plane (sky, the next room): take the undistorted sample instead
   // (a rippled uv outside the reflection texture, or a plane point outside the room, also falls back)
-  float wet = 0.0;
-  if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
-    vec3 q = uvToPlane * vec3(uv, 1.0);
-    if (q.z > 0.0) {
-      vec2 pc = q.xy / q.z / wetSize;
-      if (all(greaterThanEqual(pc, vec2(0.0))) && all(lessThan(pc, vec2(1.0)))) wet = texture2D(tWet, pc).r;
+  vec2 base = tc.xy/tc.w;
+  vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wetAt(uv) > 0.5 ? uv : base).rgb;
+  // rough water: 8 more samples on a disc twice as tall as wide (a rippled mirror smears up and down the screen), turned per pixel;
+  // each tap that falls off the water takes the undistorted sample, like the one above
+  if (reflBlur > 0.0 && lowCost <= 0.5) {
+    float r0 = hash(gl_FragCoord.xy) * 6.2832;
+    vec3 acc = refl;
+    for (int i = 0; i < 8; i++) {
+      float an = r0 + float(i) * 2.39996, rr = reflBlur * sqrt((float(i) + 0.5) / 8.0);
+      vec2 u2 = uv + vec2(0.5 * cos(an), sin(an)) * rr;
+      acc += texture2D(tRefl, wetAt(u2) > 0.5 ? u2 : base).rgb;
     }
+    refl = acc / 9.0;
   }
-  vec3 refl = lowCost > 0.5 ? vec3(0.0) : texture2D(tRefl, wet > 0.5 ? uv : tc.xy/tc.w).rgb;
   float path = depth / max(V.y, 0.06);
 #ifdef LOCAL_WATER_LIGHT
   // sunlit floor shows through: where the sun reaches the water, a cap below 16 shortens the slanted path (16 = off, keeps the 0.06 above)
@@ -203,6 +224,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
       absorb: { value: preset.absorption }, tintWeight: { value: preset.tintWeight }, haze: { value: preset.haze }, ambientTint: { value: preset.ambientTint }, reflStrength: { value: preset.reflection }, lowCost: { value: 0 }, f0: { value: preset.f0 },
       depth: { value: room.waterLevel }, time: { value: 0 },
       rScale: { value: preset.rippleScale }, rSpeed: { value: preset.rippleSpeed }, rAmp: { value: preset.rippleAmp },
+      rAngle: { value: ((preset.rippleAngle ?? 0) * Math.PI) / 180 }, rStretch: { value: preset.rippleStretch ?? 1 }, reflBlur: { value: preset.reflectionBlur ?? 0 },
       distort: { value: preset.distort }, distortFalloff: { value: preset.distortFalloff ?? 0 }, glint: { value: preset.glint }, glintSize: { value: preset.glintSize },
       ...(localLight !== null ? { sunScatter: { value: preset.sunScatter ?? 0 }, floorPathCap: { value: preset.floorPathCap ?? 16 } } : {}),
       ...(deep ? { deepTint: { value: lin(preset.deepTint) }, deepStrength: { value: preset.deepStrength }, deepDepth: { value: preset.deepDepth } } : {}),
@@ -262,6 +284,7 @@ export function createWater(room, plan, preset, light, renderer, size, fog = nul
       u.absorb.value = p.absorption; u.tintWeight.value = p.tintWeight; u.haze.value = p.haze; u.ambientTint.value = p.ambientTint; u.f0.value = p.f0;
       if (u.lowCost.value === 0) u.reflStrength.value = p.reflection;
       u.rScale.value = p.rippleScale; u.rSpeed.value = p.rippleSpeed; u.rAmp.value = p.rippleAmp;
+      u.rAngle.value = ((p.rippleAngle ?? 0) * Math.PI) / 180; u.rStretch.value = p.rippleStretch ?? 1; u.reflBlur.value = p.reflectionBlur ?? 0;
       u.distort.value = p.distort; u.distortFalloff.value = p.distortFalloff ?? 0; u.glint.value = p.glint; u.glintSize.value = p.glintSize;
       if (u.sunScatter) { u.sunScatter.value = p.sunScatter ?? 0; u.floorPathCap.value = p.floorPathCap ?? 16; }
       if (deep) { u.deepTint.value.copy(lin(p.deepTint)); u.deepStrength.value = p.deepStrength; u.deepDepth.value = p.deepDepth; }
