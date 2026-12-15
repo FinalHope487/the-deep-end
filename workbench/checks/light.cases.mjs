@@ -145,6 +145,21 @@ export default [
     report('falloff', 'three passes, each reading only the previous pass: the light is a degree-2 polynomial in bounceGain (third difference 0)', d3 <= 1e-5 * Math.max(1, top), `third difference ${d3.toExponential(2)}, max ${top.toFixed(3)}`);
   }],
 
+  ['bounce-mix', (report) => {
+    const { r, sd, surf, R3 } = darkRoom();
+    const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+    const z = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceMix: 0 }), MAT), m = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceMix: 0.5 }), MAT);
+    const wp = buildWaterPlan(r), w0 = R3.sampleWater(wp), wz = z.sampleWater(wp), wm = m.sampleWater(wp);
+    report('falloff', 'bounceMix 0 gives the same surface and water light as no bounceMix key (method 1)', same(z.indirect, R3.indirect) && same(wz, w0), `${z.indirect.length} surface values`);
+    let up = true, farLo = 0, farHi = 0;
+    for (let i = 0; i < m.indirect.length; i++) if (m.indirect[i] < R3.indirect[i] - 1e-6) up = false;
+    for (let v = 0; v < surf.pos.length / 3; v++) if (surf.pos[v * 3] > 14) { farLo += R3.indirect[v * 3 + 1]; farHi += m.indirect[v * 3 + 1]; }
+    report('falloff', 'bounceMix 0.5 only adds light (method 1), and lifts the dark end of the corridor (x > 14 m) that the local bounce barely reaches', up && farHi > farLo * 1.5 && wm.every((v, j) => j % 4 === 3 || v >= w0[j] - 1e-6), `dark end ${farLo.toFixed(3)} -> ${farHi.toFixed(3)}`);
+    const form = { ...LIGHTMAP_FORMS.low, rays: 24 }, map = (mix) => buildLightmap(r, sd, surf, LIGHT({ bounceFalloff: 3, ...(mix === undefined ? {} : { bounceMix: mix }) }), [], form).data;
+    const L0 = map(undefined), Lz = map(0), Lm = map(0.5), sum = (x) => x.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : v), 0);
+    report('falloff', 'lightmap (method 2): bounceMix 0 changes nothing, 0.5 only adds light and adds some', same(Lz, L0) && Lm.every((v, i) => v >= L0[i] - 1e-6) && sum(Lm) > sum(L0) * 1.02, `${sum(L0).toFixed(1)} -> ${sum(Lm).toFixed(1)}`);
+  }],
+
   ['bounce-sky', (report) => {
     const { r, sd, surf } = darkRoom();
     const g0 = buildLocalIndirect(r, sd, surf, LIGHT({ bounceFalloff: 3, bounceGain: 0, sunStrength: 0 }), MAT).indirect;

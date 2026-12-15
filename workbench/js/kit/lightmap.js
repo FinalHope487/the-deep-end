@@ -216,9 +216,10 @@ function* lightmapJob(room, solid, surf, light, lamps, form, separateDirect = fa
   };
   const samples = [];
   for (let i = 0; i < rays; i++) { const u1 = (i + 0.5) / rays, u2 = (i * 0.618034) % 1, r = Math.sqrt(u1), ph = 2 * Math.PI * u2; samples.push([r * Math.cos(ph), r * Math.sin(ph), Math.sqrt(1 - u1)]); }
-  const half = light.bounceFalloff, g = light.bounceGain, tmp = [0, 0, 0];
+  const half = light.bounceFalloff, g = light.bounceGain, tmp = [0, 0, 0], raw = [0, 0, 0];
+  const mix = light.bounceMix ?? 0; // share of the room-mean bounce added on top of the local one (as in indirect.js)
   // one receiver: sky into base[bo..], and for every front hit link(receiver, albedo x attenuation)
-  function gather(p, n, turn, base, bo, link) {
+  function gather(p, n, turn, base, bo, link, alb = null) { // alb: the receiver's sum of hit albedos, unattenuated (for bounceMix)
     const t = unit(cross(n, Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])), b = cross(n, t), cs = Math.cos(turn), sn = Math.sin(turn);
     for (const [sa0, sb0, sc] of samples) {
       const sa = sa0 * cs - sb0 * sn, sb = sa0 * sn + sb0 * cs;
@@ -226,10 +227,11 @@ function* lightmapJob(room, solid, surf, light, lamps, form, separateDirect = fa
       const ex = exitOf(p, d), hit = tracer.trace(p, d, Math.min(ex.t, MAX_DIST));
       if (hit) {
         if (!hit.front) continue;
+        const att = Math.pow(2, -hit.t / half), w = 1 - hit.u - hit.v, ia = idx[hit.triangle * 3] * 3, ib = idx[hit.triangle * 3 + 1] * 3, ic = idx[hit.triangle * 3 + 2] * 3;
+        for (let k = 0; k < 3; k++) { raw[k] = w * col[ia + k] + hit.u * col[ib + k] + hit.v * col[ic + k]; tmp[k] = att * raw[k]; }
+        if (alb) for (let k = 0; k < 3; k++) alb[bo + k] += raw[k];
         const o = at(hit.triangle, hit.u, hit.v);
         if (o < 0) continue;
-        const att = Math.pow(2, -hit.t / half), w = 1 - hit.u - hit.v, ia = idx[hit.triangle * 3] * 3, ib = idx[hit.triangle * 3 + 1] * 3, ic = idx[hit.triangle * 3 + 2] * 3;
-        for (let k = 0; k < 3; k++) tmp[k] = att * (w * col[ia + k] + hit.u * col[ib + k] + hit.v * col[ic + k]);
         link(o, tmp);
       } else if (ex.sky && ex.t <= MAX_DIST) {
         const k = Math.max(0, Math.min(1, d[1]));
@@ -242,19 +244,25 @@ function* lightmapJob(room, solid, surf, light, lamps, form, separateDirect = fa
   const sky = new Float32Array(m * 3), start = new Uint32Array(m + 1), to = new Int32Array(m * rays), rho = new Float32Array(m * rays * 3);
   let count = 0;
   const link = (o, a) => { to[count] = o; rho[count * 3] = a[0]; rho[count * 3 + 1] = a[1]; rho[count * 3 + 2] = a[2]; count++; };
-  for (let i = 0; i < m; i++) { start[i] = count; gather(recv[i].p, recv[i].n, turnOf(recv[i].k), sky, i * 3, link); if (i % SLICE === 0) yield; }
+  const albSum = mix > 0 ? new Float32Array(m * 3) : null;
+  for (let i = 0; i < m; i++) { start[i] = count; gather(recv[i].p, recv[i].n, turnOf(recv[i].k), sky, i * 3, link, albSum); if (i % SLICE === 0) yield; }
   start[m] = count;
-  let got = new Float32Array(m * 3);
+  // the room-mean fill a pass gets from the previous one (bounceMix): the mean light the receivers send on, times the hit albedos
+  const fillOf = (G) => { const a = [0, 0, 0]; if (!(mix > 0)) return a; for (let i = 0; i < m; i++) for (let k = 0; k < 3; k++) a[k] += direct[i * 3 + k] + g * G[i * 3 + k]; return a.map((x) => (mix * x) / m); };
+  let got = new Float32Array(m * 3), fill = [0, 0, 0];
   for (let pass = 0; pass < bounces; pass++) {
     const next = new Float32Array(m * 3);
+    fill = fillOf(got);
     for (let i = 0; i < m; i++) for (let k = 0; k < 3; k++) {
       if (i % 4096 === 0 && k === 0) yield;
       let s = sky[i * 3 + k];
+      if (albSum) s += albSum[i * 3 + k] * fill[k];
       for (let l = start[i]; l < start[i + 1]; l++) { const o = to[l] * 3 + k; s += rho[l * 3 + k] * (direct[o] + g * got[o]); }
       next[i * 3 + k] = s / rays;
     }
     got = next;
   }
+  const fillW = fillOf(got); // the water reads the last pass, so its fill comes from that pass
   // smooth the gathered part over the 3 x 3 neighbours of the same chart (the lamps' own falloff stays sharp), add lamps and floor
   const data = new Float32Array(size * 4), set = new Uint8Array(size);
   const alone = separateDirect ? new Float32Array(size * 4) : null;
@@ -333,8 +341,9 @@ function* lightmapJob(room, solid, surf, light, lamps, form, separateDirect = fa
         const x = plan.pos[j * 3], z = plan.pos[j * 3 + 2];
         const p = [x + Math.sign(cx - x) * sh, plan.pos[j * 3 + 1] + 1e-4, z + Math.sign(cz - z) * sh];
         if (solid(p[0], p[1], p[2])) continue;
-        const s = [0, 0, 0], e = lamps.length ? lampIrradiance(p, [0, 1, 0], lamps, seen) : [0, 0, 0];
-        gather(p, [0, 1, 0], 0, s, 0, (o, a) => { for (let k = 0; k < 3; k++) s[k] += a[k] * (direct[o * 3 + k] + g * got[o * 3 + k]); });
+        const s = [0, 0, 0], e = lamps.length ? lampIrradiance(p, [0, 1, 0], lamps, seen) : [0, 0, 0], wa = mix > 0 ? [0, 0, 0] : null;
+        gather(p, [0, 1, 0], 0, s, 0, (o, a) => { for (let k = 0; k < 3; k++) s[k] += a[k] * (direct[o * 3 + k] + g * got[o * 3 + k]); }, wa);
+        if (wa) for (let k = 0; k < 3; k++) s[k] += wa[k] * fillW[k];
         for (let k = 0; k < 3; k++) out[j * 4 + k] = s[k] / rays + e[k] / Math.PI + light.ambientFloor;
         out[j * 4 + 3] = L && sunSeen([p[0], p[1] + 1e-3, p[2]]) ? 1 : 0;
       }

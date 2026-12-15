@@ -19,6 +19,7 @@ export const PARAMS = {
     r('skyStrength', 'Sky strength', 'sky', 0, 3, 0.05, 1),
     r('bounceGain', 'Bounce gain', 'bounce', 0, 4, 0.05, 1),
     r('bounceFalloff', 'Bounce half-distance (m)', 'bounce', 0, 14, 0.25, 0),
+    r('bounceMix', 'Bounce mix (room mean under local)', 'bounce', 0, 1, 0.05, 0), // only with a half-distance > 0 (method 1) and in method 2
     r('ambientFloor', 'Ambient floor', 'bounce', 0, 0.2, 0.005, 0, 'advanced'),
     r('exposure', 'Exposure', 'exposure', 0.2, 3, 0.05, 1),
     s('toneMapping', 'Tone mapping', 'exposure', ['aces', 'agx', 'neutral'], 'aces'), // aces washes bright warm light towards white; agx and neutral keep its hue

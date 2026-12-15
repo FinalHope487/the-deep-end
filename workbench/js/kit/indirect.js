@@ -197,6 +197,7 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = [], ba
   const L = sunSrc ? (() => { const l = Math.hypot(...sunSrc.dir); return sunSrc.dir.map((v) => -v / l); })() : null;
   const sunE = light.sunColor.map((c) => c * light.sunStrength);
   const skyTop = light.skyTop, skyHor = light.skyHorizon, skyK = light.skyStrength, g = light.bounceGain;
+  const mix = light.bounceMix ?? 0; // share of the room-mean bounce (the method without falloff) added on top: local contrast with a fill under it
   const samples = [];
   for (let i = 0; i < rays; i++) { const u1 = (i + 0.5) / rays, u2 = ((i * 0.618034) % 1), r = Math.sqrt(u1), ph = 2 * Math.PI * u2; samples.push([r * Math.cos(ph), r * Math.sin(ph), Math.sqrt(1 - u1)]); }
 
@@ -224,7 +225,7 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = [], ba
   const lit = lampDirectAt(surf, lamps, tracer); // direct lamp light per vertex, as radiance before albedo (E / pi)
   // one receiver: fills base (sky + attenuated albedo x direct) and appends its surface links
   const tmp = [0, 0, 0];
-  function gather(p, nm, base, bo, add) {
+  function gather(p, nm, base, bo, add, alb = null) { // alb: the receiver's sum of hit albedos, unattenuated (for bounceMix)
     let tx, ty, tz;
     if (Math.abs(nm[1]) > 0.9) { tx = 1; ty = 0; tz = 0; } else { tx = 0; ty = 1; tz = 0; }
     let bx = nm[1] * tz - nm[2] * ty, by = nm[2] * tx - nm[0] * tz, bz = nm[0] * ty - nm[1] * tx; const bl = Math.hypot(bx, by, bz); bx /= bl; by /= bl; bz /= bl;
@@ -237,6 +238,7 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = [], ba
         if (!hit.front) continue;
         const att = Math.pow(2, -hit.t / half), dir = directAt(hit.triangle, hit.u, hit.v, hit.t, o, d);
         albedoAt(hit.triangle, hit.u, hit.v, tmp);
+        if (alb) for (let k = 0; k < 3; k++) alb[bo + k] += tmp[k];
         for (let k = 0; k < 3; k++) base[bo + k] += att * tmp[k] * sunE[k] * dir;
         if (lit) {
           const w = 1 - hit.u - hit.v, a = idx[hit.triangle * 3] * 3, b = idx[hit.triangle * 3 + 1] * 3, c = idx[hit.triangle * 3 + 2] * 3;
@@ -259,18 +261,22 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = [], ba
   const cap = n * rays, base = new Float32Array(n * 3);
   let links = { tri: new Int32Array(cap), u: new Float64Array(cap), v: new Float64Array(cap), rho: new Float32Array(cap * 3), start: new Uint32Array(n + 1) }, count = 0;
   const addSurf = (t, uu, vv, r, gg, b) => { links.tri[count] = t; links.u[count] = uu; links.v[count] = vv; links.rho[count * 3] = r; links.rho[count * 3 + 1] = gg; links.rho[count * 3 + 2] = b; count++; };
-  for (let v = 0; v < n; v++) { links.start[v] = count; gather([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]], base, v * 3, addSurf); }
+  const albSum = mix > 0 ? new Float32Array(n * 3) : null;
+  for (let v = 0; v < n; v++) { links.start[v] = count; gather([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], [nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]], base, v * 3, addSurf, albSum); }
   links.start[n] = count;
   const stats = { rays, links: count, capacity: cap, bytes: links.tri.byteLength + links.u.byteLength + links.v.byteLength + links.rho.byteLength + links.start.byteLength };
-  let prev = new Float32Array(n * 3), E2 = null;
+  // the room-mean fill a pass gets from the previous one: what the method without falloff adds at every hit, scaled by bounceMix
+  const fillOf = (E) => { const a = [0, 0, 0]; if (!(mix > 0)) return a; for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) a[k] += E[v * 3 + k]; return a.map((x) => (mix * g * x) / n); };
+  let prev = new Float32Array(n * 3), E2 = null, fill2 = [0, 0, 0];
   for (let pass = 0; pass < PASSES; pass++) {
-    const next = new Float32Array(n * 3);
+    const next = new Float32Array(n * 3), fill = fillOf(prev);
     for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) {
       let s = base[v * 3 + k];
+      if (albSum) s += albSum[v * 3 + k] * fill[k];
       for (let li = links.start[v]; li < links.start[v + 1]; li++) s += linked(links, li, prev, k);
       next[v * 3 + k] = s / rays;
     }
-    if (pass === PASSES - 2) E2 = next;
+    if (pass === PASSES - 2) { E2 = next; fill2 = fillOf(E2); }
     prev = next;
   }
   const indirect = new Float32Array(n * 3);
@@ -287,8 +293,9 @@ export function buildLocalIndirect(room, solid, surf, light, mat, lamps = [], ba
         const x = plan.pos[j * 3], z = plan.pos[j * 3 + 2];
         const p = [x + Math.sign(cx - x) * sh, plan.pos[j * 3 + 1] + 1e-4, z + Math.sign(cz - z) * sh];
         if (solid(p[0], p[1], p[2])) continue; // zero light, not lit by the sun
-        const b = new Float32Array(3), lk = mkLinks();
-        gather(p, [0, 1, 0], b, 0, lk.add);
+        const b = new Float32Array(3), lk = mkLinks(), wa = mix > 0 ? new Float32Array(3) : null;
+        gather(p, [0, 1, 0], b, 0, lk.add, wa);
+        if (wa) for (let k = 0; k < 3; k++) b[k] += wa[k] * fill2[k];
         const e = lit ? lampAt(p, [0, 1, 0]) : null;
         for (let k = 0; k < 3; k++) { let s = b[k]; for (let li = 0; li < lk.tri.length; li++) s += linked(lk, li, E2, k); out[j * 4 + k] = s / rays + light.ambientFloor + (e ? e[k] / Math.PI : 0); }
         out[j * 4 + 3] = sunVisible([p[0], p[1] + 1e-3, p[2]]) ? 1 : 0;
