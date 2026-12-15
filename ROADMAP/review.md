@@ -4,6 +4,8 @@
 
 <!-- user 2026-12-09 要求：每做完一項就在這裡標記完成並更新相關文件。user 驗收後刪掉該行。agent 不得自稱「已接受」。 -->
 
+第 29 項（還原參考圖）的待驗收列在 [`review-pictures.md`](review-pictures.md)。
+
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
 | 無限世界 `?world=<seed>`（預做房間埠對埠接成一直走得下去的世界；只建玩家附近 `reach` 間房，背景重算光後整組換上；方法 1、2 都能用） | 2026-12-14 | 本 commit（`feat(workbench): endless world`） | world 單元 14/14（含同種子不同順序得同一世界、前段房間永不改變）；world-check 27/27（換房失敗三種情形都保留舊房間並自己重試、GPU 資源不增加；身體卡在牆邊時延後換房；m1、m2 各來回 20 次資源不增長；換房時切換方法）；openings 193/193；shadow 37/37；resize 11/11；兩個 mutation 各自被抓到；ChatGPT 審查 DONE（三輪）；截圖 `workbench/out/world-m1.png`、`world-m2.png`；已知缺口見 `ROADMAP.md`〈無限世界的已知缺口〉；手機未量 |
@@ -51,6 +53,3 @@
 | 方柱與道具的影子精算（第四步：陽光下方柱、方塊、格柵的影子邊緣是直線；圓柱、欄杆等仍用陰影圖。目前的場景裡方柱都不在陽光裡，對照圖是臨時房間拍的；要看可在有陽光的房間放一根方柱，側邊欄 Light 的 `Sun patch edges` 切 `map` 對照） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 33 項、突變測試；陽光關掉時 exact／map 逐像素相同；0.1 m 薄道具在方法 1、2 都只有一道影子；ChatGPT 審查 4 輪後 DONE |
 | 側邊欄重設改回預設值（↺ 和 reset all 設成 `js/params.js` 的預設值，不是存檔值；黃色仍表示還沒存） | 2026-12-13 | e7a89f4 | 無頭瀏覽器實測：Exposure 存檔 1.10，按 ↺ 變 1.00；沒有寫檔請求 |
 | 牆路徑不再吃到最後一個道具的材質（房間同時有格柵和牆路徑時，牆路徑原本會變金屬；現有房間沒有這種組合，畫面不變） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例的材質測試與突變測試 |
-| 29 還原 pool20（批次 A 第 1 張：長方池 4 x 11 m、方柱、15 盞矩形燈板、彎扶手池梯、池緣磚、後牆寬開口看到第二池、牆上格柵；新預設 `material/pool20-cream`（池磚、池緣磚）、`light/pool20-lamps`（`light-test-lamps` 調亮，避免 save all 改到共用預設）。看：`?sheet=pool20&panel=1`；本機圖 `pool20.png`） | 2026-12-15 | `feat(workbench): rebuild pool20` | 對照圖構圖對上：近右池梯、左遠方柱、中央寬柱、右後開口；已知差異：水面有深色斑（暗天花板的倒影，水的外觀待你調）、原圖整體偏黃綠；掉進池裡爬不回走道（池梯不能爬，route-check 報 NO WAY BACK，見 `ROADMAP.md`）；ChatGPT 唯讀審查：無格式違規；feel-check 指定 6 組 85/86（唯一失敗是 `deep-demo` 對 `env-haze`，起因是 `env-haze.json` 未提交的改動） |
-| 29 還原 ppool12（批次 A 第 2 張：暗廳積水 0.8 m、遠牆 7 扇高窗、左側乾平台與六階入水（每階 0.225 m，走得上去）、牆上格柵；全用既有預設 `dark-test-d3`、`h3-teal-light`、`gloss-strong`。看：`?sheet=ppool12&panel=1`；本機圖 `ppool12.png`） | 2026-12-15 | `feat(workbench): rebuild ppool12` | 窗列、天花板上的窗光（光澤）、水面倒影都在；已知差異：左側台階、格柵、側牆暗到看不到；天花板反光是點狀不是長條；右端牆反射窗光比原圖強；波紋比原圖大；route-check OK，另加暫時相機確認平台從水裡走得上去（ChatGPT 審查抓到原本三階每階 0.45 m 爬不上） |
-| 29 還原 pool5（批次 A 第 3 張：暗廳長池 13.5 x 5 m、遠牆 5 扇高窗、兩道欄杆、端牆寬開口通往天窗照亮的側房；預設 `dark-test-d3`、`h3-teal-light`、`gloss-demo`。看：`?sheet=pool5&panel=1`；本機圖 `pool5.png`） | 2026-12-15 | `feat(workbench): rebuild pool5` | 構圖對上；已知差異：原圖窗頂有橫樑、窗更窄更多、側房有階梯；室內比原圖亮；掉進池裡爬不回走道（同 pool20） |

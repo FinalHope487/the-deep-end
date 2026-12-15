@@ -4,7 +4,7 @@
 
 ## 1. 目標與狀態
 
-- 狀態：進行中（計畫已寫；第 3 節各步待 user 在對話中放行）。
+- 狀態：進行中。批次 A 11 張已交（待驗收列：`ROADMAP/review-pictures.md`；`pool15` 照第 5 節另建 `pool15-rebuild`）；K4 設計已寫待 user 決定；K1–K3、K5–K8 待 user 指定誰做。
 - 目標：`pictures/` 的 21 張圖各有一間工作臺房間，能手工還原約九成的建築、水、反射；光影有明暗對比與局部亮區（`STATE.md`〈目標〉）。
 - 驗收：只有 user 能判斷。每張圖交出一張左右對照圖（左＝渲染、右＝參考圖），user 逐張判斷。agent 不稱任何房間「已接受」。
 - 「九成」是 agent 判斷何時收手的概念：第 4 節的構圖清單每項都在、位置與比例對得上，就交給 user，不再自己修。
@@ -18,7 +18,7 @@
 | `workbench/sheets/<圖名>.json` | 房間＋光／水／材質預設＋`view.aspect`、`view.fov` 照原圖比例 |
 | `workbench/looks/` | 只在既有預設都不接近時新增一組；不改既有預設 |
 | `workbench/js/`（只有第 3 節 K 項） | 新物件類型或新參數鍵；類型與鍵只增不改名（`STATE.md`〈房間檔〉） |
-| `ROADMAP/review.md` | 每交一張加一列 |
+| `ROADMAP/review-pictures.md` | 每交一張加一列（2026-12-15 從 `ROADMAP/review.md` 拆出，檔案上限） |
 
 不動：`js/`、P1 檔案、佈局生成器（`STATE.md`〈暫停〉）。
 
@@ -80,7 +80,7 @@
 | 3 | 從 `workbench/looks/` 選最接近的光、水、材質預設，一次選定 | 不做多組變體猜（`STATE.md`〈調外觀〉） |
 | 4 | `node workbench/shots.mjs <圖名> --stage=final --out=<圖名>` | 左右對照圖產出，無 console 錯誤 |
 | 5 | 對照構圖清單自查，只修形狀、位置、相機；最多改兩次 | 清單每項都在；第二次仍有缺項就照實寫進交付列 |
-| 6 | `ROADMAP/review.md` 加一列：對照圖路徑、看法（`?sheet=<圖名>&panel=1`）、已知差異 | user 能直接開來看並用側邊欄調 |
+| 6 | `ROADMAP/review-pictures.md` 加一列：對照圖路徑、看法（`?sheet=<圖名>&panel=1`）、已知差異 | user 能直接開來看並用側邊欄調 |
 
 光與水的最終外觀由 user 用側邊欄調，不是這一步的通過條件。
 
@@ -89,7 +89,7 @@
 1. 批次 A，從兩個光的極端開始：`pool20`（均勻亮）→ `ppool12`（暗、窗光）→ `pool5` → `pool21` → `pool12` → `pool9` → `pool6` → `pool19` → `pool13`，最後回頭補已有的 `pool1`、`pool15`：加 `port`，用到格式 2 的鍵（`finish`、`rim`、`water`）才換格式。
 2. 批次 A 交出前三張後停一次，等 user 看過再繼續。理由：前三張決定比例量法與預設選法，錯了後面全錯。
 3. K1、K2、K5 用到的圖最多，先做；K3、K6、K7、K8 各只有一張圖，接著做。每做完一個 K，接著做用到它的圖。
-4. K4 先由 Opus 寫設計交 user，再決定 `pool7`、`pool10` 怎麼做。
+4. K4 先由 Opus 寫設計交 user，再決定 `pool7`、`pool10` 怎麼做。設計：[`2026-12-15-k4-curved-ceiling.md`](2026-12-15-k4-curved-ceiling.md)。
 
 ## 4. 構圖清單（每張圖自查用）
 
