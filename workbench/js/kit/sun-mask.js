@@ -11,7 +11,6 @@
 // doorway and then a skylight is right too. Wall paths, columns, railings and the rest still cast as before.
 import * as THREE from 'three';
 import { columnTop } from '../column.js';
-
 export const MAX_SUN_RECTS = 32;
 export const MAX_SUN_WALLS = 32;
 export const MAX_SUN_BOXES = 48;
@@ -32,7 +31,7 @@ export function sunOpenings(room) {
     g.x0 = Math.min(g.x0, x); g.x1 = Math.max(g.x1, x); g.z0 = Math.min(g.z0, z); g.z1 = Math.max(g.z1, z); g.n++;
     groups.set(o, g);
   }
-  if (groups.size > MAX_SUN_RECTS) return null;
+  if (groups.size > MAX_SUN_RECTS || room.surfaceOpenings?.some((o) => o.round)) return null; // K1: a round opening is no rectangle: the lid (with its edge pieces) casts
   const u = room.unit, rects = [];
   for (const g of groups.values()) {
     if (g.n !== (g.x1 - g.x0 + 1) * (g.z1 - g.z0 + 1)) return null;

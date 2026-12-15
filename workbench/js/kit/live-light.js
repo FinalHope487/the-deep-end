@@ -5,6 +5,7 @@
 import { createSurfaceTracer } from './surface-trace.js';
 import { makeRoomExit } from './indirect.js';
 import { lampIrradiance } from './lamp-math.js';
+import { edgeCellOpenArea } from '../round-hole.js';
 
 export const LIVE_RANGE = 12; // m, how far a fill light reaches
 
@@ -24,6 +25,7 @@ export function fillLamps(room, light, quality = 'full') {
     return { wall: s.wall, pos, dir: IN[s.wall], area: (s.to - s.from) * u * (s.head - s.sill) };
   });
   for (const k of room.ceilingOpeningCells.keys()) list.push({ wall: 'top', pos: [((k % room.w) + 0.5) * u, room.ceiling - 0.05, (Math.floor(k / room.w) + 0.5) * u], dir: [0, -1, 0], area: u * u });
+  for (const k of room.ceilingEdgeCells?.keys() ?? []) list.push({ wall: 'top', pos: [((k % room.w) + 0.5) * u, room.ceiling - 0.05, (Math.floor(k / room.w) + 0.5) * u], dir: [0, -1, 0], area: edgeCellOpenArea(room, k) }); // K1: a round hole's edge cells open only part of the cell
   if (quality === 'low') {
     const merged = [];
     for (let i = 0; i < list.length; i += 2) {
@@ -47,6 +49,7 @@ export function ambientOf(room, surf, light, samples) {
   if (sun && light.sunStrength > 0) {
     const dir = sun.dir.map((v) => v / Math.hypot(...sun.dir)), u = room.unit;
     let area = Math.max(0, -dir[1]) * room.ceilingOpeningCells.size * u * u;
+    for (const k of room.ceilingEdgeCells?.keys() ?? []) area += Math.max(0, -dir[1]) * edgeCellOpenArea(room, k);
     for (const o of room.sources) if (o.type === 'opening') area += Math.max(0, { N: dir[2], S: -dir[2], W: dir[0], E: -dir[0] }[o.wall]) * (o.to - o.from) * u * (o.head - o.sill);
     for (let k = 0; k < 3; k++) flux[k] += light.sunColor[k] * light.sunStrength * area;
   }

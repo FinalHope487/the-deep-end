@@ -9,6 +9,8 @@ import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js
 import { mouthKey } from './window-row.js';
 import { makeArchProfile } from './door-profile.js';
 import { buildSpiral } from './spiral-stair.js';
+import { ellipseOf, cellVsEllipse, ROUND_MIN_CELLS } from './round-hole.js';
+import { slantOf, prepareLoops } from './wall-path.js';
 import { preparePath, pathShape, pathCells, footprintContains, footprintProblem, pathSampleCount, MAX_TURN, ARC_TURN, MAX_SAMPLES } from './wall-path.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
@@ -100,6 +102,16 @@ export const OBJECTS = {
     fields: { finish: { kind: 'name', default: null, format: 2 }, from: { kind: 'vec2', required: true }, to: { kind: 'vec2', required: true }, height: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, postSpacing: { kind: 'positive', required: true } },
     build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), from: o.from, to: o.to, height: o.height, thickness: o.thickness, postSpacing: o.postSpacing }),
   },
+  // Format 2, K2: a sloped handrail that follows a stair (pictures/pool2, pool11, pool16). It is stored with the railings (collision, overlap and light read the same
+  // lists) and runs along x or z like `railing`. heightFrom and heightTo are the heights of the top of the bar above the floor under the post at each end; the bar is
+  // straight between them. Each post stands on the lowest floor it covers (a stairs tread, a platform or plain floor) and reaches up to the bar, so the posts get
+  // longer where the floor steps down. Walking collision is the whole envelope from the lowest floor to the highest bar top. Not a curved rail, not a turning flight.
+  stairRailing: {
+    store: 'railings',
+    format: 2,
+    fields: { finish: { kind: 'name', default: null, format: 2 }, from: { kind: 'vec2', required: true }, to: { kind: 'vec2', required: true }, heightFrom: { kind: 'positive', required: true }, heightTo: { kind: 'positive', required: true }, thickness: { kind: 'positive', required: true }, postSpacing: { kind: 'positive', required: true } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), sloped: true, from: o.from, to: o.to, heightFrom: o.heightFrom, heightTo: o.heightTo, height: Math.max(o.heightFrom, o.heightTo), thickness: o.thickness, postSpacing: o.postSpacing }),
+  },
   // A pool ladder (pictures: the metal ladder on a pool wall): two uprights and `rungs` rungs of square section, hung on the riser by two brackets.
   // `edge` is the middle [x, z] of the line where the high floor meets the low floor; its coordinate across the edge must lie on a cell boundary.
   // `side` is the way toward the LOW floor (N E S W). The heights come from the floor itself (floor grid, platform or a flat stairs tread): the
@@ -122,12 +134,14 @@ export const OBJECTS = {
   // A rectangular hole through the ceiling (a skylight: the sky shows through and the sun comes in) or through the floor (no floor there: a body cannot enter it).
   // `depth` (m, format 2) on a floor hole (item 19) gives it a bottom: a shaft that can hold water, its walls down from the floor and a floor `depth` m below.
   // On a ceiling hole it is a light well: walls `depth` m up from the ceiling round the hole, open at the top, so a skylight reads as a hole and not as a lamp panel (user, 2026-12-13).
+  // K1, format 2: `round` true makes a CEILING hole the ellipse inscribed in the x / z cell rectangle (a circle when it is square; at least 3 x 3 cells; no `depth`). Cells wholly inside
+  // are ordinary opening cells, cells it cuts are `ceilingEdgeCells`; mesh, sun lid and sky tests use the exact shape (js/round-hole.js). Floor holes are not round yet.
   // x and z are cell ranges (inclusive). One object cuts one surface; two objects at the same place cut both. A floor hole sits on plain flat floor with one cell of the
   // same floor all round it, and nothing is built below it; the water stays one flat plane. It is not a second storey and nobody falls.
   surfaceOpening: {
     store: 'surfaceOpenings',
-    fields: { surface: { kind: 'surfaceKind', required: true }, x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, depth: { kind: 'positive', default: null, format: 2 } },
-    build: (o) => ({ surface: o.surface, x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], ...(o.depth !== null ? { depth: o.depth } : null) }),
+    fields: { surface: { kind: 'surfaceKind', required: true }, x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, depth: { kind: 'positive', default: null, format: 2 }, round: { kind: 'boolean', default: false, format: 2 } },
+    build: (o) => ({ surface: o.surface, x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], ...(o.depth !== null ? { depth: o.depth } : null), ...(o.round ? { round: true } : null) }),
   },
   // A small fixed prop (item 20), one of two kinds. block: a solid box standing on flat floor, any size in metres (not a platform: it never becomes floor). width is along x, depth
   // along z, height up, `center` the middle of its footprint. grille: horizontal slats fixed to a solid wall (a wall vent, not a hole: the wall stays whole). `side` is the way from
@@ -193,19 +207,34 @@ export const OBJECTS = {
   wallPath: {
     store: 'wallPaths',
     format: 2,
-    fields: { points: { kind: 'points', required: true }, bulge: { kind: 'numbers', default: null }, thickness: { kind: 'positive', required: true }, height: { kind: 'positive', default: null }, caps: { kind: 'capKind', default: null } },
+    fields: { points: { kind: 'points', required: true }, bulge: { kind: 'numbers', default: null }, thickness: { kind: 'positive', required: true }, height: { kind: 'positive', default: null }, heightTo: { kind: 'positive', default: null, format: 2 }, caps: { kind: 'capKind', default: null } },
     check: (o) => {
       const segs = o.points.length - 1, closed = o.points.length > 2 && o.points[0][0] === o.points[segs][0] && o.points[0][1] === o.points[segs][1];
       if (o.bulge !== null && o.bulge.length !== segs) return `field "bulge" must have one number per segment (${segs}), got ${o.bulge.length}`;
       if (o.bulge !== null && o.bulge.some((b) => Math.abs(b) > 1)) return 'field "bulge": every number must be from -1 to 1 (1 is a half circle)';
       if (closed && o.caps !== null) return 'field "caps": a closed ring (first point = last point) has no ends';
       if (!(o.thickness >= 0.01)) return `field "thickness" must be at least 0.01 m, got ${o.thickness}`;
+      if (o.heightTo !== null) { // K3: a straight wall whose top slants from `height` at the first point to `heightTo` at the last
+        if (o.height === null) return 'field "heightTo" needs field "height" (the height at the first point)';
+        if (segs !== 1 || (o.bulge !== null && o.bulge[0] !== 0)) return 'field "heightTo" is for a straight wall of two points (no bulge)';
+        if (o.heightTo < 0.001 || o.height < 0.001) return 'fields "height" and "heightTo" must each be at least 0.001 m';
+      }
       return null;
     },
     build: (o) => {
       const segs = o.points.length - 1, closed = o.points.length > 2 && o.points[0][0] === o.points[segs][0] && o.points[0][1] === o.points[segs][1];
-      return { points: o.points, bulge: o.bulge ?? new Array(segs).fill(0), thickness: o.thickness, height: o.height, caps: o.caps ?? 'flat', closed };
+      return { points: o.points, bulge: o.bulge ?? new Array(segs).fill(0), thickness: o.thickness, height: o.height, ...(o.heightTo !== null ? { heightTo: o.heightTo } : null), caps: o.caps ?? 'flat', closed };
     },
+  },
+  // Format 2, K7: a raised block of floor whose corners are rounded in plan (pictures/pool14). `x` and `z` are the inclusive cell ranges of the bounding rectangle, `top` the absolute
+  // height of its top face, `radius` the corner radius in metres (at most half the shorter side), `corners` which corners are round: any of "NE" "SE" "SW" "NW" (N is -z, E is +x; default all four).
+  // Unlike `platform` it is not made of cells: it is an exact solid on one flat floor (mesh, light and walking read the same polygon), and a body steps onto it when its height is within
+  // the feel preset's step height. The floor under it stays as it is. Not for stairs or ramps to meet; it must not touch other components.
+  roundPlatform: {
+    store: 'slabs',
+    format: 2,
+    fields: { x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, top: { kind: 'positive', required: true }, radius: { kind: 'positive', required: true }, corners: { kind: 'cornerList', default: null } },
+    build: (o) => ({ x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], top: o.top, radius: o.radius, corners: o.corners ?? ['NE', 'SE', 'SW', 'NW'] }),
   },
   windowRow: {
     store: 'windowRows',
@@ -235,13 +264,14 @@ const CHECK = {
   points: (v) => Array.isArray(v) && v.length >= 2 && v.length <= 256 && v.every((p) => Array.isArray(p) && p.length === 2 && p.every(isNum)),
   numbers: (v) => Array.isArray(v) && v.every(isNum),
   capKind: (v) => v === 'flat' || v === 'round',
+  cornerList: (v) => Array.isArray(v) && v.length >= 1 && v.length <= 4 && new Set(v).size === v.length && v.every((c) => ['NE', 'SE', 'SW', 'NW'].includes(c)),
   propKind: (v) => v === 'block' || v === 'grille',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
   format: (v) => v === 1 || v === 2,
   classes: (v) => Array.isArray(v) && v.length > 0 && v.every((n) => FACE_NAMES.includes(n)),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', points: 'a list of 2 to 256 points [x, z]', numbers: 'a list of numbers', capKind: 'one of "flat", "round"', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', points: 'a list of 2 to 256 points [x, z]', numbers: 'a list of numbers', capKind: 'one of "flat", "round"', cornerList: 'a list of different corners from "NE", "SE", "SW", "NW"', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
 
 export function parseRoom(text) {
   let src;
@@ -250,7 +280,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), wallPaths: [], wallPathCells: new Map(), ceilingOpeningCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), wallPaths: [], wallPathCells: new Map(), slabs: [], ceilingOpeningCells: new Map(), ceilingEdgeCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -297,7 +327,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [], wallPaths: [] };
+  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [], wallPaths: [], slabs: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -563,7 +593,57 @@ export function parseRoom(text) {
   const RAIL_MAX_POSTS = 4096, RAIL_MAX_QUADS = 100000, EPS = 1e-9;
   // candidate cells for a metre range: deliberately generous (one cell more each side, inside the plan); the exact overlap is decided separately
   const cellSpan = (a0, a1, count) => [Math.max(0, Math.floor(a0 / room.unit) - 1), Math.min(count - 1, Math.floor(a1 / room.unit) + 1)];
-  room.railings.forEach((r, i) => {
+  // the shape pass of a sloped rail (stairRailing, K2): the same fields as a flat one (axis, bounds, bar, posts), but the floor may change under it and the bar leans
+  const slopeRail = (r, i) => {
+    const at = `object ${fileIndex.railings[i]} (stairRailing)`, u = room.unit, t = r.thickness;
+    for (const f of ['heightFrom', 'heightTo', 'thickness', 'postSpacing']) if (r[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${r[f]}`);
+    const [fx, fz] = r.from, [tx, tz] = r.to;
+    if ((fx === tx) === (fz === tz)) fail(`${at}: fields "from" and "to" must differ in exactly one coordinate (the rail runs along x or along z), got ${JSON.stringify(r.from)} and ${JSON.stringify(r.to)}`);
+    const axis = fz === tz ? 'x' : 'z', sF = axis === 'x' ? fx : fz, sT = axis === 'x' ? tx : tz, lo = Math.min(sF, sT), hi = Math.max(sF, sT), mid = axis === 'x' ? fz : fx, len = hi - lo;
+    const across = [mid - t / 2, mid + t / 2], lim = axis === 'x' ? [w * u, room.d * u] : [room.d * u, w * u];
+    if (!(lo >= 0 && hi <= lim[0] && across[0] >= 0 && across[1] <= lim[1])) fail(`${at}: fields "from", "to" and "thickness" reach outside the plan (the rail with its thickness covers ${axis} ${lo}..${hi}, plan ${w * u} x ${room.d * u} m)`);
+    if (!(across[1] - across[0] >= 0.001 - EPS) || !(len >= 0.001 - EPS) || !Number.isFinite(across[1] - across[0] + len)) fail(`${at}: fields "from", "to" and "thickness": at these coordinates the rail is ${+(across[1] - across[0]).toPrecision(6)} m thick and ${+len.toPrecision(6)} m long, under 0.001 m`);
+    const span = len - t, intervals = Math.max(1, Math.ceil(span / r.postSpacing - EPS)), spacing = span / intervals, postCount = intervals + 1;
+    if (!(span > 0) || !Number.isSafeInteger(intervals) || postCount > RAIL_MAX_POSTS) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": the rail would need ${Number.isSafeInteger(intervals) ? postCount : 'too many'} posts (at most ${RAIL_MAX_POSTS}), or is not longer than its own thickness`);
+    if (!(spacing - t >= 0.001)) fail(`${at}: fields "from", "to", "thickness" and "postSpacing": posts would be ${+spacing.toFixed(6)} m apart centre to centre, leaving under 0.001 m between posts of ${t} m`);
+    // posts are long and the bar leans: its section is split in short steps so the box budget stays honest
+    if (!(postCount * 12 + 6 <= RAIL_MAX_QUADS)) fail(`${at}: the rail would need too many quads`);
+    // the floor under every cell the footprint overlaps: plain floor, no doorway, no ramp; the height may differ from cell to cell
+    const [cx0, cx1] = cellSpan(axis === 'x' ? lo : across[0], axis === 'x' ? hi : across[1], w), [cz0, cz1] = cellSpan(axis === 'x' ? across[0] : lo, axis === 'x' ? across[1] : hi, room.d);
+    const fx0 = axis === 'x' ? lo : across[0], fx1 = axis === 'x' ? hi : across[1], fz0 = axis === 'x' ? across[0] : lo, fz1 = axis === 'x' ? across[1] : hi;
+    const cellsUnder = []; // [along0, along1, floorY] of every overlapped cell
+    for (let z = cz0; z <= cz1; z++) for (let x = cx0; x <= cx1; x++) {
+      if (!(Math.min(fx1, (x + 1) * u) - Math.max(fx0, x * u) > EPS && Math.min(fz1, (z + 1) * u) - Math.max(fz0, z * u) > EPS)) continue;
+      if (room.plan[z][x] !== '.') fail(`${at}: fields "from", "to" and "thickness" cover a cell that is not floor (x=${x} z=${z}, plan symbol "${room.plan[z][x]}")`);
+      if (room.doorHeights.has(z * w + x)) fail(`${at}: fields "from" and "to" cover a doorway cell (x=${x} z=${z})`);
+      if (onRampCell(x, z)) fail(`${at}: fields "from" and "to" cover a ramp cell (x=${x} z=${z}); a stair rail stands on stairs or flat floor`);
+      cellsUnder.push([(axis === 'x' ? x : z) * u, (axis === 'x' ? x + 1 : z + 1) * u, room.platformHeights.get(z * w + x) ?? Math.fround(rawFloor(x, z))]);
+    }
+    if (!cellsUnder.length) fail(`${at}: fields "from", "to" and "thickness" cover no floor cell`);
+    const floorUnder = (a0, a1) => Math.min(...cellsUnder.filter((c) => Math.min(a1, c[1]) - Math.max(a0, c[0]) > EPS).map((c) => c[2])); // the lowest floor under an along range
+    const endPost = (atFrom) => (atFrom === (sF <= sT) ? [lo, lo + t] : [hi - t, hi]); // the along range of the post at the `from` / `to` end
+    const topF = floorUnder(...endPost(true)) + r.heightFrom, topT = floorUnder(...endPost(false)) + r.heightTo;
+    const topAt = (s) => topF + (topT - topF) * (s - sF) / (sT - sF);
+    const box = (a0, a1, b0, b1, y0, y1) => (axis === 'x' ? { x0: a0, x1: a1, z0: b0, z1: b1, y0, y1 } : { x0: b0, x1: b1, z0: a0, z1: a1, y0, y1 });
+    const posts = [];
+    for (let k = 0; k < postCount; k++) {
+      const a0 = k === 0 ? lo : k === postCount - 1 ? hi - t : lo + t / 2 + k * spacing - t / 2, a1 = k === 0 ? lo + t : k === postCount - 1 ? hi : a0 + t;
+      const y0 = floorUnder(a0, a1), y1 = Math.min(Math.max(topAt(a0), topAt(a1)) - t, Math.min(topAt(a0), topAt(a1)));
+      if (!(y1 - y0 >= 0.001 - EPS)) fail(`${at}: fields "heightFrom", "heightTo" and "thickness": post ${k} would be ${+(y1 - y0).toFixed(4)} m long (floor ${+y0.toFixed(4)}, bar underside ${+y1.toFixed(4)}); at least 0.001 m is needed`);
+      posts.push(box(a0, a1, across[0], across[1], y0, y1));
+    }
+    const lowTop = Math.min(topF, topT), highTop = Math.max(topF, topT), lowFloor = Math.min(...posts.map((p) => p.y0));
+    for (const [c0, c1, fy] of cellsUnder) { // the bar must clear every floor under it, not only the floor at the posts
+      const a0 = Math.max(c0, lo), a1 = Math.min(c1, hi), under = Math.min(topAt(a0), topAt(a1)) - t;
+      if (a1 - a0 > EPS && !(fy <= under + EPS)) fail(`${at}: fields "heightFrom" and "heightTo": the floor ${+fy.toFixed(4)} at ${axis} ${+a0.toFixed(3)}..${+a1.toFixed(3)} rises above the bar underside ${+under.toFixed(4)} between the posts`);
+    }
+    if (!(highTop <= room.ceiling - 0.001) || !(Number.isFinite(highTop))) fail(`${at}: fields "heightFrom" and "heightTo" reach the ceiling: the highest bar top ${+highTop.toFixed(4)} must stay 0.001 m under ceiling ${room.ceiling}`);
+    r.axis = axis; r.baseY = lowFloor; r.topY = highTop; r.barY = lowTop - t; r.postCount = postCount; r.topFrom = topF; r.topTo = topT;
+    r.bounds = box(lo, hi, across[0], across[1], lowFloor, highTop);
+    r.bar = { ...box(lo, hi, across[0], across[1], lowTop - t, highTop), slope: { axis, s0: sF, top0: topF, s1: sT, top1: topT, t } }; // the bar leans: its box is the envelope, `slope` the real shape
+    r.posts = posts;
+  };
+  const flatRail = (r, i) => {
     const at = `object ${fileIndex.railings[i]} (railing)`, u = room.unit, t = r.thickness;
     // work bounds first: sizes, direction and the plan limits are checked before any count or cell loop
     for (const f of ['height', 'thickness', 'postSpacing']) if (r[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${r[f]}`);
@@ -611,6 +691,10 @@ export function parseRoom(text) {
     r.bounds = box(lo, hi, across[0], across[1], baseY, topY);
     r.bar = box(lo, hi, across[0], across[1], barY, topY);
     r.posts = posts;
+  };
+  room.railings.forEach((r, i) => (r.sloped ? slopeRail(r, i) : flatRail(r, i)));
+  room.railings.forEach((r, i) => {
+    const at = `object ${fileIndex.railings[i]} (${r.sloped ? 'stairRailing' : 'railing'})`, posts = r.posts;
     // no overlap with an earlier railing or with a column's widest section (positive area only; touching is fine)
     for (let j = 0; j < i; j++) {
       const o = room.railings[j].bounds;
@@ -810,7 +894,13 @@ export function parseRoom(text) {
     o.bounds = { x0: o.x0 * u, x1: (o.x1 + 1) * u, z0: o.z0 * u, z1: (o.z1 + 1) * u };
     const bw = o.bounds.x1 - o.bounds.x0, bd = o.bounds.z1 - o.bounds.z0;
     if (!Number.isFinite(bw) || !Number.isFinite(bd) || !(bw >= 0.001 - E) || !(bd >= 0.001 - E) || !(u >= 0.001 - E)) fail(`${at}: fields "x" and "z" make a hole under 0.001 m across at these coordinates (${bw} x ${bd} m, cell ${u} m)`);
-    const floor = o.surface === 'floor', cells = [];
+    const floor = o.surface === 'floor', cells = [], edgeCells = [];
+    if (o.round) {
+      if (floor) fail(`${at}: field "round" is only for a ceiling hole (round floor holes are not made yet)`);
+      if (o.depth !== undefined) fail(`${at}: fields "round" and "depth" cannot be used together (a round light well is not made yet)`);
+      if (o.x1 - o.x0 + 1 < ROUND_MIN_CELLS || o.z1 - o.z0 + 1 < ROUND_MIN_CELLS) fail(`${at}: field "round" needs at least ${ROUND_MIN_CELLS} x ${ROUND_MIN_CELLS} cells, got ${o.x1 - o.x0 + 1} x ${o.z1 - o.z0 + 1}`);
+      o.ellipse = ellipseOf(o.bounds);
+    }
     // a floor hole needs one cell of the same plain floor all round it (the rim that the reveal stands on); a ceiling hole only its own cells
     const m = floor ? 1 : 0;
     let rimY = null;
@@ -824,7 +914,10 @@ export function parseRoom(text) {
         const fy = Math.fround(rawFloor(x, z));
         if (rimY === null) rimY = fy; else if (fy !== rimY) fail(`${at}: fields "x" and "z" cover floor of two heights (${+rimY.toFixed(4)} and ${+fy.toFixed(4)} at ${where}); a floor hole and its rim must be one flat height`);
       }
-      if (inside) cells.push(z * w + x);
+      if (inside) {
+        const kind = o.round ? cellVsEllipse(o.ellipse, x * u, (x + 1) * u, z * u, (z + 1) * u) : 'inside';
+        if (kind === 'inside') cells.push(z * w + x); else if (kind === 'edge') edgeCells.push(z * w + x);
+      }
     }
     if (floor) {
       if (!(Number.isFinite(rimY) && rimY >= 0) || (rimY !== 0 && !(rimY >= 0.001 - E))) fail(`${at}: fields "x" and "z": the floor round the hole is ${rimY} m high; it must be 0 or at least 0.001 m`);
@@ -857,6 +950,7 @@ export function parseRoom(text) {
     }
     const map = floor ? room.floorOpeningCells : room.ceilingOpeningCells;
     for (const k of cells) map.set(k, o);
+    for (const k of edgeCells) room.ceilingEdgeCells.set(k, o);
   });
   // spiral stairs: plain numbers first, then the floor under the footprint, the neighbours, and last the generated geometry (which checks its own work before it allocates)
   room.spiralStairs.forEach((s, i) => {
@@ -1030,10 +1124,55 @@ export function parseRoom(text) {
       if (baseY === null) baseY = fy; else if (Math.abs(fy - baseY) > 1e-9) fail(`${at}: the wall stands on floor of two heights (${+baseY.toFixed(4)} and ${+fy.toFixed(4)} at ${where}); it needs one flat floor`);
       (room.wallPathCells.get(k) ?? room.wallPathCells.set(k, []).get(k)).push(p);
     }
-    const topY = p.height === null ? room.ceiling : baseY + p.height;
+    const topY = p.height === null ? room.ceiling : baseY + Math.max(p.height, p.heightTo ?? 0); // a slanted top (K3): the envelope takes the higher end
     if (topY > room.ceiling + 1e-9) fail(`${at}: field "height": the top ${+topY.toFixed(4)} m is above the ceiling ${room.ceiling} m`);
     for (const [name, cam] of Object.entries(room.cameras)) if (cam.pos[1] > baseY && cam.pos[1] < topY && footprintContains(prep, cam.pos[0], cam.pos[2])) fail(`${at}: camera "${name}" is inside the wall`);
     Object.assign(p, { prep, baseY, topY });
+    if (p.heightTo !== undefined) p.slant = slantOf(p, baseY); // the line, its length and the two top heights
+  });
+  // rounded platforms (K7): an exact polygon on one flat floor, stored like a wall path for the solid test (baseY, topY, prep) and meshed and walked by its own code
+  const SLAB_ARC = 12; // segments per round corner
+  room.slabs.forEach((sl, i) => {
+    const at = `object ${fileIndex.slabs[i]} (roundPlatform)`, u = room.unit, EPSL = 1e-9;
+    if (![sl.x0, sl.x1, sl.z0, sl.z1].every(Number.isSafeInteger)) fail(`${at}: fields "x" and "z" must be whole cell numbers`);
+    if (sl.x0 < 1 || sl.z0 < 1 || sl.x1 > w - 2 || sl.z1 > room.d - 2) fail(`${at}: fields "x" and "z" must stay inside the plan, off the outermost cells (x ${sl.x0}..${sl.x1}, z ${sl.z0}..${sl.z1}, plan ${w} x ${room.d} cells)`);
+    const X0 = sl.x0 * u, X1 = (sl.x1 + 1) * u, Z0 = sl.z0 * u, Z1 = (sl.z1 + 1) * u, r = sl.radius;
+    if (!(X1 - X0 >= 0.001) || !(Z1 - Z0 >= 0.001)) fail(`${at}: fields "x" and "z" make a block under 0.001 m across`);
+    if (!(r >= 0.001) || r > Math.min(X1 - X0, Z1 - Z0) / 2 + EPSL) fail(`${at}: field "radius" must be from 0.001 m to half the shorter side (${+(Math.min(X1 - X0, Z1 - Z0) / 2).toFixed(4)} m), got ${r}`);
+    let baseY = null;
+    for (let z = sl.z0; z <= sl.z1; z++) for (let x = sl.x0; x <= sl.x1; x++) {
+      const k = z * w + x, where = `x=${x} z=${z}`;
+      if (room.plan[z][x] !== '.') fail(`${at}: fields "x" and "z" cover a cell that is not floor (${where}, plan symbol "${room.plan[z][x]}")`);
+      if (onRampCell(x, z)) fail(`${at}: fields "x" and "z" cover a ramp cell (${where})`);
+      if (room.floorOpeningCells.has(k) || room.ceilingOpeningCells.has(k) || room.ceilingEdgeCells.has(k)) fail(`${at}: fields "x" and "z" cover a floor or ceiling opening (${where})`);
+      if (room.doorHeights.has(k) || room.archCells.has(k)) fail(`${at}: fields "x" and "z" cover a doorway or arch cell (${where})`);
+      if (room.platformHeights.has(k)) fail(`${at}: fields "x" and "z" cover a platform or stairs cell (${where})`);
+      const fy = rawFloor(x, z);
+      if (baseY === null) baseY = fy; else if (Math.abs(fy - baseY) > 1e-9) fail(`${at}: fields "x" and "z" cover floor of two heights (${+baseY.toFixed(4)} and ${+fy.toFixed(4)} at ${where}); it needs one flat floor`);
+    }
+    const topY = sl.top;
+    if (!(topY - baseY >= 0.001) || !(topY <= room.ceiling - 0.001)) fail(`${at}: field "top" ${topY} must be at least 0.001 m above the floor ${+baseY.toFixed(4)} and 0.001 m under the ceiling ${room.ceiling}`);
+    // the polygon: the rectangle with the chosen corners cut by a quarter circle each
+    const pts = [], arc = (cx, cz, a0) => { for (let k = 0; k <= SLAB_ARC; k++) { const a = a0 + (Math.PI / 2) * (k / SLAB_ARC); pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); } };
+    const rd = (c) => sl.corners.includes(c);
+    if (rd('NW')) arc(X0 + r, Z0 + r, Math.PI); else pts.push([X0, Z0]);
+    if (rd('NE')) arc(X1 - r, Z0 + r, 1.5 * Math.PI); else pts.push([X1, Z0]);
+    if (rd('SE')) arc(X1 - r, Z1 - r, 0); else pts.push([X1, Z1]);
+    if (rd('SW')) arc(X0 + r, Z1 - r, 0.5 * Math.PI); else pts.push([X0, Z1]);
+    for (let k = pts.length - 1; k >= 0; k--) { const q = pts[(k + 1) % pts.length]; if (pts.length > 3 && Math.hypot(pts[k][0] - q[0], pts[k][1] - q[1]) < 1e-9) pts.splice(k, 1); } // a radius of half the short side makes neighbouring arcs meet: drop the repeated point
+    const prep = prepareLoops([pts]);
+    const bounds = { x0: X0, x1: X1, z0: Z0, z1: Z1 };
+    const over = (b) => Math.min(X1, b.x1) - Math.max(X0, b.x0) > EPSL && Math.min(Z1, b.z1) - Math.max(Z0, b.z0) > EPSL;
+    room.columns.forEach((cl, j) => { const half = columnMaxHalf(cl), [cx, cz] = cl.center; if (over({ x0: cx - half, x1: cx + half, z0: cz - half, z1: cz + half })) fail(`${at}: fields "x" and "z" meet column object ${fileIndex.columns[j]}`); });
+    room.railings.forEach((o, j) => { if (over(o.bounds)) fail(`${at}: fields "x" and "z" meet railing object ${fileIndex.railings[j]}`); });
+    room.ladders.forEach((o, j) => { if (over(o.bounds)) fail(`${at}: fields "x" and "z" meet ladder object ${fileIndex.ladders[j]}`); });
+    room.props.forEach((o, j) => { if (over(o.bounds)) fail(`${at}: fields "x" and "z" meet prop object ${fileIndex.props[j]}`); });
+    room.spiralStairs.forEach((o, j) => { if (over(o.bounds)) fail(`${at}: fields "x" and "z" meet spiral stair object ${fileIndex.spiralStairs[j]}`); });
+    room.wallPaths.forEach((o, j) => { if (over(o.prep.box)) fail(`${at}: fields "x" and "z" meet wall path object ${fileIndex.wallPaths[j]}`); });
+    for (let j = 0; j < i; j++) { const o = room.slabs[j]; if (Math.min(X1, (o.x1 + 1) * u) - Math.max(X0, o.x0 * u) > EPSL && Math.min(Z1, (o.z1 + 1) * u) - Math.max(Z0, o.z0 * u) > EPSL) fail(`${at}: fields "x" and "z" overlap roundPlatform object ${fileIndex.slabs[j]}`); }
+    for (const [name, cam] of Object.entries(room.cameras)) if (cam.pos[1] > baseY && cam.pos[1] < topY && footprintContains(prep, cam.pos[0], cam.pos[2])) fail(`${at}: camera "${name}" is inside the block`);
+    Object.assign(sl, { prep, baseY, topY, bounds, walkable: true });
+    for (const [cx, cz] of pathCells(prep, u)) { const k = cz * w + cx; (room.wallPathCells.get(k) ?? room.wallPathCells.set(k, []).get(k)).push(sl); }
   });
   if (!room.sources.length && !derived.length && room.ceilingOpeningCells.size === 0) fail('no light source (add an object of type "sun" or "opening", or a ceiling surfaceOpening)');
   // every "=" cell must belong to a declared opening object

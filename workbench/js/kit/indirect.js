@@ -4,6 +4,7 @@
 // bounceFalloff > 0 (item 2, method 1) switches to buildLocalIndirect below: a hit reads the light of the surface it hits, not the room mean.
 import { createSurfaceTracer } from './surface-trace.js';
 import { lampIrradiance } from './lamp-math.js';
+import { ceilingOpenAt } from '../round-hole.js';
 const RAYS = 40;
 const PASSES = 3; // pass k adds the mean light of pass k-1 to every hit surface: a cheap stand-in for further bounces
 const MAX_DIST = 14;
@@ -20,7 +21,7 @@ export function verticalBoundaryCrossing(room, from, to) {
   const cx = Math.floor((from[0] + t * (to[0] - from[0])) / u), cz = Math.floor((from[2] + t * (to[2] - from[2])) / u);
   if (cx < 0 || cz < 0 || cx >= room.w || cz >= room.d) return 'solid';
   const k = cz * room.w + cx;
-  if (by === H) return room.ceilingOpeningCells.has(k) ? 'sky' : 'solid';
+  if (by === H) return room.ceilingOpeningCells.has(k) || ceilingOpenAt(room, from[0] + t * (to[0] - from[0]), from[2] + t * (to[2] - from[2])) ? 'sky' : 'solid'; // K1: a round opening's edge cell is judged at the exact point
   const hole = room.floorOpeningCells.get(k);
   return !hole ? 'solid' : hole.bottomY === undefined ? 'void' : hole.bottomY < 0 ? null : 'solid'; // item 19: a shaft goes on below the floor plane
 }
@@ -155,7 +156,7 @@ export function makeRoomExit(room) {
     const t = Math.min(...hits.map((h) => h[0])), x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
     const skyThrough = (face) => {
       if (face === 'bottom') return false;
-      if (face === 'top') { const cx = Math.floor(x / u), cz = Math.floor(z / u); return cx >= 0 && cx < room.w && cz >= 0 && cz < room.d && room.ceilingOpeningCells.has(cz * room.w + cx); }
+      if (face === 'top') return ceilingOpenAt(room, x, z); // a whole opening cell, or the inside of a round opening's edge cell (K1)
       const along = face === 'N' || face === 'S' ? x : z;
       return openings.some((s) => s.wall === face && along >= s.from * u && along < s.to * u && y >= s.sill && y <= s.head); // to is exclusive
     };

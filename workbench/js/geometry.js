@@ -9,7 +9,8 @@ import { componentFinishes, paintComponents, isTile } from './component-finishes
 import { createWorld } from './move/world.js';
 import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
 import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
-import { footprintContains, capPoints } from './wall-path.js';
+import { footprintContains, capPoints, wallTopAt, slantTopAtS } from './wall-path.js';
+import { ceilingOpenAt, ellipsePolygon, squareMinusEllipse } from './round-hole.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
 
@@ -34,7 +35,7 @@ export function makeSolid(room) {
   for (const c of room.columns) for (const [cx, cz] of columnFootprintCells(c, u)) { const k = cz * w + cx; (columnsAt.get(k) ?? columnsAt.set(k, []).get(k)).push(c); }
   return (x, y, z) => {
     const cx = Math.floor(x / u), cz = Math.floor(z / u), inPlan = cx >= 0 && cz >= 0 && cx < w && cz < d;
-    if (y > H) return !(inPlan && room.ceilingOpeningCells.has(cz * w + cx)); // open above a skylight
+    if (y > H) return !(inPlan && (room.ceilingOpeningCells.has(cz * w + cx) || (room.ceilingEdgeCells.size > 0 && ceilingOpenAt(room, x, z)))); // open above a skylight (a round one: exact at its edge cells, K1)
     const hole = inPlan && room.floorOpeningCells.get(cz * w + cx); // no floor there: nothing is solid below it, unless it is a shaft with a bottom (item 19)
     if (hole && hole.bottomY !== undefined && y < hole.bottomY) return true;
     if (y < 0) return !hole;
@@ -52,13 +53,20 @@ export function makeSolid(room) {
       const ss = room.spiralCells.get(i); // a spiral stair: the real treads and core, not its cylinder
       const ps = room.propCells.get(i); // a prop: its real boxes (the slats of a grille, not its envelope)
       const wp = room.wallPathCells?.get(i); // a wall path (item 16): its exact footprint
-      if (wp !== undefined && wp.some((p) => y >= p.baseY && y <= p.topY && footprintContains(p.prep, x, z))) return true;
-      return (rs !== undefined && rs.some(inBox)) || (ls !== undefined && ls.some(inBox)) || (ss !== undefined && ss.some((s) => spiralContains(s, x, y, z))) || (ps !== undefined && ps.some(inBox));
+      if (wp !== undefined && wp.some((p) => y >= p.baseY && y <= wallTopAt(p, x, z) && footprintContains(p.prep, x, z))) return true;
+      return (rs !== undefined && rs.some((b) => (b.slope === undefined ? inBox(b) : slopeBarContains(b, x, y, z)))) || (ls !== undefined && ls.some(inBox)) || (ss !== undefined && ss.some((s) => spiralContains(s, x, y, z))) || (ps !== undefined && ps.some(inBox));
     }
     if (g === 1) { const aps = room.windowCells.get(i); return aps === undefined || !aps.some((a) => windowContains(a, x, y, z)); }
     return y < sill[i] || y > head[i];
   };
 }
+
+// the leaning bar of a stairRailing (K2): inside its envelope box and between the top line and the top line minus its thickness
+const slopeBarContains = (b, x, y, z) => {
+  if (!(x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1)) return false;
+  const s = b.slope, top = s.top0 + (s.top1 - s.top0) * ((s.axis === 'x' ? x : z) - s.s0) / (s.s1 - s.s0);
+  return y <= top && y >= top - s.t;
+};
 
 export function buildSurfaces(room, mat) {
   const u = room.unit, H = room.ceiling;
@@ -149,7 +157,10 @@ export function buildSurfaces(room, mat) {
         if (!room.floorOpeningCells.has(key)) quad([x0, y00, z0], [u, ay, 0], [0, by, u], [-ay * u / nl, u * u / nl, -by * u / nl], ramped ? FACE.ramp : FACE.floor); // item 17: a floor hole has no floor
         else { const bottom = room.floorOpeningCells.get(key).bottomY; if (bottom !== undefined) quad([x0, bottom, z0], [u, 0, 0], [0, 0, u], [0, 1, 0], FACE.floor); } // item 19: the bottom of a shaft
         const top = topAt(cx, cz), arch = room.archCells.get(key);
-        if (arch) archSoffit(arch, cx, cz); else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], room.doorHeights.has(key) ? FACE.soffit : FACE.ceiling); // item 17: a skylight has no ceiling
+        const edgeHole = room.ceilingEdgeCells.get(key); // K1: a round skylight cuts this cell: the ceiling is the cell minus the ellipse
+        if (arch) archSoffit(arch, cx, cz); else if (edgeHole) {
+          for (const piece of squareMinusEllipse(x0, x0 + u, z0, z0 + u, edgeHole.polygon ??= ellipsePolygon(edgeHole.ellipse))) for (let k = 1; k + 1 < piece.length; k++) flatTri([piece[0][0], top, piece[0][1]], [piece[k][0], top, piece[k][1]], [piece[k + 1][0], top, piece[k + 1][1]], [0, -1, 0], FACE.ceiling);
+        } else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], room.doorHeights.has(key) ? FACE.soffit : FACE.ceiling); // item 17: a skylight has no ceiling
         for (const [dx, dz] of dirs) {
           const nc = cellAt(room, cx + dx, cz + dz);
           if (nc === 'out') continue;
@@ -283,8 +294,20 @@ export function buildSurfaces(room, mat) {
   for (const r of room.railings) {
     marks.push([pos.length / 3, r, 'railing']);
     for (const p of r.posts) boxSides(p);
-    boxSides(r.bar);
     const bar = r.bar;
+    if (r.sloped) { // K2: the bar leans from one end to the other; two sides, two end caps, a top and an underside, all one piece
+      const sl = bar.slope, ax = sl.axis === 'x', a0 = ax ? bar.x0 : bar.z0, a1 = ax ? bar.x1 : bar.z1, L = a1 - a0, tA0 = sl.top0 + (sl.top1 - sl.top0) * (a0 - sl.s0) / (sl.s1 - sl.s0), tA1 = sl.top0 + (sl.top1 - sl.top0) * (a1 - sl.s0) / (sl.s1 - sl.s0), dy = tA1 - tA0, t = sl.t;
+      const along = ax ? [L, dy, 0] : [0, dy, L], acrossV = ax ? [0, 0, bar.z1 - bar.z0] : [bar.x1 - bar.x0, 0, 0];
+      const P = (a, y, c) => (ax ? [a, y, c] : [c, y, a]), c0 = ax ? bar.z0 : bar.x0, c1 = ax ? bar.z1 : bar.x1, nl = Math.hypot(dy, L), nt = ax ? [-dy / nl, L / nl, 0] : [0, L / nl, -dy / nl];
+      quad(P(a0, tA0 - t, c1), along, [0, t, 0], ax ? [0, 0, 1] : [1, 0, 0], FACE.railing);
+      quad(P(a0, tA0 - t, c0), along, [0, t, 0], ax ? [0, 0, -1] : [-1, 0, 0], FACE.railing);
+      quad(P(a0, tA0 - t, c0), acrossV, [0, t, 0], ax ? [-1, 0, 0] : [0, 0, -1], FACE.railing);
+      quad(P(a1, tA1 - t, c0), acrossV, [0, t, 0], ax ? [1, 0, 0] : [0, 0, 1], FACE.railing);
+      quad(P(a0, tA0, c0), along, acrossV, nt, FACE.railing);
+      quad(P(a0, tA0 - t, c0), along, acrossV, nt.map((v) => -v), FACE.railing);
+      continue;
+    }
+    boxSides(r.bar);
     quad([bar.x0, bar.y1, bar.z0], [bar.x1 - bar.x0, 0, 0], [0, 0, bar.z1 - bar.z0], [0, 1, 0], FACE.railing);
     for (let k = 0; k + 1 < r.posts.length; k++) { // the open underside between two posts
       const a = r.posts[k], b = r.posts[k + 1], x0 = r.axis === 'x' ? a.x1 : bar.x0, x1 = r.axis === 'x' ? b.x0 : bar.x1, z0 = r.axis === 'x' ? bar.z0 : a.z1, z1 = r.axis === 'x' ? bar.z1 : b.z0;
@@ -392,12 +415,14 @@ export function buildSurfaces(room, mat) {
   // crease. Tiles run along the centre line (a ring has a whole number of them round, so its seam matches).
   for (const p of room.wallPaths ?? []) {
     const o = p.prep.o, y0 = p.baseY, y1 = p.topY, ts = mat.tileSize, m = o.line.length;
+    const sl = p.slant; // K3: a slanted top: every column has its own top (by its distance along the line), the rows are counted for the higher end
+    const topOfS = (sAt) => (sl === undefined ? y1 : slantTopAtS(sl, sAt)), topOfP = (P) => (sl === undefined ? y1 : slantTopAtS(sl, (P[0] - sl.x0) * sl.dx + (P[1] - sl.z0) * sl.dz));
     const rows = Math.max(1, Math.ceil((y1 - y0) / STEP));
     const tiles = o.closed ? Math.max(1, Math.round(o.total / ts)) : 0;
     const uOf = (sAt) => (o.closed ? (sAt / o.total) * tiles : sAt / ts);
     const leftOf = (d) => [d[1], -d[0]];
     const wallStrip = (cols) => { // cols: { P: [x, z], n: [nx, nz], s, cut } in order; a column with cut starts a new strip at the same place
-      const grid = cols.map((c) => { const out = []; for (let j = 0; j <= rows; j++) { const y = y0 + ((y1 - y0) * j) / rows; out.push(vert([c.P[0], y, c.P[1]], [c.n[0], 0, c.n[1]], mat.wall, [uOf(c.s), y / ts], FACE.wall)); } return out; });
+      const grid = cols.map((c) => { const out = []; const yt = topOfS(c.s); for (let j = 0; j <= rows; j++) { const y = y0 + ((yt - y0) * j) / rows; out.push(vert([c.P[0], y, c.P[1]], [c.n[0], 0, c.n[1]], mat.wall, [uOf(c.s), y / ts], FACE.wall)); } return out; });
       for (let i = 0; i + 1 < cols.length; i++) {
         if (cols[i + 1].cut) continue;
         const n = normalize([cols[i].n[0] + cols[i + 1].n[0], 0, cols[i].n[1] + cols[i + 1].n[1]]);
@@ -430,15 +455,32 @@ export function buildSurfaces(room, mat) {
       });
       wallStrip(cols);
     }
-    if (y1 < H - 1e-6) { // the top: quads between the two offsets, fans over round caps
-      const up = [0, 1, 0], tv = (P) => vert([P[0], y1, P[1]], up, mat.floor, tileUV(P[0], y1, P[1], 1, ts), FACE.floor);
+    if (Math.min(topOfS(0), topOfS(o.total), y1) < H - 1e-6) { // the top: quads between the two offsets, fans over round caps
+      const sn = sl === undefined ? 0 : (sl.top1 - sl.top0) / sl.L, nl = Math.hypot(sn, 1), up = sl === undefined ? [0, 1, 0] : [-sn * sl.dx / nl, 1 / nl, -sn * sl.dz / nl];
+      const tv = (P) => { const yP = topOfP(P); return vert([P[0], yP, P[1]], up, mat.floor, tileUV(P[0], yP, P[1], 1, ts), FACE.floor); };
       const L = o.lefts.map(tv), R = o.rights.map(tv);
       for (let i = 0; i < (o.closed ? m : m - 1); i++) { const j = (i + 1) % m; tri(L[i], R[i], L[j], up); tri(L[j], R[i], R[j], up); }
       if (p.caps === 'round') for (const [list, centre] of [[caps.end, o.line[m - 1].p], [caps.start, o.line[0].p]]) {
-        const c = tv(centre), ring = list.map(tv);
-        for (let k = 0; k + 1 < ring.length; k++) tri(c, ring[k], ring[k + 1], up);
+        const flat = [0, 1, 0], tvF = (P) => { const yP = topOfP(P); return vert([P[0], yP, P[1]], flat, mat.floor, tileUV(P[0], yP, P[1], 1, ts), FACE.floor); }; // the cap lies beyond the end: its height is the end's, so it is level
+        const c = tvF(centre), ring = list.map(tvF);
+        for (let k = 0; k + 1 < ring.length; k++) tri(c, ring[k], ring[k + 1], flat);
       }
     }
+  }
+  // Rounded platforms (K7): the side wall round the polygon (class `riser`, smooth along an arc, a crease at a corner that turns by more than about 20 degrees) and the top (class `floor`).
+  for (const sl of room.slabs ?? []) {
+    const loop = sl.prep.loops[0], ns = sl.prep.edgeNormals[0], m = loop.length, y0 = sl.baseY, y1 = sl.topY, ts = mat.tileSize, rows = Math.max(1, Math.ceil((y1 - y0) / STEP));
+    const S = [0];
+    for (let k = 0; k < m; k++) { const b = loop[(k + 1) % m]; S.push(S[k] + Math.hypot(b[0] - loop[k][0], b[1] - loop[k][1])); }
+    const blend = (n, o) => { const d = n[0] * o[0] + n[1] * o[1]; if (d <= 0.94) return n; const v = [n[0] + o[0], n[1] + o[1]], l = Math.hypot(v[0], v[1]); return [v[0] / l, v[1] / l]; };
+    const column = (P, nn, sAt) => { const out = []; for (let j = 0; j <= rows; j++) { const y = y0 + ((y1 - y0) * j) / rows; out.push(vert([P[0], y, P[1]], [nn[0], 0, nn[1]], mat.wall, [sAt / ts, y / ts], FACE.riser)); } return out; };
+    for (let k = 0; k < m; k++) {
+      const n = ns[k], ca = column(loop[k], blend(n, ns[(k - 1 + m) % m]), S[k]), cb = column(loop[(k + 1) % m], blend(n, ns[(k + 1) % m]), S[k + 1]), nv = [n[0], 0, n[1]];
+      for (let j = 0; j < rows; j++) { tri(ca[j], cb[j], ca[j + 1], nv); tri(cb[j], cb[j + 1], ca[j + 1], nv); }
+    }
+    const up = [0, 1, 0], tv = (P) => vert([P[0], y1, P[1]], up, mat.floor, tileUV(P[0], y1, P[1], 1, ts), FACE.floor);
+    const c = tv([loop.reduce((a, p) => a + p[0], 0) / m, loop.reduce((a, p) => a + p[1], 0) / m]), ring = loop.map(tv);
+    for (let k = 0; k < m; k++) tri(c, ring[k], ring[(k + 1) % m], up);
   }
   // part: for each vertex, the index in marks of the component it belongs to, -1 for none (the sun mask tells its own boxes' objects by it)
   const part = new Array(pos.length / 3).fill(-1);

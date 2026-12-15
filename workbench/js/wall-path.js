@@ -113,6 +113,10 @@ export function footprint(path) {
 // a prepared path for the queries: loops, bounding box, top and bottom
 export function preparePath(path) {
   const { o, loops } = footprint(path);
+  return prepareLoops(loops, o);
+}
+// the same for any footprint given as closed loops (K7: the rounded platform has no centre line, so o is null)
+export function prepareLoops(loops, o = null) {
   const all = loops.flat();
   const box = { x0: Math.min(...all.map((p) => p[0])), x1: Math.max(...all.map((p) => p[0])), z0: Math.min(...all.map((p) => p[1])), z1: Math.max(...all.map((p) => p[1])) };
   const prep = { o, loops, box };
@@ -262,4 +266,17 @@ export function footprintProblem(prep) {
     if (!inA(B[0]) && !inB(A[0])) return 'the two faces of the ring do not nest';
   }
   return null;
+}
+
+// K3: a straight wall whose top slants from height at the first point to heightTo at the last (the check in room.js allows only two points, no bulge).
+// slant = { x0, z0, dx, dz (unit), L, top0, top1 } with absolute top heights; s is the distance along the line, clamped to 0..L (the caps keep the end heights).
+export function slantOf(p, baseY) {
+  const [a, b] = p.points, L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return { x0: a[0], z0: a[1], dx: (b[0] - a[0]) / L, dz: (b[1] - a[1]) / L, L, top0: baseY + p.height, top1: baseY + p.heightTo };
+}
+export const slantTopAtS = (sl, s) => sl.top0 + (sl.top1 - sl.top0) * Math.max(0, Math.min(1, s / sl.L));
+// the top of a wall path above (x, z): its slanted top, or topY for an ordinary wall
+export function wallTopAt(p, x, z) {
+  const sl = p.slant;
+  return sl === undefined ? p.topY : slantTopAtS(sl, (x - sl.x0) * sl.dx + (z - sl.z0) * sl.dz);
 }

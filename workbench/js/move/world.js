@@ -2,7 +2,7 @@
 // Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `platform` blocks (exact metres) and `ramp` cells (a platform never covers or touches a ramp).
 import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
 import { archClearSpan } from '../door-profile.js';
-import { pathContact } from '../wall-path.js';
+import { pathContact, footprintContains } from '../wall-path.js';
 import { waterLevelAt as levelAt } from '../room.js';
 
 const DIRS = new Set(['N', 'E', 'S', 'W']);
@@ -32,7 +32,10 @@ export function createWorld(room) {
   const waterLevelAt = (x, z) => levelAt(room, x, z);
   const groundHeight = (x, z) => {
     const cx = Math.floor(x / u), cz = Math.floor(z / u);
-    return isFloor(cx, cz) ? cellHeight(cx, cz, x, z) : Infinity;
+    if (!isFloor(cx, cz)) return Infinity;
+    let h = cellHeight(cx, cz, x, z);
+    for (const s of room.wallPathCells?.get(cz * w + cx) ?? []) if (s.walkable && footprintContains(s.prep, x, z)) h = Math.max(h, s.topY); // K7: the top of a rounded platform is floor
+    return h;
   };
 
   const closest = (cx, cz, x, z) => [Math.max(cx * u, Math.min((cx + 1) * u, x)), Math.max(cz * u, Math.min((cz + 1) * u, z))];
@@ -130,13 +133,14 @@ export function createWorld(room) {
   }
   // Contact of the circle with a wall path (item 16): its exact footprint, solid from its floor to its top. bodyHeight 0: a pure floor-plan query.
   function wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) {
+    if (p.walkable && feetY + climb >= p.topY) return null; // K7: a block the body can step onto does not push it away; groundHeight lifts it onto the top
     if (bodyHeight > 0) {
       const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       if (feetY >= p.topY || Math.max(feetY, supportY) + bodyHeight <= p.baseY) return null;
     }
     return pathContact(p.prep, x, z, radius);
   }
-  const wallPaths = room.wallPaths ?? [];
+  const wallPaths = [...(room.wallPaths ?? []), ...(room.slabs ?? [])]; // K7: rounded platforms block like wall paths, except where a body can step onto them
   const holeHit = (o, x, z, radius) => rectContact(x, z, radius, o.bounds.x0, o.bounds.z0, o.bounds.x1, o.bounds.z1);
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
