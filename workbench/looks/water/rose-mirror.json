@@ -1,0 +1,1 @@
+{"tint": [0.47, 0.39, 0.48], "absorption": 20.0, "reflection": 0.75, "f0": 0.25, "tintWeight": 0.85, "reflectionScale": 0.25, "rippleScale": 2.6, "rippleSpeed": 0.5, "rippleAmp": 0.085, "distort": 0.18, "glint": 0.02, "glintSize": 160, "distortFalloff": 0.05, "rippleStyle": "warped"}
