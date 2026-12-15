@@ -8,9 +8,35 @@ const isBox = (c) => c.shape === 'square';
 export const columnTop = (c) => c.baseY + c.height;
 export const columnMaxHalf = (c) => Math.max(c.baseSize, c.topSize) / 2;
 
+// K4: the half size of a flared funnel as [t, half] (t 0..1 up the height): half = base + (top - base) * t^flare, in segments whose chord is within 0.005 m of the curve
+const flareCache = new WeakMap();
+export function flareProfile(c) {
+  let p = flareCache.get(c);
+  if (p) return p;
+  const h0 = c.baseSize / 2, h1 = c.topSize / 2, f = (t) => h0 + (h1 - h0) * t ** c.flare;
+  let n = Math.max(8, Math.ceil(Math.hypot(h1 - h0, c.height) / 0.25));
+  if (n > 4096) throw new RangeError('flare profile exceeds tessellation bounds');
+  for (;;) {
+    let e = 0;
+    for (let i = 0; i < n; i++) for (let k = 1; k < 5; k++) { const t = (i + k / 5) / n; e = Math.max(e, Math.abs(f(t) - f(i / n) - ((f((i + 1) / n) - f(i / n)) * k) / 5)); }
+    if (e <= 0.005) break;
+    n = Math.ceil(n * 1.25);
+    if (n > 4096) throw new RangeError('flare profile exceeds tessellation bounds');
+  }
+  p = Array.from({ length: n + 1 }, (_, i) => [i / n, f(i / n)]);
+  flareCache.set(c, p);
+  return p;
+}
+
 // half size (radius, or half the side) at the world height y; clamped to the column's own height range
 export function columnHalfSizeAt(c, y) {
   const t = Math.max(0, Math.min(1, (y - c.baseY) / c.height));
+  if (c.flare > 1) { // K4: the radius follows the sampled flare polyline (the mesh draws its rings from the same one)
+    const p = flareProfile(c);
+    let lo = 0, hi = p.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (p[mid][0] <= t) lo = mid; else hi = mid; }
+    return p[lo][1] + ((p[hi][1] - p[lo][1]) * (t - p[lo][0])) / (p[hi][0] - p[lo][0]);
+  }
   return (c.baseSize + (c.topSize - c.baseSize) * t) / 2;
 }
 

@@ -5,12 +5,13 @@
 import { parseFog } from './kit/fog.js';
 import { roomLamp, roomLampProblem } from './kit/lamp-math.js';
 import { createWorld } from './move/world.js';
-import { columnFootprintCells, columnMaxHalf, columnsOverlap } from './column.js';
+import { columnFootprintCells, columnMaxHalf, columnsOverlap, flareProfile } from './column.js';
 import { mouthKey } from './window-row.js';
 import { makeArchProfile } from './door-profile.js';
 import { buildSpiral } from './spiral-stair.js';
 import { ellipseOf, cellVsEllipse, ROUND_MIN_CELLS } from './round-hole.js';
 import { slantOf, prepareLoops } from './wall-path.js';
+import { makeVaultProfile, vaultMinOver } from './vault.js';
 import { preparePath, pathShape, pathCells, footprintContains, footprintProblem, pathSampleCount, MAX_TURN, ARC_TURN, MAX_SAMPLES } from './wall-path.js';
 
 const WALLS = ['N', 'E', 'S', 'W'];
@@ -90,8 +91,8 @@ export const OBJECTS = {
   // round and square: topSize equals baseSize. funnel: topSize is larger than baseSize. It stands on flat floor and nothing else.
   column: {
     store: 'columns',
-    fields: { finish: { kind: 'name', default: null, format: 2 }, center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true } },
-    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
+    fields: { finish: { kind: 'name', default: null, format: 2 }, center: { kind: 'vec2', required: true }, shape: { kind: 'columnShape', required: true }, baseSize: { kind: 'positive', required: true }, topSize: { kind: 'positive', required: true }, height: { kind: 'positive', required: true }, flare: { kind: 'number', default: null, format: 2 } },
+    build: (o) => ({ ...(o.finish ? { finish: o.finish } : null), ...(o.flare !== null ? { flare: o.flare } : null), center: o.center, shape: o.shape, baseSize: o.baseSize, topSize: o.topSize, height: o.height, baseY: 0 }),
   },
   // A straight open railing (pictures: iron rails along stairs, balconies and pool edges): a top bar on square posts. `from` and `to` are the two
   // outer end faces [x, z] in metres and must differ in exactly one coordinate (the rail runs along x or along z). height is above the local
@@ -236,9 +237,35 @@ export const OBJECTS = {
     fields: { x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, top: { kind: 'positive', required: true }, radius: { kind: 'positive', required: true }, corners: { kind: 'cornerList', default: null } },
     build: (o) => ({ x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], top: o.top, radius: o.radius, corners: o.corners ?? ['NE', 'SE', 'SW', 'NW'] }),
   },
+  // Format 2, K5: a small round object standing on flat floor. kind "ball" (a sphere of radius `radius`), "pot" (a flower pot, wider at the top: top radius `radius`, `height` default 1.2 x radius, bottom 0.7 x radius,
+  // a flat soil top), "ring" (a life ring lying flat: outer radius `radius`, tube radius `tube` default a quarter of it). `lift` raises it off the floor (floating). A ball or pot blocks the body like a post;
+  // a ring is low enough to step over. Light and shadow read the same footprint as a cylinder.
+  roundProp: {
+    store: 'roundProps',
+    format: 2,
+    fields: { finish: { kind: 'name', default: null }, kind: { kind: 'roundPropKind', required: true }, center: { kind: 'vec2', required: true }, radius: { kind: 'positive', required: true }, height: { kind: 'positive', default: null }, tube: { kind: 'positive', default: null }, lift: { kind: 'number', default: 0 } },
+    build: (o) => ({ ...o }),
+  },
+  // Format 2, K6: a pipe that sticks out of a wall at height `y` (its axis), with an optional stream of water (`fall`, default on) falling from its end to the floor. `cell` is the floor cell beside the wall and `side` the wall
+  // it leans on; the pipe comes out of the middle of that cell's edge, `length` m (default 0.6) into the room. The stream is a plain thin column (no water simulation), radius `stream` (default 0.4 x pipe radius).
+  wallPipe: {
+    store: 'pipes',
+    format: 2,
+    fields: { finish: { kind: 'name', default: null }, side: { kind: 'wall', required: true }, cell: { kind: 'cell', required: true }, y: { kind: 'positive', required: true }, radius: { kind: 'positive', required: true }, length: { kind: 'positive', default: null }, fall: { kind: 'boolean', default: true }, stream: { kind: 'positive', default: null } },
+    build: (o) => ({ ...o }),
+  },
+  // Format 2, K4: a vault ceiling. Inside the cell rectangle `x` `z` the ceiling drops from room.ceiling to a fixed profile that does not change along one axis. `profile`: "slope" (straight),
+  // "cove" (a quarter ellipse, nearly vertical at the low edge, level where it meets the ceiling), "barrel" (a half ellipse, highest in the middle). `spring` is the ceiling height at the low edge (under room.ceiling);
+  // `side` (N E S W) is where the low edge is, for a cove or a slope; `axis` ("x" or "z") is the direction a barrel runs along. Everything inside must stay under the ceiling; no skylight, no column.
+  vault: {
+    store: 'vaults',
+    format: 2,
+    fields: { finish: { kind: 'name', default: null }, x: { kind: 'range', required: true }, z: { kind: 'range', required: true }, profile: { kind: 'vaultProfile', required: true }, spring: { kind: 'positive', required: true }, side: { kind: 'wall', default: null }, axis: { kind: 'vaultAxis', default: null } },
+    build: (o) => ({ x0: o.x[0], x1: o.x[1], z0: o.z[0], z1: o.z[1], profile: o.profile, spring: o.spring, side: o.side, axis: o.axis, finish: o.finish }),
+  },
   windowRow: {
     store: 'windowRows',
-    fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null } },
+    fields: { cell: { kind: 'cell', required: true }, side: { kind: 'wall', required: true }, mode: { kind: 'windowMode', required: true }, count: { kind: 'int', required: true }, width: { kind: 'positive', required: true }, gap: { kind: 'number', default: 0 }, sill: { kind: 'number', required: true }, head: { kind: 'positive', required: true }, depth: { kind: 'positive', default: null }, slant: { kind: 'number', default: 0, format: 2 } },
     build: (o) => ({ ...o }),
   },
 };
@@ -266,12 +293,15 @@ const CHECK = {
   capKind: (v) => v === 'flat' || v === 'round',
   cornerList: (v) => Array.isArray(v) && v.length >= 1 && v.length <= 4 && new Set(v).size === v.length && v.every((c) => ['NE', 'SE', 'SW', 'NW'].includes(c)),
   propKind: (v) => v === 'block' || v === 'grille',
+  vaultProfile: (v) => v === 'barrel' || v === 'cove' || v === 'slope',
+  vaultAxis: (v) => v === 'x' || v === 'z',
+  roundPropKind: (v) => v === 'ball' || v === 'pot' || v === 'ring',
   range: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] <= v[1],
   wall: (v) => WALLS.includes(v),
   format: (v) => v === 1 || v === 2,
   classes: (v) => Array.isArray(v) && v.length > 0 && v.every((n) => FACE_NAMES.includes(n)),
 };
-const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', points: 'a list of 2 to 256 points [x, z]', numbers: 'a list of numbers', capKind: 'one of "flat", "round"', cornerList: 'a list of different corners from "NE", "SE", "SW", "NW"', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
+const EXPECT = { string: 'a non-empty string', name: 'a non-empty string', number: 'a finite number', positive: 'a number above 0', int: 'an integer', cell: 'a list [x, z] of 2 integers', vec2: 'a list [x, z] of 2 numbers', vec3: 'a list of 3 numbers', windowMode: 'one of "through", "niche"', columnShape: 'one of "round", "square", "funnel"', range: 'a list [a, b] of 2 integers with a <= b', wall: 'one of "N", "E", "S", "W"', surfaceKind: 'one of "ceiling", "floor"', spiralDirection: 'one of "CW", "CCW"', propKind: 'one of "block", "grille"', format: '1 or 2', lampKind: 'one of "point", "rect"', colour: 'a list of 3 numbers from 0 to 1', lampSize: 'a list of 1 or 2 numbers', boolean: 'true or false', points: 'a list of 2 to 256 points [x, z]', numbers: 'a list of numbers', capKind: 'one of "flat", "round"', cornerList: 'a list of different corners from "NE", "SE", "SW", "NW"', roundPropKind: '"ball", "pot" or "ring"', vaultProfile: '"barrel", "cove" or "slope"', vaultAxis: '"x" or "z"', classes: `a non-empty list of face classes (${FACE_NAMES.join(', ')})` };
 
 export function parseRoom(text) {
   let src;
@@ -280,7 +310,7 @@ export function parseRoom(text) {
   const name = typeof src.id === 'string' && src.id ? src.id : '(no id)';
   const fail = (msg) => { throw new Error(`room "${name}": ${msg}`); };
 
-  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), wallPaths: [], wallPathCells: new Map(), slabs: [], ceilingOpeningCells: new Map(), ceilingEdgeCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
+  const room = { format: 1, lamps: [], ports: [], finishRules: [], waterObjects: [], waterBodies: null, waterGrid: null, fog: null, id: null, note: '', ref: null, unit: 1, ceiling: 4, waterLevel: 0, floorStep: 0.15, sources: [], cameras: {}, plan: [], floor: null, ramps: [], platforms: [], stairs: [], platformHeights: new Map(), doorways: [], arches: [], archCells: new Map(), columns: [], railings: [], railingCells: new Map(), ladders: [], ladderCells: new Map(), surfaceOpenings: [], spiralStairs: [], spiralCells: new Map(), props: [], propCells: new Map(), wallPaths: [], wallPathCells: new Map(), slabs: [], roundProps: [], pipes: [], vaults: [], vaultCells: new Map(), ceilingOpeningCells: new Map(), ceilingEdgeCells: new Map(), floorOpeningCells: new Map(), windowRows: [], windowApertures: [], windowCells: new Map(), windowMouths: new Map(), doorHeights: new Map() };
 
   for (const key of Object.keys(src)) {
     if (key !== 'grids' && key !== 'objects' && key !== 'fog' && !(key in SCALARS)) fail(`unknown top-level key "${key}"`);
@@ -327,7 +357,7 @@ export function parseRoom(text) {
 
   // objects
   // fileIndex[store][n] = index in the file's `objects` list of the n-th stored object: later rules name the object as the file does
-  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [], wallPaths: [], slabs: [] };
+  const fileIndex = { ports: [], doorways: [], ramps: [], platforms: [], stairs: [], columns: [], railings: [], ladders: [], surfaceOpenings: [], spiralStairs: [], props: [], windowRows: [], wallPaths: [], slabs: [], roundProps: [], pipes: [], vaults: [] };
   if (src.objects !== undefined && !Array.isArray(src.objects)) fail('key "objects" must be an array');
   (src.objects || []).forEach((o, i) => {
     const at = `object ${i}`;
@@ -570,6 +600,11 @@ export function parseRoom(text) {
   room.columns.forEach((c, i) => {
     const at = `object ${fileIndex.columns[i]} (column)`;
     if (c.shape === 'funnel' ? !(c.topSize > c.baseSize) : c.topSize !== c.baseSize) fail(`${at}: field "topSize" must ${c.shape === 'funnel' ? 'exceed baseSize for a funnel' : `equal baseSize for a ${c.shape} column`} (baseSize ${c.baseSize}, topSize ${c.topSize})`);
+    if (c.flare !== undefined) { // K4: the exponent of a funnel's radius curve
+      if (!Number.isFinite(c.flare) || c.flare < 1) fail(`${at}: field "flare" must be a number of at least 1, got ${c.flare}`);
+      if (c.shape !== 'funnel') fail(`${at}: field "flare" is only for a funnel column`);
+      if (c.flare > 1) { try { flareProfile(c); } catch (e) { fail(`${at}: field "flare": ${e.message}`); } }
+    }
     // work bounds first: huge or tiny numbers must not reach the cell enumeration
     for (const f of ['baseSize', 'topSize', 'height']) if (c[f] < 0.001) fail(`${at}: field "${f}" must be at least 0.001 m, got ${c[f]}`);
     const half = columnMaxHalf(c);
@@ -818,6 +853,7 @@ export function parseRoom(text) {
     if (row.mode === 'through' && row.depth !== null) fail(`${at}: field "depth" is for a niche; a through opening runs through the whole wall`);
     if (row.mode === 'niche' && row.depth === null) fail(`${at}: field "depth" is necessary for a niche`);
     if (row.mode === 'niche' && row.depth < 0.001) fail(`${at}: field "depth" must be at least 0.001 m, got ${row.depth}`);
+    if (row.slant !== 0 && (row.mode !== 'niche' || !(row.slant > 0) || !(2 * row.slant <= row.width - 0.001))) fail(`${at}: field "slant" (K8) is for a niche, above 0 and under half of "width" (${row.width} m), got ${row.slant}`);
     if (!Number.isSafeInteger(row.cell[0]) || !Number.isSafeInteger(row.cell[1]) || !inPlan(row.cell[0], row.cell[1])) fail(`${at}: field "cell" lies outside the plan`);
     const span = row.count * wc + (row.count - 1) * gc;
     const [ix, iz, ax, az] = WIN[row.side];
@@ -855,7 +891,7 @@ export function parseRoom(text) {
       const e0 = [row.cell[0] + ax * k, row.cell[1] + az * k];
       const range = (e, i, a, span) => (a === 1 ? [e * u, (e + span) * u] : i === 1 ? [e * u, e * u + depth] : [(e + 1) * u - depth, (e + 1) * u]);
       const [x0, x1] = range(e0[0], ix, ax, wc), [z0, z1] = range(e0[1], iz, az, wc);
-      const ap = { mode: row.mode, side: row.side, x0, x1, z0, z1, sill: row.sill, head: row.head, inward: [ix, iz], across: [ax, az], cells: [], water: null, near: [], far: [], exterior, obj: fileIndex.windowRows[i] };
+      const ap = { slant: row.slant, mode: row.mode, side: row.side, x0, x1, z0, z1, sill: row.sill, head: row.head, inward: [ix, iz], across: [ax, az], cells: [], water: null, near: [], far: [], exterior, obj: fileIndex.windowRows[i] };
       for (let a = 0; a < wc; a++) {
         ap.near.push([e0[0] + ax * a - ix, e0[1] + az * a - iz]);
         if (row.mode === 'through' && exitFloor) ap.far.push([e0[0] + ax * a + ix * run, e0[1] + az * a + iz * run]);
@@ -1174,6 +1210,79 @@ export function parseRoom(text) {
     Object.assign(sl, { prep, baseY, topY, bounds, walkable: true });
     for (const [cx, cz] of pathCells(prep, u)) { const k = cz * w + cx; (room.wallPathCells.get(k) ?? room.wallPathCells.set(k, []).get(k)).push(sl); }
   });
+  // K5 (roundProp) and K6 (wallPipe): small solids with a plan footprint of their own. Each becomes a prism (polygon footprint, y range) that collision, light and shadow read like a wall path.
+  const EPR = 1e-9;
+  const flatFloorUnder = (at, x0, x1, z0, z1, f) => { // the one flat plain floor under a rectangle (metres); returns its height
+    if (!(x0 >= 0 && z0 >= 0 && x1 <= w * room.unit && z1 <= room.d * room.unit)) fail(`${at}: ${f} reach outside the plan`);
+    const [cx0, cx1] = cellSpan(x0, x1, w), [cz0, cz1] = cellSpan(z0, z1, room.d);
+    let baseY = null;
+    for (let z = cz0; z <= cz1; z++) for (let x = cx0; x <= cx1; x++) {
+      const u = room.unit;
+      if (!(Math.min(x1, (x + 1) * u) - Math.max(x0, x * u) > EPR && Math.min(z1, (z + 1) * u) - Math.max(z0, z * u) > EPR)) continue;
+      const k = z * w + x, where = `x=${x} z=${z}`;
+      if (room.plan[z][x] !== '.') fail(`${at}: ${f} cover a cell that is not floor (${where}, plan symbol "${room.plan[z][x]}")`);
+      if (onRampCell(x, z)) fail(`${at}: ${f} cover a ramp cell (${where})`);
+      if (room.floorOpeningCells.has(k) || room.ceilingOpeningCells.has(k) || room.ceilingEdgeCells.has(k)) fail(`${at}: ${f} cover a floor or ceiling opening (${where})`);
+      if (room.doorHeights.has(k) || room.archCells.has(k) || room.platformHeights.has(k)) fail(`${at}: ${f} cover a doorway, arch, platform or stairs cell (${where})`);
+      const fy = rawFloor(x, z);
+      if (baseY === null) baseY = fy; else if (Math.abs(fy - baseY) > 1e-9) fail(`${at}: ${f} cover floor of two heights (${+baseY.toFixed(4)} and ${+fy.toFixed(4)} at ${where}); it needs one flat floor`);
+    }
+    if (baseY === null) fail(`${at}: ${f} cover no floor cell`);
+    return baseY;
+  };
+  const prismOver = (at, f, bb, prep, self) => { // no overlap of the footprint's box with another component, and no camera inside it
+    const over = (b) => Math.min(bb.x1, b.x1) - Math.max(bb.x0, b.x0) > EPR && Math.min(bb.z1, b.z1) - Math.max(bb.z0, b.z0) > EPR;
+    room.columns.forEach((cl, j) => { const half = columnMaxHalf(cl), [cx, cz] = cl.center; if (over({ x0: cx - half, x1: cx + half, z0: cz - half, z1: cz + half })) fail(`${at}: ${f} meet column object ${fileIndex.columns[j]}`); });
+    for (const [list, name] of [[room.railings, 'railings'], [room.ladders, 'ladders'], [room.props, 'props'], [room.spiralStairs, 'spiralStairs']]) list.forEach((o, j) => { if (over(o.bounds)) fail(`${at}: ${f} meet ${name === 'railings' ? 'railing' : name === 'ladders' ? 'ladder' : name === 'props' ? 'prop' : 'spiral stair'} object ${fileIndex[name][j]}`); });
+    room.wallPaths.forEach((o, j) => { if (over(o.prep.box)) fail(`${at}: ${f} meet wall path object ${fileIndex.wallPaths[j]}`); });
+    room.slabs.forEach((o, j) => { if (over(o.bounds)) fail(`${at}: ${f} meet roundPlatform object ${fileIndex.slabs[j]}`); });
+    for (const o of [...room.roundProps, ...room.pipes]) if (o !== self && o.bounds && over(o.bounds)) fail(`${at}: ${f} overlap another roundProp or wallPipe`);
+    for (const [name, cam] of Object.entries(room.cameras)) if (cam.pos[1] > self.baseY && cam.pos[1] < self.topY && footprintContains(prep, cam.pos[0], cam.pos[2])) fail(`${at}: camera "${name}" is inside it`);
+  };
+  const addPrism = (o, prep) => { for (const [cx, cz] of pathCells(prep, room.unit)) { const k = cz * w + cx; (room.wallPathCells.get(k) ?? room.wallPathCells.set(k, []).get(k)).push(o); } };
+  const PROP_SEG = 24;
+  room.roundProps.forEach((o, i) => {
+    const at = `object ${fileIndex.roundProps[i]} (roundProp)`, [cx, cz] = o.center, r = o.radius, kind = o.kind;
+    if (!(r >= 0.001)) fail(`${at}: field "radius" must be at least 0.001 m, got ${r}`);
+    if (kind !== 'pot' && o.height !== null) fail(`${at}: field "height" is for a pot`);
+    if (kind !== 'ring' && o.tube !== null) fail(`${at}: field "tube" is for a ring`);
+    if (!(o.lift >= 0)) fail(`${at}: field "lift" must not be negative, got ${o.lift}`);
+    const tube = kind === 'ring' ? (o.tube ?? 0.25 * r) : 0, tall = kind === 'ball' ? 2 * r : kind === 'pot' ? (o.height ?? 1.2 * r) : 2 * tube;
+    if (kind === 'ring' && !(tube >= 0.001 && tube <= 0.45 * r)) fail(`${at}: field "tube" must be from 0.001 m to 0.45 of the radius (${+(0.45 * r).toFixed(4)} m), got ${tube}`);
+    if (!(tall >= 0.001)) fail(`${at}: the prop is under 0.001 m high`);
+    const bb = { x0: cx - r, x1: cx + r, z0: cz - r, z1: cz + r };
+    const floorY = flatFloorUnder(at, bb.x0, bb.x1, bb.z0, bb.z1, 'fields "center" and "radius"'), y0 = floorY + o.lift, topY = y0 + tall;
+    if (!(topY <= room.ceiling - 0.001)) fail(`${at}: the top ${+topY.toFixed(4)} must stay 0.001 m under the ceiling ${room.ceiling}`);
+    const pts = []; for (let k = 0; k < PROP_SEG; k++) { const a = (2 * Math.PI * k) / PROP_SEG; pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); }
+    const prep = prepareLoops([pts]);
+    Object.assign(o, { prep, floorY, baseY: y0, topY, bounds: bb, tube, tall, stepOver: kind === 'ring', walkable: false });
+    prismOver(at, 'fields "center" and "radius"', bb, prep, o);
+    addPrism(o, prep);
+  });
+  const DIR = { N: [0, -1], S: [0, 1], W: [-1, 0], E: [1, 0] };
+  room.pipes.forEach((o, i) => {
+    const at = `object ${fileIndex.pipes[i]} (wallPipe)`, u = room.unit, [cx, cz] = o.cell, r = o.radius, [dx, dz] = DIR[o.side], len = o.length ?? 0.6;
+    if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cz) || cx < 0 || cz < 0 || cx >= w || cz >= room.d) fail(`${at}: field "cell" lies outside the plan`);
+    if (!(r >= 0.001)) fail(`${at}: field "radius" must be at least 0.001 m, got ${r}`);
+    if (!(len >= 0.01) || len > 2 * u) fail(`${at}: field "length" must be from 0.01 m to two cells (${2 * u} m), got ${len}`);
+    const nx = cx + dx, nz = cz + dz;
+    if (nx < 0 || nz < 0 || nx >= w || nz >= room.d || room.plan[nz][nx] !== '#') fail(`${at}: the cell on side "${o.side}" of (${cx},${cz}) is not wall`);
+    const sr = o.fall ? (o.stream ?? 0.4 * r) : 0;
+    if (o.fall && !(sr >= 0.001 && sr <= r)) fail(`${at}: field "stream" must be from 0.001 m to the pipe radius ${r}, got ${sr}`);
+    if (o.fall && len < r + sr - 1e-9) fail(`${at}: the stream (radius ${sr}) would reach into the wall: "length" must be at least radius + stream = ${+(r + sr).toFixed(4)} m, got ${len}`);
+    // the wall face and the footprint: a rectangle 2r across and `len` out from the face
+    const wallX = dx === 1 ? (cx + 1) * u : dx === -1 ? cx * u : (cx + 0.5) * u, wallZ = dz === 1 ? (cz + 1) * u : dz === -1 ? cz * u : (cz + 0.5) * u;
+    const ix = -dx, iz = -dz, ax = Math.abs(iz), az = Math.abs(ix); // inward (out of the wall) and across
+    const tipX = wallX + ix * len, tipZ = wallZ + iz * len;
+    const bb = {};
+    bb.x0 = Math.min(wallX, tipX) - ax * r; bb.x1 = Math.max(wallX, tipX) + ax * r; bb.z0 = Math.min(wallZ, tipZ) - az * r; bb.z1 = Math.max(wallZ, tipZ) + az * r;
+    const floorY = flatFloorUnder(at, bb.x0, bb.x1, bb.z0, bb.z1, 'the pipe and its fall'), lowY = o.y - r, topY = o.y + r;
+    if (!(lowY - floorY >= 0.001) || !(topY <= room.ceiling - 0.001)) fail(`${at}: field "y" ${o.y}: the pipe (radius ${r}) must clear the floor ${+floorY.toFixed(4)} by 0.001 m and stay 0.001 m under the ceiling ${room.ceiling}`);
+    const prep = prepareLoops([[[bb.x0, bb.z0], [bb.x1, bb.z0], [bb.x1, bb.z1], [bb.x0, bb.z1]]]);
+    Object.assign(o, { prep, floorY, baseY: lowY, topY, bounds: bb, wall: [wallX, wallZ], inward: [ix, iz], length: len, streamR: sr, stepOver: false, walkable: false });
+    prismOver(at, 'fields "cell", "side" and "length"', bb, prep, o);
+    addPrism(o, prep);
+  });
   if (!room.sources.length && !derived.length && room.ceilingOpeningCells.size === 0) fail('no light source (add an object of type "sun" or "opening", or a ceiling surfaceOpening)');
   // every "=" cell must belong to a declared opening object
   room.openings = new Map();
@@ -1188,6 +1297,76 @@ export function parseRoom(text) {
   }
   room.sources.push(...derived); // after the "=" cells are matched, so a derived opening never takes part in that
   if (room.format === 2) waterRules(room, fail);
+
+  // K4: vault ceilings. The cells of each vault take the ceiling of its profile; everything inside must stay under it (checked here, once every other object is known).
+  if (room.vaults.length) {
+    const u = room.unit, EPV = 1e-9, world = createWorld(room);
+    room.vaults.forEach((v, i) => {
+      const at = `object ${fileIndex.vaults[i]} (vault)`;
+      if (![v.x0, v.x1, v.z0, v.z1].every(Number.isSafeInteger)) fail(`${at}: fields "x" and "z" must be whole cell numbers`);
+      if (v.x0 < 1 || v.z0 < 1 || v.x1 > w - 2 || v.z1 > room.d - 2) fail(`${at}: fields "x" and "z" must stay inside the plan, off the outermost cells (x ${v.x0}..${v.x1}, z ${v.z0}..${v.z1}, plan ${w} x ${room.d} cells)`);
+      if (v.profile === 'barrel') {
+        if (v.side !== null) fail(`${at}: field "side" is for a cove or a slope; a barrel has an "axis"`);
+        if (v.axis === null) fail(`${at}: field "axis" is necessary for a barrel`);
+      } else {
+        if (v.axis !== null) fail(`${at}: field "axis" is for a barrel; a ${v.profile} takes its direction from "side"`);
+        if (v.side === null) fail(`${at}: field "side" is necessary for a ${v.profile}`);
+      }
+      const X0 = v.x0 * u, X1 = (v.x1 + 1) * u, Z0 = v.z0 * u, Z1 = (v.z1 + 1) * u;
+      const latAxis = v.profile === 'barrel' ? (v.axis === 'x' ? 'z' : 'x') : (v.side === 'N' || v.side === 'S' ? 'z' : 'x');
+      const lo = latAxis === 'x' ? X0 : Z0, hi = latAxis === 'x' ? X1 : Z1, dir = v.profile !== 'barrel' && (v.side === 'S' || v.side === 'E') ? -1 : 1;
+      let kind;
+      try { kind = makeVaultProfile(v.profile, v.spring, room.ceiling, hi - lo); } catch (e) { fail(`${at}: fields "spring" and "profile": ${e.message}`); }
+      Object.assign(v, { latAxis, L0: dir === 1 ? lo : hi, dir, W: hi - lo, X0, X1, Z0, Z1, profile: kind, kindName: v.profile, bounds: { x0: X0, x1: X1, z0: Z0, z1: Z1 } });
+      for (let z = v.z0; z <= v.z1; z++) for (let x = v.x0; x <= v.x1; x++) {
+        const k = z * w + x, where = `x=${x} z=${z}`;
+        if (room.plan[z][x] !== '.') fail(`${at}: fields "x" and "z" cover a cell that is not plain floor (${where}, plan symbol "${room.plan[z][x]}")`);
+        if (room.doorHeights.has(k) || room.archCells.has(k)) fail(`${at}: fields "x" and "z" cover a doorway or arch cell (${where})`);
+        if (room.ceilingOpeningCells.has(k) || room.ceilingEdgeCells.has(k) || room.floorOpeningCells.has(k)) fail(`${at}: fields "x" and "z" cover a ceiling or floor opening (${where}); a vault has no skylight`);
+        if (room.vaultCells.has(k)) fail(`${at}: fields "x" and "z" overlap vault object ${fileIndex.vaults[room.vaults.indexOf(room.vaultCells.get(k))]} (${where})`);
+        room.vaultCells.set(k, v);
+      }
+    });
+    // the neighbours of a vault: a vault is a region, anything else must lie under its ceiling
+    const lateral = (v, b) => { const a = v.latAxis === 'x' ? [b.x0, b.x1] : [b.z0, b.z1], s = [Math.max(0, v.dir * (a[0] - v.L0)), Math.max(0, v.dir * (a[1] - v.L0))]; return [Math.min(...s), Math.min(v.W, Math.max(...s))]; };
+    const under = (at, what, b, topY) => { // b: { x0, x1, z0, z1 } in metres, topY: the highest point
+      for (const v of room.vaults) {
+        if (!(Math.min(b.x1, v.X1) - Math.max(b.x0, v.X0) > EPV && Math.min(b.z1, v.Z1) - Math.max(b.z0, v.Z0) > EPV)) continue;
+        const [s0, s1] = lateral(v, { x0: Math.max(b.x0, v.X0), x1: Math.min(b.x1, v.X1), z0: Math.max(b.z0, v.Z0), z1: Math.min(b.z1, v.Z1) }), low = vaultMinOver(v, s0, s1);
+        if (!(topY <= low - 0.001)) fail(`${at}: ${what} reaches ${+topY.toFixed(4)} m, but the vault ceiling over it is ${+low.toFixed(4)} m (vault object ${fileIndex.vaults[room.vaults.indexOf(v)]}); it must stay 0.001 m under it`);
+      }
+    };
+    for (let z = 1; z < room.d - 1; z++) for (let x = 1; x < w - 1; x++) { // floor, platforms, ramps, stairs and water: the highest point of each vault cell
+      const v = room.vaultCells.get(z * w + x);
+      if (v === undefined) continue;
+      let top = -Infinity;
+      for (const fx of [0.001, 0.5, 0.999]) for (const fz of [0.001, 0.5, 0.999]) top = Math.max(top, world.groundHeight((x + fx) * u, (z + fz) * u));
+      const wl = waterLevelAt(room, (x + 0.5) * u, (z + 0.5) * u);
+      if (wl > top) top = wl;
+      under(`vault cell (${x},${z})`, wl > -Infinity && wl >= top ? 'the water' : 'the floor', { x0: x * u, x1: (x + 1) * u, z0: z * u, z1: (z + 1) * u }, top);
+    }
+    room.columns.forEach((c, j) => { for (const [cx, cz] of columnFootprintCells(c, u)) if (room.vaultCells.has(cz * w + cx)) fail(`object ${fileIndex.columns[j]} (column): the column stands in a vault (cell x=${cx} z=${cz})`); });
+    for (const [list, store, type] of [[room.railings, 'railings', 'railing'], [room.ladders, 'ladders', 'ladder'], [room.spiralStairs, 'spiralStairs', 'spiralStair'], [room.props, 'props', 'prop'], [room.slabs, 'slabs', 'roundPlatform'], [room.roundProps, 'roundProps', 'roundProp'], [room.pipes, 'pipes', 'wallPipe']]) {
+      list.forEach((o, j) => under(`object ${fileIndex[store][j]} (${type})`, 'the object', o.bounds, o.topY ?? o.bounds.y1));
+    }
+    room.wallPaths.forEach((o, j) => under(`object ${fileIndex.wallPaths[j]} (wallPath)`, 'the wall', o.prep.box, o.topY));
+    room.lamps.forEach((l, j) => { const p = l.pos; under(`lamp ${j}`, 'the lamp', { x0: p[0] - 1e-6, x1: p[0] + 1e-6, z0: p[2] - 1e-6, z1: p[2] + 1e-6 }, p[1]); });
+    for (const [name, cam] of Object.entries(room.cameras)) under(`camera "${name}"`, 'the camera', { x0: cam.pos[0] - 1e-6, x1: cam.pos[0] + 1e-6, z0: cam.pos[2] - 1e-6, z1: cam.pos[2] + 1e-6 }, cam.pos[1]);
+    // openings in the cells around a vault: their tops must not rise above the ceiling where they touch it
+    for (const v of room.vaults) {
+      for (let z = v.z0 - 1; z <= v.z1 + 1; z++) for (let x = v.x0 - 1; x <= v.x1 + 1; x++) {
+        if (x >= v.x0 && x <= v.x1 && z >= v.z0 && z <= v.z1) continue;
+        const k = z * w + x, edge = { x0: Math.max(x * u, v.X0), x1: Math.min((x + 1) * u, v.X1), z0: Math.max(z * u, v.Z0), z1: Math.min((z + 1) * u, v.Z1) };
+        if (!(edge.x1 - edge.x0 >= -EPV && edge.z1 - edge.z0 >= -EPV) || (edge.x1 - edge.x0 < EPV && edge.z1 - edge.z0 < EPV)) continue; // a corner touch only
+        const [s0, s1] = lateral(v, edge), low = vaultMinOver(v, s0, s1), where = `cell x=${x} z=${z} beside vault object ${fileIndex.vaults[room.vaults.indexOf(v)]}`;
+        let top = -Infinity, what = '';
+        if (room.doorHeights.has(k)) { top = world.cellHeight(x, z, (x + 0.5) * u, (z + 0.5) * u) + room.doorHeights.get(k); what = 'a doorway'; }
+        else if (room.openings.has(k)) { top = room.openings.get(k).head; what = 'an opening'; }
+        else for (const ap of room.windowCells.get(k) ?? []) if (ap.head > top) { top = ap.head; what = 'a window or niche'; }
+        if (top > low + 1e-9) fail(`${what} in ${where} rises to ${+top.toFixed(4)} m, above the vault ceiling ${+low.toFixed(4)} m where it touches it`);
+      }
+    }
+  }
   // what a loader needs to place the room: its outer rectangle (m) and the outer cells that are wall in the file
   const u = room.unit, outer = src.grids.plan;
   room.footprint = { x0: 0, z0: 0, x1: w * u, z1: room.d * u, walls: [] };

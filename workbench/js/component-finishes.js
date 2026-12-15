@@ -6,7 +6,7 @@ export const COMPONENT_DEFAULTS = {
   plain: { kind: 'plain', colour: [0.78, 0.76, 0.72], roughness: 0.8 },
 };
 export const isTile = (f) => (f.kind ?? 'tile') === 'tile';
-const BY_CLASS = { column: 'wall', prop: 'wall', grille: 'metal', spiralStair: 'plain', railing: 'metal', ladder: 'metal' };
+const BY_CLASS = { column: 'wall', vault: 'wall', prop: 'wall', grille: 'metal', spiralStair: 'plain', railing: 'metal', ladder: 'metal' };
 const warned = new Set();
 
 // marks: [first vertex, object, class] per component, in mesh order; the last one ends at end (vertices after it, like wall paths, are no

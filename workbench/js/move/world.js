@@ -2,6 +2,7 @@
 // Floor height: digit * room.floorStep from the `floor` grid (0 when there is no grid), overridden by `platform` blocks (exact metres) and `ramp` cells (a platform never covers or touches a ramp).
 import { columnContact, columnHalfSizeAt, columnMaxHalf, columnTop } from '../column.js';
 import { archClearSpan } from '../door-profile.js';
+import { vaultBlockRects } from '../vault.js';
 import { pathContact, footprintContains } from '../wall-path.js';
 import { waterLevelAt as levelAt } from '../room.js';
 
@@ -111,6 +112,19 @@ export function createWorld(room) {
     return out;
   }
 
+  // K4: a vault ceiling blocks where it is lower than the head. The head is the higher of the feet and the floor about to be stepped onto, plus the body height; only the stretch of the
+  // vault whose ceiling is lower than that is an obstacle (the high side of a cove joins the flat ceiling, so a body may stand half outside), and each blocked stretch is one rectangle.
+  function vaultContacts(x, z, feetY, radius, climb, bodyHeight) {
+    const out = [];
+    if (!(bodyHeight > 0) || !room.vaults?.length) return out;
+    for (const v of room.vaults) {
+      if (x + radius <= v.X0 || x - radius >= v.X1 || z + radius <= v.Z0 || z - radius >= v.Z1) continue;
+      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      for (const r of vaultBlockRects(v, Math.max(feetY, supportY) + bodyHeight - 1e-6)) { const hit = rectContact(x, z, radius, ...r); if (hit) out.push(hit); }
+    }
+    return out;
+  }
+
   // Contact of the circle with a railing or ladder (anything with a bar-high envelope `bounds`), or null. The whole bar-high rectangle blocks (not just the posts: a body cannot slip between them).
   // bodyHeight 0: a pure floor-plan query. Else it blocks while the body (its head rises with the ground it is about to step onto) overlaps the rail's height range.
   function barrierHit(r, x, z, feetY, radius, climb, bodyHeight) {
@@ -133,14 +147,14 @@ export function createWorld(room) {
   }
   // Contact of the circle with a wall path (item 16): its exact footprint, solid from its floor to its top. bodyHeight 0: a pure floor-plan query.
   function wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) {
-    if (p.walkable && feetY + climb >= p.topY) return null; // K7: a block the body can step onto does not push it away; groundHeight lifts it onto the top
+    if ((p.walkable || p.stepOver) && feetY + climb >= p.topY) return null; // K7: a block the body can step onto does not push it away; groundHeight lifts it onto the top
     if (bodyHeight > 0) {
       const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       if (feetY >= p.topY || Math.max(feetY, supportY) + bodyHeight <= p.baseY) return null;
     }
     return pathContact(p.prep, x, z, radius);
   }
-  const wallPaths = [...(room.wallPaths ?? []), ...(room.slabs ?? [])]; // K7: rounded platforms block like wall paths, except where a body can step onto them
+  const wallPaths = [...(room.wallPaths ?? []), ...(room.slabs ?? []), ...(room.roundProps ?? []), ...(room.pipes ?? [])]; // K7: rounded platforms block like wall paths, except where a body can step onto them
   const holeHit = (o, x, z, radius) => rectContact(x, z, radius, o.bounds.x0, o.bounds.z0, o.bounds.x1, o.bounds.z1);
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
@@ -148,7 +162,7 @@ export function createWorld(room) {
       const [qx, qz] = closest(cx, cz, x, z);
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
-    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
+    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0 || vaultContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
       || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.spiralStairs.some((s) => spiralHit(s, x, z, feetY, radius, climb, bodyHeight) !== null) || room.props.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null) || wallPaths.some((p) => wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) !== null);
   }
 
@@ -185,6 +199,8 @@ export function createWorld(room) {
       }
       const hit = archContacts(x, z, feetY, radius, climb, bodyHeight)[0]; // arch heads after the columns; one push per pass, then everything is checked again
       if (hit) { x += hit.nx * hit.push; z += hit.nz * hit.push; moved = true; normals.push([hit.nx, hit.nz]); }
+      const vhit = vaultContacts(x, z, feetY, radius, climb, bodyHeight)[0]; // K4: vault ceilings after the arch heads
+      if (vhit) { x += vhit.nx * vhit.push; z += vhit.nz * vhit.push; moved = true; normals.push([vhit.nx, vhit.nz]); }
       for (const s of room.spiralStairs) { // spiral stairs after the columns' kin: the same circle against circle
         const sh = spiralHit(s, x, z, feetY, radius, climb, bodyHeight);
         if (!sh) continue;

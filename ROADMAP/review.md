@@ -6,6 +6,8 @@
 
 第 29 項（還原參考圖）的待驗收列在 [`review-pictures.md`](review-pictures.md)。
 
+元件 K1–K8 的待驗收列在 [`review-components.md`](review-components.md)。
+
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
 | 無限世界 `?world=<seed>`（預做房間埠對埠接成一直走得下去的世界；只建玩家附近 `reach` 間房，背景重算光後整組換上；方法 1、2 都能用） | 2026-12-14 | 本 commit（`feat(workbench): endless world`） | world 單元 14/14（含同種子不同順序得同一世界、前段房間永不改變）；world-check 27/27（換房失敗三種情形都保留舊房間並自己重試、GPU 資源不增加；身體卡在牆邊時延後換房；m1、m2 各來回 20 次資源不增長；換房時切換方法）；openings 193/193；shadow 37/37；resize 11/11；兩個 mutation 各自被抓到；ChatGPT 審查 DONE（三輪）；截圖 `workbench/out/world-m1.png`、`world-m2.png`；已知缺口見 `ROADMAP.md`〈無限世界的已知缺口〉；手機未量 |
@@ -53,7 +55,3 @@
 | 方柱與道具的影子精算（第四步：陽光下方柱、方塊、格柵的影子邊緣是直線；圓柱、欄杆等仍用陰影圖。目前的場景裡方柱都不在陽光裡，對照圖是臨時房間拍的；要看可在有陽光的房間放一根方柱，側邊欄 Light 的 `Sun patch edges` 切 `map` 對照） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例 33 項、突變測試；陽光關掉時 exact／map 逐像素相同；0.1 m 薄道具在方法 1、2 都只有一道影子；ChatGPT 審查 4 輪後 DONE |
 | 側邊欄重設改回預設值（↺ 和 reset all 設成 `js/params.js` 的預設值，不是存檔值；黃色仍表示還沒存） | 2026-12-13 | e7a89f4 | 無頭瀏覽器實測：Exposure 存檔 1.10，按 ↺ 變 1.00；沒有寫檔請求 |
 | 牆路徑不再吃到最後一個道具的材質（房間同時有格柵和牆路徑時，牆路徑原本會變金屬；現有房間沒有這種組合，畫面不變） | 2026-12-13 | 本列所在的 commit | `sun-mask` 案例的材質測試與突變測試 |
-| K2 樓梯欄杆（`stairRailing`：沿樓梯往下的斜扶手，柱腳站在各自腳下最低的地板、扶手頂線從 `heightFrom` 斜到 `heightTo`，兩端高度各自從端柱腳下的地板量起；pool2、pool11、pool16 要用。看法：`?sheet=k2-demo&panel=1`，鏡頭 stair-rail-*，左乾右水。已知缺口：只能沿 x 或 z；不能跨斜坡格；碰撞用整條欄杆的最高處當包絡） | 2026-12-16 | 未 commit（工作樹） | `node workbench/feel-check.mjs --group kcomponents` 45/45（含柱腳、扶手斜面實體、人被欄杆擋住但走樓梯中間不被擋、兩柱間地板高過扶手下緣被拒）；截圖 `workbench/out/k2-demo.png`；pool20、pool6 渲染與改前逐像素相同（說明列以上） |
-| K1 圓形天花板開口（`surfaceOpening` 加 `round: true`，只限天花板、至少 3×3 格；開口是方格內切橢圓，整格在內的算開口、被切到的格用多邊形補洞；陽光走 lid 而不走矩形遮罩；pool3、pool7、pool2 要用。看法：`?sheet=k1-demo&panel=1`。已知缺口：沒有圓形地板洞與圓形加 `depth` 的光井（解析時拒絕並說明）；`gloss.js` 的反射仍用矩形；網格內接 64 邊形與實體判定用的橢圓差約半徑 0.12%） | 2026-12-16 | 未 commit（工作樹） | kcomponents 45/45（含網格洞面積、lid 面積、`verticalBoundaryCrossing`、方法 3 的燈面積與網格洞面積相等）；截圖 `workbench/out/k1-demo.png`（圓洞與地上圓形光斑） |
-| K3 斜頂牆（`wallPath` 加 `heightTo`，兩端高度不同；只限兩點直牆、不彎；pool4 要用。看法：`?sheet=k3-demo&panel=1`。已知缺口：弧形與多點牆還不能斜；碰撞包絡用較高那端，比實際保守） | 2026-12-16 | 未 commit（工作樹） | kcomponents 45/45（含斜面上每點的 `makeSolid`、人走過低端不被擋、面積與端面）；截圖 `workbench/out/k3-demo.png`（平頂圓端蓋也在內） |
-| K7 圓角平台（`roundPlatform`：`x`、`z` 格範圍、`top`、`radius`、`corners` 預設四角皆圓；是精確多邊形實體，低於 `stepHeight` 時可走上去；pool14 要用。看法：`?sheet=k7-demo&panel=1`。已知缺口：水面格仍照原地板算，水下平台的 `depth` 不隨平台改變（ChatGPT R3，沒修）；不能與樓梯、坡道、其他元件重疊（解析時拒絕）） | 2026-12-16 | 未 commit（工作樹） | kcomponents 45/45（含最大半徑＝短邊一半不產生零面積三角形、地面高度、人被側面擋）；截圖 `workbench/out/k7-demo.png` |

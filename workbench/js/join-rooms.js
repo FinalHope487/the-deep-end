@@ -10,11 +10,12 @@ const cells = (k, o) => ({ ...k, x: shiftRange(k.x, o[0]), z: shiftRange(k.z, o[
 
 // how each object type moves by `o` cells (u metres to a cell). A type that is not here cannot be joined.
 const MOVE = {
-  ramp: (k, o) => cells(k, o), platform: (k, o) => cells(k, o), stairs: (k, o) => cells(k, o), surfaceOpening: (k, o) => cells(k, o), roundPlatform: (k, o) => cells(k, o), finish: (k, o) => cells(k, o),
+  ramp: (k, o) => cells(k, o), platform: (k, o) => cells(k, o), stairs: (k, o) => cells(k, o), surfaceOpening: (k, o) => cells(k, o), roundPlatform: (k, o) => cells(k, o), vault: (k, o) => cells(k, o), finish: (k, o) => cells(k, o),
   doorway: (k, o) => ({ ...k, cell: shiftCell(k.cell, o) }), windowRow: (k, o) => ({ ...k, cell: shiftCell(k.cell, o) }),
   column: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
   spiralStair: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
   prop: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }),
+  roundProp: (k, o, u) => ({ ...k, center: shiftCell(k.center, [o[0] * u, o[1] * u]) }), wallPipe: (k, o) => ({ ...k, cell: shiftCell(k.cell, o) }),
   railing: (k, o, u) => ({ ...k, from: shiftCell(k.from, [o[0] * u, o[1] * u]), to: shiftCell(k.to, [o[0] * u, o[1] * u]) }),
   stairRailing: (k, o, u) => ({ ...k, from: shiftCell(k.from, [o[0] * u, o[1] * u]), to: shiftCell(k.to, [o[0] * u, o[1] * u]) }),
   ladder: (k, o, u) => ({ ...k, edge: shiftCell(k.edge, [o[0] * u, o[1] * u]) }),

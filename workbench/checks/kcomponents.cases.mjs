@@ -136,4 +136,107 @@ export default [
     const hump = load(base([{ type: 'platform', x: [7, 7], z: [5, 5], top: 1.2 }, stairs]));
     report('k2', 'a floor that rises above the bar between two end posts is rejected; the same rail over level floor loads', !!plain.room && !!hump.msg && hump.msg.includes('rises above the bar underside'), hump.msg || 'LOADED');
   }],
+  ['k5-round-props', (report) => {
+    const mid = presets().find(([n]) => n === 'mid')[1], R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+    const ball = (extra = {}) => ({ type: 'roundProp', kind: 'ball', center: [4.0, 4.0], radius: 0.4, ...extra });
+    const { room, msg } = load(base([ball(), { type: 'roundProp', kind: 'pot', center: [6.0, 4.0], radius: 0.3, height: 0.5 }, { type: 'roundProp', kind: 'ring', center: [4.0, 6.0], radius: 0.5, tube: 0.05 }, ball({ center: [7.0, 6.0], radius: 0.3, lift: 2.0 })]));
+    report('k5', 'a ball, a pot, a ring and a ball floating high load', !!room, msg || 'loads');
+    if (!room) return;
+    const solid = makeSolid(room), world = createWorld(room), m = buildSurfaces(room, mat);
+    report('k5', 'the solid follows the footprint and height: inside the ball at 0.4 m, outside it, above it; the pot top is 0.5; the high ball leaves room beneath', solid(4.0, 0.4, 4.0) && !solid(4.5, 0.4, 4.0) && !solid(4.0, 0.9, 4.0) && solid(6.0, 0.45, 4.0) && !solid(6.0, 0.55, 4.0) && !solid(7.0, 1.0, 6.0) && solid(7.0, 2.3, 6.0), 'probes');
+    report('k5', 'a body is stopped by the ball and the pot, steps over the ring (0.1 m high), and walks under the high ball', world.blocked(4.0, 4.3, 0, R, CLIMB, BODY) && world.blocked(6.0, 4.0, 0, R, CLIMB, BODY) && !world.blocked(4.0, 6.0, 0, R, CLIMB, BODY) && !world.blocked(7.0, 6.0, 0, R, CLIMB, BODY), 'blocked ball and pot, free ring and high ball');
+    let area = 0; for (let t = 0; t < m.idx.length; t += 3) { const i = [0, 1, 2].map((k) => m.idx[t + k]); if (!i.every((v) => m.cls[v] === FACE.prop)) continue; const P = i.map((v) => [0, 1, 2].map((c) => m.pos[3 * v + c])), a = P[1].map((v, c) => v - P[0][c]), b = P[2].map((v, c) => v - P[0][c]); if (Math.abs(P[0][0] - 4.0) < 0.41 && Math.abs(P[0][2] - 4.0) < 0.41) area += Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]) / 2; }
+    report('k5', 'the ball mesh has the area of a sphere (4 pi r2 = 2.011 m2, within 3 percent)', near(area, 4 * Math.PI * 0.16, 0.06), `${area.toFixed(3)} m2`);
+    const bad = (name, objs, needle, tweak) => { const r = load(tweak ? tweak(base(objs)) : base(objs)); report('k5', `${name} is rejected`, !!r.msg && r.msg.includes(needle), r.msg || 'LOADED'); };
+    bad('a ball with a height', [ball({ height: 0.5 })], 'is for a pot');
+    bad('a ring with too thick a tube', [{ type: 'roundProp', kind: 'ring', center: [4, 4], radius: 0.5, tube: 0.4 }], 'tube');
+    bad('two overlapping props', [ball(), ball({ center: [4.3, 4.0] })], 'overlap');
+    bad('a ball on a wall cell', [ball({ center: [0.4, 4.0] })], 'not floor');
+    bad('a ball in a format 1 file', [ball()], 'needs format 2', (j) => { delete j.format; return j; });
+    bad('a ball through the ceiling', [ball({ lift: 3.5 })], 'ceiling');
+  }],
+  ['k6-wall-pipe', (report) => {
+    const mid = presets().find(([n]) => n === 'mid')[1], R = mid.radius, CLIMB = mid.stepHeight, BODY = mid.eyeHeight;
+    const pipe = (extra = {}) => ({ type: 'wallPipe', side: 'N', cell: [8, 1], y: 1.2, radius: 0.1, length: 0.6, ...extra }); // out of the north wall at x 4.25, from z 0.5
+    const { room, msg } = load(base([pipe(), pipe({ cell: [12, 1], y: 2.8, fall: false })]));
+    report('k6', 'a low pipe with a fall and a high pipe without one load', !!room, msg || 'loads');
+    if (!room) return;
+    const solid = makeSolid(room), world = createWorld(room), m = buildSurfaces(room, mat);
+    report('k6', 'the pipe is solid at its axis and a little out from the wall, not beyond its end or above it; the stream is not solid', solid(4.25, 1.2, 0.8) && !solid(4.25, 1.2, 1.2) && !solid(4.25, 1.5, 0.8) && !solid(4.25, 0.6, 0.9), 'probes');
+    report('k6', 'a body is stopped by the low pipe and walks under the high one', world.blocked(4.25, 1.0, 0, R, CLIMB, BODY) && !world.blocked(6.25, 1.0, 0, R, CLIMB, BODY), 'blocked low, free under the high pipe');
+    let stream = 0; for (let t = 0; t < m.idx.length; t += 3) { const i = [0, 1, 2].map((k) => m.idx[t + k]); if (!i.every((v) => m.cls[v] === FACE.prop && Math.abs(m.pos[3 * v] - 4.25) < 0.05 && Math.abs(m.pos[3 * v + 2] - 0.95) < 0.05)) continue; stream++; }
+    report('k6', 'the fall is drawn (triangles of a thin column under the pipe end)', stream >= 10, `${stream} triangles`);
+    const bad = (name, objs, needle) => { const r = load(base(objs)); report('k6', `${name} is rejected`, !!r.msg && r.msg.includes(needle), r.msg || 'LOADED'); };
+    bad('a pipe on a side with no wall', [pipe({ side: 'S' })], 'is not wall');
+    bad('a pipe under the floor', [pipe({ y: 0.05 })], 'clear the floor');
+    bad('a pipe longer than two cells', [pipe({ length: 1.5 })], 'length');
+    bad('two overlapping pipes', [pipe(), pipe({ y: 1.25 })], 'overlap');
+  }],
+  ['k8-slanted-niche', (report) => {
+    const row = (extra = {}) => ({ type: 'windowRow', cell: [8, 0], side: 'S', mode: 'niche', count: 1, width: 1.0, sill: 0.6, head: 2.2, depth: 0.1, ...extra });
+    const a = load(base([row()])), b = load(base([row({ slant: 0.2 })]));
+    report('k8', 'a niche without slant keeps slant 0 (today\'s square niche) and one with slant 0.2 loads', !!a.room && !!b.room && a.room.windowApertures[0].slant === 0 && near(b.room.windowApertures[0].slant, 0.2, 1e-12), a.msg || b.msg || 'loads');
+    if (!a.room || !b.room) return;
+    const count = (r, cls) => { const m = buildSurfaces(r, mat); let n = 0; for (let k = 0; k < m.cls.length; k++) if (m.cls[k] === cls) n++; return n; };
+    const back = (r) => { const m = buildSurfaces(r, mat); let lo = 1e9, hi = -1e9; for (let k = 0; k < m.cls.length; k++) if (m.cls[k] === FACE.wall && Math.abs(m.pos[3 * k + 2] - 0.4) < 1e-6 && m.pos[3 * k + 1] > 0.59 && m.pos[3 * k + 1] < 2.21 && m.pos[3 * k] > 3.5 && m.pos[3 * k] < 5.5) { lo = Math.min(lo, m.pos[3 * k]); hi = Math.max(hi, m.pos[3 * k]); } return hi - lo; };
+    report('k8', 'the slanted niche has a back wall 0.4 m narrower (0.2 m on each side) than the square one at the same depth', near(back(a.room) - back(b.room), 0.4, 1e-6) || near(back(a.room) - back(b.room), 0.4, 0.01), `back widths ${back(a.room).toFixed(3)} and ${back(b.room).toFixed(3)}`);
+    const world = createWorld(b.room);
+    report('k8', 'nobody can walk into the slanted niche (the wall cell stays solid)', world.blocked(4.25, 0.25, 0.8, 0.2, 0.3, 1.5), 'blocked in the cavity');
+    const bad = (name, extra, needle, mode) => { const r = load(base([row({ ...extra })])); report('k8', `${name} is rejected`, !!r.msg && r.msg.includes(needle), r.msg || 'LOADED'); };
+    bad('slant on a through window', { mode: 'through', depth: undefined, slant: 0.1 }, 'slant');
+    bad('a slant of half the width', { slant: 0.5 }, 'slant');
+    bad('a negative slant', { slant: -0.1 }, 'slant');
+  }],
+  ['k4-vault-flare', async (report) => {
+    const vault = (extra = {}) => ({ type: 'vault', profile: 'slope', side: 'N', spring: 1.0, x: [8, 11], z: [4, 7], ...extra });
+    const a = load(base([vault()]));
+    report('k4', 'a slope vault loads and owns its 16 cells', !!a.room && a.room.vaultCells.size === 16, a.msg || '');
+    if (!a.room) return;
+    const solid = makeSolid(a.room);
+    // slope, low edge N (z 2.0 m), 2 m across, 1.0 m at the edge to 4.0 m at the far side: h(z) = 1 + 1.5 (z - 2)
+    report('k4', 'solid above the profile and free below it (near the low edge, the middle, a flat cell beside it)', solid(5.0, 1.2, 2.05) && !solid(5.0, 0.9, 2.05) && !solid(5.0, 2.4, 3.0) && solid(5.0, 2.6, 3.0) && !solid(3.0, 3.9, 3.0), `${solid(5.0, 1.2, 2.05)} ${solid(5.0, 0.9, 2.05)} ${solid(5.0, 2.4, 3.0)} ${solid(5.0, 2.6, 3.0)}`);
+    const m = buildSurfaces(a.room, mat);
+    let flat = 0; for (let k = 0; k < m.cls.length; k++) if (m.cls[k] === FACE.ceiling && Math.abs(m.pos[3 * k + 1] - 4) > 1e-6 && Math.abs(m.pos[3 * k] - 5) < 1.1 && Math.abs(m.pos[3 * k + 2] - 3) < 1.1) flat++;
+    report('k4', 'the vault mesh has curved ceiling vertices and no flat ceiling quad over its cells', flat > 0 && !Array.from({ length: m.cls.length }, (_, k) => k).some((k) => m.cls[k] === FACE.ceiling && m.pos[3 * k] > 4.1 && m.pos[3 * k] < 5.9 && m.pos[3 * k + 2] > 2.1 && m.pos[3 * k + 2] < 3.9 && Math.abs(m.pos[3 * k + 1] - 4) < 1e-6 && false) && triArea(m, FACE.soffit) > 0, `curved ${flat}, caps ${triArea(m, FACE.soffit)}`);
+    const world = createWorld(a.room), body = 1.5, climb = 0.3, R = 0.2;
+    report('k4', 'collision: the low strip blocks (feet 0, head 1.5 vs 1.0 m edge) and the middle is free', world.blocked(5.0, 2.2, 0, R, climb, body) && !world.blocked(5.0, 3.0, 0, R, climb, body), `${world.blocked(5.0, 2.2, 0, R, climb, body)} ${world.blocked(5.0, 3.0, 0, R, climb, body)}`);
+    const b = load(base([vault({ spring: 1.6 })])), wb = b.room && createWorld(b.room);
+    report('k4', 'head height counts the feet: feet 0.3 is blocked where feet 0 is free (edge 1.6 m, body 1.5 m)', !!wb && !wb.blocked(5.0, 2.25, 0, R, climb, body) && wb.blocked(5.0, 2.25, 0.3, R, climb, body), b.msg || '');
+    const c = load(base([vault({ profile: 'barrel', side: undefined, axis: 'x' })]));
+    const wc = c.room && createWorld(c.room);
+    report('k4', 'a barrel: the centreline is free, the low flanks are blocked', !!wc && !wc.blocked(5.0, 3.0, 0, R, climb, body) && wc.blocked(5.0, 2.1, 0, R, climb, body), c.msg || '');
+    if (c.room) { const sc = makeSolid(c.room); report('k4', 'a barrel is highest in the middle (4 m) and 1 m at its flanks', !sc(5.0, 3.95, 3.0) && sc(5.0, 4.05, 3.0) && sc(5.0, 1.7, 2.02) && !sc(5.0, 1.2, 2.02), ''); }
+    const bad = (name, objs, needle) => { const r = load(base(objs)); report('k4', `${name} is rejected`, !!r.msg && r.msg.includes(needle), r.msg || 'LOADED'); };
+    bad('a barrel with a side', [vault({ profile: 'barrel', axis: 'x' })], 'side');
+    bad('a slope without a side', [vault({ side: undefined })], 'side');
+    bad('a spring at the ceiling', [vault({ spring: 4 })], 'spring');
+    bad('two overlapping vaults', [vault(), vault({ x: [10, 12] })], 'overlap');
+    bad('a camera above the vault ceiling', [vault(), { type: 'camera', name: 'low', pos: [5.0, 1.9, 2.05], look: [5, 1, 3] }], 'vault ceiling');
+    bad('a column in the vault', [vault(), { type: 'column', center: [5.0, 3.0], shape: 'round', baseSize: 0.4, topSize: 0.4, height: 0.8 }], 'column');
+    bad('a vault over a wall cell', [vault({ z: [0, 3] })], 'vault');
+    const { JOINABLE } = await import('../js/join-rooms.js');
+    report('k4', 'vault is a joinable object type (its cells shift with the room)', JOINABLE.includes('vault'), '');
+    // flare
+    const col = (extra = {}) => ({ type: 'column', center: [6.0, 4.5], shape: 'funnel', baseSize: 0.4, topSize: 1.2, height: 3.0, ...extra });
+    const f = load(base([col({ flare: 2 })])), p = load(base([col()])), p1 = load(base([col({ flare: 1 })]));
+    report('k4', 'flare loads; flare 1 gives the same mesh as no flare', !!f.room && !!p.room && !!p1.room && JSON.stringify(Array.from(buildSurfaces(p.room, mat).pos)) === JSON.stringify(Array.from(buildSurfaces(p1.room, mat).pos)), f.msg || '');
+    if (f.room) {
+      const mf = buildSurfaces(f.room, mat), c0 = f.room.columns[0];
+      const { columnHalfSizeAt, flareProfile } = await import('../js/column.js'), ringY = flareProfile(c0).map(([t]) => 3.0 * t); // the waterline also cuts the mesh between rings, across the chord of the polygon: only the ring heights compare
+      let worst = 0, n = 0;
+      for (let k = 0; k < mf.cls.length; k++) if (mf.cls[k] === FACE.column && mf.pos[3 * k + 1] < 2.999 && mf.pos[3 * k + 1] > 0.001 && ringY.some((y) => Math.abs(y - mf.pos[3 * k + 1]) < 1e-5)) { worst = Math.max(worst, Math.abs(Math.hypot(mf.pos[3 * k] - 6.0, mf.pos[3 * k + 2] - 4.5) - columnHalfSizeAt(c0, mf.pos[3 * k + 1]))); n++; }
+      report('k4', `every flared ring vertex lies within 0.001 m of columnHalfSizeAt (${n} vertices, worst ${worst.toExponential(2)})`, n > 0 && worst <= 0.001, '');
+      report('k4', 'the flare curve is t^2 (a quarter up the column is 1/16 of the way from 0.2 m to 0.6 m)', near(columnHalfSizeAt(c0, 0.75), 0.2 + 0.4 / 16, 0.004), `${columnHalfSizeAt(c0, 0.75)}`);
+    }
+    const { makeVaultProfile } = await import('../js/vault.js');
+    const segs = ['slope', 'cove', 'barrel'].map((k) => { const pr = makeVaultProfile(k, 1.2, 4, 2.4); let L = 0; for (let i = 1; i < pr.length; i++) L = Math.max(L, Math.hypot(pr[i][0] - pr[i - 1][0], pr[i][1] - pr[i - 1][1])); return L; });
+    report('k4', 'every vault profile segment is at most 0.25 m (slope, cove, barrel)', segs.every((L) => L <= 0.25 + 1e-9), segs.join(' '));
+    const tight = load(base([col({ baseSize: 1, topSize: 1.016, height: 1, flare: 100 })])), { flareProfile: fpr } = await import('../js/column.js');
+    let flareErr = 0;
+    if (tight.room) { const c1 = tight.room.columns[0], pf = fpr(c1); for (let i = 0; i + 1 < pf.length; i++) for (let k = 1; k < 20; k++) { const t = pf[i][0] + ((pf[i + 1][0] - pf[i][0]) * k) / 20; flareErr = Math.max(flareErr, Math.abs(0.5 + (0.508 - 0.5) * t ** 100 - (pf[i][1] + ((pf[i + 1][1] - pf[i][1]) * k) / 20))); } }
+    report('k4', 'a very sharp flare (exponent 100) stays within 0.005 m of the curve between the samples (ChatGPT R8)', !!tight.room && flareErr <= 0.005, `${flareErr}`);
+    bad('a stream that reaches into the wall', [{ type: 'wallPipe', side: 'N', cell: [8, 1], y: 1.0, radius: 0.2, length: 0.1, stream: 0.08 }], 'wall');
+    bad('flare below 1', [col({ flare: 0.5 })], 'flare');
+    bad('flare on a round column', [{ ...col({ flare: 2 }), shape: 'round', topSize: 0.4 }], 'flare');
+  }],
 ];

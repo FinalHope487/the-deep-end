@@ -3,7 +3,7 @@
 import { cellAt, waterBodyAtCell } from './room.js';
 import { tileUV } from './kit/tile-uv.js';
 import { windowContains, mouthKey } from './window-row.js';
-import { columnContains, columnFootprintCells, columnMaxHalf, columnTop } from './column.js';
+import { columnContains, columnFootprintCells, columnMaxHalf, columnTop, flareProfile } from './column.js';
 import { applyFinishes, resolveFinishes } from './finishes.js';
 import { componentFinishes, paintComponents, isTile } from './component-finishes.js';
 import { createWorld } from './move/world.js';
@@ -11,6 +11,7 @@ import { archHeadAt, archLateral, archProfileSlice } from './door-profile.js';
 import { spiralContains, spiralCoreCuts } from './spiral-stair.js';
 import { footprintContains, capPoints, wallTopAt, slantTopAtS } from './wall-path.js';
 import { ceilingOpenAt, ellipsePolygon, squareMinusEllipse } from './round-hole.js';
+import { vaultHeightAt, vaultS, vaultCeilingAt } from './vault.js';
 
 const STEP = 0.5; // max edge length of a sub-quad, so per-vertex indirect light has resolution
 
@@ -43,6 +44,8 @@ export function makeSolid(room) {
     const i = cz * w + cx, g = grid[i];
     if (g === 0) {
       if (!hole && y < ground(x, z)) return true;
+      const vc = room.vaultCells.get(i);
+      if (vc !== undefined && y > vaultHeightAt(vc.profile, vaultS(vc, x, z))) return true; // K4: under a vault ceiling
       const arch = room.archCells.get(i);
       if (arch) { if (y > arch.baseY + archHeadAt(arch.profile, archLateral(arch, x, z))) return true; } // the curved head, not its crown
       else if (dh.has(i) && y > ground(x, z) + dh.get(i)) return true;
@@ -160,7 +163,7 @@ export function buildSurfaces(room, mat) {
         const edgeHole = room.ceilingEdgeCells.get(key); // K1: a round skylight cuts this cell: the ceiling is the cell minus the ellipse
         if (arch) archSoffit(arch, cx, cz); else if (edgeHole) {
           for (const piece of squareMinusEllipse(x0, x0 + u, z0, z0 + u, edgeHole.polygon ??= ellipsePolygon(edgeHole.ellipse))) for (let k = 1; k + 1 < piece.length; k++) flatTri([piece[0][0], top, piece[0][1]], [piece[k][0], top, piece[k][1]], [piece[k + 1][0], top, piece[k + 1][1]], [0, -1, 0], FACE.ceiling);
-        } else if (!room.ceilingOpeningCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], room.doorHeights.has(key) ? FACE.soffit : FACE.ceiling); // item 17: a skylight has no ceiling
+        } else if (!room.ceilingOpeningCells.has(key) && !room.vaultCells.has(key)) quad([x0, top, z0], [u, 0, 0], [0, 0, u], [0, -1, 0], room.doorHeights.has(key) ? FACE.soffit : FACE.ceiling); // item 17: a skylight has no ceiling
         for (const [dx, dz] of dirs) {
           const nc = cellAt(room, cx + dx, cz + dz);
           if (nc === 'out') continue;
@@ -221,6 +224,22 @@ export function buildSurfaces(room, mat) {
   // Window and niche cavities (item 9). Face classes: sill and side reveals `reveal`, the cavity ceiling `soffit`, the back wall and the wall pieces above and below a mouth `wall`.
   for (const a of room.windowApertures) {
     const h = a.head - a.sill, dx = a.x1 - a.x0, dz = a.z1 - a.z0;
+    if (a.slant > 0) { // K8: a niche whose side reveals lean in toward its back wall (it is `slant` m narrower on each side at the back)
+      const alongX = a.across[0] === 1, [lo, hi] = alongX ? [a.x0, a.x1] : [a.z0, a.z1], [ix, iz] = a.inward, k = a.slant;
+      const m = alongX ? (iz === 1 ? a.z0 : a.z1) : (ix === 1 ? a.x0 : a.x1), b = alongX ? (iz === 1 ? a.z1 : a.z0) : (ix === 1 ? a.x1 : a.x0);
+      const P = (s, y, d) => (alongX ? [s, y, d] : [d, y, s]), mid = P((lo + hi) / 2, (a.sill + a.head) / 2, (m + b) / 2);
+      const face = (p0, p1, p2, p3, n, cls) => { flatTri(p0, p1, p2, n, cls); flatTri(p0, p2, p3, n, cls); };
+      const into = (p0, p1, p3) => { // the unit normal of the quad p0 p1 .. p3 on the side that faces the middle of the cavity
+        const e = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], f = [p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]];
+        let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]; const l = Math.hypot(...n); n = n.map((v) => v / l);
+        return n[0] * (mid[0] - p0[0]) + n[1] * (mid[1] - p0[1]) + n[2] * (mid[2] - p0[2]) < 0 ? n.map((v) => -v) : n;
+      };
+      for (const [s0, s1] of [[lo, lo + k], [hi, hi - k]]) { const q = [P(s0, a.sill, m), P(s1, a.sill, b), P(s1, a.head, b), P(s0, a.head, m)]; face(...q, into(q[0], q[1], q[3]), FACE.reveal); }
+      face(P(lo, a.sill, m), P(hi, a.sill, m), P(hi - k, a.sill, b), P(lo + k, a.sill, b), [0, 1, 0], FACE.reveal);
+      face(P(lo, a.head, m), P(hi, a.head, m), P(hi - k, a.head, b), P(lo + k, a.head, b), [0, -1, 0], FACE.soffit);
+      face(P(lo + k, a.sill, b), P(hi - k, a.sill, b), P(hi - k, a.head, b), P(lo + k, a.head, b), alongX ? [0, 0, -iz] : [-ix, 0, 0], FACE.wall);
+      continue;
+    }
     quad([a.x0, a.sill, a.z0], [dx, 0, 0], [0, 0, dz], [0, 1, 0], FACE.reveal); // sill
     quad([a.x0, a.head, a.z0], [dx, 0, 0], [0, 0, dz], [0, -1, 0], FACE.soffit); // soffit
     const xPlane = (p, s, face) => quad([p, a.sill, a.z0], [0, 0, dz], [0, h, 0], [s, 0, 0], face);
@@ -247,23 +266,25 @@ export function buildSurfaces(room, mat) {
       continue;
     }
     const R = columnMaxHalf(c), S = Math.max(24, Math.ceil(Math.PI * 2 * R / 0.25)); // arc segments of at most 0.25 m on the widest ring
-    const rings = Math.max(1, Math.ceil(Math.hypot(h1 - h0, c.height) / STEP));
+    const fp = c.flare > 1 ? flareProfile(c) : null; // K4: the rings follow the flare polyline
+    const rings = fp ? fp.length - 1 : Math.max(1, Math.ceil(Math.hypot(h1 - h0, c.height) / STEP));
+    const segSlope = (j) => (fp ? (fp[j + 1][1] - fp[j][1]) / (c.height * (fp[j + 1][0] - fp[j][0])) : (h1 - h0) / c.height);
     const tiles = Math.max(1, Math.round(2 * Math.PI * ((h0 + h1) / 2) / mat.tileSize)); // whole tiles around, so the seam matches
     const first = pos.length / 3;
     const slope = (h1 - h0) / c.height;
     const ringAt = [];
     for (let j = 0; j <= rings; j++) {
-      const t = j / rings, r = h0 + (h1 - h0) * t, y = y0 + c.height * t, row = [];
+      const t = fp ? fp[j][0] : j / rings, r = fp ? fp[j][1] : h0 + (h1 - h0) * t, y = y0 + c.height * t, row = [], rs = fp ? (segSlope(Math.max(0, j - 1)) + segSlope(Math.min(rings - 1, j))) / 2 : slope;
       for (let k = 0; k <= S; k++) { // k = S repeats k = 0: the seam has its own vertices so the UVs can wrap
         const a = (2 * Math.PI * k) / S, ca = Math.cos(a), sa = Math.sin(a);
-        row.push(vert([cx + r * ca, y, cz + r * sa], normalize([ca, -slope, sa]), mat.wall, [(k / S) * tiles, y / mat.tileSize], FACE.column));
+        row.push(vert([cx + r * ca, y, cz + r * sa], normalize([ca, -rs, sa]), mat.wall, [(k / S) * tiles, y / mat.tileSize], FACE.column));
       }
       ringAt.push(row);
     }
     wraps.push([first, pos.length / 3, tiles]);
     for (let j = 0; j < rings; j++) {
       for (let k = 0; k < S; k++) {
-        const n = normalize([Math.cos(((k + 0.5) / S) * 2 * Math.PI), -slope, Math.sin(((k + 0.5) / S) * 2 * Math.PI)]);
+        const n = normalize([Math.cos(((k + 0.5) / S) * 2 * Math.PI), -segSlope(j), Math.sin(((k + 0.5) / S) * 2 * Math.PI)]);
         tri(ringAt[j][k], ringAt[j + 1][k], ringAt[j][k + 1], n);
         tri(ringAt[j][k + 1], ringAt[j + 1][k], ringAt[j + 1][k + 1], n);
       }
@@ -408,6 +429,87 @@ export function buildSurfaces(room, mat) {
       faceOf(b, 'y', 1, FACE.prop);
       if (grille && !(k === 0 && p.lift === 0)) faceOf(b, 'y', -1, FACE.prop);
     });
+  }
+  // Round props (K5) and wall pipes (K6): surfaces of revolution drawn as grids of vertices (class `prop`, the colour of a wall; tile UVs by the dominant axis of the normal).
+  const gridMesh = (nu, nv, at, closeU) => { // at(i, j) -> [position, normal]; i runs along u (0..nu), j along v (0..nv)
+    const v = [];
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const [p, n] = at(i, j), ax = Math.abs(n[0]) > 0.5 ? 0 : Math.abs(n[1]) > 0.5 ? 1 : 2; v.push(vert(p, n, mat.wall, tileUV(p[0], p[1], p[2], ax, mat.tileSize), FACE.prop)); }
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const a = v[j * (nu + 1) + i], b = v[j * (nu + 1) + i + 1], c = v[(j + 1) * (nu + 1) + i], d = v[(j + 1) * (nu + 1) + i + 1], n = [0, 0, 0];
+      for (const k of [a, b, c, d]) for (let t = 0; t < 3; t++) n[t] += nor[3 * k + t];
+      tri(a, b, c, n); tri(b, d, c, n);
+    }
+  };
+  const discMesh = (cx, y, cz, r, n, up) => { const cc = vert([cx, y, cz], [0, up, 0], mat.floor, tileUV(cx, y, cz, 1, mat.tileSize), FACE.prop), ring = []; for (let k = 0; k <= n; k++) { const a = (2 * Math.PI * k) / n, p = [cx + r * Math.cos(a), y, cz + r * Math.sin(a)]; ring.push(vert(p, [0, up, 0], mat.floor, tileUV(p[0], y, p[2], 1, mat.tileSize), FACE.prop)); } for (let k = 0; k < n; k++) tri(cc, ring[k], ring[k + 1], [0, up, 0]); };
+  for (const o of room.roundProps ?? []) {
+    marks.push([pos.length / 3, o, 'prop']);
+    const [cx, cz] = o.center, r = o.radius, y0 = o.baseY, S = 24;
+    if (o.kind === 'ball') {
+      gridMesh(S, 12, (i, j) => { const th = (Math.PI * j) / 12, ph = (2 * Math.PI * i) / S, n = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)]; return [[cx + r * n[0], y0 + r + r * n[1], cz + r * n[2]], n]; });
+    } else if (o.kind === 'pot') {
+      const rb = 0.7 * r, h = o.tall, dr = r - rb, nl = Math.hypot(h, dr);
+      if (o.lift > 0) discMesh(cx, y0, cz, rb, S, -1); // a floating pot is seen from below
+      gridMesh(S, 1, (i, j) => { const ph = (2 * Math.PI * i) / S, rr = j === 0 ? rb : r; return [[cx + rr * Math.cos(ph), y0 + j * h, cz + rr * Math.sin(ph)], [(h / nl) * Math.cos(ph), -dr / nl, (h / nl) * Math.sin(ph)]]; });
+      discMesh(cx, y0 + h, cz, r, S, 1);
+    } else { // ring: a torus lying flat
+      const R = r - o.tube, t = o.tube;
+      gridMesh(32, 12, (i, j) => { const ph = (2 * Math.PI * i) / 32, ps = (2 * Math.PI * j) / 12, n = [Math.cos(ps) * Math.cos(ph), Math.sin(ps), Math.cos(ps) * Math.sin(ph)]; return [[cx + (R + t * Math.cos(ps)) * Math.cos(ph), y0 + t + t * Math.sin(ps), cz + (R + t * Math.cos(ps)) * Math.sin(ph)], n]; });
+    }
+  }
+  for (const o of room.pipes ?? []) {
+    marks.push([pos.length / 3, o, 'prop']);
+    const [wx, wz] = o.wall, [ix, iz] = o.inward, r = o.radius, y = o.baseY + r, L = o.length, S = 16, ax = Math.abs(iz), az = Math.abs(ix); // y: the pipe axis; ax, az: the across direction
+    const at = (s, a) => [wx + ix * s + ax * a, wz + iz * s + az * a]; // s: along the pipe from the wall face, a: across
+    gridMesh(S, 1, (i, j) => { const ph = (2 * Math.PI * i) / S, c = Math.cos(ph), sn = Math.sin(ph), q = at(j * L, r * c); return [[q[0], y + r * sn, q[1]], [ax * c + ix * 0, sn, az * c]]; });
+    { // the end cap: a disc facing out of the pipe's end, along the inward axis
+      const e = at(L, 0), n = [ix, 0, iz], ring = [], cc = vert([e[0], y, e[1]], n, mat.wall, tileUV(e[0], y, e[1], Math.abs(ix) > 0.5 ? 0 : 2, mat.tileSize), FACE.prop);
+      for (let k = 0; k <= S; k++) { const ph = (2 * Math.PI * k) / S, q = at(L, r * Math.cos(ph)); ring.push(vert([q[0], y + r * Math.sin(ph), q[1]], n, mat.wall, tileUV(q[0], y + r * Math.sin(ph), q[1], Math.abs(ix) > 0.5 ? 0 : 2, mat.tileSize), FACE.prop)); }
+      for (let k = 0; k < S; k++) tri(cc, ring[k], ring[k + 1], n);
+    }
+    if (o.streamR > 0) { // the falling water: a thin column from under the pipe's end to the floor
+      const e = at(Math.max(L - r, 0), 0), sr = o.streamR, yt = y - r, yb = o.floorY, SS = 10;
+      gridMesh(SS, 1, (i, j) => { const ph = (2 * Math.PI * i) / SS; return [[e[0] + sr * Math.cos(ph), j === 0 ? yt : yb, e[1] + sr * Math.sin(ph)], [Math.cos(ph), 0, Math.sin(ph)]]; });
+    }
+  }
+  // Vault ceilings (K4): the curved strips (class ceiling, one strip per cell along the vault and per profile segment) and the vertical closures (class soffit) on every edge whose neighbour is not wall.
+  for (const v of room.vaults ?? []) {
+    marks.push([pos.length / 3, v, 'vault']);
+    const p = v.profile, lat = (s) => v.L0 + v.dir * s, xzAt = (l, c) => (v.latAxis === 'x' ? [l, c] : [c, l]);
+    const [i0, i1] = v.latAxis === 'x' ? [v.z0, v.z1] : [v.x0, v.x1];
+    for (let c = i0; c <= i1; c++) for (let k = 0; k + 1 < p.length; k++) {
+      const [sa, ha] = p[k], [sb, hb] = p[k + 1], ds = sb - sa, dh = hb - ha, len = Math.hypot(ds, dh), nl = (v.dir > 0 ? dh : -dh) / len, ny = -ds / len;
+      const o = v.latAxis === 'x' ? [lat(sa), ha, c * u] : [c * u, ha, lat(sa)];
+      quad(o, v.latAxis === 'x' ? [0, 0, u] : [u, 0, 0], v.latAxis === 'x' ? [v.dir * ds, dh, 0] : [0, dh, v.dir * ds], v.latAxis === 'x' ? [nl, ny, 0] : [0, ny, nl], ny < -0.5 ? FACE.ceiling : FACE.soffit); // a steep facet of a cove or barrel is a soffit (same finish): class ceiling means "faces down"
+    }
+    const own = (x, z) => vaultHeightAt(p, vaultS(v, x, z));
+    for (let cz = v.z0; cz <= v.z1; cz++) for (let cx = v.x0; cx <= v.x1; cx++) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, nz = cz + dz;
+      if (room.vaultCells.get(nz * room.w + nx) === v || room.plan[nz][nx] === '#') continue;
+      const nbr = (x, z) => (room.vaultCells.has(nz * room.w + nx) ? vaultCeilingAt(room, x + dx * 1e-4, z + dz * 1e-4) : topAt(nx, nz)), nn = [dx, 0, dz];
+      const strip = (a, b, la, lb, ua, ub) => { // a, b: the two ends of a piece of edge [x, z]; la, lb own ceiling; ua, ub the neighbour's
+        ua = Math.max(ua, la); ub = Math.max(ub, lb);
+        if (ua - la < 1e-6 && ub - lb < 1e-6) return;
+        const P = [[a[0], la, a[1]], [b[0], lb, b[1]], [b[0], ub, b[1]], [a[0], ua, a[1]]];
+        flatTri(P[0], P[1], P[2], nn, FACE.soffit); flatTri(P[0], P[2], P[3], nn, FACE.soffit);
+      };
+      const alongLat = v.latAxis === 'x' ? dx === 0 : dz === 0; // the edge runs along the lateral axis (the neighbour is along the vault)
+      if (alongLat) {
+        const ic = v.latAxis === 'x' ? (dz === 1 ? (cz + 1) * u : cz * u) : (dx === 1 ? (cx + 1) * u : cx * u), c0 = (v.latAxis === 'x' ? cx : cz) * u;
+        const sa = Math.min(...[c0, c0 + u].map((q) => vaultS(v, ...xzAt(q, ic)))), sb = Math.max(...[c0, c0 + u].map((q) => vaultS(v, ...xzAt(q, ic))));
+        const cuts = [sa, ...p.map((q) => q[0]).filter((s) => s > sa + 1e-9 && s < sb - 1e-9), sb];
+        for (let k = 0; k + 1 < cuts.length; k++) {
+          const pieces = room.vaultCells.has(nz * room.w + nx) ? Math.ceil((cuts[k + 1] - cuts[k]) / 0.05) : 1; // two vault ceilings can cross along a shared edge: short pieces keep the cap on the true region
+          for (let q = 0; q < pieces; q++) {
+            const A = xzAt(lat(cuts[k] + ((cuts[k + 1] - cuts[k]) * q) / pieces), ic), B = xzAt(lat(cuts[k] + ((cuts[k + 1] - cuts[k]) * (q + 1)) / pieces), ic);
+            strip(A, B, own(...A), own(...B), nbr(...A), nbr(...B));
+          }
+        }
+      } else {
+        const L = v.latAxis === 'x' ? (dx === 1 ? (cx + 1) * u : cx * u) : (dz === 1 ? (cz + 1) * u : cz * u), c0 = (v.latAxis === 'x' ? cz : cx) * u;
+        const A = xzAt(L, c0), B = xzAt(L, c0 + u), h = own(...A);
+        strip(A, B, h, h, nbr(...A), nbr(...B));
+      }
+    }
   }
   const partsEnd = pos.length / 3; // the components marked above end here (wall paths are not marked)
   // Wall paths (item 16): two sides offset by thickness / 2, the end caps, and a top when the wall stops under the ceiling. Sides and caps are

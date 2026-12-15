@@ -1,0 +1,14 @@
+# Roadmap：元件 K1–K8，等 user 驗收
+
+從 [`review.md`](review.md) 拆出（檔案上限）。user 驗收後刪掉該列。計畫：[`docs/plans/2026-12-15-picture-rebuild.md`](../docs/plans/2026-12-15-picture-rebuild.md) 表 3b。
+
+| 項目 | 完成日 | commit | 證據 |
+|---|---|---|---|
+| K2 樓梯欄杆（`stairRailing`：沿樓梯往下的斜扶手，柱腳站在各自腳下最低的地板、扶手頂線從 `heightFrom` 斜到 `heightTo`，兩端高度各自從端柱腳下的地板量起；pool2、pool11、pool16 要用。看法：`?sheet=k2-demo&panel=1`，鏡頭 stair-rail-*，左乾右水。已知缺口：只能沿 x 或 z；不能跨斜坡格；碰撞用整條欄杆的最高處當包絡） | 2026-12-16 | 7a7ec25 | `node workbench/feel-check.mjs --group kcomponents` 45/45（含柱腳、扶手斜面實體、人被欄杆擋住但走樓梯中間不被擋、兩柱間地板高過扶手下緣被拒）；截圖 `workbench/out/k2-demo.png`；pool20、pool6 渲染與改前逐像素相同（說明列以上） |
+| K1 圓形天花板開口（`surfaceOpening` 加 `round: true`，只限天花板、至少 3×3 格；開口是方格內切橢圓，整格在內的算開口、被切到的格用多邊形補洞；陽光走 lid 而不走矩形遮罩；pool3、pool7、pool2 要用。看法：`?sheet=k1-demo&panel=1`。已知缺口：沒有圓形地板洞與圓形加 `depth` 的光井（解析時拒絕並說明）；`gloss.js` 的反射仍用矩形；網格內接 64 邊形與實體判定用的橢圓差約半徑 0.12%） | 2026-12-16 | 7a7ec25 | kcomponents 45/45（含網格洞面積、lid 面積、`verticalBoundaryCrossing`、方法 3 的燈面積與網格洞面積相等）；截圖 `workbench/out/k1-demo.png`（圓洞與地上圓形光斑） |
+| K3 斜頂牆（`wallPath` 加 `heightTo`，兩端高度不同；只限兩點直牆、不彎；pool4 要用。看法：`?sheet=k3-demo&panel=1`。已知缺口：弧形與多點牆還不能斜；碰撞包絡用較高那端，比實際保守） | 2026-12-16 | 7a7ec25 | kcomponents 45/45（含斜面上每點的 `makeSolid`、人走過低端不被擋、面積與端面）；截圖 `workbench/out/k3-demo.png`（平頂圓端蓋也在內） |
+| K7 圓角平台（`roundPlatform`：`x`、`z` 格範圍、`top`、`radius`、`corners` 預設四角皆圓；是精確多邊形實體，低於 `stepHeight` 時可走上去；pool14 要用。看法：`?sheet=k7-demo&panel=1`。已知缺口：水面格仍照原地板算，水下平台的 `depth` 不隨平台改變（ChatGPT R3，沒修）；不能與樓梯、坡道、其他元件重疊（解析時拒絕）） | 2026-12-16 | 7a7ec25 | kcomponents 45/45（含最大半徑＝短邊一半不產生零面積三角形、地面高度、人被側面擋）；截圖 `workbench/out/k7-demo.png` |
+| K5 圓形小物件（`roundProp`：`kind` 為 `ball`／`pot`／`ring`，`center`、`radius`、`height`（只 pot）、`tube`（只 ring）、`lift`；球與花盆是實體、救生圈可走過；pool18、pool8、pool19、pool13、pool6 要用。看法：`?sheet=k5-demo&panel=1`。已知缺口：水面不因物件改變，浮起的球與圈只是 `lift`；只能站在平坦、無水深變化的地板上） | 2026-12-16 | 本 commit | kcomponents 全數過（含碰撞、拒收與 join-rooms 位移）；截圖 `workbench/out/k5-demo.png`（乾與淹水，球、花盆、救生圈都看得到）；pool20、pool6、pool9 逐像素不變 |
+| K6 牆面水管與落水（`wallPipe`：`side`、`cell`、`y`、`radius`、`length`、`fall`、`stream`；落水是細圓柱，不是水模擬；pool8 要用。看法：`?sheet=k6-demo&panel=1`。已知缺口：落水材質不會被水染色，看起來像棍子，示範房半徑與 `stream` 還可調粗） | 2026-12-16 | 本 commit | kcomponents 全數過；截圖 `workbench/out/k6-demo.png`；pool20、pool6、pool9 逐像素不變 |
+| K8 斜側壁壁龕（`windowRow.slant`：只用於 `mode: niche`，每側向內縮 `slant`，須小於寬度一半；預設 0 與現有方形壁龕逐像素相同；pool10 要用。看法：`?sheet=k8-demo&panel=1`。已知缺口：日照遮罩與 `makeSolid` 仍把壁龕當方形空腔，壁龕內的水是格狀） | 2026-12-16 | 本 commit | kcomponents 全數過；截圖 `workbench/out/k8-demo.png`（0／0.2／0.4 三種）；pool20、pool6、pool9 逐像素不變 |
+| K4 拱形天花與柱頂喇叭（`vault`：`x`、`z`、`profile` slope／cove／barrel、`spring`、`side`／`axis`；`column.flare`≥1 只用於漏斗柱，曲線 t^flare；pool7 要用。看法：`?sheet=k4-demo&panel=1`。已知缺口：未跑兩種光照方法的 `standAt` 比例與光照貼圖尺寸記錄；vault 陡面用 soffit 類（與天花同材質，為了通過「ceiling 面朝下」檢查）；vault 內不可有天窗與柱） | 2026-12-16 | 本 commit | kcomponents 89/89（含剖面 solid、碰撞、拒收十項、喇叭環半徑與 `columnHalfSizeAt` ≤0.001）；截圖 `workbench/out/k4-demo.png`（乾與淹水）；pool20、pool6、pool9 逐像素不變 |
