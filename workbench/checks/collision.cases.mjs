@@ -109,11 +109,20 @@ export default [
 
   ['pool', (report) => {
     eachPreset(({ name, feel, world, start, run, r, y0 }) => {
-      // 6. walking off the pool edge ends with the feet on the pool floor, for each depth
+      // 6. ledgeStop 0: walking off the pool edge ends with the feet on the pool floor, for each depth
+      const off = { ...feel, ledgeStop: 0 };
+      for (const [label, z, depth] of [['0.3 m', 1.75, 0.3], ['0.6 m', 4.25, 0.6], ['0.9 m', 6.75, 0.9]]) {
+        const s = run(off, start(4.6, z, WEST), FWD, 3, null);
+        const floor = world.groundHeight(s.x, s.z);
+        report(name, `ledgeStop 0: pool edge into ${label} water ends on the pool floor`, s.x < 3.5 && s.grounded && near(s.y, floor, 1e-6) && near(s.waterDepth, depth, 1e-3), `y ${s.y.toFixed(3)} depth ${s.waterDepth.toFixed(3)}`);
+      }
+      // 6b. ledgeStop 1 (user 2026-12-16): a drop deeper than stepHeight stops the body on the edge; one within stepHeight is walked down, and back up
       for (const [label, z, depth] of [['0.3 m', 1.75, 0.3], ['0.6 m', 4.25, 0.6], ['0.9 m', 6.75, 0.9]]) {
         const s = run(feel, start(4.6, z, WEST), FWD, 3, null);
-        const floor = world.groundHeight(s.x, s.z);
-        report(name, `pool edge into ${label} water ends on the pool floor`, s.x < 3.5 && s.grounded && near(s.y, floor, 1e-6) && near(s.waterDepth, depth, 1e-3), `y ${s.y.toFixed(3)} depth ${s.waterDepth.toFixed(3)}`);
+        if (depth <= feel.stepHeight) {
+          const back = run(feel, s, { moveX: 0, moveZ: -1, lookDX: 0, lookDY: 0 }, 3, null);
+          report(name, `ledgeStop 1: ${label} drop (within step ${feel.stepHeight}) is walked down and back up`, near(s.waterDepth, depth, 1e-3) && near(back.y, y0, 1e-6), `depth ${s.waterDepth.toFixed(3)}, back y ${back.y.toFixed(3)}`);
+        } else report(name, `ledgeStop 1: ${label} drop (over step ${feel.stepHeight}) stops on the edge`, s.grounded && near(s.y, y0, 1e-6) && s.x < 4.6, `y ${s.y.toFixed(3)} x ${s.x.toFixed(2)}`);
       }
     });
   }],
@@ -150,7 +159,7 @@ export default [
           }
           return { entered, left, naive };
         };
-        const a = count(1 / 30, [4.6, 1.75], WEST, feel, 3), b = count(1 / 120, [4.6, 1.75], WEST, feel, 3);
+        const off = { ...feel, ledgeStop: 0 }, a = count(1 / 30, [4.6, 1.75], WEST, off, 3), b = count(1 / 120, [4.6, 1.75], WEST, off, 3); // ledgeStop 0: heavy's step is lower than this pool
         report(name, 'walking into the pool gives exactly one enteredWater at 1/30 and at 1/120', a.entered === 1 && b.entered === 1, `1/30: ${a.entered} (state-only read: ${a.naive}), 1/120: ${b.entered}`);
         const idle = createSim(start(4.6, 1.75, WEST));
         advance(idle, FWD, feel, world, 1e-4);
@@ -171,7 +180,7 @@ export default [
           groundHeight: (x) => (x >= 1.0 && x < 1.1 ? 0.6 : 0.9),
           resolve: (x, z) => ({ x, z, normals: [] }),
         };
-        const quick = { ...feel, walkSpeed: 2, accel: 1000, decel: 1000, stepHeight: 0.25 };
+        const quick = { ...feel, walkSpeed: 2, accel: 1000, decel: 1000, stepHeight: 0.25, ledgeStop: 0 };
         const m = createSim(initialState(strip, 0.98, 0, 2.5, EAST, 0));
         advance(m, FWD, quick, strip, 0.1);
         const f = m.frame;

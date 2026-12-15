@@ -101,6 +101,7 @@ export const PARAMS = {
     r('lookSensitivity', 'Look sensitivity', 'look', 0.3, 3, 0.05, 1),
     r('bobAmp', 'Bob height (m)', 'bob', 0, 0.06, 0.001, 0.02),
     r('bobFreq', 'Bob speed (Hz)', 'bob', 0.5, 3, 0.05, 1.9),
+    r('ledgeStop', 'Stop at drops higher than step height (1 on, 0 off)', 'body', 0, 1, 1, 1), // user 2026-12-16: what you can walk down you can walk up
   ],
 };
 

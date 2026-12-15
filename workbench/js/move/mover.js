@@ -4,7 +4,7 @@ export const FIXED_DT = 1 / 120;
 const G = 9.8, PITCH_MAX = 1.45;
 const WET = 1e-4; // m; floor heights are Float32, so dry ground can show a depth of about 1e-8
 const RUN = 1.8; // walk speed factor while running (Shift)
-export const FEEL_KEYS = ['walkSpeed', 'accel', 'decel', 'radius', 'eyeHeight', 'stepHeight', 'stepSmooth', 'lookSensitivity', 'bobAmp', 'bobFreq'];
+export const FEEL_KEYS = ['walkSpeed', 'accel', 'decel', 'radius', 'eyeHeight', 'stepHeight', 'stepSmooth', 'lookSensitivity', 'bobAmp', 'bobFreq', 'ledgeStop'];
 
 export function checkFeel(feel) {
   for (const k of FEEL_KEYS) if (!Number.isFinite(feel[k])) throw new Error(`feel preset: key "${k}" is missing or not a number`);
@@ -13,6 +13,20 @@ export function checkFeel(feel) {
 
 // M4 hook (K13 wade/swim slowdown): the only place that turns water depth into a speed factor. M2: no slowdown.
 function speedScale(depth, feel) { return 1; }
+
+// The walk start when (x, z) is in water: the centre of the nearest dry floor cell where the body fits (user 2026-12-16), or null.
+export function dryStart(world, w, d, x, z, feel) {
+  if (world.waterDepth(x, z) <= 0) return null;
+  const u = world.unit;
+  let best = null, bd = Infinity;
+  for (let cz = 0; cz < d; cz++) for (let cx = 0; cx < w; cx++) {
+    if (!world.isFloor(cx, cz)) continue;
+    const px = (cx + 0.5) * u, pz = (cz + 0.5) * u, g = world.groundHeight(px, pz), dd = (px - x) ** 2 + (pz - z) ** 2;
+    if (dd >= bd || world.waterDepth(px, pz) > 0 || world.blocked(px, pz, g, feel.radius, feel.stepHeight, feel.eyeHeight)) continue;
+    best = [px, pz]; bd = dd;
+  }
+  return best;
+}
 
 export function initialState(world, x, z, eyeY, yaw, pitch) {
   const y = world.groundHeight(x, z);
@@ -47,6 +61,15 @@ export function step(s, intent, feel, world, dt) {
   for (const [nx, nz] of r.normals) {
     const dot = vx * nx + vz * nz;
     if (dot < 0) { vx -= dot * nx; vz -= dot * nz; }
+  }
+  // ledgeStop: a grounded body does not walk off a drop higher than stepHeight, so every edge it can walk down it can walk back up
+  // (user 2026-12-16). It slides along the edge on the axis that stays safe; the velocity into the edge is dropped.
+  if (feel.ledgeStop && s.grounded) {
+    const drop = (x, z) => s.y - world.groundHeight(x, z) <= feel.stepHeight + 1e-6; // resolve already cleared (r.x, r.z); the mixed points are checked for walls too
+    const safe = (x, z) => drop(x, z) && !world.blocked?.(x, z, s.y, feel.radius, feel.stepHeight, feel.eyeHeight);
+    if (!drop(r.x, r.z)) {
+      if (safe(r.x, s.z)) { r.z = s.z; vz = 0; } else if (safe(s.x, r.z)) { r.x = s.x; vx = 0; } else { r.x = s.x; r.z = s.z; vx = 0; vz = 0; }
+    }
   }
   // ground follow
   const g = world.groundHeight(r.x, r.z);

@@ -1,11 +1,11 @@
 // Layer 4 (shell): joins intent, mover (fixed step) and the camera. All movement rules live in js/move/.
 import { createWorld } from './move/world.js';
 import { createIntent } from './move/intent.js';
-import { createSim, advance, initialState, checkFeel } from './move/mover.js';
+import { createSim, advance, initialState, checkFeel, dryStart } from './move/mover.js';
 
 export function createWalker(camera, canvas, room, feel) {
   checkFeel(feel);
-  let world = createWorld(room); // replaced by setRoom (the endless world's window)
+  let world = createWorld(room), dims = [room.w, room.d]; // replaced by setRoom (the endless world's window)
   const intent = createIntent(canvas);
   let sim = null;
 
@@ -14,7 +14,8 @@ export function createWalker(camera, canvas, room, feel) {
     const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, Math.hypot(dx, dz));
     camera.position.set(p[0], p[1], p[2]);
     camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, 0);
-    sim = createSim(initialState(world, p[0], p[2], p[1], yaw, pitch));
+    const dry = dryStart(world, dims[0], dims[1], p[0], p[2], feel); // never start the walk in water: the camera view stays, walking begins on dry floor
+    sim = createSim(dry ? initialState(world, dry[0], dry[1], world.groundHeight(dry[0], dry[1]) + feel.eyeHeight, yaw, pitch) : initialState(world, p[0], p[2], p[1], yaw, pitch));
   }
   return {
     lookFrom,
@@ -22,7 +23,7 @@ export function createWalker(camera, canvas, room, feel) {
     get state() { return sim.state; },
     // the endless world: a new window of rooms; the body moves by (dx, dz) metres into its coordinates and keeps velocity, look and height
     setRoom(next, dx, dz, made = createWorld(next)) {
-      world = made;
+      world = made; dims = [next.w, next.d];
       sim.state = { ...sim.state, x: sim.state.x + dx, z: sim.state.z + dz };
       camera.position.x += dx; camera.position.z += dz;
     },
