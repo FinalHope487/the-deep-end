@@ -20,6 +20,10 @@
   a.room span { padding: 8px 10px; font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
   a.room.last { border-color: #c96; }
   .empty { color: #888; }
+  .trials { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; max-width: 1260px; }
+  .trials a.room img { aspect-ratio: 16 / 9; }
+  .trials a.room span { font: 14px/1.6 system-ui,sans-serif; }
+  @media(max-width:740px) { .trials { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; } }
 </style>
 </head>
 <body>
@@ -33,6 +37,9 @@
 <script type="module">
 // Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
 const GROUPS = [
+  ['大型泳池廳', id => id.startsWith('trial-hall-')],
+  ['連續室內', id => id.startsWith('trial-flow-')],
+  ['跨層泳池', id => id.startsWith('trial-levels-')],
   ['參考圖還原', (id) => /^p?pool\d+/.test(id)],
   ['元件展示', (id) => /^k\d+-demo$/.test(id) || /gallery|-demo$|^wall-paths$|^two-pools$|^joined-demo$/.test(id)],
   ['外觀與光照試驗', (id) => /^m1-|^light-|^dark-|^gloss|^fog|^bloom|^lamp|^tilevar/.test(id)],
@@ -40,8 +47,10 @@ const GROUPS = [
   ['其他', () => true],
 ];
 const $ = (id) => document.getElementById(id);
+const trials = new URLSearchParams(location.search).has('trials');
+if (trials) $('q').value = 'trial-';
 const store = { get: (k) => localStorage.getItem('rooms.' + k), set: (k, v) => localStorage.setItem('rooms.' + k, v) };
-$('panel').checked = store.get('panel') !== '0';
+$('panel').checked = store.get('panel') === null ? !trials : store.get('panel') !== '0';
 $('stats').checked = store.get('stats') === '1';
 for (const k of ['panel', 'stats']) $(k).addEventListener('change', () => { store.set(k, $(k).checked ? '1' : '0'); render(); });
 $('q').addEventListener('input', () => render());
@@ -53,6 +62,13 @@ function card(r) {
   a.className = 'room' + (store.get('last') === r.id ? ' last' : '');
   a.href = href(r.query ?? { sheet: r.id });
   a.addEventListener('click', () => store.set('last', r.id));
+  if (r.id.startsWith('trial-')) {
+    const img = document.createElement('img');
+    img.src = '/trials/' + r.id + '.jpg';
+    img.alt = '';
+    a.append(img);
+    r.label = 'Seed ' + r.id.split('-').at(-1);
+  }
   if (r.picture) { const img = document.createElement('img'); img.src = '/pictures/' + r.picture; img.alt = ''; img.loading = 'lazy'; a.append(img); }
   const s = document.createElement('span'); s.textContent = r.label ?? r.id; a.append(s);
   return a;
@@ -66,6 +82,7 @@ function render() {
     if (!mine.length) continue;
     const h = document.createElement('h2'); h.textContent = `${name}（${mine.length}）`;
     const g = document.createElement('div'); g.className = 'grid'; g.append(...mine.map(card));
+    if (mine[0].id.startsWith('trial-')) g.classList.add('trials');
     list.append(h, g);
   }
   rooms.forEach((r) => delete r.done);

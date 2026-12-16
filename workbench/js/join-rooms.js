@@ -184,7 +184,14 @@ export function joinRooms(id, entries, connections, { loose = false, sun = null 
 export async function loadSheetRoom(sheet, readRoom) {
   const a = sheet.assembly;
   if ((sheet.room === undefined) === (a === undefined)) throw new Error('sheet: give exactly one of "room" and "assembly"');
-  if (a === undefined) return parseRoom(await readRoom(sheet.room));
+  if (a === undefined) {
+    // The viewer and bake worker must resolve a trial to exactly the same geometry.
+    const trial = /^trial-(hall|flow|levels)-([1-4])$/.exec(sheet.room);
+    if (!trial) return parseRoom(await readRoom(sheet.room));
+    const [, theme, seed] = trial;
+    const builders = await import(`./trials/${theme}.js`);
+    return parseRoom(JSON.stringify(builders[theme](Number(seed))));
+  }
   if (typeof a?.id !== 'string' || !a.id || !Array.isArray(a.rooms)) throw new Error('sheet: "assembly" needs "id" and a list "rooms"');
   const entries = [];
   for (const r of a.rooms) entries.push({ id: r.id, text: await readRoom(r.room) });
