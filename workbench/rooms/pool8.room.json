@@ -1,0 +1,227 @@
+{
+ "id": "pool8",
+ "format": 2,
+ "note": "Item 29, batch B: pictures/pool8.jpg (square). Composition: a dark, low (3 m) flooded green room, water 1.2 m, white tile walls and ceiling; a round column left of the middle; two thin vertical rail poles against the far-left wall; on the far-right wall a metal pipe sticking out of the wall with a stream of water falling from its end into the pool (K6); a dark ball half sunk in the water by the far wall (K5); in the left foreground a white board/slab lying at the water line (a low block standing on the floor, top just above the water). Brightest area: the white slab and the far wall; everything else dark teal. +x is on the left when looking toward +z.",
+ "ref": "pictures/pool8.jpg",
+ "unit": 0.5,
+ "ceiling": 3.0,
+ "waterLevel": 1.2,
+ "floorStep": 0.15,
+ "grids": {
+  "plan": [
+   "##############",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "#............#",
+   "##############"
+  ],
+  "floor": [
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000",
+   "00000000000000"
+  ]
+ },
+ "objects": [
+  {
+   "type": "sun",
+   "dir": [
+    0.3,
+    -1,
+    0.2
+   ]
+  },
+  {
+   "type": "surfaceOpening",
+   "surface": "ceiling",
+   "x": [
+    8,
+    9
+   ],
+   "z": [
+    14,
+    15
+   ]
+  },
+  {
+   "type": "column",
+   "center": [
+    4.7,
+    5.0
+   ],
+   "shape": "round",
+   "baseSize": 0.9,
+   "topSize": 0.9,
+   "height": 3.0
+  },
+  {
+   "type": "column",
+   "center": [
+    6.3,
+    7.6
+   ],
+   "shape": "round",
+   "baseSize": 0.12,
+   "topSize": 0.12,
+   "height": 2.7
+  },
+  {
+   "type": "column",
+   "center": [
+    6.3,
+    8.0
+   ],
+   "shape": "round",
+   "baseSize": 0.12,
+   "topSize": 0.12,
+   "height": 2.7
+  },
+  {
+   "type": "wallPipe",
+   "side": "W",
+   "cell": [
+    1,
+    14
+   ],
+   "y": 2.0,
+   "radius": 0.16,
+   "length": 0.8,
+   "stream": 0.1
+  },
+  {
+   "type": "roundProp",
+   "kind": "ball",
+   "finish": "dark",
+   "center": [
+    3.4,
+    8.0
+   ],
+   "radius": 0.4,
+   "lift": 0.8
+  },
+  {
+   "type": "prop",
+   "kind": "block",
+   "center": [
+    4.6,
+    2.5
+   ],
+   "width": 2.6,
+   "depth": 0.8,
+   "height": 1.36
+  },
+  {
+   "type": "lamp",
+   "kind": "rect",
+   "pos": [
+    2.0,
+    2.95,
+    6.5
+   ],
+   "colour": [
+    0.7,
+    1.0,
+    0.9
+   ],
+   "strength": 1.5,
+   "range": 9,
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "size": [
+    0.8,
+    0.8
+   ]
+  },
+  {
+   "type": "lamp",
+   "kind": "rect",
+   "pos": [
+    3.5,
+    2.95,
+    7
+   ],
+   "colour": [
+    0.7,
+    1.0,
+    0.9
+   ],
+   "strength": 1.5,
+   "range": 9,
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "size": [
+    0.8,
+    0.8
+   ]
+  },
+  {
+   "type": "column",
+   "center": [
+    6.2,
+    3.2
+   ],
+   "shape": "round",
+   "baseSize": 0.1,
+   "topSize": 0.1,
+   "height": 2.8
+  },
+  {
+   "type": "column",
+   "center": [
+    6.2,
+    3.6
+   ],
+   "shape": "round",
+   "baseSize": 0.1,
+   "topSize": 0.1,
+   "height": 2.8
+  },
+  {
+   "type": "camera",
+   "name": "main",
+   "pos": [
+    3.2,
+    1.7,
+    0.9
+   ],
+   "look": [
+    3.6,
+    1.3,
+    8.0
+   ]
+  }
+ ]
+}

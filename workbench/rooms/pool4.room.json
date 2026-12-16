@@ -147,12 +147,43 @@
     ],
     [
      2.2,
+     6.1
+    ]
+   ],
+   "thickness": 0.4,
+   "height": 1.8,
+   "caps": "flat"
+  },
+  {
+   "type": "wallPath",
+   "points": [
+    [
+     2.2,
+     6.1
+    ],
+    [
+     2.2,
+     8.0
+    ]
+   ],
+   "thickness": 0.4,
+   "height": 1.2,
+   "caps": "flat"
+  },
+  {
+   "type": "wallPath",
+   "points": [
+    [
+     2.2,
+     8.0
+    ],
+    [
+     2.2,
      10.0
     ]
    ],
    "thickness": 0.4,
-   "height": 4.0,
-   "heightTo": 0.9,
+   "height": 0.6,
    "caps": "flat"
   },
   {

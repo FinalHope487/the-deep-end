@@ -15,10 +15,10 @@
   0.976,
   1
  ],
- "skyStrength": 1.2,
- "bounceGain": 1.4,
+ "skyStrength": 1,
+ "bounceGain": 1,
  "ambientFloor": 0.01,
- "exposure": 1.1,
+ "exposure": 1,
  "shadowSoftness": 3,
  "shadowMapSize": 2048,
  "bounceFalloff": 3,
@@ -26,5 +26,6 @@
  "lampShadowSize": 512,
  "lampGloss": false,
  "cornerShade": 0,
- "cornerRadius": 0.35
+ "cornerRadius": 0.35,
+ "sunEdges": "exact"
 }

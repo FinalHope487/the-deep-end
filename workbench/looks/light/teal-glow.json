@@ -1,0 +1,1 @@
+{"sunColor": [0.75, 1.0, 0.95], "sunStrength": 2.4, "skyTop": [0.6, 0.95, 0.9], "skyHorizon": [0.7, 1.0, 0.95], "skyStrength": 1.6, "bounceGain": 2.6, "bounceFalloff": 4, "ambientFloor": 0.05, "exposure": 1.3, "lampGain": 1.5, "shadowSoftness": 3, "shadowMapSize": 2048}
