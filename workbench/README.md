@@ -3,6 +3,12 @@
 ## Room picker
 `node workbench/serve.mjs`, then open `http://127.0.0.1:8080/` (or `/rooms.html`): every sheet grouped, with search and the side-panel / frame-time switches. In a room the 房間 button (or the key R) goes back. Typed URLs (`index.html?sheet=...`) still work as before.
 
+## 三主題試走
+
+啟動上面的伺服器後，開 [12 間試作](http://127.0.0.1:8080/rooms.html?trials)。按 R 回選房頁。直接開單間用 `?sheet=trial-hall-1`，主題可換成 `flow` 或 `levels`，種子為 1 到 4。這批各自獨立，不接無限世界。
+
+改動 `js/trials/` 或對應 sheet 後，先跑 `node workbench/route-check.mjs trial-hall-1` 檢查該間往返，再跑 `node workbench/trial-shots.mjs trial-hall-1` 實走並更新 `workbench/trials/` 縮圖。後者省略房名會依序跑全部，非預設埠用 `WORKBENCH_PORT` 指定。中斷後核對縮圖與生成器、預設檔的修改時間，補跑缺少或過期的房名。
+
 ## Pictures
 `node workbench/route-check.mjs <sheet> [--map=<file>]` checks a joined route: every room camera reachable on foot from the start, every walkable spot able to walk back to the start, each room's ports joined inside the room, and the method 2 lightmap size at quality full and low. Points are 0.25 m apart: passages under about 0.7 m clear may be reported closed, and with a cell size that is not a multiple of 0.25 m a narrow pit may be missed (it prints a warning).
 `node workbench/shots.mjs <sheet> --stage=final --out=<name>` writes `workbench/out/<name>.png`
