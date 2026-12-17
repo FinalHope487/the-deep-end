@@ -4,6 +4,10 @@
   "version": "1.0.0",
   "description": "深水區 The Deep End — poolcore exploration web sim",
   "scripts": {
+    "agy:run": "node tools/agy.mjs run",
+    "agy:resume": "node tools/agy.mjs resume",
+    "agy:status": "node tools/agy.mjs status",
+    "agy:usage": "node tools/agy.mjs usage",
     "agy": "agy --disable-slash-commands --output-format json --print-timeout 5m -p",
     "lint": "eslint --pass-on-no-patterns",
     "serve": "node tools/serve.mjs 8080",
