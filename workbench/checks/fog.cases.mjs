@@ -9,6 +9,7 @@ import { parseFog, createRoomFog, applyRoomFog, withoutRoomFog } from '../js/kit
 import { here, feelRoom, near } from './fixtures.mjs';
 
 const FOG = { color: [0.2, 0.4, 0.6], near: 2, far: 10, strength: 0.8, mode: 'radial' };
+const FOG_UNIFORMS = ['uRoomFogColor', 'uRoomFogNear', 'uRoomFogFar', 'uRoomFogStrength'];
 const F = (patch) => ({ ...FOG, ...patch }), without = (k) => { const f = { ...FOG }; delete f[k]; return f; };
 const mock = () => ({ vertexShader: '\nvoid main() {\n  #include <project_vertex>\n}\n', fragmentShader: '\nvoid main() {\n  #include <tonemapping_fragment>\n  #include <colorspace_fragment>\n}\n', uniforms: { existing: { value: 123 } } });
 
@@ -66,6 +67,39 @@ export default [
     const dep = createRoomFog(F({ mode: 'depth' }));
     { const m = mock(); applyRoomFog(m, dep, '#include <project_vertex>', 'mvPosition.xyz');
       report('fog', 'depth fog uses a scalar varying interpolated signed (no max in the vertex shader), clamps it per fragment and has no length()', m.fragmentShader.includes('max(vRoomFogDepth, 0.0)') && !m.fragmentShader.includes('length(') && !m.vertexShader.includes('vRoomFogView') && m.vertexShader.includes('vRoomFogDepth = -(mvPosition.xyz).z;') && !m.vertexShader.includes('max(')); }
+  }],
+
+  ['fog-uniforms', (report) => {
+    const bound = (want) => {
+      const config = structuredClone(want);
+      const fog = createRoomFog(config);
+      if (fog === null || fog.mode !== want.mode) return false;
+      config.color[0] = 0.99; // mutating caller config after creation must not alter fog uniforms
+      const sh = mock(), existing = sh.uniforms.existing;
+      applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
+      const u = sh.uniforms;
+      return u.existing === existing && existing.value === 123
+        && FOG_UNIFORMS.every((k) => fog.uniforms[k] !== undefined && u[k] === fog.uniforms[k])
+        && Array.isArray(u.uRoomFogColor?.value) && u.uRoomFogColor.value.length === 3
+        && want.color.every((c, i) => u.uRoomFogColor.value[i] === c)
+        && u.uRoomFogNear?.value === want.near
+        && u.uRoomFogFar?.value === want.far
+        && u.uRoomFogStrength?.value === want.strength;
+    };
+    const radialWant = { color: [0.3, 0.5, 0.7], near: 3, far: 11, strength: 0.6, mode: 'radial' };
+    const depthWant = { color: [0, 0.35, 1], near: 0, far: 18, strength: 0.45, mode: 'depth' };
+    for (const want of [radialWant, depthWant]) {
+      report('fog', want.mode + ' binds live color, near, far and strength without replacing existing uniforms', bound(want));
+    }
+
+    const radial = createRoomFog(radialWant), depth = createRoomFog(depthWant);
+    const a = mock(), b = mock();
+    applyRoomFog(a, radial, '#include <project_vertex>', 'mvPosition.xyz');
+    applyRoomFog(b, depth, '#include <project_vertex>', 'mvPosition.xyz');
+    const isolated = withoutRoomFog(radial, () =>
+      a.uniforms.uRoomFogStrength?.value === 0 && b.uniforms.uRoomFogStrength?.value === depthWant.strength);
+    report('fog', 'disabling radial fog leaves depth strength intact and restores radial strength',
+      isolated && a.uniforms.uRoomFogStrength?.value === radialWant.strength);
   }],
 
   ['fog-shared', (report) => {
