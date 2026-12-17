@@ -84,6 +84,7 @@
 | 改動後既有存檔可能讀不起來，或 Schema 變了 | `docs/procedures/data-format.md` |
 | 要替任務選模型或寫跨模型交接計畫 | `docs/procedures/model-selection.md` |
 | 要把工作交給 fork、子代理或另一個 agent 工具 | `docs/procedures/delegation.md` |
+| 要用 agy 執行計畫或查用量 | [agy 操作說明](docs/agy.md) |
 | 本輪是重複性工作：同樣步驟要對多個對象做，或要續跑上次的批次 | `docs/procedures/workflow.md` |
 | 本輪修改過檔案，進入任務收尾或要 commit／push，依檔首指引分段讀 | `docs/procedures/close-round.md` |
 | user 要求整理，或文件檢查腳本報錯 | `docs/procedures/chores.md` |
