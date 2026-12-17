@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "深水區 The Deep End — poolcore exploration web sim",
   "scripts": {
+    "agy": "agy --disable-slash-commands --output-format json --print-timeout 5m -p",
     "lint": "eslint --pass-on-no-patterns",
     "serve": "node tools/serve.mjs 8080",
     "build": "node tools/build.mjs",
