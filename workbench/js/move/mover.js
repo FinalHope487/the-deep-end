@@ -15,8 +15,8 @@ export function checkFeel(feel) {
 function speedScale(depth, feel) { return 1; }
 
 // The walk start when (x, z) is in water: the centre of the nearest dry floor cell where the body fits (user 2026-12-16), or null.
-export function dryStart(world, w, d, x, z, feel) {
-  if (world.waterDepth(x, z) <= 0) return null;
+export function dryStart(world, w, d, x, z, feel, eyeY) {
+  if (world.waterDepth(x, z, eyeY) <= 0) return null;
   const u = world.unit;
   let best = null, bd = Infinity;
   for (let cz = 0; cz < d; cz++) for (let cx = 0; cx < w; cx++) {
@@ -29,7 +29,7 @@ export function dryStart(world, w, d, x, z, feel) {
 }
 
 export function initialState(world, x, z, eyeY, yaw, pitch) {
-  const y = world.groundHeight(x, z);
+  const y = world.groundHeight(x, z, eyeY);
   const wd = Math.max(0, world.waterLevelAt(x, z) - y);
   return { x, z, y, vx: 0, vz: 0, speed: 0, vy: 0, yaw, pitch, grounded: true, eye: eyeY, bob: 0, bobPhase: 0, waterDepth: wd, waterDepthPrev: wd, underwater: eyeY < world.waterLevelAt(x, z) };
 }
@@ -65,14 +65,14 @@ export function step(s, intent, feel, world, dt) {
   // ledgeStop: a grounded body does not walk off a drop higher than stepHeight, so every edge it can walk down it can walk back up
   // (user 2026-12-16). It slides along the edge on the axis that stays safe; the velocity into the edge is dropped.
   if (feel.ledgeStop && s.grounded) {
-    const drop = (x, z) => s.y - world.groundHeight(x, z) <= feel.stepHeight + 1e-6; // resolve already cleared (r.x, r.z); the mixed points are checked for walls too
+    const drop = (x, z) => s.y - world.groundHeight(x, z, s.y + feel.stepHeight) <= feel.stepHeight + 1e-6; // resolve already cleared (r.x, r.z); the mixed points are checked for walls too
     const safe = (x, z) => drop(x, z) && !world.blocked?.(x, z, s.y, feel.radius, feel.stepHeight, feel.eyeHeight);
     if (!drop(r.x, r.z)) {
       if (safe(r.x, s.z)) { r.z = s.z; vz = 0; } else if (safe(s.x, r.z)) { r.x = s.x; vx = 0; } else { r.x = s.x; r.z = s.z; vx = 0; vz = 0; }
     }
   }
   // ground follow
-  const g = world.groundHeight(r.x, r.z);
+  const g = world.groundHeight(r.x, r.z, s.y + feel.stepHeight);
   let y = s.y, vy = s.vy, grounded;
   if (g >= y) { y = g; vy = 0; grounded = true; }
   else if (s.grounded && y - g <= feel.stepHeight) { y = g; vy = 0; grounded = true; }

@@ -1,5 +1,20 @@
 import { court } from './trials/court.js';
 
+import { weave } from './trials/weave.js';
+import { diagram } from './weave-plans.js';
+
+const layered = new URLSearchParams(location.search).has('weave');
+if (layered) {
+  document.body.classList.add('weave');
+  document.title = document.querySelector('h1').textContent = '立體試走';
+  const nav = document.querySelector('nav');
+  nav.lastElementChild.remove();
+  nav.lastElementChild.href = '/courts.html';
+  nav.lastElementChild.textContent = '舊版池庭對照';
+  document.querySelector('aside span:nth-child(3)').textContent = '樓板與樓梯';
+  document.querySelector('p').textContent = '虛線標出剖面位置。點照片或樓層圖進入對應視角。大場景請使用低畫質光照貼圖。';
+}
+
 const main = document.querySelector('main');
 const views = [['main', '入口'], ['deep', '深入'], ['back', '回望']];
 
@@ -68,13 +83,15 @@ function plan(room) {
 }
 
 function row(seed) {
-  const room = court(seed), section = document.createElement('section');
+  const model = layered ? weave(seed) : null;
+  const room = model?.source ?? court(seed), section = document.createElement('section');
   const header = document.createElement('header'), title = document.createElement('h2');
   title.textContent = 'Seed ' + seed;
+  if (model) title.textContent += '　' + ['水上迴廊', '多層中庭', '錯層建築群'][model.tier];
   const dims = document.createElement('span');
-  dims.textContent = `範圍 ${room.grids.plan[0].length} × ${room.grids.plan.length} m　層高 ${room.ceiling} m`;
+  dims.textContent = `範圍 ${room.grids.plan[0].length} × ${room.grids.plan.length} m　${model ? '總高' : '層高'} ${room.ceiling} m`;
   header.append(title, dims);
-  const strip = document.createElement('div');
+  let strip = document.createElement('div');
   strip.className = 'strip';
   section.append(header, strip);
   const add = (element, name, text) => {
@@ -85,7 +102,19 @@ function row(seed) {
     link.append(element, label);
     strip.append(link);
   };
-  add(plan(room), 'main', '平面圖');
+  if (model) {
+    const bake = document.createElement('a');
+    bake.href = '/index.html?sheet=' + room.id + '&method=m2&quality=low';
+    bake.textContent = '試走光照貼圖低畫質版';
+    header.append(bake);
+    add(diagram(model, 0.25), 'main', '水岸');
+    add(diagram(model, model.high), 'deep', '迴廊 · ' + model.high + ' m');
+    if (model.tier === 2) add(diagram(model, model.upper), 'back', '上層 · ' + model.upper + ' m');
+    add(diagram(model, null), 'main', '縱剖面');
+    strip = document.createElement('div');
+    strip.className = 'strip photos';
+    section.append(strip);
+  } else add(plan(room), 'main', '平面圖');
   for (const [i, [name, label]] of views.entries()) {
     const img = new Image();
     img.alt = label;
@@ -98,12 +127,12 @@ function row(seed) {
 try {
   const response = await fetch('/sheets.json');
   if (!response.ok) throw new Error('HTTP ' + response.status);
-  const seeds = (await response.json()).filter(r => /^trial-court-\d+$/.test(r.id))
+  const seeds = (await response.json()).filter(r => (layered ? /^trial-weave-\d+$/ : /^trial-court-\d+$/).test(r.id))
     .map(r => Number(r.id.split('-').at(-1))).sort((a, b) => a - b);
   if (!seeds.length) throw new Error('Missing court sheets');
   main.replaceChildren();
   for (const seed of seeds) {
-    if (seed > 8 && !document.getElementById('contrast')) {
+    if (!layered && seed > 8 && !document.getElementById('contrast')) {
       const h = document.createElement('h2');
       h.id = 'contrast';
       h.textContent = '差異樣本';
@@ -113,5 +142,5 @@ try {
   }
 } catch (error) {
   console.error(error);
-  main.textContent = '無法讀取池庭，請確認工作臺伺服器已啟動後重新整理。';
+  main.textContent = '無法讀取試走場景，請確認工作臺伺服器已啟動後重新整理。';
 }

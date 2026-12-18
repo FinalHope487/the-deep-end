@@ -33,18 +33,32 @@ let bad = false;
 // where it cannot stand) where the body (feel radius) stands without touching anything, as the mover tests it.
 // An edge to a neighbour point (see NB) counts when the mover, walking straight there from rest, gets within 0.05 m.
 const h = 0.25, NX = Math.ceil(W * u / h), NZ = Math.ceil(D * u / h), R = feel.radius, climb = feel.stepHeight, body = feel.eyeHeight;
-const ground = (x, z) => world.groundHeight(x, z);
-const freeAt = (x, z) => Number.isFinite(ground(x, z)) && !world.blocked(x, z, ground(x, z), R, climb, body);
-const pos = (n) => [((n % NX) + 0.5) * h, (Math.floor(n / NX) + 0.5) * h];
+const ground = (x, z, limit) => world.groundHeight(x, z, limit);
+const freeAt = (x, z, y) => Number.isFinite(y) && !world.blocked(x, z, y, R, climb, body);
+const area = NX * NZ, heights = [], layers = [];
+const pos = (n) => [((n % NX) + 0.5) * h, (Math.floor(n % area / NX) + 0.5) * h, heights[n]];
 const cellOf = (n) => { const [x, z] = pos(n); return [Math.floor(x / u), Math.floor(z / u)]; };
-const free = new Uint8Array(NX * NZ);
-for (let n = 0; n < free.length; n++) free[n] = freeAt(...pos(n)) ? 1 : 0;
-function walks(x0, z0, x1, z1) {
-  const sim = createSim(initialState(world, x0, z0, ground(x0, z0) + feel.eyeHeight, Math.atan2(-(x1 - x0), -(z1 - z0)), 0));
+for (let n = 0; n < area; n++) {
+  const [x, z] = pos(n);
+  const levels = new Set([ground(x, z)]);
+  for (const b of room.deckCells?.get(Math.floor(z / u) * W + Math.floor(x / u)) ?? []) {
+    if (b.walk) levels.add(ground(x, z, b.y1));
+  }
+  layers[n] = [];
+  let i = n;
+  for (const y of levels) {
+    if (freeAt(x, z, y)) { heights[i] = y; layers[n].push(i); }
+    i += area;
+  }
+}
+const free = heights.map(Number.isFinite);
+function walks(x0, z0, y0, x1, z1, y1) {
+  if (room.decks && Math.abs(y1 - y0) > climb + 1e-6) return false;
+  const sim = createSim(initialState(world, x0, z0, y0 + feel.eyeHeight, Math.atan2(-(x1 - x0), -(z1 - z0)), 0));
   const limit = 0.3 + 2 * Math.hypot(x1 - x0, z1 - z0) / feel.walkSpeed; // twice the walking time plus the start-up, at any cell size
   for (let t = 0; t < limit; t += 0.02) {
     advance(sim, { moveX: 0, moveZ: 1, lookDX: 0, lookDY: 0, run: false }, feel, world, 0.02);
-    if (Math.hypot(sim.state.x - x1, sim.state.z - z1) < 0.05) return true;
+    if (Math.hypot(sim.state.x - x1, sim.state.z - z1) < 0.05) return !room.decks || Math.abs(sim.state.y - y1) < 0.01;
   }
   return false;
 }
@@ -56,40 +70,51 @@ const NB = [1, 2].flatMap((k) => [[k, 0], [-k, 0], [0, k], [0, -k], [k, k], [k, 
 function reach(seeds, box = [0, 0, W, D]) {
   const seen = new Map(seeds.map((n) => [n, 0])), queue = [...seeds];
   for (let i = 0; i < queue.length; i++) {
-    const a = queue[i], ax = a % NX, az = Math.floor(a / NX);
+    const a = queue[i], ax = a % NX, az = Math.floor(a % area / NX);
     for (const [dx, dz] of NB) {
-      const bx = ax + dx, bz = az + dz, b = bz * NX + bx;
-      if (bx < 0 || bz < 0 || bx >= NX || bz >= NZ || !free[b] || seen.has(b)) continue;
-      const [cx, cz] = cellOf(b);
-      if (cx < box[0] || cz < box[1] || cx >= box[2] || cz >= box[3] || !canStep(a, b)) continue;
-      seen.set(b, seen.get(a) + h * Math.hypot(dx, dz)); queue.push(b);
+      const bx = ax + dx, bz = az + dz;
+      if (bx < 0 || bz < 0 || bx >= NX || bz >= NZ) continue;
+      for (const b of layers[bz * NX + bx]) {
+        if (seen.has(b)) continue;
+        const [cx, cz] = cellOf(b);
+        if (cx < box[0] || cz < box[1] || cx >= box[2] || cz >= box[3] || !canStep(a, b)) continue;
+        seen.set(b, seen.get(a) + h * Math.hypot(dx, dz)); queue.push(b);
+      }
     }
   }
   return seen;
 }
 // a camera stands where the body fits; it joins the graph through the points within h (any spot has one within h/sqrt 2) that the mover walks to or from
 const near = (x, z) => { const out = []; for (let n = 0; n < free.length; n++) if (free[n]) { const [px, pz] = pos(n); if (Math.hypot(px - x, pz - z) <= h) out.push(n); } return out; };
-const camPoint = (c) => ({ x: c.pos[0], z: c.pos[2], ok: c.pos[0] >= 0 && c.pos[2] >= 0 && c.pos[0] < W * u && c.pos[2] < D * u && freeAt(c.pos[0], c.pos[2]) });
+const camPoint = (c) => ({ x: c.pos[0], z: c.pos[2], y: ground(c.pos[0], c.pos[2], c.pos[1]), ok: c.pos[0] >= 0 && c.pos[2] >= 0 && c.pos[0] < W * u && c.pos[2] < D * u && freeAt(c.pos[0], c.pos[2], ground(c.pos[0], c.pos[2], c.pos[1])) });
 
 // 1. cameras
 const main = camPoint(room.cameras.main);
 if (!main.ok) { console.log('the start camera "main" is not on free floor inside the grid'); process.exit(1); }
-const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, ...pos(n)));
+const seeds = near(main.x, main.z).filter((n) => walks(main.x, main.z, main.y, ...pos(n)));
 if (!seeds.length) { console.log('the start camera "main" cannot walk to any point of the walk graph'); process.exit(1); }
 const dist = reach(seeds);
 if (dist.size < 2) { console.log('the start camera "main" has nowhere to walk'); process.exit(1); }
 console.log(`grid ${W}x${D}, feel "${sheet.feel ?? 'mid'}"`);
 if (Math.abs(u / h - Math.round(u / h)) > 1e-9) console.log(`  WARNING: cell size ${u} m is not a multiple of ${h} m, so a pit or ledge a little wider than the body may be missed`);
 // 2b. walk back: points from which the start can be reached (the same edges, followed backwards)
-const home = near(main.x, main.z).filter((n) => dist.has(n) && walks(...pos(n), main.x, main.z));
+const home = near(main.x, main.z).filter((n) => dist.has(n) && walks(...pos(n), main.x, main.z, main.y));
 const back = new Set(home), queue = [...home];
 for (let i = 0; i < queue.length; i++) {
-  const b = queue[i], bx = b % NX, bz = Math.floor(b / NX);
+  const b = queue[i], bx = b % NX, bz = Math.floor(b % area / NX);
   for (const [dx, dz] of NB) {
-    const ax = bx + dx, az = bz + dz, a = az * NX + ax;
-    if (ax < 0 || az < 0 || ax >= NX || az >= NZ || !free[a] || back.has(a) || !dist.has(a) || !canStep(a, b)) continue;
-    back.add(a); queue.push(a);
+    const ax = bx + dx, az = bz + dz;
+    if (ax < 0 || az < 0 || ax >= NX || az >= NZ) continue;
+    for (const a of layers[az * NX + ax]) {
+      if (back.has(a) || !dist.has(a) || !canStep(a, b)) continue;
+      back.add(a); queue.push(a);
+    }
   }
+}
+if (room.decks) {
+  const overlap = layers.filter(nodes => nodes.filter(n => back.has(n)).length > 1).length * h * h;
+  console.log('  overlapping walkable area', overlap, 'm²');
+  if (!overlap) bad = true;
 }
 const trapped = [...dist.keys()].filter((n) => !back.has(n));
 if (trapped.length) {
@@ -100,7 +125,7 @@ if (trapped.length) {
 for (const [cam, c] of Object.entries(room.cameras)) {
   if (cam === 'main') continue;
   const p = camPoint(c);
-  const via = p.ok ? near(p.x, p.z).filter((n) => dist.has(n) && walks(...pos(n), p.x, p.z)) : [];
+  const via = p.ok ? near(p.x, p.z).filter((n) => dist.has(n) && walks(...pos(n), p.x, p.z, p.y)) : [];
   const m = via.length ? Math.min(...via.map((n) => dist.get(n))) : undefined;
   if (m === undefined) bad = true;
   console.log(`  ${cam.padEnd(20)} ${!p.ok ? 'NOT ON FREE FLOOR INSIDE THE GRID' : m === undefined ? 'NOT REACHABLE' : `about ${Math.round(m)} m from the start`}`);

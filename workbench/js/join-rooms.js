@@ -187,10 +187,11 @@ export async function loadSheetRoom(sheet, readRoom) {
   if (a === undefined) {
     // The viewer and bake worker must resolve a trial to exactly the same geometry.
     const trial = /^trial-(hall|flow|levels)-([1-4])$/.exec(sheet.room)
-      ?? /^trial-(shore|court)-([1-9]\d*)$/.exec(sheet.room);
+      ?? /^trial-(shore|court|weave)-([1-9]\d*)$/.exec(sheet.room);
     if (!trial) return parseRoom(await readRoom(sheet.room));
     const [, theme, seed] = trial;
     const builders = await import(`./trials/${theme}.js`);
+    if (theme === 'weave') return builders.buildWeave(Number(seed));
     return parseRoom(JSON.stringify(builders[theme](Number(seed))));
   }
   if (typeof a?.id !== 'string' || !a.id || !Array.isArray(a.rooms)) throw new Error('sheet: "assembly" needs "id" and a list "rooms"');

@@ -30,6 +30,7 @@
 <body>
 <header>
   <h1>選房間</h1>
+  <a href="/courts.html?weave">立體試走與剖面</a>
   <a href="/courts.html">池庭平面圖與三視角</a>
   <input type="search" id="q" placeholder="搜尋（例：pool、k4、light）" autofocus>
   <label><input type="checkbox" id="panel"> 側邊欄</label>
@@ -39,6 +40,7 @@
 <script type="module">
 // Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
 const GROUPS = [
+  ['立體交錯', id => id.startsWith('trial-weave-')],
   ['池庭 · 連續種子', id => /^trial-court-[1-8]$/.test(id)],
   ['池庭 · 差異樣本', id => id.startsWith('trial-court-')],
   ['池岸路線實驗', id => id.startsWith('trial-shore-')],

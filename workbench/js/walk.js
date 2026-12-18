@@ -14,7 +14,7 @@ export function createWalker(camera, canvas, room, feel) {
     const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, Math.hypot(dx, dz));
     camera.position.set(p[0], p[1], p[2]);
     camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, 0);
-    const dry = dryStart(world, dims[0], dims[1], p[0], p[2], feel); // never start the walk in water: the camera view stays, walking begins on dry floor
+    const dry = dryStart(world, dims[0], dims[1], p[0], p[2], feel, p[1]); // never start the walk in water: the camera view stays, walking begins on dry floor
     sim = createSim(dry ? initialState(world, dry[0], dry[1], world.groundHeight(dry[0], dry[1]) + feel.eyeHeight, yaw, pitch) : initialState(world, p[0], p[2], p[1], yaw, pitch));
   }
   return {

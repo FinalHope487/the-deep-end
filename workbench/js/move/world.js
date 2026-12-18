@@ -31,11 +31,15 @@ export function createWorld(room) {
   }
   // water level over a point (item 4), -Infinity where there is none
   const waterLevelAt = (x, z) => levelAt(room, x, z);
-  const groundHeight = (x, z) => {
+  // No limit requests terrain only, for water and the lighting solid.
+  const groundHeight = (x, z, limit = -Infinity) => {
     const cx = Math.floor(x / u), cz = Math.floor(z / u);
     if (!isFloor(cx, cz)) return Infinity;
     let h = cellHeight(cx, cz, x, z);
     for (const s of room.wallPathCells?.get(cz * w + cx) ?? []) if (s.walkable && footprintContains(s.prep, x, z)) h = Math.max(h, s.topY); // K7: the top of a rounded platform is floor
+    for (const b of room.deckCells?.get(cz * w + cx) ?? []) {
+      if (b.walk && b.y1 <= limit && x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1) h = Math.max(h, b.y1);
+    }
     return h;
   };
 
@@ -53,7 +57,7 @@ export function createWorld(room) {
     const doorH = room.doorHeights.get(cz * w + cx);
     if (doorH === undefined || !(bodyHeight > 0) || room.archCells.has(cz * w + cx)) return false; // an arch's head is handled by archContacts
     // the floor under the circle centre counts too: a body that is about to step onto higher ground raises its head with its feet
-    const under = groundHeight(x, z);
+    const under = groundHeight(x, z, feetY + climb);
     const supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
     return Math.max(feetY, floorY, supportY) + bodyHeight > floorY + doorH + 1e-6;
   }
@@ -72,7 +76,7 @@ export function createWorld(room) {
   function columnHit(c, x, z, feetY, radius, climb, bodyHeight) {
     let half = columnMaxHalf(c);
     if (bodyHeight > 0) {
-      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const under = groundHeight(x, z, feetY + climb), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       const high = Math.max(feetY, supportY) + bodyHeight; // a body about to step up raises its head with its feet (as for a doorway)
       if (high <= c.baseY || feetY >= columnTop(c)) return null;
       half = columnHalfSizeAt(c, Math.min(high, columnTop(c)));
@@ -100,7 +104,7 @@ export function createWorld(room) {
     if (!(bodyHeight > 0)) return out;
     for (const arch of room.arches) {
       if (x + radius <= arch.x0 || x - radius >= arch.x1 || z + radius <= arch.z0 || z - radius >= arch.z1) continue;
-      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const under = groundHeight(x, z, feetY + climb), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       const head = Math.max(feetY, arch.baseY, supportY) + bodyHeight - arch.baseY;
       const clear = archClearSpan(arch.profile, head - 1e-6);
       const rects = [];
@@ -119,7 +123,7 @@ export function createWorld(room) {
     if (!(bodyHeight > 0) || !room.vaults?.length) return out;
     for (const v of room.vaults) {
       if (x + radius <= v.X0 || x - radius >= v.X1 || z + radius <= v.Z0 || z - radius >= v.Z1) continue;
-      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const under = groundHeight(x, z, feetY + climb), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       for (const r of vaultBlockRects(v, Math.max(feetY, supportY) + bodyHeight - 1e-6)) { const hit = rectContact(x, z, radius, ...r); if (hit) out.push(hit); }
     }
     return out;
@@ -130,7 +134,7 @@ export function createWorld(room) {
   function barrierHit(r, x, z, feetY, radius, climb, bodyHeight) {
     const b = r.bounds;
     if (bodyHeight > 0) {
-      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const under = groundHeight(x, z, feetY + climb), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       if (feetY >= b.y1 || Math.max(feetY, supportY) + bodyHeight <= b.y0) return null;
     }
     return rectContact(x, z, radius, b.x0, b.z0, b.x1, b.z1);
@@ -140,7 +144,7 @@ export function createWorld(room) {
   // a high one). The light sees the real treads (makeSolid); this envelope is deliberately plainer. bodyHeight 0: a pure floor-plan query.
   function spiralHit(s, x, z, feetY, radius, climb, bodyHeight) {
     if (bodyHeight > 0) {
-      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const under = groundHeight(x, z, feetY + climb), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       if (feetY >= s.topY || Math.max(feetY, supportY) + bodyHeight <= s.baseY) return null;
     }
     return columnContact(s, x, z, radius, s.radius);
@@ -149,20 +153,33 @@ export function createWorld(room) {
   function wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) {
     if ((p.walkable || p.stepOver) && feetY + climb >= p.topY) return null; // K7: a block the body can step onto does not push it away; groundHeight lifts it onto the top
     if (bodyHeight > 0) {
-      const under = groundHeight(x, z), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
+      const under = groundHeight(x, z, feetY + climb), supportY = Number.isFinite(under) && under <= feetY + climb ? under : feetY;
       if (feetY >= p.topY || Math.max(feetY, supportY) + bodyHeight <= p.baseY) return null;
     }
     return pathContact(p.prep, x, z, radius);
   }
   const wallPaths = [...(room.wallPaths ?? []), ...(room.slabs ?? []), ...(room.roundProps ?? []), ...(room.pipes ?? [])]; // K7: rounded platforms block like wall paths, except where a body can step onto them
   const holeHit = (o, x, z, radius) => rectContact(x, z, radius, o.bounds.x0, o.bounds.z0, o.bounds.x1, o.bounds.z1);
+  function deckHit(x, z, feet, radius, climb, height) {
+    if (!room.deckCells) return null;
+    const support = groundHeight(x, z, feet + climb);
+    const head = Math.max(feet, support <= feet + climb ? support : feet) + height;
+    for (const [cx, cz] of touching(x, z, radius)) {
+      for (const b of room.deckCells.get(cz * w + cx) ?? []) {
+        if (feet >= b.y1 || (b.walk && b.y1 <= feet + climb) || (height && head <= b.y0)) continue;
+        const hit = rectContact(x, z, radius, b.x0, b.z0, b.x1, b.z1);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
   function blocked(x, z, feetY, radius, climb, bodyHeight = 0) {
     for (const [cx, cz] of touching(x, z, radius)) {
       if (!cellBlocks(cx, cz, x, z, feetY, climb, bodyHeight)) continue;
       const [qx, qz] = closest(cx, cz, x, z);
       if ((x - qx) ** 2 + (z - qz) ** 2 < radius * radius) return true;
     }
-    return room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0 || vaultContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
+    return deckHit(x, z, feetY, radius, climb, bodyHeight) !== null || room.columns.some((c) => columnHit(c, x, z, feetY, radius, climb, bodyHeight) !== null) || archContacts(x, z, feetY, radius, climb, bodyHeight).length > 0 || vaultContacts(x, z, feetY, radius, climb, bodyHeight).length > 0
       || room.railings.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.ladders.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || room.spiralStairs.some((s) => spiralHit(s, x, z, feetY, radius, climb, bodyHeight) !== null) || room.props.some((r) => barrierHit(r, x, z, feetY, radius, climb, bodyHeight) !== null) || floorHoles.some((o) => holeHit(o, x, z, radius) !== null) || wallPaths.some((p) => wallPathHit(p, x, z, feetY, radius, climb, bodyHeight) !== null);
   }
 
@@ -216,6 +233,8 @@ export function createWorld(room) {
         if (!ph) continue;
         x += ph.nx * ph.push; z += ph.nz * ph.push; moved = true; normals.push([ph.nx, ph.nz]);
       }
+      const deck = deckHit(x, z, feetY, radius, climb, bodyHeight);
+      if (deck) { x += deck.nx * deck.push; z += deck.nz * deck.push; moved = true; normals.push([deck.nx, deck.nz]); }
       if (!moved) break;
     }
     return { x, z, normals };
@@ -224,6 +243,6 @@ export function createWorld(room) {
   return {
     unit: u, waterLevel: room.waterLevel, waterLevelAt, ceiling: room.ceiling,
     isFloor, isRamp: (cx, cz) => cx >= 0 && cz >= 0 && cx < w && cz < d && rampOf[cz * w + cx] >= 0, cellHeight, groundHeight, blocked, resolve,
-    waterDepth: (x, z) => Math.max(0, waterLevelAt(x, z) - groundHeight(x, z)),
+    waterDepth: (x, z, limit) => Math.max(0, waterLevelAt(x, z) - groundHeight(x, z, limit)),
   };
 }

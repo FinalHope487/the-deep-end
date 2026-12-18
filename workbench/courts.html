@@ -16,6 +16,9 @@
   aside span::before { content: ''; background: var(--c); display: inline-block; width: 11px; height: 11px; margin-right: 6px; }
   section { padding: 20px 0; border-top: 1px solid #294149; }
   .strip { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
+  .weave .strip { grid-template-columns: repeat(auto-fit,minmax(min(100%,265px),1fr)); }
+  .weave .strip + .strip { margin-top: 10px; }
+  .weave .photos { grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); }
   .strip a { position: relative; display: block; border-radius: 5px; overflow: hidden; background: #17292e; }
   .strip a:hover, .strip a:focus-visible { outline: 2px solid #94e6d6; outline-offset: 2px; }
   canvas, img { width: 100%; aspect-ratio: 16/9; display: block; }
@@ -23,7 +26,7 @@
   @media (max-width: 850px) { .strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; } }
   @media (max-width: 460px) { .strip { grid-template-columns: 1fr; } }
 </style>
-<nav><a href="/rooms.html?trials">← 全部試作</a><a href="#contrast">跳到差異樣本 ↓</a></nav>
+<nav><a href="/rooms.html?trials">← 全部試作</a><a href="/courts.html?weave">立體試走</a><a href="#contrast">跳到差異樣本 ↓</a></nav>
 <h1>池庭試走</h1>
 <aside>
   <span style="--c:#42c6c6">水面</span><span style="--c:#cdd8d0">池岸</span>

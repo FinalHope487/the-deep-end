@@ -54,6 +54,7 @@ export function makeSolid(room) {
       const inBox = (b) => x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1 && y >= b.y0 && y <= b.y1;
       const rs = room.railingCells.get(i), ls = room.ladderCells.get(i); // the posts and bar of a railing, the parts of a ladder; the gaps between them stay free for light
       const ss = room.spiralCells.get(i); // a spiral stair: the real treads and core, not its cylinder
+      if (room.deckCells?.get(i)?.some(inBox)) return true;
       const ps = room.propCells.get(i); // a prop: its real boxes (the slats of a grille, not its envelope)
       const wp = room.wallPathCells?.get(i); // a wall path (item 16): its exact footprint
       if (wp !== undefined && wp.some((p) => y >= p.baseY && y <= wallTopAt(p, x, z) && footprintContains(p.prep, x, z))) return true;
@@ -418,6 +419,16 @@ export function buildSurfaces(room, mat) {
         else { flatTri(at(j, f0), at(j, f1), at(j2, f0), up, FACE.spiralStair); flatTri(at(j2, f0), at(j, f1), at(j2, f1), up, FACE.spiralStair); }
       }
     }
+  }
+  for (const b of room.decks ?? []) {
+    for (const sg of [-1, 1]) {
+      faceOf(b, 'x', sg, FACE.wall);
+      // A full interior face puts the low-resolution light sample inside the preceding tread.
+      if (!b.riseDir || b.lastTread && sg === b.riseDir) faceOf(b, 'z', sg, FACE.wall);
+      else if (sg === -b.riseDir) faceOf(b, 'z', sg, FACE.riser, b.y1 - 0.25);
+    }
+    faceOf(b, 'y', 1, FACE.floor);
+    if (b.y0 > 0 && !b.riseDir) faceOf(b, 'y', -1, FACE.soffit);
   }
   // Small props (item 20): every part is one box. A block has no underside (it stands on the floor); a grille has none for its lowest slat when it sits on the floor, and no face on
   // the wall it is fixed to. Every face is class `prop`.
