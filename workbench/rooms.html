@@ -37,6 +37,7 @@
 <script type="module">
 // Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
 const GROUPS = [
+  ['池岸路線實驗', id => id.startsWith('trial-shore-')],
   ['大型泳池廳', id => id.startsWith('trial-hall-')],
   ['連續室內', id => id.startsWith('trial-flow-')],
   ['跨層泳池', id => id.startsWith('trial-levels-')],

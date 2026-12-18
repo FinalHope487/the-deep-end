@@ -8,8 +8,10 @@ const base = 'http://127.0.0.1:' + (process.env.WORKBENCH_PORT || '8080');
 const out = fileURLToPath(new URL('./trials/', import.meta.url));
 const requested = process.argv.slice(2);
 const ids = (await fs.readdir(new URL('./sheets/', import.meta.url)))
-  .filter(f => /^trial-(hall|levels|flow)-[1-4]\.json$/.test(f)).map(f => f.slice(0, -5));
-if (ids.length !== 12 || requested.some(id => !ids.includes(id))) throw new Error('Expected twelve trial sheets. Pass a valid trial sheet id.');
+  .filter(f => /^trial-(?:(hall|levels|flow)-[1-4]|shore-[1-9]\d*)\.json$/.test(f)).map(f => f.slice(0, -5));
+if (ids.filter(id => !id.startsWith('trial-shore-')).length !== 12 ||
+    ![1, 5, 9, 13].every(seed => ids.includes('trial-shore-' + seed)) ||
+    requested.some(id => !ids.includes(id))) throw new Error('Missing or unknown trial sheet. Check workbench/sheets.');
 await fs.mkdir(out, { recursive: true });
 const browser = await chromium.launch({ args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-webgl'] });
 try {

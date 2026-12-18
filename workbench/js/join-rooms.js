@@ -186,7 +186,8 @@ export async function loadSheetRoom(sheet, readRoom) {
   if ((sheet.room === undefined) === (a === undefined)) throw new Error('sheet: give exactly one of "room" and "assembly"');
   if (a === undefined) {
     // The viewer and bake worker must resolve a trial to exactly the same geometry.
-    const trial = /^trial-(hall|flow|levels)-([1-4])$/.exec(sheet.room);
+    const trial = /^trial-(hall|flow|levels)-([1-4])$/.exec(sheet.room)
+      ?? /^trial-(shore)-([1-9]\d*)$/.exec(sheet.room);
     if (!trial) return parseRoom(await readRoom(sheet.room));
     const [, theme, seed] = trial;
     const builders = await import(`./trials/${theme}.js`);
