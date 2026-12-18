@@ -8,8 +8,8 @@ const base = 'http://127.0.0.1:' + (process.env.WORKBENCH_PORT || '8080');
 const out = fileURLToPath(new URL('./trials/', import.meta.url));
 const requested = process.argv.slice(2);
 const ids = (await fs.readdir(new URL('./sheets/', import.meta.url)))
-  .filter(f => /^trial-(?:(hall|levels|flow)-[1-4]|shore-[1-9]\d*)\.json$/.test(f)).map(f => f.slice(0, -5));
-if (ids.filter(id => !id.startsWith('trial-shore-')).length !== 12 ||
+  .filter(f => /^trial-(?:(hall|levels|flow)-[1-4]|(shore|court)-[1-9]\d*)\.json$/.test(f)).map(f => f.slice(0, -5));
+if (ids.filter(id => /^trial-(hall|levels|flow)-/.test(id)).length !== 12 ||
     ![1, 5, 9, 13].every(seed => ids.includes('trial-shore-' + seed)) ||
     requested.some(id => !ids.includes(id))) throw new Error('Missing or unknown trial sheet. Check workbench/sheets.');
 await fs.mkdir(out, { recursive: true });
@@ -27,8 +27,13 @@ try {
     });
     if (start.id !== id) throw new Error('Wrong trial loaded for ' + id);
     await page.waitForFunction(() => window.__wb.camera.position.y > 0);
-    const jpg = await page.evaluate(() => {
-      const raw = window.__wb.still(4);
+    const capture = name => page.evaluate(view => {
+      const wb = window.__wb;
+      if (view !== 'main') {
+        const cam = wb.room.cameras[view];
+        wb.walker.lookFrom(cam.pos, cam.look);
+      }
+      const raw = wb.still(4);
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
@@ -40,13 +45,20 @@ try {
         img.onerror = () => reject(new Error('Could not decode frame'));
         img.src = raw;
       });
-    });
+    }, name);
+    const jpg = await capture('main');
     await page.keyboard.down('w');
     await page.waitForFunction(([x,,z]) => {
       const p = window.__wb.camera.position;
       return Math.hypot(p.x - x, p.z - z) > 0.35;
     }, start.pos, { timeout: 10000 });
     await page.keyboard.up('w');
+    if (id.startsWith('trial-court-')) {
+      for (const view of ['deep', 'back']) {
+        const image = await capture(view);
+        await fs.writeFile(out + id + '-' + view + '.jpg', Buffer.from(image, 'base64'));
+      }
+    }
     await fs.writeFile(out + id + '.jpg', Buffer.from(jpg, 'base64'));
     console.log(id, 'walk OK', start.pos);
   }

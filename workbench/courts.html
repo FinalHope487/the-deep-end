@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>池庭試走 · 空間對照</title>
+<style>
+  :root { color-scheme: dark; background: #0c171b; color: #eef7f5; font: 15px/1.55 system-ui, sans-serif; }
+  body { max-width: 1540px; margin: auto; padding: 24px clamp(12px, 3vw, 54px) 64px; }
+  a { color: #8ddece; text-underline-offset: 4px; }
+  nav, header, aside { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 22px; }
+  nav { justify-content: space-between; }
+  h1 { font-size: clamp(24px, 3vw, 36px); margin: 24px 0 8px; }
+  h2 { font-size: 17px; margin: 0; font-weight: 600; }
+  header { margin: 0 0 12px; }
+  aside, header span, p { color: #b0c8cc; font-size: 14px; }
+  aside span::before { content: ''; background: var(--c); display: inline-block; width: 11px; height: 11px; margin-right: 6px; }
+  section { padding: 20px 0; border-top: 1px solid #294149; }
+  .strip { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
+  .strip a { position: relative; display: block; border-radius: 5px; overflow: hidden; background: #17292e; }
+  .strip a:hover, .strip a:focus-visible { outline: 2px solid #94e6d6; outline-offset: 2px; }
+  canvas, img { width: 100%; aspect-ratio: 16/9; display: block; }
+  .strip span { position: absolute; bottom: 6px; left: 6px; color: white; background: #0a1b20dc; padding: 3px 9px; font-size: 13px; border-radius: 4px; }
+  @media (max-width: 850px) { .strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; } }
+  @media (max-width: 460px) { .strip { grid-template-columns: 1fr; } }
+</style>
+<nav><a href="/rooms.html?trials">← 全部試作</a><a href="#contrast">跳到差異樣本 ↓</a></nav>
+<h1>池庭試走</h1>
+<aside>
+  <span style="--c:#42c6c6">水面</span><span style="--c:#cdd8d0">池岸</span>
+  <span style="--c:#f1bb73">高台與樓梯</span><span style="--c:#34515c">實牆</span>
+</aside>
+<p>先看連續種子 1–8。點平面圖從入口出發，或點照片直接走進該視角。圖上數字對應照片。</p>
+<main aria-live="polite">載入中…</main>
+<script type="module" src="./js/courts.js"></script>
+</html>

@@ -9,6 +9,7 @@
   body { margin: 0; background: #111; color: #ddd; font: 15px/1.4 system-ui, sans-serif; }
   header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 16px; background: #181818; border-bottom: 1px solid #2a2a2a; }
   h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header a { color: #95e4df; }
   input[type=search] { flex: 1 1 200px; min-width: 0; padding: 8px 10px; border: 1px solid #444; border-radius: 6px; background: #0c0c0c; color: #eee; font: inherit; }
   label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; cursor: pointer; }
   main { padding: 8px 16px 32px; }
@@ -29,6 +30,7 @@
 <body>
 <header>
   <h1>選房間</h1>
+  <a href="/courts.html">池庭平面圖與三視角</a>
   <input type="search" id="q" placeholder="搜尋（例：pool、k4、light）" autofocus>
   <label><input type="checkbox" id="panel"> 側邊欄</label>
   <label><input type="checkbox" id="stats"> 幀時間</label>
@@ -37,6 +39,8 @@
 <script type="module">
 // Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
 const GROUPS = [
+  ['池庭 · 連續種子', id => /^trial-court-[1-8]$/.test(id)],
+  ['池庭 · 差異樣本', id => id.startsWith('trial-court-')],
   ['池岸路線實驗', id => id.startsWith('trial-shore-')],
   ['大型泳池廳', id => id.startsWith('trial-hall-')],
   ['連續室內', id => id.startsWith('trial-flow-')],

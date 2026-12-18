@@ -575,7 +575,7 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
 
   Object.assign(wb, {
-    sheet, stage: STAGE, camera, look, apply, applyLater, cancelLater, heavy, bakePending: () => job !== null, ids, loadPreset, setView, setMethod,
+    sheet, stage: STAGE, camera, walker, look, apply, applyLater, cancelLater, heavy, bakePending: () => job !== null, ids, loadPreset, setView, setMethod,
     glRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown',
     // render cost per frame, measured back to back with a GPU sync (not capped by the display refresh)
     measure(n = 300, warm = 30) {
@@ -591,7 +591,6 @@ async function boot() {
   });
   // defined here, not in the object above: Object.assign would copy the value a getter had at that moment
   if (world) {
-    wb.walker = walker; // tests stand the body somewhere with walker.place(x, z)
     wb.world = Object.defineProperties({ tick: tickWorld, gen: world.gen, seed: world.seed, reach: world.reach }, Object.fromEntries(['current', 'members', 'origin', 'swaps', 'lastSwap', 'lastError', 'failures', 'blocked'].map((k) => [k, { get: () => world[k], enumerable: true }])));
     Object.defineProperty(wb.world, 'pending', { get: () => world.pending !== null, enumerable: true });
     Object.defineProperty(wb.world, 'pendingMembers', { get: () => world.pending, enumerable: true });
