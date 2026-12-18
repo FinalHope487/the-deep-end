@@ -4,13 +4,80 @@ import { buildWeave, weave } from './js/trials/weave.js';
 import { OPENNESS_LABELS, FLOOR_LABELS } from './js/trials/weave-v2.js';
 import { measureSightlines } from './js/trials/weave-metrics.js';
 import { createWorld } from './js/move/world.js';
-import { makeSolid } from './js/geometry.js';
+import { buildSurfaces, FACE, makeSolid } from './js/geometry.js';
 import { initialState, dryStart, createSim, advance } from './js/move/mover.js';
 import fs from 'node:fs';
 
 const feel = JSON.parse(fs.readFileSync(new URL('./looks/feel/mid.json', import.meta.url)));
+const MESH_MAT = { floor: [0.5, 0.5, 0.5], wall: [0.5, 0.5, 0.5], ceiling: [0.5, 0.5, 0.5], tileSize: 0.25 };
+const SOFFIT_MESH_SEEDS = new Set([1, 3, 19, 20, 21, 60]);
+const soffitStats = { exposed: 0, supported: 0 };
 const signatures = new Set(), areas = [], v2Summary = [], v2Groups = new Map();
 const closedRoutes = new Map([[1, []], [2, []], [3, []]]);
+
+function pointInTriXZ(px, pz, ax, az, bx, bz, cx, cz) {
+  const s1 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+  const s2 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+  const s3 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+  const hasNeg = s1 < -1e-7 || s2 < -1e-7 || s3 < -1e-7;
+  const hasPos = s1 > 1e-7 || s2 > 1e-7 || s3 > 1e-7;
+  return !(hasNeg && hasPos);
+}
+
+// Verify actual generated mesh underside for stair treads:
+// exposed undersides must have downward-facing soffit triangles; supported ones must not emit coplanar faces.
+function checkStairSoffits(seed, room, world, stats) {
+  const surf = buildSurfaces(room, MESH_MAT);
+  const { pos, nor, idx, cls } = surf;
+  const downTrisByY = new Map();
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+    const ay = pos[3 * a + 1], by = pos[3 * b + 1], cy = pos[3 * c + 1];
+    if (Math.abs(ay - by) > 1e-5 || Math.abs(ay - cy) > 1e-5) continue;
+    const ny = (nor[3 * a + 1] + nor[3 * b + 1] + nor[3 * c + 1]) / 3;
+    if (ny > -0.99) continue;
+    const ax = pos[3 * a], az = pos[3 * a + 2];
+    const bx = pos[3 * b], bz = pos[3 * b + 2];
+    const cx = pos[3 * c], cz = pos[3 * c + 2];
+    const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    assert(crossY < -1e-9, `downward triangle has inverted winding in seed ${seed} at y=${ay}`);
+    const key = Math.round(ay * 1000);
+    let bucket = downTrisByY.get(key);
+    if (!bucket) { bucket = []; downTrisByY.set(key, bucket); }
+    bucket.push({
+      ax, az, bx, bz, cx, cz,
+      minX: Math.min(ax, bx, cx), maxX: Math.max(ax, bx, cx),
+      minZ: Math.min(az, bz, cz), maxZ: Math.max(az, bz, cz),
+      cls: cls[a], ny, crossY,
+    });
+  }
+  for (const st of room.decks.filter(d => d.riseDir)) {
+    const bucket = downTrisByY.get(Math.round(st.y0 * 1000)) ?? [];
+    const tris = bucket.filter(tr => tr.maxX > st.x0 + 1e-6 && tr.minX < st.x1 - 1e-6 && tr.maxZ > st.z0 + 1e-6 && tr.minZ < st.z1 - 1e-6);
+    for (let x = st.x0 + 0.125; x < st.x1 - 1e-6; x += 0.25) {
+      for (let z = st.z0 + 0.125; z < st.z1 - 1e-6; z += 0.25) {
+        const onGround = world.groundHeight(x, z) >= st.y0 - 1e-6;
+        const onDeck = room.decks.some(o =>
+          o !== st && o.y0 < st.y0 - 1e-6 && o.y1 >= st.y0 - 1e-6 &&
+          x > o.x0 + 1e-6 && x < o.x1 - 1e-6 && z > o.z0 + 1e-6 && z < o.z1 - 1e-6
+        );
+        const supported = onGround || onDeck;
+        const hit = tris.find(tr =>
+          x >= tr.minX - 1e-6 && x <= tr.maxX + 1e-6 && z >= tr.minZ - 1e-6 && z <= tr.maxZ + 1e-6 &&
+          pointInTriXZ(x, z, tr.ax, tr.az, tr.bx, tr.bz, tr.cx, tr.cz)
+        );
+        if (supported) {
+          stats.supported++;
+          assert(!hit, `coplanar stair underside face on supported tread in seed ${seed} at (${x}, ${st.y0}, ${z})`);
+        } else {
+          stats.exposed++;
+          assert(hit, `missing stair underside soffit in seed ${seed} at (${x}, ${st.y0}, ${z})`);
+          assert.equal(hit.cls, FACE.soffit, `stair underside must use FACE.soffit in seed ${seed}`);
+        }
+      }
+    }
+  }
+}
 
 function canonicalGraphSignature(n, edges, root) {
   if (n === 0) return 'empty';
@@ -321,6 +388,8 @@ for (let seed = 1; seed <= 256; seed++) {
     areas.push(overlapArea);
   }
 
+  if (SOFFIT_MESH_SEEDS.has(seed)) checkStairSoffits(seed, room, world, soffitStats);
+
   // Sightline measurement using real solid geometry (makeSolid) for all v2 seeds (13..256).
   if (seed >= 13) {
     const sight = measureSightlines(room, solid, points, width, feel.eyeHeight, targets);
@@ -342,6 +411,8 @@ for (let seed = 1; seed <= 256; seed++) {
     }
   }
 }
+
+assert(soffitStats.exposed > 0 && soffitStats.supported > 0, 'stair soffit check must cover both exposed and supported treads');
 
 // Verify closed-room walkable route diversity for seeds 22..256 per floor.
 // Uses real walkable chamber connectivity (mirror-invariant), cycle rank, forced wading, and detour.

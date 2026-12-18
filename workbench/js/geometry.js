@@ -420,7 +420,47 @@ export function buildSurfaces(room, mat) {
       }
     }
   }
-  for (const b of room.decks ?? []) {
+  const subtractRects = (rect, cuts) => {
+    let rects = [rect];
+    for (const c of cuts) {
+      const next = [];
+      for (const r of rects) {
+        const ix0 = Math.max(r[0], c[0]), ix1 = Math.min(r[2], c[2]);
+        const iz0 = Math.max(r[1], c[1]), iz1 = Math.min(r[3], c[3]);
+        if (ix1 <= ix0 + 1e-6 || iz1 <= iz0 + 1e-6) { next.push(r); continue; }
+        if (ix0 > r[0] + 1e-6) next.push([r[0], r[1], ix0, r[3]]);
+        if (ix1 < r[2] - 1e-6) next.push([ix1, r[1], r[2], r[3]]);
+        if (iz0 > r[1] + 1e-6) next.push([ix0, r[1], ix1, iz0]);
+        if (iz1 < r[3] - 1e-6) next.push([ix0, iz1, ix1, r[3]]);
+      }
+      rects = next;
+      if (!rects.length) break;
+    }
+    return rects;
+  };
+  const decks = room.decks ?? [];
+  const stairSoffitRects = (b) => {
+    const cuts = [];
+    for (const o of decks) {
+      if (o === b || !(o.y0 < b.y0 - 1e-6 && o.y1 >= b.y0 - 1e-6)) continue;
+      if (o.x1 > b.x0 + 1e-6 && o.x0 < b.x1 - 1e-6 && o.z1 > b.z0 + 1e-6 && o.z0 < b.z1 - 1e-6) cuts.push([o.x0, o.z0, o.x1, o.z1]);
+    }
+    const cx0 = Math.floor(b.x0 / u), cx1 = Math.ceil(b.x1 / u) - 1;
+    const cz0 = Math.floor(b.z0 / u), cz1 = Math.ceil(b.z1 / u) - 1;
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const x0 = cx * u, z0 = cz * u;
+        if (cx < 0 || cz < 0 || cx >= room.w || cz >= room.d || room.plan[cz][cx] !== '.') { cuts.push([x0, z0, x0 + u, z0 + u]); continue; }
+        if (room.floorOpeningCells.has(cz * room.w + cx)) continue;
+        const floorY = world.isRamp(cx, cz)
+          ? Math.min(world.cellHeight(cx, cz, x0, z0), world.cellHeight(cx, cz, x0 + u, z0), world.cellHeight(cx, cz, x0, z0 + u), world.cellHeight(cx, cz, x0 + u, z0 + u))
+          : world.cellHeight(cx, cz, x0 + u / 2, z0 + u / 2);
+        if (floorY >= b.y0 - 1e-6) cuts.push([x0, z0, x0 + u, z0 + u]);
+      }
+    }
+    return subtractRects([b.x0, b.z0, b.x1, b.z1], cuts);
+  };
+  for (const b of decks) {
     for (const sg of [-1, 1]) {
       faceOf(b, 'x', sg, FACE.wall);
       // A full interior face puts the low-resolution light sample inside the preceding tread.
@@ -428,7 +468,10 @@ export function buildSurfaces(room, mat) {
       else if (sg === -b.riseDir) faceOf(b, 'z', sg, FACE.riser, b.y1 - 0.25);
     }
     faceOf(b, 'y', 1, FACE.floor);
-    if (b.y0 > 0 && !b.riseDir) faceOf(b, 'y', -1, FACE.soffit);
+    if (b.y0 > 0) {
+      if (!b.riseDir) faceOf(b, 'y', -1, FACE.soffit);
+      else for (const [x0, z0, x1, z1] of stairSoffitRects(b)) quad([x0, b.y0, z0], [x1 - x0, 0, 0], [0, 0, z1 - z0], [0, -1, 0], FACE.soffit);
+    }
   }
   // Small props (item 20): every part is one box. A block has no underside (it stands on the floor); a grille has none for its lowest slat when it sits on the floor, and no face on
   // the wall it is fixed to. Every face is class `prop`.
