@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>池庭試走 · 空間對照</title>
 <style>
+  *, *::before, *::after { box-sizing: border-box; }
   :root { color-scheme: dark; background: #0c171b; color: #eef7f5; font: 15px/1.55 system-ui, sans-serif; }
   body { max-width: 1540px; margin: auto; padding: 24px clamp(12px, 3vw, 54px) 64px; }
   a { color: #8ddece; text-underline-offset: 4px; }
@@ -15,6 +16,7 @@
   aside, header span, p { color: #b0c8cc; font-size: 14px; }
   aside span::before { content: ''; background: var(--c); display: inline-block; width: 11px; height: 11px; margin-right: 6px; }
   section { padding: 20px 0; border-top: 1px solid #294149; }
+  .hidden { display: none; }
   .strip { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
   .weave .strip { grid-template-columns: repeat(auto-fit,minmax(min(100%,265px),1fr)); }
   .weave .strip + .strip { margin-top: 10px; }
@@ -23,7 +25,28 @@
   .strip a:hover, .strip a:focus-visible { outline: 2px solid #94e6d6; outline-offset: 2px; }
   canvas, img { width: 100%; aspect-ratio: 16/9; display: block; }
   .strip span { position: absolute; bottom: 6px; left: 6px; color: white; background: #0a1b20dc; padding: 3px 9px; font-size: 13px; border-radius: 4px; }
-  @media (max-width: 850px) { .strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; } }
+  .matrix-bar { margin: 14px 0 18px; padding: 14px 16px; border: 1px solid #243b43; border-radius: 8px; background: #112127; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 12px; }
+  .filter-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: #9eb9be; }
+  .filter-group button { min-height: 36px; background: #172d34; color: #d8ece8; border: 1px solid #2e4c56; border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  .filter-group button.active { background: #2d6c67; border-color: #8ddece; color: #fff; font-weight: 600; }
+  .matrix-grid { display: grid; grid-template-columns: 72px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: stretch; font-size: 13px; }
+  .matrix-head { color: #9eb9be; font-weight: 600; text-align: center; padding: 4px 2px; min-width: 0; }
+  .matrix-row-label { color: #9eb9be; font-weight: 600; display: flex; align-items: center; min-width: 0; }
+  .matrix-cell { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; min-height: 44px; padding: 6px 10px; border-radius: 5px; background: #162b32; border: 1px solid #28424b; text-decoration: none; color: #eef7f5; }
+  .matrix-cell:hover, .matrix-cell:focus-visible { border-color: #8ddece; background: #1c3841; }
+  .matrix-cell strong { white-space: nowrap; }
+  .matrix-cell small { color: #9eb9be; font-size: 12px; white-space: nowrap; }
+  .matrix-cell.dim { opacity: 0.35; }
+  .section-divider { margin: 28px 0 8px; padding-top: 18px; border-top: 2px solid #2c4a54; font-size: 19px; color: #b7d7d3; }
+  @media (max-width: 850px) { .strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; } .matrix-grid { grid-template-columns: 52px repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 640px) {
+    .matrix-bar { padding: 10px; }
+    .matrix-grid { grid-template-columns: 40px repeat(3, minmax(0, 1fr)); gap: 5px; font-size: 12px; }
+    .matrix-cell { justify-content: center; padding: 6px 4px; }
+    .matrix-cell small { display: none; }
+    .filter-group button { min-height: 44px; padding: 6px 12px; }
+  }
   @media (max-width: 460px) { .strip { grid-template-columns: 1fr; } }
 </style>
 <nav><a href="/rooms.html?trials">← 全部試作</a><a href="/courts.html?weave">立體試走</a><a href="#contrast">跳到差異樣本 ↓</a></nav>

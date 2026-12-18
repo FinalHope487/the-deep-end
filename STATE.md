@@ -26,7 +26,7 @@
 
 ## 下一步
 
-- 第一階段[立體試走](workbench/README.md#三主題試走)待驗收。
+- [開放度與樓層試走](workbench/README.md#三主題試走)待驗收。
 
 - user 2026-12-09 要求：由 Sonnet 規劃、ChatGPT 審查的元件批次已做完並推上 main，待驗收清單見 `ROADMAP/review.md`。
 - 其餘項目開工要 user 在對話中說。

@@ -113,8 +113,31 @@ for (let i = 0; i < queue.length; i++) {
 }
 if (room.decks) {
   const overlap = layers.filter(nodes => nodes.filter(n => back.has(n)).length > 1).length * h * h;
-  console.log('  overlapping walkable area', overlap, 'm²');
-  if (!overlap) bad = true;
+  const hasWalkDeck = room.decks.some(b => b.walk);
+  const slabLevels = new Set(room.decks.filter(b => b.walk && !b.riseDir).map(b => b.y1));
+  const reachedHeights = [...back].map(n => heights[n]);
+  const hasGround = reachedHeights.some(y => y <= room.floorStep + 1e-6);
+  const reachedSlabs = new Set(reachedHeights.filter(y => slabLevels.has(y)));
+  const actualFloors = (hasGround ? 1 : 0) + reachedSlabs.size;
+  const expectedFloors = room.expectedFloors ?? (hasWalkDeck ? Math.max(2, 1 + slabLevels.size) : 1);
+  console.log(`  walkable floors ${actualFloors}/${expectedFloors}, overlapping walkable area ${overlap} m²`);
+  if (actualFloors !== expectedFloors) {
+    console.log(`  FLOOR COUNT MISMATCH: expected ${expectedFloors}, reached ${actualFloors}`);
+    bad = true;
+  }
+  if (expectedFloors === 1) {
+    // Single-level exempts multi-level overlap ONLY when there is truly no walkable upper deck.
+    if (hasWalkDeck || overlap > 0) {
+      console.log('  SINGLE-LEVEL ROOM MUST NOT HAVE WALKABLE UPPER DECKS');
+      bad = true;
+    }
+  } else {
+    if (!overlap) bad = true;
+    if (expectedFloors === 3 && !layers.some(nodes => nodes.filter(n => back.has(n)).length >= 3)) {
+      console.log('  MISSING 3-LEVEL STACKED OVERLAP');
+      bad = true;
+    }
+  }
 }
 const trapped = [...dist.keys()].filter((n) => !back.has(n));
 if (trapped.length) {

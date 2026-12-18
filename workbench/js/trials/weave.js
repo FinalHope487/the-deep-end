@@ -1,9 +1,12 @@
 import { recipe, grid } from './grid.js';
 import { parseRoom } from '../room.js';
+import { weaveV2 } from './weave-v2.js';
 
 // A pair of inhabited banks, linked across a void. Extend the circuit
 // horizontally or fold the second crossing above the first.
+// Seeds 1-12 stay unchanged; seeds 13+ separate openness and vertical levels.
 export function weave(seed) {
+  if (seed >= 13) return weaveV2(seed);
   const { pick } = recipe('weave', seed);
   const tier = seed <= 3 ? seed - 1 : pick(0, 2);
   const bend = pick(0, 1), twin = tier === 2 && pick(0, 1);
@@ -107,9 +110,12 @@ export function weave(seed) {
 
 // Runtime geometry only. The saved room format stays unchanged.
 export function buildWeave(seed) {
-  const { source, decks } = weave(seed);
+  const plan = weave(seed);
+  const { source, decks } = plan;
   const room = parseRoom(JSON.stringify(source));
   room.decks = decks;
+  room.expectedFloors = plan.floors ?? (plan.tier === 2 ? 3 : 2);
+  room.openness = plan.openness ?? null;
   room.deckCells = new Map();
   for (const b of decks) for (let z = Math.floor(b.z0); z < b.z1; z++) {
     for (let x = Math.floor(b.x0); x < b.x1; x++) {
