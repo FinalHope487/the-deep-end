@@ -5,7 +5,9 @@
 
 ## 三主題試走
 
-啟動上面的伺服器後，開 [12 間試作](http://127.0.0.1:8080/rooms.html?trials)。按 R 回選房頁。直接開單間用 `?sheet=trial-hall-1`，主題可換成 `flow` 或 `levels`，種子為 1 到 4。這批各自獨立，不接無限世界。
+啟動上面的伺服器後，開 [試走選房頁](http://127.0.0.1:8080/rooms.html?trials)。按 R 回選房頁。原版 12 間用 `?sheet=trial-hall-1`，主題可換成 `flow` 或 `levels`，種子為 1 到 4。這批各自獨立，不接無限世界。
+
+池岸路線實驗用 `?sheet=trial-shore-9`。先沿岸走 9 和 13，比較同樣一座高台能從哪裡上去，再走 1 和 5，比較換層節奏。這四個種子在原版 `levels` 都選到第一種佈局。新版由高低岸和岸間連通性決定樓梯，仍限於單池四角。試走時留意自己有沒有改變選路，尤其是能直接涉水時。
 
 改動 `js/trials/` 或對應 sheet 後，先跑 `node workbench/route-check.mjs trial-hall-1` 檢查該間往返，再跑 `node workbench/trial-shots.mjs trial-hall-1` 實走並更新 `workbench/trials/` 縮圖。後者省略房名會依序跑全部，非預設埠用 `WORKBENCH_PORT` 指定。中斷後核對縮圖與生成器、預設檔的修改時間，補跑缺少或過期的房名。
 

@@ -11,6 +11,7 @@
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
 | [三主題試走](../workbench/README.md#三主題試走) | 2026-12-17 | `1b20097` | 12 間往返、Chromium 移動與縮圖通過。比較池岸、繞牆和換層後的觀景位置。 |
+| [池岸路線實驗](../workbench/README.md#三主題試走) | 2026-12-18 | `6c2f4d0` | 比較 9、13 的高台進出與 1、5 的換層節奏。涉水捷徑會不會讓走法又變得相同？ |
 | 無限世界 `?world=<seed>`（預做房間埠對埠接成一直走得下去的世界；只建玩家附近 `reach` 間房，背景重算光後整組換上；方法 1、2 都能用） | 2026-12-14 | 本 commit（`feat(workbench): endless world`） | world 單元 14/14（含同種子不同順序得同一世界、前段房間永不改變）；world-check 27/27（換房失敗三種情形都保留舊房間並自己重試、GPU 資源不增加；身體卡在牆邊時延後換房；m1、m2 各來回 20 次資源不增長；換房時切換方法）；openings 193/193；shadow 37/37；resize 11/11；兩個 mutation 各自被抓到；ChatGPT 審查 DONE（三輪）；截圖 `workbench/out/world-m1.png`、`world-m2.png`；已知缺口見 `ROADMAP.md`〈無限世界的已知缺口〉；手機未量 |
 | 7 門洞建議項（門頂高於天花板、斜坡在門洞內、門頂碰撞） | 2026-12-09 | `191ca6e`, `fdfd361` | feel-check 107/107；五個 mutation 各自只讓對應檢查失敗；ChatGPT 審查 PASS |
 | 8 柱子（圓、方、漏斗） | 2026-12-09 | `9aa3353`, `2becb5c` | feel-check 148/148；四個 mutation 各自讓對應檢查失敗；`shots.mjs component-gallery --gallery` 12 視角（888x2932，含三組柱子乾濕視角）；ChatGPT 審查 PASS |
