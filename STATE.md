@@ -1,6 +1,6 @@
 # 現況
 
-最後更新：2026-12-18。理由與沿革在 git 與 `DECISIONS.md`。上限 6 KiB。
+最後更新：2026-12-19。理由與沿革在 git 與 `DECISIONS.md`。上限 6 KiB。
 
 ## 目標
 
@@ -26,7 +26,7 @@
 
 ## 下一步
 
-- [開放度與樓層試走](workbench/README.md#三主題試走)待驗收。
+- [開放度、樓層與封閉房走法](workbench/README.md#三主題試走)待驗收。
 
 - user 2026-12-09 要求：由 Sonnet 規劃、ChatGPT 審查的元件批次已做完並推上 main，待驗收清單見 `ROADMAP/review.md`。
 - 其餘項目開工要 user 在對話中說。

@@ -170,51 +170,141 @@ function buildClosed(seed, floors, pick, mirrorX) {
   else b.solidCell(xE - 3, z0, xE, z0 + 2);
 
   // ---- Ground level: 6-chamber partitioned maze with offset doorways & baffles ----
-  const nwDoor = z1 - 3.5;
-  const midDoor = variant === 1 ? z1 + 2 : z2 - 4;
-  const swDoor = zE - 3.5;
-  b.wallZ(xM, z0, z1, 0, gTop, 1, [{ a: nwDoor, b: nwDoor + 3, top: doorH }]);
-  b.wallZ(xM, z1 + 1, z2, 0, gTop, 1, [
-    { a: midDoor, b: midDoor + 3, top: doorH },
-    { a: variant === 1 ? z2 - 4 : z1 + 2.5, b: (variant === 1 ? z2 - 4 : z1 + 2.5) + 2, bot: 1.25, top: 2.25 },
-  ]);
-  b.wallZ(xM, z2 + 1, zE, 0, gTop, 1, [{ a: swDoor, b: swDoor + 3, top: doorH }]);
-
-  const neDoor = xM + 2;
-  // Offset loop door behind the entry baffle so it never creates a straight entry sightline.
-  const nwLoop = variant === 2 ? [{ a: xM - 3.5, b: xM - 0.5, top: doorH }] : [];
-  b.wallX(z1, x0, xM + 1, 0, gTop, 1, nwLoop);
-  b.wallX(z1, xM + 1, xE, 0, gTop, 1, [{ a: neDoor, b: neDoor + 3, top: doorH }]);
-
-  const cwDoor = variant === 0 ? x0 + 2 : xM - 4;
-  b.wallX(z2, x0, xM + 1, 0, gTop, 1, [{ a: cwDoor, b: cwDoor + 3, top: doorH }]);
-  b.wallX(z2, xM + 1, xE, 0, gTop, 1, variant === 2 ? [] : [{ a: xM + 2, b: xM + 4.5, top: doorH }]);
-
-  // Entry baffle in NW chamber so entrance sightline is enclosed and turns immediately.
   const bafZ = z0 + 4.5;
-  b.box(x0 + 3, bafZ, xM - 1, bafZ + 1, 0, gTop, false);
-  // Secondary interior screen in CW or NE to break cross-views.
-  if (variant !== 1) b.box(x0 + 3.5, z1 + 4, x0 + 4.5, z2 - 2.5, 0, gTop, false);
-  else b.box(xM + 3.5, z0 + 3, xE - 2.5, z0 + 4, 0, gTop, false);
+  if (seed <= 21) {
+    const nwDoor = z1 - 3.5;
+    const midDoor = variant === 1 ? z1 + 2 : z2 - 4;
+    const swDoor = zE - 3.5;
+    b.wallZ(xM, z0, z1, 0, gTop, 1, [{ a: nwDoor, b: nwDoor + 3, top: doorH }]);
+    b.wallZ(xM, z1 + 1, z2, 0, gTop, 1, [
+      { a: midDoor, b: midDoor + 3, top: doorH },
+      { a: variant === 1 ? z2 - 4 : z1 + 2.5, b: (variant === 1 ? z2 - 4 : z1 + 2.5) + 2, bot: 1.25, top: 2.25 },
+    ]);
+    b.wallZ(xM, z2 + 1, zE, 0, gTop, 1, [{ a: swDoor, b: swDoor + 3, top: doorH }]);
 
-  // ---- Waterways (carved through chambers, keeping camera & stair approaches dry) ----
-  b.pool(xM + 2, z0 + 3, xE - 2, z1);
-  b.pool(xM + 2, z1, xM + 5, z2 - 1);
-  b.pool(x0 + 2, z1 + 2, xM - 1, z2 - 1);
-  b.pool(x0 + 2, z2 + 2, xM - 2, zE - 2);
-  if (variant === 0) b.pool(x0 + 4, z0 + 2, xM - 1, z0 + 4);
-  b.dry(x0, z0, x0 + 4, z1); // NW entry strip
-  b.dry(xE - 4, z1, xE, zE); // East stair corridor & SE dry floor
-  b.dry(x0, z2 + 1, x0 + 3, zE); // SW west bank
+    const neDoor = xM + 2;
+    // Offset loop door behind the entry baffle so it never creates a straight entry sightline.
+    const nwLoop = variant === 2 ? [{ a: xM - 3.5, b: xM - 0.5, top: doorH }] : [];
+    b.wallX(z1, x0, xM + 1, 0, gTop, 1, nwLoop);
+    b.wallX(z1, xM + 1, xE, 0, gTop, 1, [{ a: neDoor, b: neDoor + 3, top: doorH }]);
+
+    const cwDoor = variant === 0 ? x0 + 2 : xM - 4;
+    b.wallX(z2, x0, xM + 1, 0, gTop, 1, [{ a: cwDoor, b: cwDoor + 3, top: doorH }]);
+    b.wallX(z2, xM + 1, xE, 0, gTop, 1, variant === 2 ? [] : [{ a: xM + 2, b: xM + 4.5, top: doorH }]);
+
+    // Entry baffle in NW chamber so entrance sightline is enclosed and turns immediately.
+    b.box(x0 + 3, bafZ, xM - 1, bafZ + 1, 0, gTop, false);
+    // Secondary interior screen in CW or NE to break cross-views.
+    if (variant !== 1) b.box(x0 + 3.5, z1 + 4, x0 + 4.5, z2 - 2.5, 0, gTop, false);
+    else b.box(xM + 3.5, z0 + 3, xE - 2.5, z0 + 4, 0, gTop, false);
+
+    // ---- Waterways (carved through chambers, keeping camera & stair approaches dry) ----
+    b.pool(xM + 2, z0 + 3, xE - 2, z1);
+    b.pool(xM + 2, z1, xM + 5, z2 - 1);
+    b.pool(x0 + 2, z1 + 2, xM - 1, z2 - 1);
+    b.pool(x0 + 2, z2 + 2, xM - 2, zE - 2);
+    if (variant === 0) b.pool(x0 + 4, z0 + 2, xM - 1, z0 + 4);
+    b.dry(x0, z0, x0 + 4, z1); // NW entry strip
+    b.dry(xE - 4, z1, xE, zE); // East stair corridor & SE dry floor
+    b.dry(x0, z2 + 1, x0 + 3, zE); // SW west bank
+  } else if (variant === 0) {
+    // Seed 22+ Archetype 0: Branching twin-loops (V=6, E=7, cycleRank=2, dry loops + inner pools).
+    b.wallZ(xM, z0, z1, 0, gTop, 1, [{ a: z1 - 3.5, b: z1 - 0.5, top: doorH }]);
+    b.wallZ(xM, z1 + 1, z2, 0, gTop, 1, [
+      { a: z1 + 2.5, b: z1 + 5.5, top: doorH },
+      { a: z2 - 4, b: z2 - 2, bot: 1.25, top: 2.25 },
+    ]);
+    b.wallZ(xM, z2 + 1, zE, 0, gTop, 1, [{ a: zE - 3.5, b: zE - 0.5, top: doorH }]);
+    b.wallX(z1, x0, xM + 1, 0, gTop, 1, [{ a: xM - 3.5, b: xM - 0.5, top: doorH }]);
+    b.wallX(z1, xM + 1, xE, 0, gTop, 1, [{ a: xM + 2, b: xM + 5, top: doorH }]);
+    b.wallX(z2, x0, xM + 1, 0, gTop, 1, [{ a: x0 + 1.5, b: x0 + 4.5, top: doorH }]);
+    b.wallX(z2, xM + 1, xE, 0, gTop, 1, [{ a: xM + 2, b: xM + 4.5, top: doorH }]);
+
+    // Entry baffle + staggered screens preserving enclosed sightlines across forks.
+    const bafTop = floors === 1 ? 2.85 : gTop;
+    b.box(x0 + 3, bafZ, xM - 1, bafZ + 1, 0, floors === 1 ? 2.55 : gTop, false);
+    b.box(x0 + 4, z1 + 5.5, x0 + 5, z2 - 2.5, 0, floors === 1 ? 3.1 : gTop, false);
+    b.box(xM + 3.5, z0 + 3, xE - 2.5, z0 + 4, 0, bafTop, false);
+
+    // Dry circuits on both west and east loops with inner ornamental pools (water under Floor 2 slabs).
+    b.pool(xM + 2, z0 + 4, xE - 3, z1 - 1);
+    b.pool(x0 + 3, z1 + 3, xM - 2, z2 - 2);
+    b.pool(x0 + 3, z2 + 3, xM - 2, zE - 3);
+    b.dry(x0, z0, x0 + 3, zE);
+    b.dry(x0, z1 - 3, xE - 1, z1 + 3);
+    b.dry(xM - 2, z1 + 1, xM + 5, z2 + 3);
+    b.dry(xE - 4, z1, xE, zE);
+    b.dry(x0, zE - 3, xE, zE);
+  } else if (variant === 1) {
+    // Seed 22+ Archetype 1: Forced serpentine switchback & dead-end foldback (V=6, E=5, cycleRank=0).
+    // Path: NW -> CW (S-bend baffles) -> SW -> SE -> CE (Stair 1 for 2F/3F) -> NE dead-end sanctuary.
+    b.wallZ(xM, z0, z1, 0, gTop, 1, [{ a: z0 + 2.5, b: z0 + 5.5, bot: 1.25, top: 2.25 }]);
+    b.wallZ(xM, z1 + 1, z2, 0, gTop, 1, [{ a: z1 + 3.5, b: z1 + 6.5, bot: 1.25, top: 2.25 }]);
+    b.wallZ(xM, z2 + 1, zE, 0, gTop, 1, [{ a: zE - 3.5, b: zE - 0.5, top: doorH }]);
+    b.wallX(z1, x0, xM + 1, 0, gTop, 1, [{ a: xM - 3.5, b: xM - 0.5, top: doorH }]);
+    b.wallX(z1, xM + 1, xE, 0, gTop, 1, [{ a: xM + 2, b: xM + 5, top: doorH }]);
+    b.wallX(z2, x0, xM + 1, 0, gTop, 1, [{ a: x0 + 1.5, b: x0 + 4.5, top: doorH }]);
+    b.wallX(z2, xM + 1, xE, 0, gTop, 1, [{ a: xM + 2, b: xM + 4.5, top: doorH }]);
+
+    // Counter-baffles forcing hairpin turns inside NW, CW, SW, and NE.
+    b.box(x0 + 3, bafZ, xM - 1, bafZ + 1, 0, floors === 1 ? 2.55 : gTop, false);
+    b.box(x0 + 2.5, z1 + 3.5, xM, z1 + 4.5, 0, floors === 1 ? 3.1 : gTop, false);
+    b.box(x0, z2 - 3.5, xM - 3, z2 - 2.5, 0, floors === 1 ? 3.1 : gTop, false);
+    b.box(x0 + 2.5, z2 + 4, xM - 2, z2 + 5, 0, floors === 1 ? 2.6 : gTop, false);
+    b.box(xM + 3.5, z0 + 4.5, xE - 1, z0 + 5.5, 0, floors === 1 ? 2.9 : gTop, false);
+
+    // Dry serpentine walkway with recessed side pools under Floor 2 slabs.
+    b.pool(x0 + 3, z1 + 5, xM - 3, z2 - 4);
+    b.pool(x0 + 3, z2 + 5, xM - 2, zE - 4);
+    b.pool(xM + 5, z0 + 6, xE - 1, z1 - 1);
+    b.dry(x0, z0, xM, z1);
+    b.dry(x0, z1 + 1, x0 + 3, z2);
+    b.dry(xM - 3, z1 + 1, xM, z2);
+    b.dry(x0, z1 + 1, xM, z1 + 4);
+    b.dry(x0, z2 - 3, xM, z2);
+    b.dry(x0, z2 + 1, xM, z2 + 5);
+    b.dry(x0 + 2, zE - 4, xM, zE);
+    b.dry(xM - 2, z2 + 1, xM, zE);
+    b.dry(xM + 1, z1, xE, zE);
+    b.dry(xM + 1, z0, xE, z0 + 5);
+    b.dry(xM + 1, z0, xM + 5, z1);
+  } else {
+    // Seed 22+ Archetype 2: Winding forced wading around a 6-chamber perimeter ring (V=6, E=6, cycleRank=1).
+    // CW|CE closed with wide water-gallery window; wall-to-wall flooded NE & CW force winding wading with zero dry bypass.
+    b.wallZ(xM, z0, z1, 0, gTop, 1, [{ a: z1 - 3.5, b: z1 - 0.5, top: doorH }]);
+    b.wallZ(xM, z1 + 1, z2, 0, gTop, 1, [{ a: z1 + 4, b: z1 + 7, bot: 1.25, top: 2.25 }]);
+    b.wallZ(xM, z2 + 1, zE, 0, gTop, 1, [{ a: zE - 3.5, b: zE - 0.5, top: doorH }]);
+    b.wallX(z1, x0, xM + 1, 0, gTop, 1, [{ a: xM - 3.5, b: xM - 0.5, top: doorH }]);
+    b.wallX(z1, xM + 1, xE, 0, gTop, 1, [{ a: xM + 4.5, b: xM + 7.5, top: doorH }]);
+    b.wallX(z2, x0, xM + 1, 0, gTop, 1, [{ a: x0 + 1.5, b: x0 + 4.5, top: doorH }]);
+    b.wallX(z2, xM + 1, xE, 0, gTop, 1, [{ a: xM + 2, b: xM + 4.5, top: doorH }]);
+
+    // Entry baffle + staggered wet baffles in NE (U-turn around baffle) and CW (S-curve through water).
+    b.box(x0 + 3, bafZ, xM - 1, bafZ + 1, 0, floors === 1 ? 2.55 : gTop, false);
+    b.box(xM + 3, z0 + 3, xM + 4, z1, 0, floors === 1 ? 2.9 : gTop, false);
+    b.box(x0 + 2.5, z1 + 3.5, xM, z1 + 4.5, 0, floors === 1 ? 3.1 : gTop, false);
+    b.box(x0, z2 - 3.5, xM - 2.5, z2 - 2.5, 0, floors === 1 ? 3.1 : gTop, false);
+
+    // Wall-to-wall flooded NE, CW, SW, and west CE/SE; dry pads only for entry, SW island, SE pad, and Stair 1 strip.
+    b.pool(xM + 1, z0, xE, z1 + 1);
+    b.pool(x0, z1 + 1, xM, zE);
+    b.pool(xM + 1, z1 + 1, xE - 3, zE);
+    b.dry(x0, z0, xM, z1);
+    b.dry(x0 + 2, z2 + 3, x0 + 5, z2 + 6); // Dry stepping island in flooded SW
+    b.dry(xE - 4, zE - 4, xE, zE); // SE dry platform
+    if (floors >= 2) b.dry(xE - 3, z1 + 1, xE, zE); // East stair corridor
+  }
 
   if (floors === 1) {
     // Pure single-level: NO walkable decks. Varied low ceilings with carved lightwells.
     b.dropCeiling(x0, z0, xM, z1, 2.55);
+    const neSkyX0 = seed >= 22 && variant === 2 ? xM + 4 : xM + 3;
+    const neSkyX1 = neSkyX0 + 3;
     b.dropCeiling(xM + 1, z0, xE, z0 + 3, 2.9);
     b.dropCeiling(xM + 1, z0 + 6, xE, z1, 2.9);
-    b.dropCeiling(xM + 1, z0 + 3, xM + 3, z0 + 6, 2.9);
-    b.dropCeiling(xM + 6, z0 + 3, xE, z0 + 6, 2.9);
-    b.addSky(xM + 3, z0 + 3, xM + 6, z0 + 6);
+    b.dropCeiling(xM + 1, z0 + 3, neSkyX0, z0 + 6, 2.9);
+    b.dropCeiling(neSkyX1, z0 + 3, xE, z0 + 6, 2.9);
+    b.addSky(neSkyX0, z0 + 3, neSkyX1, z0 + 6);
 
     b.dropCeiling(xM + 1, z1 + 1, xE, z2, 2.65);
     b.dropCeiling(x0, z1 + 1, xM, z1 + 4, 3.1);
@@ -229,8 +319,16 @@ function buildClosed(seed, floors, pick, mirrorX) {
     b.addSky(xM + 3, z2 + 4, xM + 6, zE - 3);
 
     b.view('main', x0 + 1.5, 0.25, z0 + 1.5, [x0 + 1.5, 1.5, z1 - 1]);
-    b.view('deep', x0 + 1.2, 0.25, z1 + 2.5, [xM - 0.5, 1.3, z2 - 2]);
-    b.view('back', xE - 2, 0.25, zE - 2, [xM + 2, 1.5, z2 + 2]);
+    if (seed >= 22 && variant === 1) {
+      b.view('deep', xE - 2, 0.25, zE - 2, [xM + 2, 1.5, z2 + 2]);
+      b.view('back', xE - 2, 0.25, z0 + 2.5, [xM + 1.5, 1.5, z0 + 3.5]);
+    } else if (seed >= 22 && variant === 2) {
+      b.view('deep', x0 + 3.5, 0.25, z2 + 4.5, [xM - 0.5, 1.4, zE - 2]);
+      b.view('back', xE - 2, 0.25, zE - 2, [xM + 2, 1.5, z2 + 2]);
+    } else {
+      b.view('deep', x0 + 1.2, 0.25, z1 + 2.5, [xM - 0.5, 1.3, z2 - 2]);
+      b.view('back', xE - 2, 0.25, zE - 2, [xM + 2, 1.5, z2 + 2]);
+    }
   } else {
     // Floor 1 -> Floor 2 stair in East corridor (CE -> SE landing).
     b.flight(xE - 3, s1z, 1, 0.25, 6);
@@ -251,19 +349,29 @@ function buildClosed(seed, floors, pick, mirrorX) {
     b.wallZ(xM, z2 + 1, zE, high, mTop, 1, [{ a: z2 + 2.5, b: z2 + 5.5, top: high + 2.35 }]);
     const f2Door = x0 + 4;
     b.wallX(z2, x0, xM + 1, high, mTop, 1, [{ a: f2Door, b: Math.min(xM, f2Door + 3), top: high + 2.35 }]);
-    b.wallZ(xM, z1 + 1, z2, high, mTop, 1, [
-      { a: z1 + 2.5, b: z1 + 7.5, bot: high, top: high + 2.4 },
-    ]);
+    const f2Overlook = seed >= 22
+      ? [{ a: z1 + 3.5, b: z1 + 6.5, bot: high, top: high + 2.4 }]
+      : [{ a: z1 + 2.5, b: z1 + 7.5, bot: high, top: high + 2.4 }];
+    b.wallZ(xM, z1 + 1, z2, high, mTop, 1, f2Overlook);
 
     if (floors === 2) {
-      b.wallX(z1, x0, xM + 1, high, mTop, 1, [{ a: x0 + 1.5, b: x0 + 4.5, top: high + 2.35 }]);
+      const f2NorthDoors = seed >= 22 && variant === 0
+        ? [{ a: x0 + 1, b: x0 + 3.5, top: high + 2.35 }, { a: xM - 3, b: xM - 0.5, top: high + 2.35 }]
+        : [{ a: x0 + 1.5, b: x0 + 4.5, top: high + 2.35 }];
+      b.wallX(z1, x0, xM + 1, high, mTop, 1, f2NorthDoors);
       b.dropCeiling(x0, z2 + 1, xM, zE, high + 2.6);
       b.dropCeiling(x0, z0, xM, z1, high + 2.75);
       b.addSky(xM + 2, z1 + 2, xE - 4, z1 + 7);
       b.addSky(xM + 6, z0 + 2, xE - 2, z1 - 1);
 
       b.view('main', x0 + 1.5, 0.25, z0 + 1.5, [x0 + 1.5, 1.5, z1 - 1]);
-      b.view('deep', x0 + 1.5, 0.25, z1 + 2.5, [xM + 3, 1.6, z1 + 5]);
+      if (seed >= 22 && variant === 1) {
+        b.view('deep', xE - 2, 0.25, z0 + 2.5, [xM + 1.5, 1.5, z0 + 3.5]);
+      } else if (seed >= 22 && variant === 2) {
+        b.view('deep', x0 + 3.5, 0.25, z2 + 4.5, [xM - 0.5, 1.4, zE - 2]);
+      } else {
+        b.view('deep', x0 + 1.5, 0.25, z1 + 2.5, [xM + 3, 1.6, z1 + 5]);
+      }
       b.view('back', xM - 0.8, high, z1 + 5, [xE - 2, 1.8, z1 + 5.5]);
     } else {
       // Floor 2 -> Floor 3 stair along west wall (x0..x0+3), rising -Z from s2z to f3LandZ.
@@ -279,7 +387,10 @@ function buildClosed(seed, floors, pick, mirrorX) {
       // Partition north of stair 2 landing (keep 2.5 m clear around stair exit at f3LandZ)
       b.wallX(f3LandZ - 3.5, x0, xM + 1, upper, ceiling, 1, [{ a: x0 + 4, b: Math.min(xM, x0 + 7), top: upper + 2.35 }]);
       b.wallX(z2, x0 + 3.5, xM + 4, upper, ceiling, 1, [{ a: x0 + 4.5, b: x0 + 7.5, top: upper + 2.35 }]);
-      b.wallZ(xM, z1 + 5, z2, upper, ceiling, 1, [{ a: z1 + 5, b: z2 - 1.5, bot: upper, top: upper + 2.4 }]);
+      const f3Overlook = seed >= 22
+        ? [{ a: z1 + 5, b: z1 + 8, bot: upper, top: upper + 2.4 }]
+        : [{ a: z1 + 5, b: z2 - 1.5, bot: upper, top: upper + 2.4 }];
+      b.wallZ(xM, z1 + 5, z2, upper, ceiling, 1, f3Overlook);
       b.dropCeiling(x0, z0, xM + 1, f3LandZ - 3.5, upper + 2.6);
       b.dropCeiling(x0 + 3.5, z2 + 1, xM + 4, zE - 2, upper + 2.6);
 

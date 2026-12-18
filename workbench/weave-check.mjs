@@ -10,6 +10,226 @@ import fs from 'node:fs';
 
 const feel = JSON.parse(fs.readFileSync(new URL('./looks/feel/mid.json', import.meta.url)));
 const signatures = new Set(), areas = [], v2Summary = [], v2Groups = new Map();
+const closedRoutes = new Map([[1, []], [2, []], [3, []]]);
+
+function canonicalGraphSignature(n, edges, root) {
+  if (n === 0) return 'empty';
+  const adj = Array.from({ length: n }, () => new Set());
+  for (const [u, v] of edges) {
+    adj[u].add(v);
+    adj[v].add(u);
+  }
+  if (n > 8) {
+    const degs = adj.map(s => s.size).sort((a, b) => a - b);
+    return `V${n}:E${edges.length}:R${adj[root]?.size ?? -1}:D${degs.join(',')}`;
+  }
+  const others = [];
+  for (let i = 0; i < n; i++) if (i !== root) others.push(i);
+  const perm = new Array(n);
+  perm[0] = root;
+  const used = new Array(others.length).fill(false);
+  let best = null;
+  function encode() {
+    let code = '';
+    for (let a = 0; a < n; a++) {
+      for (let b = a + 1; b < n; b++) code += adj[perm[a]].has(perm[b]) ? '1' : '0';
+    }
+    return code;
+  }
+  function search(idx) {
+    if (idx === n) {
+      const code = encode();
+      if (best === null || code < best) best = code;
+      return;
+    }
+    for (let k = 0; k < others.length; k++) {
+      if (used[k]) continue;
+      used[k] = true;
+      perm[idx] = others[k];
+      search(idx + 1);
+      used[k] = false;
+    }
+  }
+  search(1);
+  return `V${n}:E${edges.length}:${best}`;
+}
+
+// Measure real walkable route topology, forced wading, and detour on the 0.5 m walk graph
+// (no variant labels, no room dimensions, invariant to X-mirroring).
+function measureClosedRoute(room, points, width, camNodes) {
+  const height = room.d * 2;
+  const ground = new Uint8Array(width * height);
+  for (const [key, nodes] of points) {
+    if (nodes.some(n => n.seen && n.y <= room.floorStep + 1e-6)) ground[key] = 1;
+  }
+
+  const colWall = new Uint8Array(width);
+  for (let i = 4; i < width - 4; i++) {
+    let blocked = 0;
+    for (let j = 2; j < height - 2; j++) if (!ground[j * width + i]) blocked++;
+    if (blocked / (height - 4) >= 0.55) colWall[i] = 1;
+  }
+  const rowWall = new Uint8Array(height);
+  for (let j = 4; j < height - 4; j++) {
+    let blocked = 0;
+    for (let i = 2; i < width - 2; i++) if (!ground[j * width + i]) blocked++;
+    if (blocked / (width - 4) >= 0.55) rowWall[j] = 1;
+  }
+
+  const chamberOf = new Int32Array(width * height).fill(-1);
+  const chamberSizes = [];
+  for (let j = 2; j < height - 2; j++) {
+    if (rowWall[j]) continue;
+    for (let i = 2; i < width - 2; i++) {
+      if (colWall[i]) continue;
+      const k = j * width + i;
+      if (!ground[k] || chamberOf[k] !== -1) continue;
+      const cid = chamberSizes.length;
+      const q = [k];
+      chamberOf[k] = cid;
+      for (let qi = 0; qi < q.length; qi++) {
+        const cur = q[qi], ci = cur % width, cj = Math.floor(cur / width);
+        for (const [di, dj] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const ni = ci + di, nj = cj + dj;
+          if (ni < 2 || ni >= width - 2 || nj < 2 || nj >= height - 2) continue;
+          if (colWall[ni] || rowWall[nj]) continue;
+          const nk = nj * width + ni;
+          if (!ground[nk] || chamberOf[nk] !== -1) continue;
+          chamberOf[nk] = cid;
+          q.push(nk);
+        }
+      }
+      chamberSizes.push(q.length);
+    }
+  }
+
+  const remap = new Map();
+  let numChambers = 0;
+  for (let c = 0; c < chamberSizes.length; c++) {
+    if (chamberSizes[c] >= 8) remap.set(c, numChambers++);
+  }
+  for (let k = 0; k < chamberOf.length; k++) {
+    chamberOf[k] = remap.has(chamberOf[k]) ? remap.get(chamberOf[k]) : -1;
+  }
+
+  const doorVisited = new Uint8Array(width * height);
+  const edgeSet = new Set();
+  const edges = [];
+  for (let j = 2; j < height - 2; j++) {
+    for (let i = 2; i < width - 2; i++) {
+      const k = j * width + i;
+      if (!ground[k] || chamberOf[k] !== -1 || doorVisited[k]) continue;
+      const q = [k];
+      doorVisited[k] = 1;
+      const touched = new Set();
+      for (let qi = 0; qi < q.length; qi++) {
+        const cur = q[qi], ci = cur % width, cj = Math.floor(cur / width);
+        for (const [di, dj] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const ni = ci + di, nj = cj + dj;
+          if (ni < 2 || ni >= width - 2 || nj < 2 || nj >= height - 2) continue;
+          const nk = nj * width + ni;
+          if (!ground[nk]) continue;
+          if (chamberOf[nk] !== -1) {
+            touched.add(chamberOf[nk]);
+          } else if (!doorVisited[nk]) {
+            doorVisited[nk] = 1;
+            q.push(nk);
+          }
+        }
+      }
+      const list = [...touched].sort((a, b) => a - b);
+      for (let a = 0; a < list.length; a++) {
+        for (let b = a + 1; b < list.length; b++) {
+          const ek = `${list[a]}-${list[b]}`;
+          if (!edgeSet.has(ek)) {
+            edgeSet.add(ek);
+            edges.push([list[a], list[b]]);
+          }
+        }
+      }
+    }
+  }
+
+  let rootChamber = chamberOf[camNodes.main.key];
+  if (rootChamber === -1) {
+    const seen = new Set([camNodes.main.key]);
+    const q = [camNodes.main.key];
+    for (let qi = 0; qi < q.length && rootChamber === -1; qi++) {
+      const cur = q[qi];
+      for (const delta of [-1, 1, width, -width]) {
+        const nk = cur + delta;
+        if (!ground[nk] || seen.has(nk)) continue;
+        if (chamberOf[nk] !== -1) { rootChamber = chamberOf[nk]; break; }
+        seen.add(nk);
+        q.push(nk);
+      }
+    }
+  }
+
+  const cycleRank = edges.length - numChambers + 1;
+  const topoSig = canonicalGraphSignature(numChambers, edges, rootChamber);
+
+  // Shortest walkable path distance (metres) on full 3D walk graph.
+  const dist = new Map([[camNodes.main, 0]]);
+  const bq = [camNodes.main];
+  for (let qi = 0; qi < bq.length; qi++) {
+    const p = bq[qi], pd = dist.get(p);
+    for (const delta of [-1, 1, width, -width]) {
+      for (const next of points.get(p.key + delta) ?? []) {
+        if (!next.seen || dist.has(next) || Math.abs(next.y - p.y) > feel.stepHeight) continue;
+        dist.set(next, pd + 0.5);
+        bq.push(next);
+      }
+    }
+  }
+
+  // O(V+E) 0-1 BFS for minimum water wading metres from main to every reachable 3D node.
+  const minWater = new Map([[camNodes.main, 0]]);
+  const dryQ = [camNodes.main];
+  const wetQ = [];
+  let wHead = 0;
+  while (dryQ.length || wHead < wetQ.length) {
+    const p = dryQ.length ? dryQ.pop() : wetQ[wHead++];
+    const pw = minWater.get(p);
+    for (const delta of [-1, 1, width, -width]) {
+      for (const next of points.get(p.key + delta) ?? []) {
+        if (!next.seen || Math.abs(next.y - p.y) > feel.stepHeight) continue;
+        const stepW = next.y < 0.1 ? 0.5 : 0;
+        const nw = pw + stepW;
+        if (nw < (minWater.get(next) ?? Infinity)) {
+          minWater.set(next, nw);
+          if (stepW === 0) dryQ.push(next);
+          else wetQ.push(next);
+        }
+      }
+    }
+  }
+
+  const coord = node => [(node.key % width) / 2 + 0.25, Math.floor(node.key / width) / 2 + 0.25];
+  const [mx, mz] = coord(camNodes.main);
+  const metricFor = node => {
+    const [tx, tz] = coord(node);
+    const walk = dist.get(node);
+    const euclid = Math.hypot(tx - mx, tz - mz);
+    return {
+      walk: +walk.toFixed(1),
+      detour: +(walk / Math.max(1, euclid)).toFixed(2),
+      minWater: +(minWater.get(node) ?? -1).toFixed(1),
+    };
+  };
+  const deep = metricFor(camNodes.deep);
+  const back = metricFor(camNodes.back);
+  return {
+    chambers: numChambers,
+    doors: edges.length,
+    cycleRank,
+    topoSig,
+    deep,
+    back,
+    minWaterMax: Math.max(deep.minWater, back.minWater),
+    detourMax: Math.max(deep.detour, back.detour),
+  };
+}
 
 for (let seed = 1; seed <= 256; seed++) {
   const plan = weave(seed), room = buildWeave(seed), world = createWorld(room), solid = makeSolid(room);
@@ -49,12 +269,14 @@ for (let seed = 1; seed <= 256; seed++) {
         'stair traversal seed ' + seed + ' from ' + from + ' to ' + to + ' stopped at ' + sim.state.z);
     }
   }
-  const targets = Object.values(room.cameras).map(({ pos: [x, eye, z] }) => {
+  const camNodes = {};
+  const targets = Object.entries(room.cameras).map(([name, { pos: [x, eye, z] }]) => {
     const s = initialState(world, x, z, eye, 0, 0);
     assert(Math.abs(s.y + feel.eyeHeight - eye) < 1e-6 && s.waterDepth === 0, 'camera floor ' + seed);
     assert.equal(dryStart(world, room.w, room.d, x, z, feel, eye), null);
     const node = points.get(at(x, z)).find(n => n.y === s.y);
     assert(node, 'camera clearance ' + seed);
+    camNodes[name] = node;
     return node;
   });
   // Verify forward walk from main camera moves freely (matches trial-shots.mjs).
@@ -105,6 +327,9 @@ for (let seed = 1; seed <= 256; seed++) {
     const key = `${plan.openness}:${plan.floors}`;
     if (!v2Groups.has(key)) v2Groups.set(key, []);
     v2Groups.get(key).push({ seed, overlapArea, ...sight });
+    if (seed >= 22 && plan.openness === 0) {
+      closedRoutes.get(plan.floors).push({ seed, ...measureClosedRoute(room, points, width, camNodes) });
+    }
     if (seed <= 21) {
       v2Summary.push({
         seed,
@@ -116,6 +341,24 @@ for (let seed = 1; seed <= 256; seed++) {
       });
     }
   }
+}
+
+// Verify closed-room walkable route diversity for seeds 22..256 per floor.
+// Uses real walkable chamber connectivity (mirror-invariant), cycle rank, forced wading, and detour.
+for (let f = 1; f <= 3; f++) {
+  const list = closedRoutes.get(f);
+  const topoSigs = new Set(list.map(r => r.topoSig));
+  const multiLoop = list.filter(r => r.cycleRank >= 2 && r.minWaterMax <= 0.5);
+  const switchback = list.filter(r => r.cycleRank === 0 && r.detourMax >= 3.0 && r.minWaterMax <= 0.5);
+  const forcedWade = list.filter(r => r.minWaterMax >= 8.0);
+  assert(topoSigs.size >= 3,
+    `closed ${f}F (seeds 22-256) has only ${topoSigs.size} distinct walkable chamber topologies (need >= 3): ${[...topoSigs].join(', ')}`);
+  assert(multiLoop.length >= 1,
+    `closed ${f}F (seeds 22-256) missing dry branching multi-loop route (cycleRank >= 2)`);
+  assert(switchback.length >= 1,
+    `closed ${f}F (seeds 22-256) missing dry forced switchback route (cycleRank === 0, detour >= 3.0)`);
+  assert(forcedWade.length >= 1,
+    `closed ${f}F (seeds 22-256) missing mandatory winding wading route (minWater >= 8 m)`);
 }
 
 // Verify openness separation across all 13..256 seeds.
@@ -157,4 +400,17 @@ for (let f = 1; f <= 3; f++) {
       `${String(avg(list, 'routeMax')).padStart(8)} | ${String(avg(list, 'routeSpan')).padStart(5)} | ${String(avg(list, 'routeRatio')).padStart(5)}`
     );
   }
+}
+console.log('\nClosed seeds 22-256 walkable route diversity (0.5 m walk graph):');
+console.log('floor | n  | topologies | multiLoop(cyc>=2) | switchback(cyc=0) | forcedWade(>=8m)');
+for (let f = 1; f <= 3; f++) {
+  const list = closedRoutes.get(f);
+  const topos = new Set(list.map(r => r.topoSig)).size;
+  const loops = list.filter(r => r.cycleRank >= 2 && r.minWaterMax <= 0.5).length;
+  const back = list.filter(r => r.cycleRank === 0 && r.detourMax >= 3.0 && r.minWaterMax <= 0.5).length;
+  const wade = list.filter(r => r.minWaterMax >= 8.0).length;
+  console.log(
+    `${FLOOR_LABELS[f].padEnd(3)}   | ${String(list.length).padStart(2)} | ${String(topos).padStart(10)} | ` +
+    `${String(loops).padStart(17)} | ${String(back).padStart(17)} | ${String(wade).padStart(16)}`
+  );
 }

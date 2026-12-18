@@ -160,7 +160,7 @@ function buildRow(seed) {
   return { seed, model, section, w, d, h };
 }
 
-function buildMatrixBar(entries, legacyNodes) {
+function buildMatrixBar(entries, legacyNodes, extraHeading) {
   const bar = document.createElement('div');
   bar.className = 'matrix-bar';
   const filters = document.createElement('div');
@@ -171,11 +171,15 @@ function buildMatrixBar(entries, legacyNodes) {
 
   function applyFilter() {
     const filtering = activeOpen !== 'all' || activeFloor !== 'all';
-    for (const { section } of entries) {
+    let anyExtraVisible = false;
+    for (const { seed, section } of entries) {
       const okO = activeOpen === 'all' || section.dataset.openness === activeOpen;
       const okF = activeFloor === 'all' || section.dataset.floors === activeFloor;
-      section.classList.toggle('hidden', !(okO && okF));
+      const show = okO && okF;
+      section.classList.toggle('hidden', !show);
+      if (show && seed >= 22) anyExtraVisible = true;
     }
+    if (extraHeading) extraHeading.classList.toggle('hidden', !anyExtraVisible);
     for (const node of legacyNodes) node.classList.toggle('hidden', filtering);
     for (const cell of cells) {
       const okO = activeOpen === 'all' || cell.dataset.openness === activeOpen;
@@ -193,7 +197,7 @@ function buildMatrixBar(entries, legacyNodes) {
   }
 
   function revealTarget(hash) {
-    if (typeof hash !== 'string' || !/^#(?:seed-[1-9]\d*|legacy-weave)$/.test(hash)) return;
+    if (typeof hash !== 'string' || !/^#(?:seed-[1-9]\d*|walk-diversity|legacy-weave)$/.test(hash)) return;
     const target = document.getElementById(hash.slice(1));
     if (!target) return;
     if (target.classList.contains('hidden')) resetFilters();
@@ -300,8 +304,22 @@ try {
       legacyNodes.push(h, ...legacy.map(seed => buildRow(seed).section));
     }
     if (freshEntries.length) {
-      const { bar, revealTarget } = buildMatrixBar(freshEntries, legacyNodes);
-      main.append(bar, ...freshEntries.map(e => e.section), ...legacyNodes);
+      const matrixEntries = freshEntries.filter(e => e.seed <= 21);
+      const extraEntries = freshEntries.filter(e => e.seed >= 22);
+      let extraHeading = null;
+      if (extraEntries.length) {
+        extraHeading = document.createElement('h2');
+        extraHeading.id = 'walk-diversity';
+        extraHeading.className = 'section-divider';
+        extraHeading.textContent = '同類路線差異樣本（Seed 22+）';
+      }
+      const { bar, revealTarget } = buildMatrixBar(freshEntries, legacyNodes, extraHeading);
+      main.append(
+        bar,
+        ...matrixEntries.map(e => e.section),
+        ...(extraHeading ? [extraHeading, ...extraEntries.map(e => e.section)] : []),
+        ...legacyNodes,
+      );
       const legacyNav = document.querySelector('nav a[href="#legacy-weave"]');
       if (legacyNav) legacyNav.addEventListener('click', () => revealTarget('#legacy-weave'));
       window.addEventListener('hashchange', () => revealTarget(location.hash));
