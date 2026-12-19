@@ -1,0 +1,18 @@
+{
+ "journey": {
+  "start": "journey-start",
+  "exit": "journey-exit",
+  "defaultSeed": 28,
+  "reach": 1
+ },
+ "light": "light-test-sky",
+ "water": "deep-demo",
+ "material": "tilevar-demo",
+ "feel": "mid",
+ "method": "m2",
+ "quality": "low",
+ "view": {
+  "aspect": 1.78,
+  "fov": 72
+ }
+}

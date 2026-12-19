@@ -1,0 +1,42 @@
+# 四區整合世界（`/?journey=<seed>`）
+
+本檔記錄工作臺四區整合世界的入口、架構、驗證指令與新房型生成器接入方式。
+
+## 入口與種子
+
+啟動工作臺伺服器 `node workbench/serve.mjs` 後：
+
+- 從選房頁 `http://127.0.0.1:8080/rooms.html` 頂部入口進入，或直開 `http://127.0.0.1:8080/?journey=28`。
+- 有效種子為整數 `1..2147483647`（例：`1`、`2`、`34`、`28`、`29`、`48`）；無效種子明確報錯。
+- 既有的 `?world=<seed>` 與 `?sheet=<id>`（含所有 `trial-*` 試走）保留原行為。
+
+## 路線、高程與串流
+
+| 區域 | 樓層與基準高程 | 空間與引路重點 |
+|---|---|---|
+| 起點前廳 | 1F（`3.75 m`） | `rooms/journey-start.room.json`，暖白入口與天窗 |
+| 區 1 · 暖白淺水大廳 | 1F（乾岸 `3.75 m`／淺池 `3.50 m`，水位 `3.70 m`） | 暖白磁磚、天窗與淺水（水深 `0.20 m`），含支線藝廊 |
+| 區 2 · 陽光天井階梯高低池 | 1F–1.5F（`3.75 m`／`4.50 m`，雙水位 `3.60 m`／`4.42 m`） | 寬天窗階梯高低池、支線平台，接兩段實爬階梯上至 2F |
+| 區 3 · 冷色狹窄管道走廊 | 2F（`6.75 m`） | 無天窗、冷藍燈、`wallPipe` 管線、冷色磁磚與支線，接三段折返階梯下至 B1 |
+| 區 4 · 深水黑池 | B1（安全乾岸 `1.50 m`／深池 `0.00 m` 與深水井，水位 `1.35 m`） | 無天窗、深色飾面、護欄與高位暖琥珀引導燈（高於人眼 `>= 1.45 m`），含支線棧橋 |
+| 發光出口 | B1 聖殿（`1.50 m` 階梯升至 `2.25 m`） | `rooms/journey-exit.room.json`，天窗與暖金光牆 |
+
+- 串流：重用 `workbench/js/world-stream.js` 滑動視窗與 `workbench/js/join-rooms.js`，預設 `workbench/sheets/journey.json`（`method=m2`、`quality=low`）於 `bake-worker.js` 背景烘焙，並以 LRU 快取最近視窗供折返免重烘。
+- 進度：由 `workbench/js/journey-state.js` 依真實座標與樓層高程判定四區抵達；未走過全部四區時進入出口不會通關，走完四區進出口後觸發通關回饋並維持可自由移動與折返。
+
+## 新房間生成器風格接入（已接／尚未接）
+
+- **已接**：四區均以新版 Format 2 元件產房，並沿用 `workbench/js/trials/weave-v2.js` 的三類走法原型（雙迴路／蛇行折返／涉水踏石）。所有程序房建構函式集中在 `workbench/js/journey-gen.js` 的共用註冊表 `JOURNEY_ZONE_BUILDERS`（鍵值為 `z1:hall`、`z1:branch`、`z2:courtyard`、`z2:branch`、`z2:ascent`、`z3:pipe`、`z3:branch`、`z3:descent`、`z4:cistern`、`z4:branch`）。
+- **尚未接**：尚未直接植入既有 `workbench/js/trials/weave.js`（含 `weave-v2.js`）、`workbench/js/trials/shore.js`、`workbench/js/trials/court.js` 的原生成器。
+- **如何替換區域房型**：因 `workbench/js/join-rooms.js` 在主頁面與 `workbench/js/bake-worker.js` 中都只依房間 ID 內的 `seed` 呼叫預設 `createJourneyGen(seed)` 重建房間，**跨視窗與背景烘焙都會讀取共用註冊表 `JOURNEY_ZONE_BUILDERS`**。後續單換任一區風格時，直接修改 `workbench/js/journey-gen.js` 中 `JOURNEY_ZONE_BUILDERS` 的對應條目即可，不須重寫主線規劃或串流層。
+- **主線房距調整**：現為固定 MAINLINE_SEQUENCE，未來可在規劃前按各段增減過渡房，距離參數需與種子一起進房間 ID、快取與背景烘焙，非現有功能。
+- **植入既有 `trials` 房型須對齊的四項契約**：
+  1. **`floorStep` 差異（`0.25` vs `0.75`）**：`trials/weave.js`、`trials/shore.js`、`trials/court.js` 採 `floorStep: 0.25`；四區世界為讓 1F／2F／B1 門洞直接以 `floor` 網格數字對接而採 `floorStep: 0.75`（`joinRooms` 要求同視窗一致）。植入時可把細階與淺池轉為絕對高度的 `platform`／`stairs`，或統一換算基準高程。
+  2. **共用屬性**：同視窗內房間須共享 `unit: 1`、`ceiling: 9.5`、`floorStep: 0.75`、`fog`（關閉）與 `sun: [0.32, -1, 0.28]`。
+  3. **門位與接口（`port`）**：依規劃器傳入的 `ports` 在指定外牆開出寬 `3` 格、高 `2.6 m` 的乾岸門洞，保持門洞及內側 2 格平地無水且通過 `portsMatch`。
+  4. **高程與多層樓板**：對齊 1F 門洞 `'5'`（`3.75 m`）、2F 門洞 `'9'`（`6.75 m`）、B1 門洞 `'2'`（`1.50 m`）；若植入含執行期 `room.decks` 的 `weave-v2` 房型，另須於 `workbench/js/join-rooms.js` 補做 `decks` 座標平移與合併。
+
+## 驗證指令
+
+- 本機程式檢查（全批種子與實走）：`node workbench/journey-check.mjs`（可加 `--no-bake` 略過烘焙、`--seeds=28,29,48` 聚焦種子、`--corpus=0` 略過全批；輸出可重播路線至 `work/agy/four-journey/evidence/replay-routes.json`）。
+- 契約與回歸檢查：`node workbench/feel-check.mjs --group journey --group world`。

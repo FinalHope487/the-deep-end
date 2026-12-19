@@ -9,7 +9,7 @@
 </head>
 <body>
 <script>{ const q = new URLSearchParams(location.search); // no room named: go to the room picker
-if (!q.has('sheet') && !q.has('world')) location.replace('/rooms.html');
+if (!q.has('sheet') && !q.has('world') && !q.has('journey')) location.replace('/rooms.html');
 else if (!q.has('shot')) addEventListener('DOMContentLoaded', () => { const a = document.createElement('a'); a.href = '/rooms.html'; a.textContent = '房間'; a.title = '選房間（R）'; a.style.cssText = 'position:fixed;left:8px;top:8px;z-index:8;padding:6px 12px;border-radius:6px;background:#000a;color:#fff;font:14px sans-serif;text-decoration:none'; document.body.append(a); addEventListener('keydown', (e) => { if (e.key === 'r' && !e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLInputElement)) location.href = '/rooms.html'; }); }); }</script>
 <script type="module" src="/js/main.js"></script>
 </body>

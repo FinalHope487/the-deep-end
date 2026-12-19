@@ -196,6 +196,16 @@ export async function loadSheetRoom(sheet, readRoom) {
   }
   if (typeof a?.id !== 'string' || !a.id || !Array.isArray(a.rooms)) throw new Error('sheet: "assembly" needs "id" and a list "rooms"');
   const entries = [];
-  for (const r of a.rooms) entries.push({ id: r.id, text: await readRoom(r.room) });
+  let journeyMod = null;
+  for (const r of a.rooms) {
+    if (/^journey-s[1-9]\d*-r\d+$/.test(r.room)) {
+      journeyMod ??= await import('./journey-gen.js');
+      const parsed = journeyMod.parseJourneyRoomId(r.room);
+      const gen = journeyMod.createJourneyGen(parsed.seed);
+      entries.push({ id: r.id, text: gen.buildRoomText(parsed.index) });
+    } else {
+      entries.push({ id: r.id, text: await readRoom(r.room) });
+    }
+  }
   return parseRoom(joinRooms(a.id, entries, a.connections, { loose: a.loose === true, sun: a.sun ?? null }));
 }

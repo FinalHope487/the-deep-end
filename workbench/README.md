@@ -3,6 +3,10 @@
 ## Room picker
 `node workbench/serve.mjs`, then open `http://127.0.0.1:8080/` (or `/rooms.html`): every sheet grouped, with search and the side-panel / frame-time switches. In a room the 房間 button (or the key R) goes back. Typed URLs (`index.html?sheet=...`) still work as before.
 
+## 四區整合世界
+
+由 `/rooms.html` 或 `/?journey=28`（種子 `1..2147483647`）進入，詳見 [journey.md](journey.md)。
+
 ## 三主題試走
 
 [立體試走](http://127.0.0.1:8080/courts.html?weave) 有分層平面圖、沿虛線的縱剖面和三個可走的視角。頁面優先顯示新九間（Seed 13–21），將開放程度（封閉、收放交替、開闊）與立體層數（單層、雙層、三層）拆開獨立組合，可依開放度與樓層篩選對照：13–15 單層、16–18 雙層、19–21 三層（各組依序封閉、收放交替、開闊）；22 起同樣兩軸獨立變化，並於封閉房用共用種子規則區分三種實質走法（分岔回環、必經折返、曲折涉水）。直接試走封閉·雙層對照樣本可依序走 `trial-weave-28`（分岔回環）、`trial-weave-48`（必經折返）、`trial-weave-29`（曲折涉水），並可與 `trial-weave-16` 同層比較。舊版 Seed 1–12 保留在頁尾分區（原版規則不動）。預設用即時燈；高畫質光照貼圖超限的房間改用標題旁的低畫質入口。

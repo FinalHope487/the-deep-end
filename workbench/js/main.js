@@ -32,6 +32,7 @@ import { openWorld, decide, shiftOf, toWorld, cameraIn, windowSheet, DEFAULT_REA
 const q = new URLSearchParams(location.search);
 const SHOT = q.has('shot');
 const WORLD = q.get('world'); // the seed of the endless world, or null
+const JOURNEY = q.get('journey'); // the seed of the four-zone journey, or null
 const DEFAULT_FEEL = 'mid'; // used when a sheet has no "feel" key
 const STAGE = q.get('stage') || 'final';
 const STAGES = ['tile', 'sun', 'water', 'indirect', 'final'];
@@ -60,18 +61,30 @@ async function boot() {
   };
   let view = q.get('view') ?? 'final';
   checkView(view);
-  const sheet = await getJSON(`/sheets/${encodeURIComponent(WORLD === null ? q.get('sheet') : 'world')}.json`);
+  if (WORLD !== null && JOURNEY !== null) throw new Error('use either ?world= or ?journey=, not both');
+  const sheetId = WORLD !== null ? 'world' : JOURNEY !== null ? 'journey' : q.get('sheet');
+  const sheet = await getJSON(`/sheets/${encodeURIComponent(sheetId)}.json`);
   const readRoom = (id) => getText(`/rooms/${encodeURIComponent(id)}.room.json`);
-  // the endless world: `world` holds the gen and the built window; `roomSheet` is what loadSheetRoom and the bake worker read for the room
-  let world = null, roomSheet = sheet;
+  // the endless world or four-zone journey: `world` holds the gen and the built window; `roomSheet` is what loadSheetRoom and the bake worker read
+  let world = null, journey = null, roomSheet = sheet;
   if (WORLD !== null) {
     const reach = Number(q.get('reach') ?? DEFAULT_REACH);
     if (!Number.isInteger(reach) || reach < 1 || reach > 4) throw new Error(`reach must be a whole number from 1 to 4, got "${q.get('reach')}"`); // 0 would close every way out
     const { gen, current, win, sun } = await openWorld(WORLD, sheet, readRoom, reach);
-    world = { seed: WORLD, gen, reach, sun, current, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null };
+    world = { seed: WORLD, gen, reach, sun, current, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: false };
     roomSheet = windowSheet(win, sun);
+  } else if (JOURNEY !== null) {
+    const [{ createJourneyGen, JOURNEY_DEFAULT_REACH }, { createJourneyState }] = await Promise.all([import('./journey-gen.js'), import('./journey-state.js')]);
+    const reach = Number(q.get('reach') ?? sheet.journey?.reach ?? JOURNEY_DEFAULT_REACH);
+    if (!Number.isInteger(reach) || reach < 1 || reach > 4) throw new Error(`reach must be a whole number from 1 to 4, got "${q.get('reach')}"`);
+    const gen = createJourneyGen(JOURNEY);
+    const win = gen.window(gen.startIndex, reach);
+    world = { seed: gen.seed, gen, reach, sun: gen.sun, current: gen.startIndex, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: true };
+    roomSheet = windowSheet(win, gen.sun);
+    const hud = SHOT ? null : (await import('./journey-hud.js')).createJourneyHUD(gen.seed);
+    journey = { seed: gen.seed, gen, state: createJourneyState(gen), hud, history: [] };
   }
-  // the room and what is made from it: replaced together when the endless world swaps its window (setRoom)
+  // the room and what is made from it: replaced together when the world/journey swaps its window
   let room = await loadSheetRoom(roomSheet, readRoom);
   let fog = createRoomFog(room.fog); // null keeps every shader as it was
   // The look presets live in `look`. The loader and the panel use the same two functions: loadPreset and build.
@@ -88,13 +101,13 @@ async function boot() {
   for (const kind of Object.keys(ids)) look[kind] = await loadPreset(kind, ids[kind]);
   const checkLight = (l = look.light, r = room) => {
     if (l.sunStrength > 0 && !r.sources.some((s) => s.type === 'sun')) throw new Error('light preset has a sun but the room declares no object of type "sun"');
-    if (l.skyStrength > 0 && !r.sources.some((s) => s.type === 'opening') && r.ceilingOpeningCells.size === 0) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
+    if (l.skyStrength > 0 && !r.sources.some((s) => s.type === 'opening') && r.ceilingOpeningCells.size === 0 && !(journey && r.lamps.length > 0)) throw new Error('light preset has sky light but the room declares no object of type "opening" and no ceiling surfaceOpening');
   };
   checkLight();
 
   // item 2 (light test): the method and its low-cost form; "legacy" (the default) is the bench as it always was
   let method = q.get('method') ?? sheet.method ?? 'legacy'; // switchable while running (setMethod)
-  const quality = q.get('quality') ?? 'full';
+  const quality = q.get('quality') ?? sheet.quality ?? 'full';
   if (!['legacy', 'm1', 'm2', 'm3'].includes(method)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${method}"`);
   if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
   let lamps = mergeLamps(sheet.lamps, room.lamps); // item 25: sheet and room together; every one has its mark
@@ -467,6 +480,8 @@ async function boot() {
   // everything made from the room is built again from the worker's numbers, with the look and method of that moment, and the body moves
   // into the new window's coordinates. A newer swap stops an older one; a look or method change during the bake bakes again.
   let swapJob = null, worldTick = null;
+  const journeyBakeCache = new Map(); // LRU cache (journey only): backtracking into a recent window swaps with zero re-bake
+  const BAKE_CACHE_MAX = 10;
   // a swap that failed or was put off is tried again after 1 s, then 2, 4 ... up to 30 s: a lasting fault does not bake every tick
   const RETRY_FIRST = 1000, RETRY_MAX = 30000;
   if (world) Object.assign(world, { retryAt: 0, retryDelay: RETRY_FIRST, failures: 0, blocked: false });
@@ -494,12 +509,23 @@ async function boot() {
       let out = null, prep = performance.now() - t0, key;
       for (;;) {
         key = swapKey();
-        const tp = performance.now(), request = bakeRequest(next);
-        prep += performance.now() - tp;
-        mine.bake = world.failNextBuild === 'bake' ? { done: Promise.reject(new Error('a bake failure injected by a test')), stop() {} } : startBake(forSheet, request);
-        if (world.failNextBuild === 'bake') world.failNextBuild = false;
-        out = await mine.bake.done;
-        if (mine.stopped || !out) return;
+        const cacheId = world.isJourney ? `${[...win.members].sort((a, b) => a - b).join(',')}|${key}` : null;
+        if (cacheId && journeyBakeCache.has(cacheId) && !world.failNextBuild) {
+          out = journeyBakeCache.get(cacheId);
+          journeyBakeCache.delete(cacheId);
+          journeyBakeCache.set(cacheId, out);
+        } else {
+          const tp = performance.now(), request = bakeRequest(next);
+          prep += performance.now() - tp;
+          mine.bake = world.failNextBuild === 'bake' ? { done: Promise.reject(new Error('a bake failure injected by a test')), stop() {} } : startBake(forSheet, request);
+          if (world.failNextBuild === 'bake') world.failNextBuild = false;
+          out = await mine.bake.done;
+          if (mine.stopped || !out) return;
+          if (cacheId) {
+            journeyBakeCache.set(cacheId, out);
+            if (journeyBakeCache.size > BAKE_CACHE_MAX) journeyBakeCache.delete(journeyBakeCache.keys().next().value);
+          }
+        }
         while (!mine.stopped && !standsIn(win, made)) { world.blocked = true; await new Promise((ok) => setTimeout(ok, 100)); }
         world.blocked = false;
         if (mine.stopped) return;
@@ -551,17 +577,31 @@ async function boot() {
       if (swapJob === mine) { swapJob = null; world.pending = null; }
     }
   }
+  function syncJourney() {
+    if (!journey) return null;
+    const s = walker.state;
+    const [wx, wz] = toWorld(s.x, s.z, world.origin, room.unit);
+    const events = journey.state.update(wx, s.y, wz);
+    if (events.length) journey.history.push(...events);
+    const snap = journey.state.snapshot();
+    journey.hud?.render(snap, events, world.pending !== null);
+    return snap;
+  }
+
   // about every 0.25 s: the room the body is in, and the window that goes with it
   function tickWorld() {
     const s = walker.state, d = decide({ ...world, unit: room.unit, pendingMembers: world.pending }, s.x, s.z);
     world.current = d.room;
     if (d.act === 'swap' && performance.now() >= world.retryAt) swapTo(d.win);
     else if (d.act === 'cancel') stopSwap();
+    syncJourney();
   }
+  syncJourney();
 
   let simTime = 0;
   const frame = (dt) => {
     walker.update(dt);
+    if (journey) syncJourney();
     caustics.uniforms.uCausticTime.value = simTime;
     if (mesh.water) { mesh.water.setTime(simTime); if (surfaceView(view) === null && view !== 'no-water') withoutRoomFog(fog, () => mesh.water.renderReflection(scene, camera)); }
     renderMain();
@@ -596,6 +636,26 @@ async function boot() {
     Object.defineProperty(wb.world, 'pendingMembers', { get: () => world.pending, enumerable: true });
     Object.defineProperty(wb.world, 'failNextBuild', { set: (v) => { world.failNextBuild = v === 'mid' || v === 'bake' ? v : v ? 'before' : false; }, enumerable: false }); // test hook: the next swap fails: its bake ('bake'), its build before it starts, or ('mid') halfway
     if (!SHOT) worldTick = setInterval(tickWorld, 250);
+  }
+  if (journey) {
+    wb.journey = Object.defineProperties({
+      seed: journey.seed,
+      gen: journey.gen,
+      zones: journey.gen.zones,
+      exitTrigger: journey.gen.exitTrigger,
+      tick: tickWorld,
+      sync: syncJourney,
+      snapshot: () => journey.state.snapshot(),
+      worldPos: () => {
+        const s = walker.state;
+        const [wx, wz] = toWorld(s.x, s.z, world.origin, room.unit);
+        return [wx, s.y, wz];
+      },
+    }, {
+      state: { get: () => journey.state.snapshot(), enumerable: true },
+      events: { get: () => [...journey.history], enumerable: true },
+      cacheSize: { get: () => journeyBakeCache.size, enumerable: true },
+    });
   }
   wb.memory = () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0 });
   Object.defineProperties(wb, { room: { get: () => room }, vertices: { get: () => mesh.vertices }, view: { get: () => view }, method: { get: () => method }, lampStats: { get: () => lampStats } });
