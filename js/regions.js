@@ -10,7 +10,7 @@
 // field of land height shared by all its regions (winding channels along a contour, basins in the low ground, ditches).
 // Pure data, no three.js.
 import { hash2, mulberry32 } from './rng.js';
-import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, BARS, STEP_UP, STEP_DOWN, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, FORM_CYL, FORM_DEEPER, TAU, newGrid } from './tiles.js';
+import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, RAMP, BARS, STEP_UP, STEP_DOWN, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, FORM_CYL, FORM_DEEPER, TAU, newGrid } from './tiles.js';
 import { POOL_STEP, edgeOf } from './levels.js';
 
 export const BLOCK = 4;            // region outlines follow a 4 m lattice
@@ -50,6 +50,7 @@ const windowBuffers = (N = W * W) => ({
   upSize: new Int32Array(N), tt: new Uint8Array(N), hh: new Float32Array(N), ff: new Uint8Array(N), wetA: new Uint8Array(N),
   pocket: new Uint8Array(N), stamp: new Int32Array(N), q: new Int32Array(N), seen: new Int32Array(N),
   baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N), boundCol: new Uint8Array(N),
+  rrdir: new Int8Array(N).fill(-1), rrise: new Float32Array(N),
 });
 
 export class Regions {
@@ -401,7 +402,8 @@ export class Regions {
     const ox = cx * CHUNK - MARGIN, oz = cz * CHUNK - MARGIN, N = W * W;
     for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask', 'boundCol']) B[k].fill(0);
     B.hh.fill(0); B.fixedH.fill(NaN); B.upSize.fill(-1);
-    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol } = B;
+    B.rrdir.fill(-1); B.rrise.fill(0);
+    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol, rrdir, rrise } = B;
     const regs = new Map();
     {   // region ids block by block
       const bx0 = Math.floor(ox / BLOCK), bz0 = Math.floor(oz / BLOCK), nb = Math.ceil((ox + W) / BLOCK) - bx0;
@@ -604,10 +606,16 @@ export class Regions {
         if (this.cleanTerrain && tiles[i] === WALL && (form[i] & FORM_CYL)) {
           if (water[i] === WATER) {
             wetA[i] = 1;
-            const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P), dd = dW[i] < 0 ? 6 : dW[i];
-            const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);
-            hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
-            if (h < SHALLOW_FLOOR - 0.01) ff[i] |= FORM_DEEPER;
+            const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P);
+            if (this.b1) {
+              const dd = dW[i] < 0 ? 6 : dW[i];
+              const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);
+              hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
+            } else {
+              // Flat pool bottom with vertical walls (no concentric stepped rings).
+              hh[i] = depth > 0.41 ? -(depth + 0.02) : SHALLOW_FLOOR;
+            }
+            if (hh[i] < SHALLOW_FLOOR - 0.01) ff[i] |= FORM_DEEPER;
           } else if (water[i] === DEEPW) {
             wetA[i] = 1;
             hh[i] = DEEP_FLOOR;
@@ -624,10 +632,16 @@ export class Regions {
       if (water[i] === DEEPW) { tt[i] = DEEP; hh[i] = DEEP_FLOOR; continue; }
       if (wet(i)) {
         tt[i] = SHALLOW;
-        const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P), dd = dW[i] < 0 ? 6 : dW[i];
-        const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);   // depth counted from the surface (-0.02)
-        hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
-        if (h < SHALLOW_FLOOR - 0.01) ff[i] |= FORM_DEEPER;
+        const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P);
+        if (this.cleanTerrain && !this.b1) {
+          // Flat pool bottom with vertical walls (access stairs placed at discrete shoreline spots below).
+          hh[i] = depth > 0.41 ? -(depth + 0.02) : SHALLOW_FLOOR;
+        } else {
+          const dd = dW[i] < 0 ? 6 : dW[i];
+          const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);   // depth counted from the surface (-0.02)
+          hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
+        }
+        if (hh[i] < SHALLOW_FLOOR - 0.01) ff[i] |= FORM_DEEPER;
         continue;
       }
       tt[i] = FLOOR;
@@ -668,7 +682,12 @@ export class Regions {
     for (let z = MARGIN - 1; z <= MARGIN + CHUNK; z++) for (let x = MARGIN - 1; x <= MARGIN + CHUNK; x++) {
       const i = at(x, z);
       if (standable(i) && !pocket[i]) resolve(i);
-      if (pocket[i] === 2) { tt[i] = WALL; hh[i] = 0; ff[i] = 0; wetA[i] = 0; }
+      if (pocket[i] === 2) { tt[i] = WALL; hh[i] = 0; ff[i] = 0; wetA[i] = 0; rrdir[i] = -1; rrise[i] = 0; }
+    }
+    if (this.cleanTerrain && !this.b1) {
+      // Place 2 m wide straight pool-entry ramps on steep flat-bottomed pools; if a pool cannot fit any valid stair,
+      // shallow it to SHALLOW_FLOOR so no player can ever get trapped in a one-way pool.
+      addFlatPoolStairs(this.seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, stamp, B.q, at, inW);
     }
 
     // 5. the chunk itself
@@ -682,6 +701,7 @@ export class Regions {
       g.regions.add(ids[i]);
       g.ceilT[li] = this.ceilOf(P);
       g.tiles[li] = tt[i]; g.h[li] = hh[i]; g.form[li] = ff[i]; g.wet[li] = wetA[i];
+      if (rrdir[i] >= 0) { g.rdir[li] = rrdir[i]; g.rise[li] = rrise[i]; }
       // the rail round a small pool: on every edge between its dry floor and its water, but for the gap
       if (!P.rail || tt[i] !== FLOOR || shut[i]) continue;
       for (let d = 0; d < 4; d++) {
@@ -875,6 +895,104 @@ function pillarAt(seed, P, x, z) {
     return x === px && z === pz;
   }
   return false;
+}
+
+// Place 2 m wide straight access ramps on deep flat-bottomed pools (hh < -STEP_UP).
+// If no legal 2 m ramp fits on a pool component (or it lacks straight dry shore), flatten it to SHALLOW_FLOOR
+// so players can always step back onto dry land.
+function addFlatPoolStairs(seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, vis, q, at, inW) {
+  vis.fill(0);
+  let mark = 0;
+  for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
+    const i0 = at(x, z);
+    if (vis[i0] || tt[i0] !== SHALLOW || hh[i0] >= -STEP_UP - 0.01 || shut[i0]) continue;
+    const poolH = hh[i0];
+    mark++;
+    const comp = [];
+    let qn = 1;
+    q[0] = i0; vis[i0] = mark;
+    let touchesEdge = false;
+    for (let k = 0; k < qn; k++) {
+      const ci = q[k], cx2 = ci % W, cz2 = (ci / W) | 0;
+      comp.push(ci);
+      if (cx2 <= 1 || cz2 <= 1 || cx2 >= W - 2 || cz2 >= W - 2) touchesEdge = true;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx2 + DX4[d], nz = cz2 + DZ4[d];
+        if (!inW(nx, nz)) { touchesEdge = true; continue; }
+        const j = at(nx, nz);
+        if (vis[j] || tt[j] !== SHALLOW || shut[j] || Math.abs(hh[j] - poolH) > 0.05) continue;
+        vis[j] = mark; q[qn++] = j;
+      }
+    }
+    const len = -poolH > 1.0 ? 3 : 2;
+    const rise = -poolH / len;
+    // Enumerate candidate 2-tile-wide straight shoreline ramp sites leading from dry FLOOR (h=0) into this pool.
+    const cands = [];
+    for (const ci of comp) {
+      const cx2 = ci % W, cz2 = (ci / W) | 0;
+      for (let d = 0; d < 4; d++) {
+        const dx = DX4[d], dz = DZ4[d];   // inward direction from shore into pool
+        const ux = dz ? 1 : 0, uz = dx ? 1 : 0;   // along-shore direction (width = 2)
+        const sx = cx2 - dx, sz = cz2 - dz;
+        if (!inW(sx, sz)) continue;
+        const si = at(sx, sz);
+        if (tt[si] !== FLOOR || Math.abs(hh[si]) > 0.02 || shut[si]) continue;
+        // Require 2 dry shore tiles, 2 dry landing tiles behind them, and 2x(len+1) open pool tiles ahead.
+        let ok = true;
+        for (let w2 = 0; w2 < 2 && ok; w2++) {
+          const ax = sx + ux * w2, az = sz + uz * w2;
+          const bx = ax - dx, bz = az - dz;
+          if (!inW(ax, az) || !inW(bx, bz)) { ok = false; break; }
+          const ai = at(ax, az), bi = at(bx, bz);
+          if (tt[ai] !== FLOOR || Math.abs(hh[ai]) > 0.02 || shut[ai] || keep[ai]) { ok = false; break; }
+          if (tt[bi] !== FLOOR || Math.abs(hh[bi]) > 0.02 || shut[bi]) { ok = false; break; }
+          for (let s = 1; s <= len + 1; s++) {
+            const px = ax + dx * s, pz = az + dz * s;
+            if (!inW(px, pz)) { ok = false; break; }
+            const pi = at(px, pz);
+            if (tt[pi] !== SHALLOW || Math.abs(hh[pi] - poolH) > 0.05 || shut[pi] || keep[pi]) { ok = false; break; }
+          }
+        }
+        if (!ok) continue;
+        const wx = ox + sx, wz = oz + sz;
+        // Reverse direction so ramp rises from pool bottom toward shore.
+        const rdir = d ^ 1;
+        cands.push({ sx, sz, dx, dz, ux, uz, rdir, wx, wz, pri: hash2(seed, wx, wz, 8800 + d) });
+      }
+    }
+    if (!cands.length) {
+      if (!touchesEdge) {
+        // Cannot fit any valid 2 m ramp in this bounded pool: shallow to SHALLOW_FLOOR so it is directly walkable.
+        for (const ci of comp) { hh[ci] = SHALLOW_FLOOR; ff[ci] &= ~FORM_DEEPER; }
+      }
+      continue;
+    }
+    // Sort deterministically by world coordinate priority and space out 2..4 stairs per pool.
+    cands.sort((a, b) => b.pri - a.pri || a.wx - b.wx || a.wz - b.wz);
+    const want = comp.length >= 160 ? 4 : comp.length >= 80 ? 3 : 2;
+    const minSep = comp.length >= 80 ? 8 : 5;
+    const chosen = [];
+    for (const c of cands) {
+      if (chosen.length >= want) break;
+      if (chosen.some((o) => Math.hypot(o.wx - c.wx, o.wz - c.wz) < minSep)) continue;
+      chosen.push(c);
+    }
+    for (const c of chosen) {
+      for (let w2 = 0; w2 < 2; w2++) {
+        for (let s = 1; s <= len; s++) {
+          const px = c.sx + c.ux * w2 + c.dx * s, pz = c.sz + c.uz * w2 + c.dz * s;
+          const pi = at(px, pz);
+          // Ramp step s=1 sits right at the shore (highest), s=len touches pool bottom (lowest).
+          tt[pi] = RAMP;
+          hh[pi] = poolH + (len - s) * rise;
+          rrise[pi] = rise;
+          rrdir[pi] = c.rdir;
+          wetA[pi] = 1;
+          ff[pi] &= ~FORM_DEEPER;
+        }
+      }
+    }
+  }
 }
 
 const CLEAN_CLEAR = 2;   // minimum free floor gap (tiles) between independent structures and main walls/doorways
