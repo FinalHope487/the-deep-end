@@ -53,6 +53,11 @@ function fail(e) {
 }
 
 async function boot() {
+  if (q.has('v1render')) {
+    const { bootV1Render } = await import('./v1-render.js');
+    await bootV1Render(q, wb, fail);
+    return;
+  }
   const viewEntry = DIAGNOSTICS.find((e) => e.key === 'view');
   const checkView = (v) => {
     const bad = checkValue(viewEntry, v);

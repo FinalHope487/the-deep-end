@@ -42,11 +42,14 @@ const BEAM_P = new Array(12), BEAM_UV = [TILE_UV, TILE_UV], BEAM_C = [0, 0, 0], 
 // level `lvl`: metres below it, negative above it (DRY for a surface with no water by it); the value runs linearly up a
 // tall face, so the shader sees the water line wherever it crosses and ripples fade 0.5 m above it
 export const DRY = -99;
+export const SURF_FLOOR = 0, SURF_WALL = 1, SURF_CEIL = 2, SURF_POOL = 3, SURF_METAL = 4, SURF_TUBE = 5;
 class GeoBuf {
   constructor(opts = {}) {
     this.pos = []; this.uv = []; this.col = []; this.idx = []; this.n = 0;
     this.alpha = !!opts.alpha;
     this.depth = opts.wet ? [] : null;
+    this.cls = opts.rich ? [] : null;
+    this.tag = SURF_FLOOR;
     this.lvl = NaN;
   }
   // 4 corners in CCW order seen from the front side; per-vertex colours ca..cd
@@ -57,6 +60,7 @@ class GeoBuf {
     if (this.alpha) c.push(ca[0], ca[1], ca[2], ca[3] ?? 1, cb[0], cb[1], cb[2], cb[3] ?? 1, cc[0], cc[1], cc[2], cc[3] ?? 1, cd[0], cd[1], cd[2], cd[3] ?? 1);
     else c.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2], cd[0], cd[1], cd[2]);
     if (this.depth) for (let k = 1; k < 12; k += 3) this.depth.push(this.lvl === this.lvl ? this.lvl - p[k] : DRY);
+    if (this.cls) this.cls.push(this.tag, this.tag, this.tag, this.tag);
     const n = this.n;
     this.idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
     this.n += 4;
@@ -84,6 +88,7 @@ class GeoBuf {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, this.alpha ? 4 : 3));
     if (this.depth) g.setAttribute('wetDepth', new THREE.Float32BufferAttribute(this.depth, 1));
+    if (this.cls) g.setAttribute('surfaceClass', new THREE.Float32BufferAttribute(this.cls, 1));
     g.setIndex(this.n > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
     g.computeBoundingSphere();
     return g;
@@ -242,7 +247,8 @@ export function* buildChunkSteps(world, L, opts) {
   const zm = L.zone >= 0 ? ZONE_TINT[L.zone] : [1, 1, 1];
   const WB = L.baseY || 0;   // B1 / 2F chunks stand on a floor lifted by this much
   const ceil = opts.ceil + WB;
-  const st = new GeoBuf({ wet: true }), lamps = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
+  const rich = Boolean(opts.rich);
+  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
   const up = L.up;
   const lit = !!L.poolLit;   // a room lit only by its pool lamps: no ceiling lamps, a dark ceiling, bright white water
   const inside = (x, z) => x >= 0 && z >= 0 && x < 16 && z < 16;
@@ -272,6 +278,19 @@ export function* buildChunkSteps(world, L, opts) {
   const vaultBase = (M, j) => Math.max(tileTopMax(M, j), M.baseY || 0, M.tiles[j] === SHALLOW ? M.h[j] + SHALLOW_DEPTH : -Infinity);
   const ceilAt = (wx, wz) => { const [M, j] = cellAt(Math.floor(wx) - ox, Math.floor(wz) - oz); return ceilOf(M, j, ceil); };
   const squareWall = (M, j) => M.tiles[j] === WALL && !(M.form[j] & FORM_CYL);
+  const cylFloorInfo = (M, j) => {
+    const lx = j % 16, lz = j >> 4, wx = M.ox + lx, wz = M.oz + lz;
+    let base = Infinity, tile = -1, form = 0, wet = NaN;
+    for (let d = 0; d < 4; d++) {
+      const [N, k] = world.cellOf(wx + DIRS[d][0], wz + DIRS[d][1]);
+      if (N.tiles[k] === WALL) continue;
+      const f = floorTop(N, k, wx + 0.5, wz + 0.5);
+      if (f !== null && f < base) { base = f; tile = N.tiles[k]; form = N.form[k]; }
+      const w = groundWater(N, k);
+      if (w === w && wet !== wet) wet = w;
+    }
+    return base === Infinity ? null : { base, tile, form, wet };
+  };
 
   // ---------- guide sign + tinted door lamp (decided before lighting so the lamp lights the floor) ----------
   const extraLamps = [];
@@ -384,7 +403,9 @@ export function* buildChunkSteps(world, L, opts) {
     let s = 0, c = 0;
     for (const [a, b] of [[lx - 1, lz - 1], [lx, lz - 1], [lx - 1, lz], [lx, lz]]) {
       if (!inside(a, b)) continue;
-      s += L.tiles[b * 16 + a] === DEEP ? deepDist[b * 16 + a] : 0; c++;
+      const idx = b * 16 + a;
+      if (L.tiles[idx] === WALL && (L.form[idx] & FORM_CYL)) continue;
+      s += L.tiles[idx] === DEEP ? deepDist[idx] : 0; c++;
     }
     return Math.min(1, (c ? s / c : 0) / 2.5);
   };
@@ -430,9 +451,21 @@ export function* buildChunkSteps(world, L, opts) {
   const keys = new Int16Array(256).fill(-1);
   for (let i = 0; i < 256; i++) {
     const t = L.tiles[i];
-    if (t === WALL || t === RAMP || t === VOID) continue;
-    const kind = t === SHALLOW ? 'p' : t === DEEP ? (L.form[i] & FORM_LOW ? 'e' : 'd') : 'f';   // e: a deep pool lowered by LOW_DROP
-    const name = kind + ':' + L.h[i].toFixed(2);
+    if (t === RAMP || t === VOID) continue;
+    let kind, h;
+    if (t === WALL) {
+      if (!(L.form[i] & FORM_CYL)) continue;
+      // Round columns are narrower than one tile: pave under them using the lowest non-wall neighbour
+      // (matching shaft()'s base height) so dry and wet column bases never show an empty hole.
+      const info = cylFloorInfo(L, i);
+      if (!info) continue;
+      kind = info.tile === SHALLOW ? 'p' : info.tile === DEEP ? (info.form & FORM_LOW ? 'e' : 'd') : 'f';
+      h = info.base;
+    } else {
+      kind = t === SHALLOW ? 'p' : t === DEEP ? (L.form[i] & FORM_LOW ? 'e' : 'd') : 'f';   // e: a deep pool lowered by LOW_DROP
+      h = L.h[i];
+    }
+    const name = kind + ':' + h.toFixed(2);
     let k = keyList.indexOf(name);
     if (k < 0) { k = keyList.length; keyList.push(name); }
     keys[i] = k;
@@ -440,6 +473,7 @@ export function* buildChunkSteps(world, L, opts) {
   greedyRects(keys, (x, z, w, d, k) => {
     const [kind, h] = keyList[k].split(':');
     const base = tint(kind === 'f' ? COL.floor : COL.pool, zm);
+    st.tag = kind === 'f' ? SURF_FLOOR : SURF_POOL;
     st.lvl = kind === 'f' ? NaN : (DEEP_WATER + WB) - (kind === 'e' ? LOW_DROP : 0);
     st.flatCells(ox + x, oz + z, ox + x + w, oz + z + d, +h, kind === 'd' || kind === 'e' ? (px, pz) => glowed(shade(tint(deepCol(px, pz), zm), px, pz), px, +h, pz)
       : kind === 'p' || lit ? (px, pz) => glowed(shade(base, px, pz), px, +h, pz) : (px, pz) => shade(base, px, pz));
@@ -459,13 +493,42 @@ export function* buildChunkSteps(world, L, opts) {
       return [x + s, y, z + 1 - f];
     };
     const [rdx, rdz] = DIRS[dir];
+    st.tag = L.wet[i] ? SURF_POOL : SURF_FLOOR;
     st.lvl = L.wet[i] ? (DEEP_WATER + WB) : NaN;
     for (let k = 0; k < 3; k++) {
       const f0 = k / 3, f1 = (k + 1) / 3, yPrev = h + rise * f0, y = h + rise * f1;
       const a = P(f0, 0, y), b = P(f0, 1, y), c = P(f1, 1, y), e = P(f1, 0, y);
-      st.face([...a, ...b, ...c, ...e], [0, 1, 0], [TILE_UV, TILE_UV], shade(base, a[0], a[2]), shade(base, b[0], b[2]), shade(base, c[0], c[2]), shade(base, e[0], e[2]));
+      if (rich) {
+        st.facing([...a, ...b, ...c, ...e], [0, 1, 0], [a[0], a[2], b[0], b[2], c[0], c[2], e[0], e[2]], shade(base, a[0], a[2]), shade(base, b[0], b[2]), shade(base, c[0], c[2]), shade(base, e[0], e[2]));
+      } else {
+        st.face([...a, ...b, ...c, ...e], [0, 1, 0], [TILE_UV, TILE_UV], shade(base, a[0], a[2]), shade(base, b[0], b[2]), shade(base, c[0], c[2]), shade(base, e[0], e[2]));
+      }
       const ra = P(f0, 0, yPrev), rb = P(f0, 1, yPrev);
-      st.face([...ra, ...rb, ...b, ...a], [-rdx, 0, -rdz], [TILE_UV, TILE_UV], mul(shade(base, ra[0], ra[2]), 0.82));
+      if (rich) {
+        const uA = rdx ? ra[2] : ra[0], uB = rdx ? rb[2] : rb[0];
+        st.facing([...ra, ...rb, ...b, ...a], [-rdx, 0, -rdz], [uA, yPrev, uB, yPrev, uB, y, uA, y], mul(shade(base, ra[0], ra[2]), 0.82));
+      } else {
+        st.face([...ra, ...rb, ...b, ...a], [-rdx, 0, -rdz], [TILE_UV, TILE_UV], mul(shade(base, ra[0], ra[2]), 0.82));
+      }
+    }
+    // Close the triangular gap between each tread and the continuous slope edge used by side walls.
+    const lx2 = i % 16, lz2 = i >> 4;
+    const sides = rdx ? [[0, 0, -1], [1, 0, 1]] : [[0, -1, 0], [1, 1, 0]];
+    for (const [s, sdx, sdz] of sides) {
+      const [M, j] = cellAt(lx2 + sdx, lz2 + sdz);
+      if (M.tiles[j] === WALL) continue;
+      if (M.tiles[j] === RAMP && M.rdir[j] === dir && Math.abs(M.h[j] - h) < 1e-3 && Math.abs(M.rise[j] - rise) < 1e-3) continue;
+      for (let k = 0; k < 3; k++) {
+        const f0 = k / 3, f1 = (k + 1) / 3, yPrev = h + rise * f0, y = h + rise * f1;
+        const p0 = P(f0, s, yPrev), p1 = P(f1, s, y), p2 = P(f0, s, y);
+        const sideC = mul(shade(base, p0[0], p0[2]), 0.86);
+        if (rich) {
+          const u0 = sdx ? p0[2] : p0[0], u1 = sdx ? p1[2] : p1[0], u2 = sdx ? p2[2] : p2[0];
+          st.facing([...p0, ...p1, ...p2, ...p2], [sdx, 0, sdz], [u0, p0[1], u1, p1[1], u2, p2[1], u2, p2[1]], sideC);
+        } else {
+          st.face([...p0, ...p1, ...p2, ...p2], [sdx, 0, sdz], [TILE_UV, TILE_UV], sideC);
+        }
+      }
     }
     st.lvl = NaN;
   }
@@ -494,7 +557,7 @@ export function* buildChunkSteps(world, L, opts) {
     if (pd > -1) return [...addc(mul(ABYSS_WATER_COL, 0.55 + 0.45 * m), mul([0.3, 0.38, 0.42], sunAt(x, z))), 0.97];
     const t = deepT(x, z), c = mul(mix(WATER_SHALLOW, WATER_DEEP, t), 0.55 + 0.45 * m);
     return lit ? [...mix(c, [0.9, 1, 1], 0.7), Math.max(0.88, 0.5 + 0.38 * t)] : [...c, 0.5 + 0.38 * t]; };   // a lit room's water is whitish
-  greedyRects(wkeys, (x, z, w, d, k) => water.flatCells(ox + x, oz + z, ox + x + w, oz + z + d, levels[k], litW, true, 0.25));
+  if (!rich) greedyRects(wkeys, (x, z, w, d, k) => water.flatCells(ox + x, oz + z, ox + x + w, oz + z + d, levels[k], litW, true, 0.25));
 
   // underwater lamps: a soft halo and a bright core, drawn in the water mesh so the surface cannot wash them out
   for (const l of poolLamps) {
@@ -559,6 +622,8 @@ export function* buildChunkSteps(world, L, opts) {
       const [A, a] = cellAt(x + sx, z), [B, b] = cellAt(x, z + sz), [C, c] = cellAt(x + sx, z + sz);
       if (A.tiles[a] !== FLOOR || B.tiles[b] !== FLOOR || C.tiles[c] !== FLOOR) continue;
       if (Math.abs(A.h[a] - B.h[b]) > 1e-3 || Math.abs(A.h[a] - C.h[c]) > 1e-3) continue;
+      const ca = ceilOf(A, a, ceil), cb = ceilOf(B, b, ceil), cc = ceilOf(C, c, ceil);
+      if (Math.abs(ca - cb) > 0.01 || Math.abs(ca - cc) > 0.01) continue;
       roundC[i] |= cornerBit(sx, sz);
     }
   }
@@ -569,9 +634,11 @@ export function* buildChunkSteps(world, L, opts) {
       const dx = DIRS[d][0], dz = DIRS[d][1], nx = x + dx, nz = z + dz;
       let M = L, j = nz * 16 + nx;
       if (!inside(nx, nz)) [M, j] = world.cellOf(ox + nx, oz + nz);
-      const nt = M.tiles[j];
-      if (nt === WALL) continue;
+      let nt = M.tiles[j];
+      const ntIsCyl = nt === WALL && (M.form[j] & FORM_CYL) !== 0;
+      if (nt === WALL && !ntIsCyl) continue;
       if (t === WALL && (L.form[i] & FORM_CYL)) continue;   // a column: drawn whole below
+      if (ntIsCyl && t !== WALL) continue;   // only a square wall draws the face closing its side against a column
       // shared edge end points (world) and points nudged into each side
       const ex0 = ox + x + (dx > 0 ? 1 : 0), ez0 = oz + z + (dz > 0 ? 1 : 0);
       const ex1 = dx ? ex0 : ex0 + 1, ez1 = dx ? ez0 + 1 : ez0;
@@ -585,30 +652,44 @@ export function* buildChunkSteps(world, L, opts) {
           if (dx) { ab.wallX(ex0, ez0, ez1, wl, [a0, a1], dx, c, c, ADJ[d], glow); ab.wallX(ex0, ez0, ez1, mid, wl, dx, BLACK, c, ADJ[d], glow); ab.wallX(ex0, ez0, ez1, bot, mid, dx, BLACK, BLACK); }
           else { ab.wallZ(ez0, ex0, ex1, wl, [a0, a1], dz, c, c, ADJ[d], glow); ab.wallZ(ez0, ex0, ex1, mid, wl, dz, BLACK, c, ADJ[d], glow); ab.wallZ(ez0, ex0, ex1, bot, mid, dz, BLACK, BLACK); }
         } else {
+          st.tag = SURF_WALL;
           if (dx) st.wallX(ex0, ez0, ez1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dx, mul(c, 0.7), c);
           else st.wallZ(ez0, ex0, ex1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dz, mul(c, 0.7), c);
           hang[i] = 1;
         }
         continue;
       }
-      const b0 = floorTop(M, j, ex0 + dx * 0.01, ez0 + dz * 0.01), b1 = floorTop(M, j, ex1 + dx * 0.01, ez1 + dz * 0.01);
+      let b0, b1, cylWet = NaN;
+      if (ntIsCyl) {
+        const info = cylFloorInfo(M, j);
+        if (!info) continue;
+        b0 = b1 = info.base;
+        nt = info.tile;
+        cylWet = info.wet;
+      } else {
+        b0 = floorTop(M, j, ex0 + dx * 0.01, ez0 + dz * 0.01);
+        b1 = floorTop(M, j, ex1 + dx * 0.01, ez1 + dz * 0.01);
+      }
       if (b0 === null) continue;
-      let lo, hi, cb, ct;
+      let lo, hi, cb, ct, isPoolFace = false;
       if (t === WALL) {
         lo = [b0, b1];
         const top = up && up.tiles[i] !== VOID ? wallSplit(i, M, j) : L.ceilT ? ceilOf(M, j, ceil) : ceil;   // region floor: up to the ceiling of the floor in front
         hi = [top, top];
         cb = b0 < -0.05 ? poolC : wallLow; ct = wallC;
+        isPoolFace = b0 < -0.05 && (nt === SHALLOW || nt === DEEP);
       } else {
         const a0 = floorTop(L, i, ex0 - dx * 0.01, ez0 - dz * 0.01), a1 = floorTop(L, i, ex1 - dx * 0.01, ez1 - dz * 0.01);
         if (!(b0 < a0 - 0.001 || b1 < a1 - 0.001)) continue;
         lo = [Math.min(a0, b0), Math.min(a1, b1)]; hi = [a0, a1];
         const pool = nt === SHALLOW || nt === DEEP || t === SHALLOW;
+        isPoolFace = pool;
         cb = pool ? poolC : wallLow; ct = pool ? poolC : wallC;
         if (t === SHALLOW && nt === DEEP) {   // slope down into the deep end instead of a sharp step
           const f = 0.9;
           const q = dx ? [ex0, a0, ez0, ex1, a1, ez1, ex1 + dx * f, b1, ez1, ex0 + dx * f, b0, ez0]
             : [ex0, a0, ez0, ex1, a1, ez1, ex1, b1, ez1 + dz * f, ex0, b0, ez0 + dz * f];
+          st.tag = SURF_POOL;
           st.lvl = (DEEP_WATER + WB);
           st.face(q, [0, 1, 0], [TILE_UV, TILE_UV], shade(tint(COL.pool, zm), ex0, ez0), shade(tint(COL.pool, zm), ex1, ez1),
             shade(tint(deepCol(ex1 + dx, ez1 + dz), zm), ex1, ez1), shade(tint(deepCol(ex0 + dx, ez0 + dz), zm), ex0, ez0));
@@ -616,20 +697,41 @@ export function* buildChunkSteps(world, L, opts) {
           continue;
         }
       }
-      const wi = groundWater(L, i), wj = groundWater(M, j);
-      st.lvl = wi === wi ? wi : wj;   // the part of the face under the pool's water gets caustics
-      const wet = st.lvl === st.lvl;
+      const wi = groundWater(L, i), wj = ntIsCyl ? cylWet : groundWater(M, j);
+      const wl = wi === wi ? wi : wj;   // the part of the face under the pool's water gets caustics
+      st.lvl = wl;
+      const wet = wl === wl;
       // a rounded corner takes WALL_R off that end of the face (the arc is drawn below)
       const r0 = t === WALL && roundC[i] & (dx ? cornerBit(dx, -1) : cornerBit(-1, dz)) ? WALL_R : 0;
       const r1 = t === WALL && roundC[i] & (dx ? cornerBit(dx, 1) : cornerBit(1, dz)) ? WALL_R : 0;
-      if (dx) st.wallX(ex0, ez0 + r0, ez1 - r1, lo, hi, dx, cb, ct, ADJ[d], wet || lit ? poolGlow : null);
-      else st.wallZ(ez0, ex0 + r0, ex1 - r1, lo, hi, dz, cb, ct, ADJ[d], wet || lit ? poolGlow : null);
+      const glowFn = wet || lit ? poolGlow : null;
+      const drawFace = (loY, hiY, cBot, cTop) => {
+        if (dx) st.wallX(ex0, ez0 + r0, ez1 - r1, loY, hiY, dx, cBot, cTop, ADJ[d], glowFn);
+        else st.wallZ(ez0, ex0 + r0, ex1 - r1, loY, hiY, dz, cBot, cTop, ADJ[d], glowFn);
+      };
+      if (rich && isPoolFace && wet) {
+        // Keep pool mosaic tiles below the waterline and continue the corner wall tiles above it.
+        const mid0 = Math.min(hi[0], Math.max(lo[0], wl));
+        const mid1 = Math.min(hi[1], Math.max(lo[1], wl));
+        if (mid0 > lo[0] + 0.001 || mid1 > lo[1] + 0.001) {
+          st.tag = SURF_POOL;
+          drawFace(lo, [mid0, mid1], cb, poolC);
+        }
+        if (hi[0] > mid0 + 0.001 || hi[1] > mid1 + 0.001) {
+          st.tag = SURF_WALL;
+          drawFace([mid0, mid1], hi, wallLow, wallC);
+        }
+      } else {
+        st.tag = isPoolFace ? SURF_POOL : SURF_WALL;
+        drawFace(lo, hi, cb, ct);
+      }
       st.lvl = NaN;
     }
   }
 
   // the underside of a board over an abyss, as thick as the fascia round its edge (seen from the walkway below)
   const slabUnder = tint(COL.slab, zm);
+  st.tag = SURF_CEIL;
   for (let i = 0; i < 256; i++) {
     if (!hang[i]) continue;
     const X = ox + (i % 16), Z = oz + (i >> 4), e = 0.01;
@@ -646,15 +748,18 @@ export function* buildChunkSteps(world, L, opts) {
     const x = i % 16, z = i >> 4, X = ox + x, Z = oz + z;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       if (!(roundC[i] & cornerBit(sx, sz))) continue;
-      const [A, a] = cellAt(x + sx, z), y0 = A.h[a], top = ceilOf(A, a, ceil);
+      const [A, a] = cellAt(x + sx, z), [B, b] = cellAt(x, z + sz);
+      const y0 = A.h[a], top = Math.max(ceilOf(A, a, ceil), ceilOf(B, b, ceil));
       const Kx = X + (sx > 0 ? 1 : 0), Kz = Z + (sz > 0 ? 1 : 0), Cx = Kx - sx * WALL_R, Cz = Kz - sz * WALL_R;
       const p = [];
       for (let k = 0; k <= ARC_N; k++) { const th = (k / ARC_N) * Math.PI / 2; p.push([Cx + sx * WALL_R * Math.cos(th), Cz + sz * WALL_R * Math.sin(th), Math.cos(th) * sx, Math.sin(th) * sz]); }
       const col = (c, q) => mul(c, darkF(q[0] - ox + q[2] * 0.45, q[1] - oz + q[3] * 0.45));
       for (let k = 0; k < ARC_N; k++) {
         const P = p[k], Q = p[k + 1], hx = (P[2] + Q[2]) / 2, hz = (P[3] + Q[3]) / 2, uP = P[0] + P[1], uQ = Q[0] + Q[1];
+        st.tag = SURF_WALL;
         st.facing([P[0], y0, P[1], Q[0], y0, Q[1], Q[0], top, Q[1], P[0], top, P[1]], [hx, 0, hz], [uP, y0, uQ, y0, uQ, top, uP, top],
           col(wallLow, P), col(wallLow, Q), col(wallC, Q), col(wallC, P));
+        st.tag = SURF_FLOOR;
         st.face([Kx, y0, Kz, P[0], y0, P[1], Q[0], y0, Q[1], Kx, y0, Kz], [0, 1, 0], [Kx, Kz], shade(floorC, Kx, Kz));
       }
     }
@@ -669,12 +774,14 @@ export function* buildChunkSteps(world, L, opts) {
     const rimBase = tint(wetRim ? COL.pool : COL.floor, zm);
     const arc = [];
     for (let k = 0; k <= N; k++) { const a = (k / N) * Math.PI / 2; arc.push([cxw + sx * Math.cos(a), czw + sz * Math.sin(a)]); }
+    st.tag = wetRim ? SURF_POOL : SURF_FLOOR;
     st.lvl = wetRim ? (DEEP_WATER + WB) : NaN;
     for (let k = 0; k < N; k++) {
       const p = arc[k], q = arc[k + 1];
       st.facing([Ox, rim, Oz, p[0], rim, p[1], q[0], rim, q[1], q[0], rim, q[1]], [0, 1, 0], [Ox, Oz, p[0], p[1], q[0], q[1], q[0], q[1]],
         shade(rimBase, Ox, Oz), shade(rimBase, p[0], p[1]), shade(rimBase, q[0], q[1]), shade(rimBase, q[0], q[1]));
     }
+    st.tag = SURF_POOL;
     st.lvl = groundWater(L, i);
     for (let k = 0; k < N; k++) {
       const p = arc[k], q = arc[k + 1], c0 = shade(poolC, p[0], p[1]), c1 = shade(poolC, q[0], q[1]);
@@ -697,6 +804,7 @@ export function* buildChunkSteps(world, L, opts) {
       if (w === w && wet !== wet) wet = w;
     }
     if (base === Infinity) continue;
+    st.tag = SURF_WALL;
     st.lvl = wet;
     shaft(st, ox + x + 0.5, oz + z + 0.5, COL_R, base, ceilOf(L, i, ceil), wallLow, wallC, (px, pz) => darkF(px - ox, pz - oz));
     st.lvl = NaN;
@@ -712,6 +820,7 @@ export function* buildChunkSteps(world, L, opts) {
 
   yield;
   // ---------- ceiling, low ceilings over dark corridors, outward bands ----------
+  st.tag = SURF_CEIL;
   const ceilC = mul(L.cold ? mul(tint(COL.ceil, zm), B1_DIM) : tint(COL.ceil, zm), lit ? 0.35 : 1), bandC = tint(COL.band, zm);
   {   // the main ceiling, 4 × 4 cells: its vertices darken where walls crowd in, so corners are not a flat grey
     const cc = (x, z) => {
@@ -733,6 +842,8 @@ export function* buildChunkSteps(world, L, opts) {
     } else for (let cz = 0; cz < 16; cz += 4) for (let cx = 0; cx < 16; cx += 4) quad(cx, cz, 4, 4, ceil);
   }
   // region floor: the step where two ceilings meet, drawn from the lower side up to the higher (in this chunk or the next)
+  st.tag = SURF_WALL;
+  const stepBandC = rich ? wallC : ceilC, outBandC = rich ? wallC : bandC;
   if (L.ceilT) for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
     const i = z * 16 + x;
     if (squareWall(L, i)) continue;
@@ -742,7 +853,7 @@ export function* buildChunkSteps(world, L, opts) {
       if (!M.ceilT || squareWall(M, j)) continue;
       const yn = ceilOf(M, j, ceil);
       if (yn <= y + 0.01) continue;
-      const ex = ox + x + (dx > 0 ? 1 : 0), ez = oz + z + (dz > 0 ? 1 : 0), c = mul(ceilC, darkF(ex - ox, ez - oz));
+      const ex = ox + x + (dx > 0 ? 1 : 0), ez = oz + z + (dz > 0 ? 1 : 0), c = mul(stepBandC, darkF(ex - ox, ez - oz));
       if (dx) st.wallX(ex, ez, ez + 1, y, yn, dx, c, c);
       else st.wallZ(ez, ex, ex + 1, y, yn, dz, c, c);
     }
@@ -753,25 +864,27 @@ export function* buildChunkSteps(world, L, opts) {
     return Nb.kind === 'mega' && Nb !== L ? Math.max(ceil + 4.5, Nb.ceilFixed + (Nb.baseY || 0) + 0.3) : ceil + 4.5;
   };
   if (!L.ceilT) {
-    st.wallX(ox, oz, oz + 16, ceil, bandTop(-1, 0), -1, bandC, bandC);
-    st.wallX(ox + 16, oz, oz + 16, ceil, bandTop(1, 0), 1, bandC, bandC);
-    st.wallZ(oz, ox, ox + 16, ceil, bandTop(0, -1), -1, bandC, bandC);
-    st.wallZ(oz + 16, ox, ox + 16, ceil, bandTop(0, 1), 1, bandC, bandC);
+    st.wallX(ox, oz, oz + 16, ceil, bandTop(-1, 0), -1, outBandC, outBandC);
+    st.wallX(ox + 16, oz, oz + 16, ceil, bandTop(1, 0), 1, outBandC, outBandC);
+    st.wallZ(oz, ox, ox + 16, ceil, bandTop(0, -1), -1, outBandC, outBandC);
+    st.wallZ(oz + 16, ox, ox + 16, ceil, bandTop(0, 1), 1, outBandC, outBandC);
   } else for (const [ddx, ddz] of DIRS) {   // region floor: towards other region floor the steps above close it; elsewhere a band from each tile's ceiling
     if (world.joinsRegion(L.cx, L.cz, L.cx + ddx, L.cz + ddz)) continue;
     const top = bandTop(ddx, ddz);
     for (let t = 0; t < 16; t++) {
       const x = ddx ? (ddx > 0 ? 15 : 0) : t, z = ddz ? (ddz > 0 ? 15 : 0) : t, i = z * 16 + x, y0 = squareWall(L, i) ? ceil : ceilOf(L, i, ceil);
-      if (ddx) st.wallX(ox + x + (ddx > 0 ? 1 : 0), oz + z, oz + z + 1, y0, top, ddx, bandC, bandC);
-      else st.wallZ(oz + z + (ddz > 0 ? 1 : 0), ox + x, ox + x + 1, y0, top, ddz, bandC, bandC);
+      if (ddx) st.wallX(ox + x + (ddx > 0 ? 1 : 0), oz + z, oz + z + 1, y0, top, ddx, outBandC, outBandC);
+      else st.wallZ(oz + z + (ddz > 0 ? 1 : 0), ox + x, ox + x + 1, y0, top, ddz, outBandC, outBandC);
     }
   }
   yield;
-  const lowC = mul(ceilC, 0.8);
+  st.tag = SURF_CEIL;
+  const lowC = mul(ceilC, 0.8), lowWallC = rich ? wallC : lowC;
   // a corridor tile under a barrel vault: half of the vault's cross-section (the other half is the paired tile), swept along the
   // corridor, plus the wall that closes the gap above the arch where the next tile's ceiling is higher
   const QUARTER = archPoints().slice(0, 4).map(([u, v]) => [u / ARCH_R * VAULT_R, v / ARCH_R * VAULT_R]);   // wall → crown
   const vaultTile = (x, z, i) => {
+    st.tag = SURF_CEIL;
     const zRun = (L.form[i] & FORM_ARCH_Z) !== 0;
     const [PM, pj] = cellAt(zRun ? x + 1 : x, zRun ? z : z + 1);
     const first = PM.tiles[pj] !== WALL && (PM.form[pj] & FORM_ARCH) !== 0 && ((PM.form[pj] & FORM_ARCH_Z) !== 0) === zRun;   // the pair lies on the + side: this is the - half
@@ -787,6 +900,7 @@ export function* buildChunkSteps(world, L, opts) {
       st.facing(q, zRun ? [-mu, -mv, 0] : [0, -mv, -mu], [a0, k * 0.5, a0, (k + 1) * 0.5, a1, (k + 1) * 0.5, a1, k * 0.5],
         col(q[0], q[2], a[1]), col(q[3], q[5], b[1]), col(q[6], q[8], b[1]), col(q[9], q[11], a[1]));
     }
+    st.tag = SURF_WALL;
     for (const sgn of [-1, 1]) {   // the ends: the arch against a higher ceiling
       const nx = x + (zRun ? 0 : sgn), nz = z + (zRun ? sgn : 0);
       const [M, j] = cellAt(nx, nz);
@@ -796,8 +910,8 @@ export function* buildChunkSteps(world, L, opts) {
       const plane = (zRun ? oz + z : ox + x) + (sgn > 0 ? 1 : 0);
       for (let k = 0; k < pts.length - 1; k++) {
         const a = pts[k], b = pts[k + 1], lo = [sy + a[1], sy + b[1]], hi = [Math.max(yn, lo[0]), Math.max(yn, lo[1])];
-        if (zRun) st.wallZ(plane, cc + a[0], cc + b[0], lo, hi, sgn, lowC, lowC, light);
-        else st.wallX(plane, cc + a[0], cc + b[0], lo, hi, sgn, lowC, lowC, light);
+        if (zRun) st.wallZ(plane, cc + a[0], cc + b[0], lo, hi, sgn, lowWallC, lowWallC, light);
+        else st.wallX(plane, cc + a[0], cc + b[0], lo, hi, sgn, lowWallC, lowWallC, light);
       }
     }
   };
@@ -807,7 +921,9 @@ export function* buildChunkSteps(world, L, opts) {
     if (L.form[i] & FORM_ARCH) { vaultTile(x, z, i); continue; }
     const y = ceilOf(L, i, ceil);
     if (y >= ceil - 0.01 || (covered(L, i) && y >= bottomY(L, i) - 0.01)) continue;
+    st.tag = SURF_CEIL;
     st.flat(ox + x, oz + z, ox + x + 1, oz + z + 1, y, wallShade(lowC, ox + x + 0.5, oz + z + 0.5), false);
+    st.tag = SURF_WALL;
     for (let d = 0; d < 4; d++) {   // soffit where the neighbour's ceiling is higher
       const [dx, dz] = DIRS[d];
       const [M, j] = cellAt(x + dx, z + dz);
@@ -815,13 +931,14 @@ export function* buildChunkSteps(world, L, opts) {
       const yn = ceilOf(M, j, ceil);
       if (yn <= y + 0.01) continue;
       const ex = ox + x + (dx > 0 ? 1 : 0), ez = oz + z + (dz > 0 ? 1 : 0);
-      if (dx) st.wallX(ex, ez, ez + 1, y, yn, dx, lowC, lowC);
-      else st.wallZ(ez, ex, ex + 1, y, yn, dz, lowC, lowC);
+      if (dx) st.wallX(ex, ez, ez + 1, y, yn, dx, lowWallC, lowWallC);
+      else st.wallZ(ez, ex, ex + 1, y, yn, dz, lowWallC, lowWallC);
     }
   }
 
   yield;
   // ---------- small doorways under a half-round arch (the doors where chunks meet stay square) ----------
+  st.tag = SURF_WALL;
   {
     const pts = archPoints(), lightAt2 = (px, pz) => darkF(px - ox, pz - oz) * (L.cold ? B1_DIM : 1);
     const arcLen = [0];
@@ -878,13 +995,15 @@ export function* buildChunkSteps(world, L, opts) {
     }
     greedyRects(ukeys, (x, z, w, d, k) => {
       const [t, h] = uList[k].split(':');
+      st.tag = +t === SHALLOW ? SURF_POOL : SURF_FLOOR;
       st.lvl = +t === SHALLOW ? +h + SHALLOW_DEPTH : NaN;
       st.flatCells(ox + x, oz + z, ox + x + w, oz + z + d, +h, (px, pz) => shadeUp(tint(+t === SHALLOW ? COL.pool : COL.floor, zm), px, pz));
       st.lvl = NaN;
-      if (+t === SHALLOW) water.flatCells(ox + x, oz + z, ox + x + w, oz + z + d, +h + SHALLOW_DEPTH, (px, pz) => { const m = upLight((pz - oz) * 17 + px - ox); return [m, m, m]; }, true, 0.25);
+      if (+t === SHALLOW && !rich) water.flatCells(ox + x, oz + z, ox + x + w, oz + z + d, +h + SHALLOW_DEPTH, (px, pz) => { const m = upLight((pz - oz) * 17 + px - ox); return [m, m, m]; }, true, 0.25);
     });
     // underside = ground-level ceiling
     const slabC = tint(COL.slab, zm);
+    st.tag = SURF_CEIL;
     for (let i = 0; i < 256; i++) {
       if (up.tiles[i] === VOID) continue;
       const x = ox + (i % 16), z = oz + (i >> 4);
@@ -907,6 +1026,7 @@ export function* buildChunkSteps(world, L, opts) {
         else if (t === FLOOR && nt === SHALLOW) { y0 = M.up.h[j]; y1 = up.h[i]; c = c2 = poolC; }
         else continue;
         if (y1 <= y0 + 0.001) continue;
+        st.tag = t === FLOOR && nt === SHALLOW ? SURF_POOL : SURF_WALL;
         st.lvl = t === FLOOR && nt === SHALLOW ? M.up.h[j] + SHALLOW_DEPTH : NaN;
         if (dx) st.wallX(ex, ez, ez + 1, y0, y1, dx, c, c2);
         else st.wallZ(ez, ex, ex + 1, y0, y1, dz, c, c2);
@@ -922,6 +1042,7 @@ export function* buildChunkSteps(world, L, opts) {
 
   yield;
   // ---------- rails, bars, pillars ----------
+  st.tag = SURF_METAL;
   for (const rl of L.rails) {
     const rust = mix(railC, COL.rust, hash01(rl.x0, rl.z0, 3) * T * 0.6);
     // one post per segment (the neighbouring segment brings the other), a top rail, thin balusters
@@ -951,15 +1072,17 @@ export function* buildChunkSteps(world, L, opts) {
     if (!arms.length) arms.push([1, 0], [-1, 0]);
     arms.forEach(([dx, dz], a) => {
       if (t === BARS) {
+        st.tag = SURF_METAL;
         for (let s = a ? 0.13 : 0; s < 0.5; s += 0.13) st.bar(cx + dx * s, cz + dz * s, h, top, dz, -dx, 0.04, ironC);
         st.beam([cx, Math.min(top - 0.06, h + 2.4), cz], [cx + dx * 0.5, Math.min(top - 0.06, h + 2.4), cz + dz * 0.5], 0.05, ironC);
-      } else if (dx > 0 || dz > 0) pillar(st, cx + dx * 0.5, cz + dz * 0.5, h, top, wallLow, wallC);   // edge pillar, drawn once
+      } else if (dx > 0 || dz > 0) { st.tag = SURF_WALL; pillar(st, cx + dx * 0.5, cz + dz * 0.5, h, top, wallLow, wallC); }   // edge pillar, drawn once
     });
-    if (t === COLS) pillar(st, cx, cz, h, top, wallLow, wallC);
+    if (t === COLS) { st.tag = SURF_WALL; pillar(st, cx, cz, h, top, wallLow, wallC); }
   }
 
   yield;
   // ---------- ladders: two stiles and rungs 0.3 m apart up a tower's side; in a pillar pool a cage of hoops round it ----------
+  st.tag = SURF_METAL;
   for (const l of L.ladders) {
     const rx = -l.nz, rz = l.nx, w = 0.25, off = 0.12, top = l.h1 + 0.9;   // across the ladder; the stiles run on past the top as handles
     const at = (u, y, out = off) => [l.x + l.nx * out + rx * u, y, l.z + l.nz * out + rz * u];
@@ -979,6 +1102,7 @@ export function* buildChunkSteps(world, L, opts) {
   }
 
   // ---------- slide tubes ----------
+  st.tag = SURF_TUBE;
   for (const s of L.slides) buildTube(st, s, T);
 
   yield;
@@ -1092,6 +1216,7 @@ function buildSpiral(st, s, ceil, floorC, wallC, railC, shade) {
     const y = s.h0 + ((s.h1 - s.h0) * (k + 1)) / N, yb = y - 0.18;
     const i0 = at(t0, s.rIn, y), o0 = at(t0, s.rOut, y), o1 = at(t1, s.rOut, y), i1 = at(t1, s.rIn, y);
     const c = shade(floorC, (i0[0] + o1[0]) / 2, (i0[2] + o1[2]) / 2);
+    st.tag = SURF_FLOOR;
     st.face([...i0, ...o0, ...o1, ...i1], [0, 1, 0], U, c);
     const b = (p) => [p[0], yb, p[2]];
     st.face([...b(i0), ...b(o0), ...b(o1), ...b(i1)], [0, -1, 0], U, mul(c, 0.7));
@@ -1101,6 +1226,7 @@ function buildSpiral(st, s, ceil, floorC, wallC, railC, shade) {
     const om = at(tm, 3, 0);
     st.face([...b(o0), ...b(o1), ...o1, ...o0], [om[0] - s.x, 0, om[2] - s.z], U, mul(c, 0.8));
     // baluster + rail
+    st.tag = SURF_METAL;
     const post = at(tm, s.rOut - 0.06, y);
     st.beam(post, [post[0], y + 0.95, post[2]], 0.035, railC);
     if (k < N - 1) {
@@ -1109,6 +1235,7 @@ function buildSpiral(st, s, ceil, floorC, wallC, railC, shade) {
     }
   }
   // column
+  st.tag = SURF_WALL;
   const R = s.rIn - 0.02, segs = 10;
   for (let k = 0; k < segs; k++) {
     const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;

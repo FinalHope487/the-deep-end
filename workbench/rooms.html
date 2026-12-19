@@ -47,6 +47,7 @@
 <body>
 <header>
   <h1>選房間</h1>
+  <a id="v1r-header" href="/?v1render=28">v1 連續世界 × 新版渲染（Seed 28）</a>
   <a id="j-header" href="/?journey=28">四區整合世界（Seed 28）</a>
   <a href="/courts.html?weave">立體試走與剖面</a>
   <a href="/courts.html">池庭平面圖與三視角</a>
@@ -55,6 +56,22 @@
   <label><input type="checkbox" id="stats"> 幀時間</label>
 </header>
 <main>
+  <section class="journey" id="v1render-entry" aria-label="v1 連續世界 × 新版渲染入口">
+    <div class="journey-copy">
+      <h2>v1 連續世界 × 新版渲染</h2>
+      <p>沿用 v1 最新連續區域（去碎地形、去亂柱，保留四個 32 m 地標、特殊房、設施與滑梯）＋工作臺磁磚、水面反射與光影</p>
+    </div>
+    <div class="journey-actions">
+      <a class="journey-primary" id="v1r-start" href="/?v1render=28">進入 v1 新渲染（Seed 28）</a>
+      <a class="journey-chip v1r-chip" data-seed="28" href="/?v1render=28">Seed 28</a>
+      <a class="journey-chip v1r-chip" data-seed="42" href="/?v1render=42">Seed 42</a>
+      <a class="journey-chip v1r-chip" data-seed="7" href="/?v1render=7">Seed 7</a>
+      <form class="journey-form" id="v1r-form">
+        <input type="number" id="v1r-seed" min="1" max="2147483647" step="1" value="28" aria-label="自訂 v1 新渲染種子">
+        <button type="submit">開啟種子</button>
+      </form>
+    </div>
+  </section>
   <section class="journey" id="journey-entry" aria-label="四區整合世界入口">
     <div class="journey-copy">
       <h2>四區整合世界</h2>
@@ -108,6 +125,43 @@ const href = (q) => { const p = new URLSearchParams(q); if ($('panel').checked) 
 const savedPace = store.get('pace');
 $('j-pace').value = JOURNEY_PACES.includes(savedPace) ? savedPace : JOURNEY_DEFAULT_PACE;
 const currentPace = () => (JOURNEY_PACES.includes($('j-pace').value) ? $('j-pace').value : JOURNEY_DEFAULT_PACE);
+const v1rHref = (seed) => {
+  const p = new URLSearchParams({ v1render: String(seed) });
+  if ($('panel').checked) p.set('panel', '1');
+  if ($('stats').checked) p.set('stats', '1');
+  return '/?' + p;
+};
+const readV1rSeed = () => {
+  const res = tryParseJourneySeed($('v1r-seed').value);
+  $('v1r-seed').setCustomValidity(res.ok ? '' : '請輸入 1 到 2147483647 的正整數種子');
+  return res;
+};
+function syncV1rLinks() {
+  $('v1r-header').href = v1rHref(28);
+  for (const el of document.querySelectorAll('.v1r-chip')) el.href = v1rHref(el.dataset.seed);
+  const res = readV1rSeed();
+  if (res.ok) {
+    $('v1r-start').href = v1rHref(res.seed);
+    $('v1r-start').removeAttribute('aria-disabled');
+    $('v1r-start').textContent = `進入 v1 新渲染（Seed ${res.seed}）`;
+  } else {
+    $('v1r-start').removeAttribute('href');
+    $('v1r-start').setAttribute('aria-disabled', 'true');
+    $('v1r-start').textContent = '進入 v1 新渲染（請輸入有效種子）';
+  }
+}
+$('v1r-seed').addEventListener('input', syncV1rLinks);
+$('v1r-start').addEventListener('click', (e) => {
+  const res = readV1rSeed();
+  if (!res.ok) { e.preventDefault(); $('v1r-seed').reportValidity(); }
+});
+$('v1r-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const res = readV1rSeed();
+  if (!res.ok) { $('v1r-seed').reportValidity(); return; }
+  location.href = v1rHref(res.seed);
+});
+syncV1rLinks();
 const journeyHref = (seed) => {
   const p = new URLSearchParams({ journey: String(seed) });
   const pace = currentPace();
@@ -166,6 +220,7 @@ function card(r) {
   return a;
 }
 function render() {
+  syncV1rLinks();
   syncJourneyLinks();
   const f = $('q').value.trim().toLowerCase(), list = $('list'), left = rooms.filter((r) => r.id.toLowerCase().includes(f));
   list.replaceChildren();

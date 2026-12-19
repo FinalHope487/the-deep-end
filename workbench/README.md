@@ -3,6 +3,9 @@
 ## Room picker
 `node workbench/serve.mjs`, then open `http://127.0.0.1:8080/` (or `/rooms.html`): every sheet grouped, with search and the side-panel / frame-time switches. In a room the 房間 button (or the key R) goes back. Typed URLs (`index.html?sheet=...`) still work as before.
 
+## v1 連續世界 × 新版渲染
+由 `/rooms.html` 或 `/?v1render=28`（`&panel=1`、`0`–`9` 直達各區）進入。
+
 ## 四區整合世界
 
 由 `/rooms.html` 或 `/?journey=28`（種子 `1..2147483647`）進入，詳見 [journey.md](journey.md)。

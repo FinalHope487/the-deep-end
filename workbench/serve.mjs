@@ -17,7 +17,7 @@ const host = (args.find((a) => a.startsWith('--host=')) || '').slice(7);
 const remote = lan || host !== ''; // other devices can reach the server
 const port = Number((args.find((a) => a.startsWith('--port=')) || '').slice(7)) || 8080;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.png': 'image/png' };
-const roots = [['/vendor/', path.join(repo, 'tools', 'vendor')], ['/pictures/', path.join(repo, 'pictures')], ['/', here]];
+const roots = [['/vendor/', path.join(repo, 'tools', 'vendor')], ['/pictures/', path.join(repo, 'pictures')], ['/v1js/', path.join(repo, 'js')], ['/', here]];
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -40,6 +40,7 @@ const server = http.createServer((req, res) => {
     if (!url.startsWith(prefix)) continue;
     const f = path.resolve(dir, url === '/' ? 'index.html' : url.slice(prefix.length));
     if (!f.startsWith(dir + path.sep) && f !== dir) break;
+    if (prefix === '/v1js/' && path.extname(f) !== '.js') break;
     if (prefix === '/' && (f.startsWith(path.join(here, 'out')) || f === path.join(here, 'serve.mjs') || f === path.join(here, 'shots.mjs'))) break;
     if (!fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });

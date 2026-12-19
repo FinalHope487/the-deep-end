@@ -289,8 +289,10 @@ function shiftLevel(L, b) {
 }
 
 export class World {
-  constructor(seed) {
+  // opts: optional { cleanTerrain, noScatterPillars } forwarded to continuous regions (default off = original v1)
+  constructor(seed, opts = null) {
     this.seed = seed >>> 0;
+    this.opts = opts ? { cleanTerrain: Boolean(opts.cleanTerrain), noScatterPillars: Boolean(opts.noScatterPillars) } : { cleanTerrain: false, noScatterPillars: false };
     this.cache = new Map();
     this.rooms = new Map();      // chunk → its room grid before the edges are cut, and its ceiling variation
     this.doors = new Map();      // doorway → where it sits along the edge and the passage cut on each side (null: the middle)
@@ -301,8 +303,8 @@ export class World {
     this.zones = zones;
     this.exit = exit;
     this.lm = new LevelMap(this.seed, zones, exit);
-    this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z));
-    this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1');
+    this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', this.opts);
+    this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1', this.opts);
     this.regionChunks = new Map();
     this.items = [];
     for (const z of zones) this.items.push(...this.zoneItems(z));

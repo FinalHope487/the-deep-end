@@ -54,11 +54,14 @@ const windowBuffers = (N = W * W) => ({
 export class Regions {
   // clear(x, z): world tiles that must stay plain dry floor (see World.keepClear); a sealed room keeps 2 tiles off them
   // flavour 'b1': the basement's generator
-  constructor(seed, tension = () => 0, clear = () => false, flavour = '') {
+  // opts: optional { cleanTerrain, noScatterPillars } (all default false so default v1 stays bit-identical)
+  constructor(seed, tension = () => 0, clear = () => false, flavour = '', opts = null) {
     this.seed = seed >>> 0;
     this.b1 = flavour === 'b1';
     this.tension = tension;
     this.clear = clear;
+    this.cleanTerrain = Boolean(opts?.cleanTerrain);
+    this.noScatterPillars = Boolean(opts?.noScatterPillars);
     this.blocks = new Map();
     this.owners = new Map();
     this.merged = new Map();
@@ -218,10 +221,16 @@ export class Regions {
     // archetype
     P.arche = this.b1 ? '' : big && r() < PILLAR_POOL_SHARE ? 'pillarpool' : r() < SUNK_REGION_SHARE && blocks.length >= 20 ? 'sunk' : '';
     if (this.b1) {   // narrow corridors, water from the land, sparse small lamps
-      P.water = weighted(r, [['channel', 25], ['terrain', 50], ['ditch', 25]]);
-      P.basin = 0.22 + r() * 0.1;
-      P.ankle = 0.25 + r() * 0.1;
-      P.pillars = r() < 0.2 ? { algo: 'scatter', cell: 4 + ((r() * 3) | 0), p: 0.4, round: r() < 0.5 } : null;
+      if (this.cleanTerrain) {
+        P.water = weighted(r, [['dry', 35], ['ankle', 25], ['pools', 40]]);
+        P.basin = 0.22 + r() * 0.1;
+        P.ankle = 0.25 + r() * 0.1;
+      } else {
+        P.water = weighted(r, [['channel', 25], ['terrain', 50], ['ditch', 25]]);
+        P.basin = 0.22 + r() * 0.1;
+        P.ankle = 0.25 + r() * 0.1;
+      }
+      P.pillars = this.noScatterPillars ? null : (r() < 0.2 ? { algo: 'scatter', cell: 4 + ((r() * 3) | 0), p: 0.4, round: r() < 0.5 } : null);
       P.up = null;
       P.part = weighted(r, [['maze', 85], ['stubs', 10], [null, 5]]);
       if (P.part === 'maze') P.part = { algo: 'maze', cell: r() < 0.75 ? 3 : 4, braid: r() * 0.08 };
@@ -234,16 +243,24 @@ export class Regions {
       P.lamps = { algo: weighted(r, [['grid', 3], ['dark', 2], ['scatter', 2], ['cluster', 1]]) };
     } else if (P.arche === 'sunk') {
       P.water = 'sunk';
-      P.pillars = r() < 0.4 ? { algo: 'scatter', cell: 5 + ((r() * 3) | 0), p: 0.4, round: true } : null;
+      P.pillars = this.noScatterPillars ? null : (r() < 0.4 ? { algo: 'scatter', cell: 5 + ((r() * 3) | 0), p: 0.4, round: true } : null);
       P.up = null; P.part = null;
       P.lamps = { algo: weighted(r, [['scatter', 2], ['dark', 2], ['grid', 1]]) };
     } else {
       P.water = weighted(r, [['dry', 30], ['ankle', 15], ['pools', 45], ['flooded', 10]]);
-      P.pillars = weighted(r, [[null, 45], ['grid', 25], ['rows', 15], ['scatter', 15]]);
-      if (P.pillars === 'grid') P.pillars = { algo: 'grid', sx: 3 + ((r() * 3) | 0), sz: 3 + ((r() * 3) | 0), ox: (r() * 6) | 0, oz: (r() * 6) | 0, miss: r() * 0.25, round: r() < 0.7 };
-      else if (P.pillars === 'rows') P.pillars = { algo: 'rows', alongX: r() < 0.5, gap: 2 + ((r() * 2) | 0), every: 5 + ((r() * 4) | 0), o: (r() * 9) | 0, round: r() < 0.7 };
-      else if (P.pillars === 'scatter') P.pillars = { algo: 'scatter', cell: 4 + ((r() * 3) | 0), p: 0.35 + r() * 0.3, round: r() < 0.7 };
-      P.up = r() < 0.3 ? { algo: pick(r, ['rects', 'disc', 'blob']), H: RAISE_STEP * (1 + ((r() * 3) | 0)), ledge: r() < 0.4 } : null;
+      P.pillars = this.noScatterPillars
+        ? weighted(r, [[null, 60], ['grid', 25], ['rows', 15]])
+        : weighted(r, [[null, 45], ['grid', 25], ['rows', 15], ['scatter', 15]]);
+      if (P.pillars === 'grid') {
+        const sMin = this.noScatterPillars ? 4 : 3;
+        P.pillars = { algo: 'grid', sx: sMin + ((r() * 3) | 0), sz: sMin + ((r() * 3) | 0), ox: (r() * 6) | 0, oz: (r() * 6) | 0, miss: r() * 0.25, round: r() < 0.7 };
+      } else if (P.pillars === 'rows') {
+        const gMin = this.noScatterPillars ? 3 : 2, eMin = this.noScatterPillars ? 6 : 5;
+        P.pillars = { algo: 'rows', alongX: r() < 0.5, gap: gMin + ((r() * 2) | 0), every: eMin + ((r() * 4) | 0), o: (r() * 9) | 0, round: r() < 0.7 };
+      } else if (P.pillars === 'scatter') {
+        P.pillars = { algo: 'scatter', cell: 4 + ((r() * 3) | 0), p: 0.35 + r() * 0.3, round: r() < 0.7 };
+      }
+      P.up = this.cleanTerrain ? null : (r() < 0.3 ? { algo: pick(r, ['rects', 'disc', 'blob']), H: RAISE_STEP * (1 + ((r() * 3) | 0)), ledge: r() < 0.4 } : null);
       if (P.up && P.up.ledge) P.up.H = LEDGE_H;
       P.part = weighted(r, [[null, 60], ['dashed', 25], ['stubs', 15]]);
       if (P.part === 'dashed') P.part = { algo: 'dashed', alongX: r() < 0.5, every: 6 + ((r() * 4) | 0), run: 2 + ((r() * 3) | 0), gap: 2, o: (r() * 10) | 0, both: r() < 0.35 };
@@ -251,10 +268,10 @@ export class Regions {
       P.lamps = { algo: weighted(r, [['grid', 30], ['strip', 12], ['scatter', 22], ['cluster', 12], ['along', 12], ['dark', 12], ['sky', 10]]) };
     }
     if (P.water === 'pools') {
-      P.pool = { algo: pick(r, ['rects', 'disc', 'blob', 'channel', 'ca', 'ring']) };
-      Object.assign(P.pool, shapeParams(r, P));
+      P.pool = { algo: this.cleanTerrain ? 'rects' : pick(r, ['rects', 'disc', 'blob', 'channel', 'ca', 'ring']) };
+      Object.assign(P.pool, shapeParams(r, P, this.cleanTerrain));
     }
-    if (P.up) Object.assign(P.up, shapeParams(r, P));
+    if (P.up) Object.assign(P.up, shapeParams(r, P, this.cleanTerrain));
     if (P.water === 'ankle') P.ankle = 0.2 + r() * 0.2;
     // lamp parameters
     const L = P.lamps;
@@ -407,10 +424,10 @@ export class Regions {
       else if (P.water === 'ankle') water[i] = ANKLE;
       else if (P.water === 'pools' && shapeAt(P, P.pool, x, z)) water[i] = WATER;
       else if (P.water === 'sunk') water[i] = P.paths.has(tkey(wx, wz)) ? WATER : DEEPW;
-      else if (this.b1) water[i] = landWater(this.seed, P, wx, wz);
+      else if (this.b1 && !this.cleanTerrain) water[i] = landWater(this.seed, P, wx, wz);
       if (P.up && !water[i] && shapeAt(P, P.up, x, z)) up[i] = 1;
       if (this.b1 && water[i] === WATER) continue;   // B1's channels run on through its walls
-      if (P.pillars && pillarAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = P.pillars.round ? FORM_CYL : 0; }
+      if (P.pillars && !(this.noScatterPillars && P.pillars.algo === 'scatter') && pillarAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = P.pillars.round ? FORM_CYL : 0; }
       if (P.part && partAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = 0; }
     }
     yield;
@@ -474,6 +491,33 @@ export class Regions {
         const a = x + dx, b = z + dz;
         if (inW(a, b) && water[at(a, b)]) up[i] = 0;
       }
+    }
+    // cleanTerrain: remove tiny isolated water flecks (< 4 tiles) clipped off by walls or boundaries so pools stay whole
+    if (this.cleanTerrain) {
+      const vis = B.stamp, q = B.q;
+      vis.fill(0);
+      let markId = 0;
+      for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
+        const i0 = at(x, z);
+        if (water[i0] !== WATER || tiles[i0] === WALL || shut[i0] || vis[i0]) continue;
+        const P = regs.get(ids[i0]);
+        if (P.water === 'sunk') continue;
+        markId++;
+        let qn = 1, edge = false;
+        q[0] = i0; vis[i0] = markId;
+        for (let k = 0; k < qn; k++) {
+          const ci = q[k], cx2 = ci % W, cz2 = (ci / W) | 0;
+          for (let d = 0; d < 4; d++) {
+            const nx = cx2 + DX4[d], nz = cz2 + DZ4[d];
+            if (!inW(nx, nz)) { edge = true; continue; }
+            const j = at(nx, nz);
+            if (vis[j] || tiles[j] === WALL || shut[j] || ids[j] !== ids[i0]) continue;
+            if (water[j] === WATER || water[j] === DEEPW) { vis[j] = markId; q[qn++] = j; }
+          }
+        }
+        if (!edge && qn < 4) for (let k = 0; k < qn; k++) water[q[k]] = 0;
+      }
+      vis.fill(0);
     }
     yield;
     // 3. heights: pools step down from their rim, raised floors climb from their edge; both count a region boundary as an
@@ -714,13 +758,16 @@ function boundaryStyle(seed, a, b) {
 }
 
 // shape parameters inside the region's box (pools and raised floors)
-function shapeParams(r, P) {
+function shapeParams(r, P, clean = false) {
   const bw = P.x1 - P.x0 + 1, bd = P.z1 - P.z0 + 1;
   const S = {};
   S.rects = [];
-  const k = 1 + ((r() * 3) | 0);
+  const k = clean ? 1 : 1 + ((r() * 3) | 0);
   for (let i = 0; i < k; i++) {
-    const w = 3 + ((r() * Math.max(1, bw * 0.55)) | 0), d = 3 + ((r() * Math.max(1, bd * 0.55)) | 0);
+    const rawW = (clean ? 4 : 3) + ((r() * Math.max(1, bw * 0.55)) | 0);
+    const rawD = (clean ? 4 : 3) + ((r() * Math.max(1, bd * 0.55)) | 0);
+    const w = clean ? Math.min(Math.max(4, bw - 2), rawW) : rawW;
+    const d = clean ? Math.min(Math.max(4, bd - 2), rawD) : rawD;
     const x = P.x0 + 1 + ((r() * Math.max(1, bw - w - 2)) | 0), z = P.z0 + 1 + ((r() * Math.max(1, bd - d - 2)) | 0);
     S.rects.push([x, z, x + w - 1, z + d - 1]);
   }
