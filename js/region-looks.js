@@ -1,0 +1,108 @@
+// Shared per-region appearance override definitions & resolution (pure data, no three.js).
+// Precedence: landmark zone (z0..z3) -> floor/area (b1 | normal) -> global preset.
+
+export const REGION_SCOPES = Object.freeze([
+  { id: 'global', label: '全域預設' },
+  { id: 'normal', label: '一般探索區' },
+  { id: 'b1', label: '地下層 (B1)' },
+  { id: 'z0', label: '主線 1・淺水大廳' },
+  { id: 'z1', label: '主線 2・階梯高低池' },
+  { id: 'z2', label: '主線 3・狹窄管道走廊' },
+  { id: 'z3', label: '主線 4・深水黑池' },
+]);
+
+export const REGION_KEYS = Object.freeze([
+  'archColor',
+  'wallColor',
+  'floorColor',
+  'ceilColor',
+  'waterColor',
+  'waterDeepColor',
+  'lampGain',
+  'lampColor',
+]);
+
+const VALID_SCOPES = new Set(REGION_SCOPES.map((s) => s.id));
+const VALID_KEYS = new Set(REGION_KEYS);
+
+const isRGB = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1);
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+export function rgbToHex(c) {
+  return '#' + c.map((v) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+export function hexToRgb(h) {
+  if (typeof h !== 'string') return null;
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(h.trim());
+  if (!m) return null;
+  const s = m[1];
+  return [0, 2, 4].map((i) => Math.round((parseInt(s.slice(i, i + 2), 16) / 255) * 1000) / 1000);
+}
+
+export function scopeOfChunk(L) {
+  if (L && L.zone >= 0 && L.zone <= 3) return `z${L.zone}`;
+  if (L && L.cold) return 'b1';
+  return 'normal';
+}
+
+export function sanitizeOverrides(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [scopeId, entry] of Object.entries(raw)) {
+    if (!VALID_SCOPES.has(scopeId) || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const clean = {};
+    for (const [k, v] of Object.entries(entry)) {
+      if (!VALID_KEYS.has(k)) continue;
+      if (k === 'lampGain') {
+        if (typeof v === 'number' && Number.isFinite(v)) clean[k] = clamp(v, 0, 3);
+      } else if (isRGB(v)) {
+        clean[k] = v.map((n) => Math.round(clamp(n, 0, 1) * 1000) / 1000);
+      }
+    }
+    if (Object.keys(clean).length) out[scopeId] = clean;
+  }
+  return out;
+}
+
+// Resolve effective appearance values for a given scope chain: [zN] -> [b1|normal] -> global -> base look presets.
+export function resolveRegionLook(overrides, scopeOrChunk, baseLook) {
+  const ov = overrides || {};
+  const primary = typeof scopeOrChunk === 'string' ? scopeOrChunk : scopeOfChunk(scopeOrChunk);
+  const secondary = primary.startsWith('z') ? (primary === 'z3' ? 'b1' : 'normal') : null;
+  const chain = [];
+  if (primary !== 'global' && ov[primary]) chain.push(ov[primary]);
+  if (secondary && ov[secondary]) chain.push(ov[secondary]);
+  if (ov.global) chain.push(ov.global);
+
+  const pick = (key, fallback) => {
+    for (const layer of chain) if (layer[key] !== undefined) return layer[key];
+    return fallback;
+  };
+  const pickSurface = (surfKey, fallback) => {
+    // Specific surface override first -> archColor along the same chain -> base preset colour.
+    for (const layer of chain) if (layer[surfKey] !== undefined) return layer[surfKey];
+    for (const layer of chain) if (layer.archColor !== undefined) return layer.archColor;
+    return fallback;
+  };
+
+  const baseMat = baseLook.material;
+  const baseWater = baseLook.water;
+  const baseLight = baseLook.light;
+  const hasArch = chain.some((l) => l.archColor !== undefined);
+  const archColor = pick('archColor', baseMat.wall);
+
+  return {
+    scope: primary,
+    archColor,
+    wallColor: pickSurface('wallColor', baseMat.wall),
+    floorColor: pickSurface('floorColor', baseMat.floor),
+    ceilColor: pickSurface('ceilColor', baseMat.ceiling),
+    hasArch,
+    waterColor: pick('waterColor', baseWater.tint),
+    waterDeepColor: pick('waterDeepColor', baseWater.deepTint),
+    lampGain: pick('lampGain', baseLight.lampGain),
+    lampColor: pick('lampColor', [1, 1, 1]),
+    hasLampColor: chain.some((l) => l.lampColor !== undefined),
+  };
+}

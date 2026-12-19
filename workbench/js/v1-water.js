@@ -16,11 +16,17 @@ attribute float aDepth;
 varying float vDepth;
 attribute vec4 aLocalLight;
 varying vec4 vLocalLight;
+attribute vec3 aTint;
+varying vec3 vTint;
+attribute vec3 aDeepTint;
+varying vec3 vDeepTint;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
   vW = w.xyz;
   vDepth = aDepth;
   vLocalLight = aLocalLight;
+  vTint = aTint;
+  vDeepTint = aDeepTint;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 
@@ -39,6 +45,8 @@ ${SUN_MASK_GLSL}
 varying vec3 vW;
 varying float vDepth;
 varying vec4 vLocalLight;
+varying vec3 vTint;
+varying vec3 vDeepTint;
 
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec3 vnoise(vec2 p){
@@ -133,12 +141,12 @@ void main(){
   float bodyA = (1.0 - F) * (1.0 - T);
   vec3 ambient = vLocalLight.rgb;
   vec3 bl = mix(vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), ambient, ambientTint);
-  vec3 body = mix(bl, bl * tint, tintWeight);
+  vec3 body = mix(bl, bl * vTint, tintWeight);
   if (deepStrength > 0.0) {
     float deepK = deepStrength * smoothstep(0.0, deepDepth, dVert);
-    body = mix(body, bl * deepTint, deepK);
+    body = mix(body, bl * vDeepTint, deepK);
   }
-  if (sunScatter > 0.0) body += tint * sunCol * sunScatter * sunM;
+  if (sunScatter > 0.0) body += vTint * sunCol * sunScatter * sunM;
   vec3 R = reflect(-sunToward, N);
   float sp = pow(max(dot(R, V), 0.0), glintSize) * glint * sunM;
   float wave = 1.0 + lowCost * clamp((N.x + N.z) * 1.5, -0.25, 0.25);
@@ -156,7 +164,7 @@ const lin = (c) => {
 const rStyleOf = (s) => ({ noise: 0, waves: 1, mixed: 2, warped: 3, 'warped-low': 4 }[s] ?? 3);
 
 // Extract water tiles of chunk layout L grouped by quantized water level (in cm).
-export function extractChunkWater(world, L) {
+export function extractChunkWater(world, L, regionWater = null) {
   const ox = L.ox, oz = L.oz;
   const allLamps = L.glow || L.lamps || [];
   const floods = lampFloods(allLamps, (tx, tz) => {
@@ -172,12 +180,14 @@ export function extractChunkWater(world, L) {
     }
     return Math.min(1, s);
   };
+  const tintRGB = regionWater?.tint || null;
+  const deepRGB = regionWater?.deepTint || null;
   const byLevel = new Map();
   const pushCell = (level, x, z, depth, luma, sun, abyss) => {
     const key = Math.round(level * 100);
     let bucket = byLevel.get(key);
     if (!bucket) { bucket = { key, level, cells: [] }; byLevel.set(key, bucket); }
-    bucket.cells.push({ x, z, depth, luma, sun, abyss });
+    bucket.cells.push({ x, z, depth, luma, sun, abyss, tint: tintRGB, deepTint: deepRGB });
   };
   const zoneMult = L.zone === 3 ? 0.55 : L.zone === 2 ? 0.85 : L.cold ? 0.58 : 1.0;
   for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
@@ -327,26 +337,33 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
       const pos = new Float32Array(n * 12);
       const depth = new Float32Array(n * 4);
       const lightArr = new Float32Array(n * 16);
+      const tintArr = new Float32Array(n * 12);
+      const deepArr = new Float32Array(n * 12);
       const idx = n * 4 > 65535 ? new Uint32Array(n * 6) : new Uint16Array(n * 6);
       const y = g.level;
-      // Average depth and lighting across shared integer corners so shallow-to-deep and lit boundaries fade smoothly.
+      const baseTint = lin(curWater.tint), baseDeep = lin(curWater.deepTint);
+      // Average depth, lighting, and per-region water tints across shared integer corners so boundaries blend smoothly.
       const vKey = (vx, vz) => (vx + 1048576) * 2097152 + (vz + 1048576);
       const verts = new Map();
-      const addVert = (vx, vz, d, lr, lg, lb, sun) => {
+      const addVert = (vx, vz, d, lr, lg, lb, sun, tr, tg, tb, dr, dg, db) => {
         const key = vKey(vx, vz);
         let acc = verts.get(key);
-        if (!acc) { acc = [0, 0, 0, 0, 0, 0]; verts.set(key, acc); }
+        if (!acc) { acc = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; verts.set(key, acc); }
         acc[0] += d; acc[1] += lr; acc[2] += lg; acc[3] += lb; acc[4] += sun; acc[5] += 1;
+        acc[6] += tr; acc[7] += tg; acc[8] += tb;
+        acc[9] += dr; acc[10] += dg; acc[11] += db;
       };
       for (let i = 0; i < n; i++) {
         const c = g.cells[i], x0 = c.x, z0 = c.z, x1 = x0 + 1, z1 = z0 + 1;
         const lr = c.abyss ? 0.02 : skyBase.x * skyMul * c.luma;
         const lg = c.abyss ? 0.04 : skyBase.y * skyMul * c.luma;
         const lb = c.abyss ? 0.07 : skyBase.z * skyMul * c.luma;
-        addVert(x0, z0, c.depth, lr, lg, lb, c.sun);
-        addVert(x0, z1, c.depth, lr, lg, lb, c.sun);
-        addVert(x1, z1, c.depth, lr, lg, lb, c.sun);
-        addVert(x1, z0, c.depth, lr, lg, lb, c.sun);
+        const ct = c.tint ? lin(c.tint) : baseTint;
+        const cd = c.deepTint ? lin(c.deepTint) : baseDeep;
+        addVert(x0, z0, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x0, z1, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x1, z1, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x1, z0, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
       }
       for (let i = 0; i < n; i++) {
         const c = g.cells[i], x0 = c.x, z0 = c.z, x1 = x0 + 1, z1 = z0 + 1;
@@ -369,6 +386,9 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
           lightArr[lo + 1] = acc[2] * inv;
           lightArr[lo + 2] = acc[3] * inv;
           lightArr[lo + 3] = acc[4] * inv;
+          const to = (v0 + k2) * 3;
+          tintArr[to] = acc[6] * inv; tintArr[to + 1] = acc[7] * inv; tintArr[to + 2] = acc[8] * inv;
+          deepArr[to] = acc[9] * inv; deepArr[to + 1] = acc[10] * inv; deepArr[to + 2] = acc[11] * inv;
         }
         idx[io] = v0; idx[io + 1] = v0 + 1; idx[io + 2] = v0 + 2;
         idx[io + 3] = v0; idx[io + 4] = v0 + 2; idx[io + 5] = v0 + 3;
@@ -377,6 +397,8 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
       nextGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       nextGeo.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1));
       nextGeo.setAttribute('aLocalLight', new THREE.BufferAttribute(lightArr, 4));
+      nextGeo.setAttribute('aTint', new THREE.BufferAttribute(tintArr, 3));
+      nextGeo.setAttribute('aDeepTint', new THREE.BufferAttribute(deepArr, 3));
       nextGeo.setIndex(new THREE.BufferAttribute(idx, 1));
       nextGeo.computeBoundingSphere();
       p.mesh.geometry.dispose();
@@ -435,8 +457,8 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
 
   return {
     group,
-    setChunk(key, world, L) {
-      const buckets = extractChunkWater(world, L);
+    setChunk(key, world, L, regionWater = null) {
+      const buckets = extractChunkWater(world, L, regionWater);
       if (buckets.size) chunkBuckets.set(key, buckets);
       else chunkBuckets.delete(key);
       dirty = true;

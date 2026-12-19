@@ -22,6 +22,8 @@ import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/texture
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
 import { MEGA_FOG } from '/v1js/mega.js';
+import { PATCH, patchOf } from '/v1js/levelmap.js';
+import { resolveRegionLook, scopeOfChunk, sanitizeOverrides } from '/v1js/region-looks.js';
 
 const DEFAULT_SEED = 28;
 const STREAM_RADIUS = 4;
@@ -52,8 +54,8 @@ function parseSeed(raw) {
   return n;
 }
 
-// Resolve workbench linear finishes for v1 surface classes.
-function resolveV1Finishes(matP) {
+// Resolve workbench linear finishes for v1 surface classes (honoring per-region overrides).
+function resolveV1Finishes(matP, regionLook = null) {
   const base = (rgb, tileSize = matP.tileSize, groutWidth = matP.groutWidth, groutColor = matP.groutColor, tileVar = 0.16) => ({
     colour: linRGB(rgb),
     tileSize,
@@ -61,18 +63,21 @@ function resolveV1Finishes(matP) {
     groutColour: linRGB(groutColor),
     tileVar,
   });
-  const floorFinish = base(matP.floor, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14);
+  const floorRgb = regionLook ? regionLook.floorColor : matP.floor;
+  const wallRgb = regionLook ? regionLook.wallColor : matP.wall;
+  const ceilRgb = regionLook ? regionLook.ceilColor : matP.ceiling;
+  const floorFinish = base(floorRgb, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14);
   return {
     [SURF_FLOOR]: floorFinish,
-    [SURF_WALL]: base(matP.wall, matP.tileSize, matP.groutWidth, matP.groutColor, 0.16),
-    [SURF_CEIL]: base(matP.ceiling, Math.max(0.45, matP.tileSize * 2), matP.groutWidth * 0.8, matP.groutColor, 0.08),
-    // Keep SURF_POOL classification for water shading/caustics, using the floor tile finish.
+    [SURF_WALL]: base(wallRgb, matP.tileSize, matP.groutWidth, matP.groutColor, 0.16),
+    [SURF_CEIL]: base(ceilRgb, Math.max(0.45, matP.tileSize * 2), matP.groutWidth * 0.8, matP.groutColor, 0.08),
+    // Pool bottom & underwater pool walls keep floor tile finish and follow shared arch base color (never water tint).
     [SURF_POOL]: floorFinish,
   };
 }
 
 // Convert v1 chunkmesh static BufferGeometry into a PBR workbench-tiled BufferGeometry.
-function adaptStaticGeometry(geo, L, finishes, lightP) {
+function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null) {
   geo.computeVertexNormals();
   const pos = geo.attributes.position;
   const nor = geo.attributes.normal;
@@ -108,6 +113,8 @@ function adaptStaticGeometry(geo, L, finishes, lightP) {
   const zoneAtmosphere = L.zone === 3 ? [0.68, 0.78, 0.94] : L.zone === 2 ? [0.76, 0.94, 0.9] : L.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
   const coldTint = L.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
   const gain = 0.44 * clamp(lightP.bounceGain, 0.25, 3.0);
+  const lampScale = regionLook ? (lightP.lampGain > 1e-4 ? regionLook.lampGain / lightP.lampGain : regionLook.lampGain) : 1;
+  const lampTint = regionLook ? linRGB(regionLook.lampColor) : [1, 1, 1];
   const floorMin = L.zone === 3 ? 0.28 : L.cold ? 0.28 : 0.16;
   const amb = Math.max(0.04, lightP.ambientFloor);
 
@@ -139,9 +146,9 @@ function adaptStaticGeometry(geo, L, finishes, lightP) {
     const lb = cb / Math.max(0.08, ref[2] * zt[2]);
     // Preserve sculpted bright/shadow contrast while lifting deep darks so B1/Zone 4 stay readable.
     const lift = (v) => clamp(floorMin + (1 - floorMin) * Math.pow(clamp(v, 0, 2.0), 1.15), floorMin, 1.8);
-    const ir = lift(lr) * gain * zoneAtmosphere[0] * coldTint[0] + amb;
-    const ig = lift(lg) * gain * zoneAtmosphere[1] * coldTint[1] + amb;
-    const ib = lift(lb) * gain * zoneAtmosphere[2] * coldTint[2] + amb;
+    const ir = lift(lr) * gain * lampScale * lampTint[0] * zoneAtmosphere[0] * coldTint[0] + amb;
+    const ig = lift(lg) * gain * lampScale * lampTint[1] * zoneAtmosphere[1] * coldTint[1] + amb;
+    const ib = lift(lb) * gain * lampScale * lampTint[2] * zoneAtmosphere[2] * coldTint[2] + amb;
 
     // Gentle directional shading across ceiling/wall/floor for crisp depth readability.
     const shadeK = ny < -0.5 ? 0.82 : ny > 0.5 ? 1.0 : 0.94;
@@ -180,12 +187,28 @@ function adaptStaticGeometry(geo, L, finishes, lightP) {
   return geo;
 }
 
+// Scale & tint indoor lamp emissive quads while keeping bright skylight/window panes and dark frames untouched.
+function adaptLampGeometry(geo, lightP, regionLook) {
+  if (!regionLook) return;
+  const col = geo.attributes.color;
+  const scale = lightP.lampGain > 1e-4 ? regionLook.lampGain / lightP.lampGain : regionLook.lampGain;
+  const tint = regionLook.lampColor;
+  for (let i = 0; i < col.count; i++) {
+    const r = col.getX(i), g = col.getY(i), b = col.getZ(i);
+    if (r >= 1.1 || (r <= 0.26 && g <= 0.26 && b <= 0.26)) continue;
+    col.setXYZ(i, clamp(r * scale * tint[0], 0, 1.5), clamp(g * scale * tint[1], 0, 1.5), clamp(b * scale * tint[2], 0, 1.5));
+  }
+  col.needsUpdate = true;
+}
+
 // Match random wall signs/graffiti brightness to adaptStaticGeometry so distant decals never glow through fog.
-function adaptSignGeometry(geo, L, lightP) {
+function adaptSignGeometry(geo, L, lightP, regionLook = null) {
   const col = geo.attributes.color;
   const zoneAtmosphere = L.zone === 3 ? [0.68, 0.78, 0.94] : L.zone === 2 ? [0.76, 0.94, 0.9] : L.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
   const coldTint = L.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
   const gain = 0.44 * clamp(lightP.bounceGain, 0.25, 3.0);
+  const lampScale = regionLook ? (lightP.lampGain > 1e-4 ? regionLook.lampGain / lightP.lampGain : regionLook.lampGain) : 1;
+  const lampTint = regionLook ? linRGB(regionLook.lampColor) : [1, 1, 1];
   const floorMin = L.zone === 3 ? 0.28 : L.cold ? 0.28 : 0.16;
   const amb = Math.max(0.04, lightP.ambientFloor);
   const lift = (v) => clamp(floorMin + (1 - floorMin) * Math.pow(clamp(v, 0, 2.0), 1.15), floorMin, 1.8);
@@ -304,14 +327,15 @@ function toyGeometry(kind, color) {
 
 // Streaming chunk manager for v1-render: uses v1 chunkmesh geometry adapted to workbench PBR tiles + planar water.
 class V1RenderChunkManager {
-  constructor(scene, mats, ctxFn, waterSys, v1Sun, getFinishes, getLight) {
+  constructor(scene, mats, ctxFn, waterSys, v1Sun, getMat, getLight, getRegionLook) {
     this.scene = scene;
     this.mats = mats;
     this.ctxFn = ctxFn;
     this.waterSys = waterSys;
     this.v1Sun = v1Sun;
-    this.getFinishes = getFinishes;
+    this.getMat = getMat;
     this.getLight = getLight;
+    this.getRegionLook = getRegionLook;
     this.loaded = new Map();
     this.queue = [];
     this.stale = [];
@@ -423,17 +447,21 @@ class V1RenderChunkManager {
       this.dispose(replace);
     }
     const group = new THREE.Group();
+    const regionLook = this.getRegionLook(L);
     if (geo.static) {
-      adaptStaticGeometry(geo.static, L, this.getFinishes(), this.getLight());
+      adaptStaticGeometry(geo.static, L, resolveV1Finishes(this.getMat(), regionLook), this.getLight(), regionLook);
       const m = new THREE.Mesh(geo.static, this.mats.static);
       m.receiveShadow = true;
       m.castShadow = true;
       m.customDepthMaterial = this.v1Sun.depthMat;
       group.add(m);
     }
-    if (geo.lamps) group.add(new THREE.Mesh(geo.lamps, this.mats.lamp));
+    if (geo.lamps) {
+      adaptLampGeometry(geo.lamps, this.getLight(), regionLook);
+      group.add(new THREE.Mesh(geo.lamps, this.mats.lamp));
+    }
     if (geo.signs) {
-      adaptSignGeometry(geo.signs, L, this.getLight());
+      adaptSignGeometry(geo.signs, L, this.getLight(), regionLook);
       const sm = new THREE.Mesh(geo.signs, this.mats.sign);
       group.add(sm);
     }
@@ -453,7 +481,7 @@ class V1RenderChunkManager {
     this.scene.add(group);
     const vis = replace ? replace.group.visible : floorVisible(L.lv, this.playerLv);
     group.visible = vis;
-    this.waterSys.setChunk(k, this.world, L);
+    this.waterSys.setChunk(k, this.world, L, { tint: regionLook.waterColor, deepTint: regionLook.waterDeepColor });
     this.v1Sun.markDirty();
 
     // Collect world-space light anchor points for nearby indoor lamps only (sun comes from v1Sun).
@@ -461,7 +489,7 @@ class V1RenderChunkManager {
     for (const l of L.lamps) {
       const lx = L.ox + l.x + l.w / 2, lz = L.oz + l.z + l.d / 2;
       const ly = (l.y !== undefined ? l.y : (ctx.ceil + L.baseY) - 0.15);
-      lampAnchors.push({ x: lx, y: ly, z: lz, k: l.k });
+      lampAnchors.push({ x: lx, y: ly, z: lz, k: l.k, L });
     }
 
     this.loaded.set(k, {
@@ -541,6 +569,11 @@ function createV1HUD(seed, targets, onJump) {
       border:1px solid rgba(149,228,223,0.4); font:600 14px/1.3 system-ui,sans-serif;
       opacity:0; pointer-events:none; transition:opacity .25s ease; }
     .v1r-toast.show { opacity:1; }
+    .v1r-zone-title { position:fixed; left:50%; top:18%; transform:translateX(-50%); z-index:9;
+      font:300 clamp(24px,6vw,40px)/1.2 system-ui,sans-serif; letter-spacing:0.4em; text-indent:0.4em;
+      color:#fff; text-shadow:0 2px 18px rgba(0,0,0,0.45); white-space:nowrap;
+      opacity:0; pointer-events:none; transition:opacity .5s ease; }
+    .v1r-zone-title.show { opacity:1; }
     .v1r-help { position:fixed; left:8px; bottom:8px; z-index:8; color:#fff; background:#0009; padding:5px 10px;
       border-radius:6px; font:12px/1.3 system-ui,sans-serif; pointer-events:none; }
   `;
@@ -593,13 +626,32 @@ function createV1HUD(seed, targets, onJump) {
     timer = setTimeout(() => { toast.classList.remove('show'); timer = null; }, 2800);
   };
 
+  const zoneTitle = document.createElement('div');
+  zoneTitle.id = 'v1r-zone-title';
+  zoneTitle.className = 'v1r-zone-title';
+  zoneTitle.setAttribute('aria-live', 'polite');
+  let zoneTimer = null, zoneFollowTimer = null;
+  const showZoneTitle = (text, followUp = null) => {
+    if (zoneTimer) clearTimeout(zoneTimer);
+    if (zoneFollowTimer) clearTimeout(zoneFollowTimer);
+    zoneTitle.textContent = text;
+    zoneTitle.classList.remove('show');
+    void zoneTitle.offsetWidth;
+    zoneTitle.classList.add('show');
+    zoneTimer = setTimeout(() => {
+      zoneTitle.classList.remove('show');
+      zoneTimer = null;
+      if (followUp) zoneFollowTimer = setTimeout(() => showZoneTitle(followUp), 350);
+    }, 2400);
+  };
+
   const help = document.createElement('div');
   help.className = 'v1r-help';
   help.textContent = ('ontouchstart' in window)
     ? '觸控：左半拖曳移動、右半拖曳轉視角｜點物件拾取'
     : 'WASD 移動 · Shift 跑 · 左鍵拖曳/點擊鎖定轉視角 · E 拾取 · 1–8 快速直達 · R 選房';
 
-  document.body.append(hud, jumpBox, toast, help);
+  document.body.append(hud, jumpBox, toast, zoneTitle, help);
   return {
     update(floorLabel, locText, visited, zoneNow, foundCount, totalItems) {
       tagEl.textContent = `v1render #${seed} · ${floorLabel}`;
@@ -611,9 +663,12 @@ function createV1HUD(seed, targets, onJump) {
       itemEl.textContent = `${foundCount}/${totalItems}`;
     },
     toast: showToast,
+    zoneTitle: showZoneTitle,
     dispose() {
       if (timer) clearTimeout(timer);
-      hud.remove(); jumpBox.remove(); toast.remove(); help.remove(); style.remove();
+      if (zoneTimer) clearTimeout(zoneTimer);
+      if (zoneFollowTimer) clearTimeout(zoneFollowTimer);
+      hud.remove(); jumpBox.remove(); toast.remove(); zoneTitle.remove(); help.remove(); style.remove();
     },
   };
 }
@@ -673,7 +728,12 @@ export async function bootV1Render(q, wb, fail) {
     const causticTime = { value: 0 };
     const rippleTex = makeRippleTexture();
     const glowTex = makeGlowTexture();
-    let finishes = resolveV1Finishes(look.material);
+    let regionOverrides = {};
+    try {
+      const ovResp = await fetch('/looks-api/region-overrides');
+      if (ovResp.ok) regionOverrides = sanitizeOverrides(await ovResp.json());
+    } catch { regionOverrides = {}; }
+    const getRegionLook = (L) => resolveRegionLook(regionOverrides, L, look);
 
     const signAtlas = makeSignAtlas();
     const mats = {
@@ -696,6 +756,7 @@ export async function bootV1Render(q, wb, fail) {
       visited: [false, false, false, false],
       found: new Set(),
       exitUnlocked: false,
+      exitReached: false,
       zoneNow: -1,
       elapsed: 0,
       T: 0,
@@ -723,25 +784,38 @@ export async function bootV1Render(q, wb, fail) {
       scene.add(door);
     }
 
+    // Overhead beacon: subtle high ceiling-mounted point of light pointing toward currentTarget()
+    // (replaces the giant distant light ball; walls hide it via depthTest).
     const guide = new THREE.Sprite(new THREE.SpriteMaterial({
       map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
     }));
     guide.renderOrder = 10;
     scene.add(guide);
 
-    const nextTarget = () => {
-      for (let i = 0; i < 4; i++) if (!state.visited[i]) return { ...world.zones[i], color: ZONE_COLORS[i], zone: i };
-      return { ...world.exit, color: EXIT_COLOR, zone: -1 };
+    const stairSpots = (pi, pj) => [[-1, 1], [3, 1], [1, -1], [1, 3]].map(([a, b]) => ({ x: (pi * PATCH + a) * CHUNK + 8, z: (pj * PATCH + b) * CHUNK + 8 }));
+    const nearestSpot = (spots) => spots.reduce((a, b) => (Math.hypot(b.x - player.x, b.z - player.z) < Math.hypot(a.x - player.x, a.z - player.z) ? b : a));
+    const currentTarget = () => {
+      if (!world.zones.length || state.exitReached) return null;
+      const k = state.visited.indexOf(false);
+      const g = k >= 0 ? { ...world.zones[k], zone: k, color: ZONE_COLORS[k] } : { ...world.exit, zone: -1, color: EXIT_COLOR };
+      const pi = patchOf(Math.floor(player.x / CHUNK)), pj = patchOf(Math.floor(player.z / CHUNK));
+      const plv = world.lm.patchLevel(pi, pj);
+      let way = null;
+      if (plv !== 0 && !(pi === g.pi && pj === g.pj)) way = nearestSpot(stairSpots(pi, pj));
+      else if (g.level !== 0 && plv === 0) way = nearestSpot(stairSpots(g.pi, g.pj));
+      if (way) return { x: way.x, z: way.z, y: 0, zone: g.zone, color: g.color };
+      return { x: g.x, z: g.z, y: g.level * LEVEL_H, zone: g.zone, color: g.color };
     };
     const chunkContext = (cx, cz, L) => {
       const ceil = Math.max(L.ceilFixed || (6 - 2.0 * state.T + L.ceilVar), L.minCeil);
-      const tgt = nextTarget();
+      const tgt = currentTarget();
+      if (!tgt) return { ceil, T: state.T, guide: null };
       const c = new THREE.Color(tgt.color);
       const near = Math.hypot((cx + 0.5) * CHUNK - tgt.x, (cz + 0.5) * CHUNK - tgt.z) < 95;
       return { ceil, T: state.T, guide: near ? { x: tgt.x, z: tgt.z, zone: tgt.zone, color: [c.r, c.g, c.b] } : null };
     };
 
-    const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, v1Sun, () => finishes, () => look.light);
+    const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, v1Sun, () => look.material, () => look.light, getRegionLook);
     chunks.setWorld(world);
 
     const canStand = (x, z, h) => player.canStand(world, x, z, h);
@@ -897,16 +971,20 @@ export async function bootV1Render(q, wb, fail) {
         }
       }
       anchors.sort((p, q2) => p.d2 - q2.d2);
-      const gain = look.light.lampGain;
       for (let i = 0; i < POINT_POOL; i++) {
         const pl = pointLights[i];
         const hit = anchors[i];
         if (!hit) { pl.intensity = 0; continue; }
+        const rl = getRegionLook(hit.a.L);
         pl.position.set(hit.a.x, hit.a.y - 0.15, hit.a.z);
         if (hit.a.k === 2) pl.color.setRGB(0.55, 0.92, 0.96);
         else if (hit.a.k === 1) pl.color.setRGB(1.0, 0.97, 0.9);
         else pl.color.setRGB(0.98, 0.98, 1.0);
-        pl.intensity = (hit.a.k === 1 ? 1.15 : 0.75) * gain;
+        if (rl.hasLampColor) {
+          const lt = linRGB(rl.lampColor);
+          pl.color.setRGB(pl.color.r * lt[0], pl.color.g * lt[1], pl.color.b * lt[2]);
+        }
+        pl.intensity = (hit.a.k === 1 ? 1.15 : 0.75) * rl.lampGain;
       }
     }
 
@@ -932,34 +1010,42 @@ export async function bootV1Render(q, wb, fail) {
       }
       scene.background.setRGB(fogCol[0], fogCol[1], fogCol[2], THREE.SRGBColorSpace);
 
-      // Update zone arrival & HUD.
+      // Update zone arrival: big centered title ONLY on first entry when player floor matches zone level.
+      // Queue exit-unlock notice after the 4th zone big title finishes so they never overwrite each other.
       const z = world.zoneAtChunk(pcx, pcz);
-      const prevZ = state.zoneNow;
-      state.zoneNow = z ? z.index : -1;
-      if (z && !state.visited[z.index]) {
-        state.visited[z.index] = true;
-        chunks.refreshGuides();
-        hud?.toast(`抵達區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
-      } else if (z && prevZ !== z.index) {
-        hud?.toast(`區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
+      const zi = z ? z.index : -1;
+      const pLv = Math.round(player.floorH / LEVEL_H);
+      const zKey = z && pLv === z.level ? zi : -1;
+      if (zKey !== state.zoneNow) {
+        state.zoneNow = zKey;
+        if (zKey >= 0 && !state.visited[zKey]) {
+          state.visited[zKey] = true;
+          const unlocked = !state.exitUnlocked && state.visited.every(Boolean);
+          if (unlocked) state.exitUnlocked = true;
+          chunks.refreshGuides();
+          hud?.zoneTitle(ZONE_NAMES[zKey], unlocked ? '出口已解鎖' : null);
+        }
       }
-      if (!state.exitUnlocked && state.visited.every(Boolean)) {
-        state.exitUnlocked = true;
-        hud?.toast('四個地標已全數探索，2F 發光出口已解鎖');
-      }
-      if (state.exitUnlocked && Math.hypot(player.x - world.exit.x, player.z - world.exit.z) < EXIT_RADIUS && Math.abs(player.floorH - world.exit.level * LEVEL_H) < 1.5) {
-        hud?.toast('已抵達發光出口，可繼續自由探索');
+      if (state.exitUnlocked && !state.exitReached && Math.hypot(player.x - world.exit.x, player.z - world.exit.z) < EXIT_RADIUS && Math.abs(player.floorH - world.exit.level * LEVEL_H) < 1.5) {
+        state.exitReached = true;
+        hud?.zoneTitle('已抵達發光出口');
       }
 
-      // Guide glow sprite toward next unvisited zone or exit.
-      const tgt = nextTarget();
-      const gdx = tgt.x - player.x, gdz = tgt.z - player.z, gd = Math.hypot(gdx, gdz);
-      if (gd > 8) {
-        const reach = Math.min(20, gd);
-        guide.position.set(player.x + (gdx / gd) * reach, player.y + 0.1, player.z + (gdz / gd) * reach);
+      // Sync doorway signs & overhead beacon to shared currentTarget() (cross-floor stair routing).
+      const tgt = currentTarget();
+      const wayKey = tgt ? `${tgt.x},${tgt.z}` : '';
+      if (wayKey !== state.wayKey) { state.wayKey = wayKey; chunks.refreshGuides(); }
+      if (tgt) {
+        const gdx = tgt.x - player.x, gdz = tgt.z - player.z, gd = Math.hypot(gdx, gdz) || 1;
+        const reach = Math.min(gd, 14);
+        const bx = player.x + (gdx / gd) * reach, bz = player.z + (gdz / gd) * reach;
+        const bL = world.layout(Math.floor(bx / CHUNK), Math.floor(bz / CHUNK));
+        const localCeil = bL.baseY + (bL.ceilT ? bL.ceilT[Math.max(0, Math.min(15, Math.floor(bz - bL.oz))) * 16 + Math.max(0, Math.min(15, Math.floor(bx - bL.ox)))] : (bL.ceilFixed || 5));
+        guide.position.set(bx, Math.max(player.floorH + 2.3, localCeil - 0.35), bz);
         guide.material.color.setHex(tgt.color);
-        guide.material.opacity = clamp((90 - gd) / 90, 0.12, 0.55);
-        guide.scale.set(2.4, 2.4, 1);
+        const fadeNear = clamp((gd - 8) / 14, 0, 1);
+        guide.material.opacity = (0.48 + 0.18 * state.T) * fadeNear;
+        guide.scale.set(0.7, 0.7, 1);
       } else {
         guide.material.opacity = 0;
       }
@@ -982,7 +1068,6 @@ export async function bootV1Render(q, wb, fail) {
       hemi.intensity = 0.2 * look.light.skyStrength;
       v1Sun.applyPreset(look.light);
       if (kinds.has('material') || kinds.has('light')) {
-        finishes = resolveV1Finishes(look.material);
         const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun);
         for (const c of chunks.loaded.values()) {
           for (const m of c.group.children) if (m.material === mats.static) m.material = nextStatic;
@@ -1075,9 +1160,43 @@ export async function bootV1Render(q, wb, fail) {
         water: waterSys.stats(),
         sun: v1Sun.info(),
         visited: [...state.visited],
+        exitUnlocked: state.exitUnlocked,
+        exitReached: state.exitReached,
+        beacon: { opacity: Number(guide.material.opacity.toFixed(3)), y: Number(guide.position.y.toFixed(2)), scale: Number(guide.scale.x.toFixed(2)) },
+        target: currentTarget(),
+        regionScope: scopeOfChunk(world.layout(Math.floor(player.x / CHUNK), Math.floor(player.z / CHUNK))),
         found: state.found.size,
         zones: world.zones.map((z) => ({ index: z.index, name: ZONE_NAMES[z.index], x: z.x, z: z.z, level: z.level })),
       }),
+      getRegionOverrides: () => JSON.parse(JSON.stringify(regionOverrides)),
+      setRegionOverride: (scope, key, val) => {
+        regionOverrides[scope] ||= {};
+        regionOverrides[scope][key] = val;
+        const clean = sanitizeOverrides(regionOverrides);
+        for (const k of Object.keys(regionOverrides)) delete regionOverrides[k];
+        Object.assign(regionOverrides, clean);
+        chunks.rebuildAllStatic();
+        chunks.flush(player.x, player.z, STREAM_RADIUS);
+        frame(0);
+      },
+      resetRegionOverride: (scope) => {
+        delete regionOverrides[scope];
+        chunks.rebuildAllStatic();
+        chunks.flush(player.x, player.z, STREAM_RADIUS);
+        frame(0);
+      },
+      saveRegionOverrides: async () => {
+        const r = await fetch('/looks-api/region-overrides', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(sanitizeOverrides(regionOverrides)),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const clean = sanitizeOverrides(await r.json());
+        for (const k of Object.keys(regionOverrides)) delete regionOverrides[k];
+        Object.assign(regionOverrides, clean);
+        return regionOverrides;
+      },
     };
     window.__v1render = api;
     Object.assign(wb, {
@@ -1117,6 +1236,23 @@ export async function bootV1Render(q, wb, fail) {
           onDiag: (key, v) => { if (key === 'stats') stats.setVisible(v); },
           setActive: (on) => input.setEnabled(on),
         });
+        const wbp = document.getElementById('wbp');
+        if (wbp) {
+          const { mountRegionPanel } = await import('./region-panel.js');
+          mountRegionPanel(wbp, {
+            overrides: regionOverrides,
+            getBaseLook: () => look,
+            onChange: () => {
+              const clean = sanitizeOverrides(regionOverrides);
+              for (const k of Object.keys(regionOverrides)) delete regionOverrides[k];
+              Object.assign(regionOverrides, clean);
+              chunks.rebuildAllStatic();
+              chunks.flush(player.x, player.z, STREAM_RADIUS);
+              frame(0);
+            },
+            onSave: () => api.saveRegionOverrides(),
+          });
+        }
       }
 
       let last = performance.now();

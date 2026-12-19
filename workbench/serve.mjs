@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PARAMS, checkPreset } from './js/params.js';
+import { sanitizeOverrides } from '../js/region-looks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -83,6 +84,28 @@ function looksApi(op, req, res) {
   const { host, origin } = req.headers;
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(host) || (origin !== undefined && origin !== `http://${host}`)) return reply(403, `the preset manager only answers the viewer opened at http://127.0.0.1:${port}`);
   const q = new URL(req.url, 'http://x').searchParams, kind = q.get('kind') || '', id = q.get('id') || '';
+  if (op === 'region-overrides') {
+    const file = path.join(here, 'looks', 'region-overrides.json');
+    if (req.method === 'GET') {
+      if (!fs.existsSync(file)) return reply(200, {});
+      try { return reply(200, sanitizeOverrides(JSON.parse(fs.readFileSync(file, 'utf8')))); }
+      catch { return reply(200, {}); }
+    }
+    if (req.method !== 'POST') return reply(405, 'GET or POST only');
+    let body = '', size = 0;
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { size += chunk.length; if (size > 65536) { reply(413, 'too large'); req.destroy(); } else body += chunk; });
+    req.on('end', () => {
+      if (res.headersSent) return;
+      let raw;
+      try { raw = JSON.parse(body); } catch { return reply(400, 'body is not JSON'); }
+      const clean = sanitizeOverrides(raw);
+      try { fs.writeFileSync(file, JSON.stringify(clean, null, 2) + '\n'); }
+      catch (err) { return reply(500, String(err.message || err)); }
+      return reply(200, clean);
+    });
+    return;
+  }
   if (op === 'index') {
     const use = sheetUse(), out = {};
     for (const k of Object.keys(PARAMS)) out[k] = fs.readdirSync(path.join(here, 'looks', k)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort()
