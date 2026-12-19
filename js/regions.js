@@ -530,6 +530,10 @@ export class Regions {
         if (!edge && qn < 4) for (let k = 0; k < qn; k++) water[q[k]] = 0;
       }
       vis.fill(0);
+      if (!this.b1) {
+        // Straighten clipped rectangular shorelines: remove single-tile tongues, 1-tile slits, and 2x2 diagonal pinches.
+        cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW);
+      }
       // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
       // and shoreline first; then place whole pillars and whole straight/L short walls with >= 2 m clearance.
       placeCleanStructures(this.seed, this.b1, this.noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
@@ -802,8 +806,8 @@ function shapeParams(r, P, clean = false) {
   S.rects = [];
   const k = clean ? 1 : 1 + ((r() * 3) | 0);
   for (let i = 0; i < k; i++) {
-    const rawW = (clean ? 4 : 3) + ((r() * Math.max(1, bw * 0.55)) | 0);
-    const rawD = (clean ? 4 : 3) + ((r() * Math.max(1, bd * 0.55)) | 0);
+    const rawW = (clean ? 6 : 3) + ((r() * Math.max(1, bw * 0.55)) | 0);
+    const rawD = (clean ? 6 : 3) + ((r() * Math.max(1, bd * 0.55)) | 0);
     const w = clean ? Math.min(Math.max(4, bw - 2), rawW) : rawW;
     const d = clean ? Math.min(Math.max(4, bd - 2), rawD) : rawD;
     const x = P.x0 + 1 + ((r() * Math.max(1, bw - w - 2)) | 0), z = P.z0 + 1 + ((r() * Math.max(1, bd - d - 2)) | 0);
@@ -876,6 +880,51 @@ function pillarAt(seed, P, x, z) {
 const CLEAN_CLEAR = 2;   // minimum free floor gap (tiles) between independent structures and main walls/doorways
 const DENSITY_CELL = 16; // world-coordinate 16x16 m budget cell for sparse halls
 const waterKind = (w) => (w === WATER || w === DEEPW ? 1 : w === ANKLE ? 2 : 0);
+
+// Iteratively remove single-tile water tongues, 1-tile dry/water slits, and 2x2 diagonal checkerboard pinches
+// after region boundaries, keep-clear paths, and sealed rooms are carved out. Synchronous per pass for determinism.
+function cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW) {
+  const isW = (x, z) => inW(x, z) && (water[at(x, z)] === WATER || water[at(x, z)] === DEEPW);
+  const canEditDry = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && water[i] === 0 && regs.get(ids[i]).water !== 'sunk';
+  const canEditWet = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && water[i] === WATER && regs.get(ids[i]).water !== 'sunk';
+
+  for (let pass = 0; pass < 6; pass++) {
+    const toDry = [], toWet = [];
+    // 1. Single-tile tongues and 1-tile slits.
+    for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
+      const i = at(x, z);
+      const wE = isW(x + 1, z), wW = isW(x - 1, z), wS = isW(x, z + 1), wN = isW(x, z - 1);
+      const wCnt = (wE ? 1 : 0) + (wW ? 1 : 0) + (wS ? 1 : 0) + (wN ? 1 : 0);
+      if (canEditWet(i)) {
+        // Water protruding on >= 3 dry/wall sides, or a 1-tile thin water canal slit.
+        if (wCnt <= 1 || (!wE && !wW) || (!wS && !wN)) toDry.push(i);
+      } else if (canEditDry(i)) {
+        // Dry tongue jutting into water (>= 3 water sides) or 1-tile dry slit separating two pools in the same region.
+        const sameRegX = wE && wW && ids[at(x + 1, z)] === ids[i] && ids[at(x - 1, z)] === ids[i];
+        const sameRegZ = wS && wN && ids[at(x, z + 1)] === ids[i] && ids[at(x, z - 1)] === ids[i];
+        if (wCnt >= 3 || sameRegX || sameRegZ) toWet.push(i);
+      }
+    }
+    // 2. 2x2 diagonal checkerboard water pinches: prefer joining into a wide channel if legal, else drain to separate cleanly.
+    for (let z = 1; z < W - 2; z++) for (let x = 1; x < W - 2; x++) {
+      const i00 = at(x, z), i10 = at(x + 1, z), i01 = at(x, z + 1), i11 = at(x + 1, z + 1);
+      const w00 = isW(x, z), w10 = isW(x + 1, z), w01 = isW(x, z + 1), w11 = isW(x + 1, z + 1);
+      if (w00 === w11 && w10 === w01 && w00 !== w10) {
+        const dryA = w00 ? i10 : i00, dryB = w00 ? i01 : i11;
+        const wetA = w00 ? i00 : i10, wetB = w00 ? i11 : i01;
+        if (canEditDry(dryA) && canEditDry(dryB) && ids[dryA] === ids[wetA] && ids[dryB] === ids[wetA]) {
+          toWet.push(dryA, dryB);
+        } else {
+          if (canEditWet(wetA)) toDry.push(wetA);
+          if (canEditWet(wetB)) toDry.push(wetB);
+        }
+      }
+    }
+    if (!toDry.length && !toWet.length) break;
+    for (const i of toWet) water[i] = WATER;
+    for (const i of toDry) water[i] = 0;
+  }
+}
 
 // Plan B placement for cleanTerrain: fixed world-coordinate priority so positive/negative chunk load orders match.
 // Also enforces a sparse 16x16 m density budget shared across ordinary columns, boundary column rows,
