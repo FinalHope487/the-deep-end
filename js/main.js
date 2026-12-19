@@ -17,7 +17,7 @@ import { Quality, QUALITY_LEVELS } from './quality.js';
 import { PATCH, patchOf } from './levelmap.js';
 import { MEGA_FOG } from './mega.js';
 import { UI } from './ui.js';
-import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS } from './path-guide.js';
+import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS, GUIDE_REFRESH_SEC } from './path-guide.js';
 import { World2, primaryHall } from './gen2.js';
 import { CellManager2 } from './cells2.js';
 import { S2Planner, s2TileAt, s2TilesNear, s2ReadyDistance } from './gen2-s2-client.js';
@@ -145,7 +145,7 @@ for (let i = 0; i < GUIDE_MAX_BEADS; i++) {
   guideBeads.push(sp);
 }
 const guide = guideBeads[0];
-const guideCache = { key: '', px: NaN, pz: NaN, pts: [] };
+const guideCache = { key: '', px: NaN, pz: NaN, pts: [], nextAt: -Infinity };
 const door = new THREE.Group();
 {
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.4), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide }));
@@ -542,9 +542,10 @@ function updateGuide() {
     return;
   }
   const key = `${tgt.x.toFixed(1)},${tgt.z.toFixed(1)},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
-  if (guideCache.key !== key) {
-    // Freeze the trail in world space once per target/floor instead of re-computing every step.
+  if (guideCache.key !== key || simTime >= guideCache.nextAt) {
+    // Refresh the trail at most once every GUIDE_REFRESH_SEC (3 s), or immediately on target/floor change.
     guideCache.key = key;
+    guideCache.nextAt = simTime + GUIDE_REFRESH_SEC;
     guideCache.px = player.x;
     guideCache.pz = player.z;
     guideCache.pts = buildGuidePath(game.world, player.x, player.z, tgt);

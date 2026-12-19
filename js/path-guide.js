@@ -9,6 +9,7 @@ export const GUIDE_MAX_REACH = 28.0;   // reach ahead when baking a static trail
 export const GUIDE_EYE_OFFSET = 0.6;   // metres above eye height
 export const GUIDE_CEIL_MARGIN = 0.35; // metres below ceiling/arch soffit
 export const GUIDE_MAX_BEADS = 7;      // pool size for sprites
+export const GUIDE_REFRESH_SEC = 3.0;  // refresh interval for regenerating the bead trail
 
 const SEARCH_MAX_NODES = 420;
 const LOCAL_GOAL_R = 26;

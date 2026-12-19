@@ -19,7 +19,7 @@ import { Input } from '/v1js/input.js';
 import { ItemSet } from '/v1js/items.js';
 import { JUMP_TARGETS } from '/v1js/jump.js';
 import { WetScreen } from '/v1js/wet.js';
-import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS } from '/v1js/path-guide.js';
+import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS, GUIDE_REFRESH_SEC } from '/v1js/path-guide.js';
 import { lightAt, lampFloods } from '/v1js/lighting.js';
 import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/textures.js';
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
@@ -1026,7 +1026,7 @@ export async function bootV1Render(q, wb, fail) {
       guideBeads.push(sp);
     }
     const guide = guideBeads[0];
-    const guideCache = { key: '', px: NaN, pz: NaN, pts: [] };
+    const guideCache = { key: '', px: NaN, pz: NaN, pts: [], nextAt: -Infinity };
 
     const stairSpots = (pi, pj) => [[-1, 1], [3, 1], [1, -1], [1, 3]].map(([a, b]) => ({ x: (pi * PATCH + a) * CHUNK + 8, z: (pj * PATCH + b) * CHUNK + 8 }));
     const nearestSpot = (spots) => spots.reduce((a, b) => (Math.hypot(b.x - player.x, b.z - player.z) < Math.hypot(a.x - player.x, a.z - player.z) ? b : a));
@@ -1461,9 +1461,10 @@ export async function bootV1Render(q, wb, fail) {
       if (wayKey !== state.wayKey) { state.wayKey = wayKey; chunks.refreshGuides(); }
       if (tgt) {
         const gKey = `${tgt.x.toFixed(1)},${tgt.z.toFixed(1)},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
-        if (guideCache.key !== gKey) {
-          // Freeze trail positions in world space per target/floor (no real-time path updates while walking).
+        if (guideCache.key !== gKey || simTime >= guideCache.nextAt) {
+          // Refresh the trail every GUIDE_REFRESH_SEC (3 s), or immediately on target/floor/reload change.
           guideCache.key = gKey;
+          guideCache.nextAt = simTime + GUIDE_REFRESH_SEC;
           guideCache.px = player.x;
           guideCache.pz = player.z;
           guideCache.pts = buildGuidePath(world, player.x, player.z, tgt);
