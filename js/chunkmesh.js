@@ -363,7 +363,7 @@ export function* buildChunkSteps(world, L, opts) {
   };
   const darkF = (lx, lz) => (!anyDark && lx >= 2 && lx <= 14 && lz >= 2 && lz <= 14 ? 1 : bilin(DG, darkCorner, lx, lz));
   const aoF = (lx, lz) => bilin(AG, aoCorner, lx, lz);
-  const sunAmt = 0.5 * (1 - 0.85 * T);
+  const sunAmt = opts.sunExternal ? 0 : 0.5 * (1 - 0.85 * T);
   const sunAt = (x, z) => {
     let s = 0;
     for (const b of L.suns) {   // the lit patch fades out over 1.6 m with a smooth shoulder, no hard rim
@@ -376,7 +376,7 @@ export function* buildChunkSteps(world, L, opts) {
   // light at the 17×17 tile corners is computed once; other points (treads, signs) on demand
   // light at the 17×17 tile corners, filled on first use; other points (treads, signs) computed on demand
   const LG = new Float32Array(289).fill(-1), SG = new Float32Array(289), UG = new Float32Array(289).fill(-1);
-  const hasSun = L.suns.length > 0;
+  const hasSun = !opts.sunExternal && L.suns.length > 0;
   const corner = (x, z) => { const lx = x - ox, lz = z - oz; return lx >= 0 && lz >= 0 && lx <= 16 && lz <= 16 && lx === (lx | 0) && lz === (lz | 0) ? lz * 17 + lx : -1; };
   const groundLight = (k) => {
     if (LG[k] < 0) { const x = k % 17, z = (k / 17) | 0; LG[k] = lightAt(allLamps, x, z, floods) * darkF(x, z); SG[k] = hasSun ? sunAt(ox + x, oz + z) : 0; }
@@ -1217,7 +1217,7 @@ export function* buildChunkSteps(world, L, opts) {
         pq(q[0], hh + q[1], qo[0], hh + qo[1], po[0], hh + po[1], p[0], hh + p[1], FRAME_COL);
       }
     }
-    buildBeam(sun, b, b.sky ? ceilAt(b.wx, b.wz) : ceil, (x, z) => world.floorAt(x, z) ?? 0);
+    if (!opts.sunExternal) buildBeam(sun, b, b.sky ? ceilAt(b.wx, b.wz) : ceil, (x, z) => world.floorAt(x, z) ?? 0);
   }
   yield;
   const signQuad = (buf, s, cell, mirror = false, off = 0.015) => {

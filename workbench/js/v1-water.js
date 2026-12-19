@@ -3,12 +3,12 @@
 // light presets, and kit/fog.js, while supporting arbitrary negative/positive world coordinates.
 import * as THREE from 'three';
 import { applyRoomFog, withoutRoomFog } from './kit/fog.js';
+import { SUN_MASK_GLSL, WORKBENCH_SUN_DIR } from './v1-sun.js';
 import { CHUNK, SHALLOW, DEEP, VOID, SHALLOW_DEPTH, groundWater } from '/v1js/tiles.js';
 import { lightAt, lampFloods } from '/v1js/lighting.js';
 
 const CLIP_SKIRT = 0.03;
 const MAX_MIRRORS = 2;
-const SUN_DIR = new THREE.Vector3(-0.32, -0.88, -0.35).normalize();
 
 const VERT = /* glsl */`
 varying vec3 vW;
@@ -35,6 +35,7 @@ uniform int rStyle;
 uniform float lowCost, absorb, reflStrength, f0, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
 uniform float rAngle, rStretch, reflBlur;
 uniform float deepStrength, deepDepth, sunScatter, floorPathCap;
+${SUN_MASK_GLSL}
 varying vec3 vW;
 varying float vDepth;
 varying vec4 vLocalLight;
@@ -124,9 +125,9 @@ void main(){
   }
   float dVert = max(vDepth, 0.05);
   float path = dVert / max(V.y, 0.08);
+  float sunM = v1SunMask(vW);
   if (floorPathCap < 16.0 && any(greaterThan(sunCol, vec3(0.0)))) {
-    float sunMask = clamp(vLocalLight.a, 0.0, 1.0);
-    if (sunMask > 0.0) path = dVert / max(V.y, mix(0.08, 1.0 / floorPathCap, sunMask));
+    if (sunM > 0.0) path = dVert / max(V.y, mix(0.08, 1.0 / floorPathCap, sunM));
   }
   float T = exp(-absorb * path) * (1.0 - haze);
   float bodyA = (1.0 - F) * (1.0 - T);
@@ -137,9 +138,9 @@ void main(){
     float deepK = deepStrength * smoothstep(0.0, deepDepth, dVert);
     body = mix(body, bl * deepTint, deepK);
   }
-  if (sunScatter > 0.0) body += tint * sunCol * sunScatter * clamp(vLocalLight.a, 0.0, 1.0);
+  if (sunScatter > 0.0) body += tint * sunCol * sunScatter * sunM;
   vec3 R = reflect(-sunToward, N);
-  float sp = pow(max(dot(R, V), 0.0), glintSize) * glint * (0.35 + 0.65 * clamp(vLocalLight.a, 0.0, 1.0));
+  float sp = pow(max(dot(R, V), 0.0), glintSize) * glint * sunM;
   float wave = 1.0 + lowCost * clamp((N.x + N.z) * 1.5, -0.25, 0.25);
   vec3 prem = refl * F + body * wave * bodyA + sunCol * sp;
   float a = F + bodyA;
@@ -201,7 +202,7 @@ export function extractChunkWater(world, L) {
   return byLevel;
 }
 
-export function createV1WaterSystem(renderer, scene, preset, light, size, fog) {
+export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v1Sun = null) {
   const group = new THREE.Group();
   scene.add(group);
   let curWater = preset, curLight = light, viewSize = [size.x, size.y];
@@ -243,7 +244,8 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog) {
         tint: { value: lin(curWater.tint) },
         deepTint: { value: lin(curWater.deepTint) },
         sunCol: { value: lin(curLight.sunColor).multiplyScalar(curLight.sunStrength * 0.55) },
-        sunToward: { value: SUN_DIR.clone().negate() },
+        sunToward: { value: (v1Sun ? v1Sun.dir : WORKBENCH_SUN_DIR).clone().negate() },
+        ...(v1Sun ? v1Sun.uniforms : {}),
         rStyle: { value: rStyleOf(curWater.rippleStyle) },
         absorb: { value: curWater.absorption },
         tintWeight: { value: curWater.tintWeight },
@@ -419,12 +421,15 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog) {
     group.visible = false;
     const prevT = renderer.getRenderTarget();
     const prevClip = renderer.clippingPlanes;
+    const prevShadow = renderer.shadowMap.needsUpdate;
+    renderer.shadowMap.needsUpdate = false;
     renderer.clippingPlanes = [p.clipPlane];
     renderer.setRenderTarget(p.rt);
     renderer.clear();
     withoutRoomFog(fog, () => renderer.render(scene, virt));
     renderer.setRenderTarget(prevT);
     renderer.clippingPlanes = prevClip;
+    renderer.shadowMap.needsUpdate = prevShadow;
     group.visible = prevVis;
   }
 

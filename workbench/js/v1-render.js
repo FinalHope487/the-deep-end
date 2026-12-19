@@ -9,6 +9,7 @@ import { CAUSTIC_MEAN } from './kit/caustics.js';
 import { fillDefaults, checkPreset } from './params.js';
 import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
+import { createV1SunSystem } from './v1-sun.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
 import { CHUNK, FLOOR, SHALLOW, LEVEL_H } from '/v1js/tiles.js';
@@ -17,7 +18,7 @@ import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
 import { ItemSet } from '/v1js/items.js';
 import { JUMP_TARGETS } from '/v1js/jump.js';
-import { makeRippleTexture, makeBeamTexture, makeGlowTexture, makeSignAtlas } from '/v1js/textures.js';
+import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/textures.js';
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
 import { MEGA_FOG } from '/v1js/mega.js';
@@ -216,7 +217,7 @@ function makeSignMaterial(atlas, fog) {
   return mat;
 }
 
-function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime) {
+function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime, v1Sun) {
   const tile = createTileMaterial(matP, true);
   tile.defines.TILE_VAR = '';
   const causticUniforms = {
@@ -268,10 +269,11 @@ if (vWetD > -0.35 && uV1CausAmt > 0.001) {
 }
 reflectedLight.indirectDiffuse += indLit;`);
     Object.assign(sh.uniforms, causticUniforms);
+    if (v1Sun) v1Sun.patchTileShader(sh, THREE.ShaderChunk.lights_fragment_begin);
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
     patchGrout(sh, matP.bump);
   };
-  tile.customProgramCacheKey = () => `v1r-tile|bump:${matP.bump.toFixed(2)}|fog:${fog ? fog.mode : 'none'}`;
+  tile.customProgramCacheKey = () => `v1r-tile|bump:${matP.bump.toFixed(2)}|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}`;
   return tile;
 }
 
@@ -302,11 +304,12 @@ function toyGeometry(kind, color) {
 
 // Streaming chunk manager for v1-render: uses v1 chunkmesh geometry adapted to workbench PBR tiles + planar water.
 class V1RenderChunkManager {
-  constructor(scene, mats, ctxFn, waterSys, getFinishes, getLight) {
+  constructor(scene, mats, ctxFn, waterSys, v1Sun, getFinishes, getLight) {
     this.scene = scene;
     this.mats = mats;
     this.ctxFn = ctxFn;
     this.waterSys = waterSys;
+    this.v1Sun = v1Sun;
     this.getFinishes = getFinishes;
     this.getLight = getLight;
     this.loaded = new Map();
@@ -333,6 +336,7 @@ class V1RenderChunkManager {
   dispose(c) {
     this.scene.remove(c.group);
     this.waterSys.removeChunk(`${c.cx},${c.cz}`);
+    this.v1Sun.markDirty();
     for (const m of c.group.children) if (!m.userData.shared) m.geometry.dispose();
   }
 
@@ -397,7 +401,7 @@ class V1RenderChunkManager {
 
   start(cx, cz, keepCeil, replace) {
     const L = this.world.layout(cx, cz);
-    const ctx = { ...this.ctxFn(cx, cz, L), rich: true };
+    const ctx = { ...this.ctxFn(cx, cz, L), rich: true, sunExternal: true };
     if (keepCeil !== undefined) ctx.ceil = keepCeil;
     this.job = { cx, cz, L, ctx, replace, steps: buildChunkSteps(this.world, L, ctx) };
   }
@@ -423,6 +427,8 @@ class V1RenderChunkManager {
       adaptStaticGeometry(geo.static, L, this.getFinishes(), this.getLight());
       const m = new THREE.Mesh(geo.static, this.mats.static);
       m.receiveShadow = true;
+      m.castShadow = true;
+      m.customDepthMaterial = this.v1Sun.depthMat;
       group.add(m);
     }
     if (geo.lamps) group.add(new THREE.Mesh(geo.lamps, this.mats.lamp));
@@ -433,7 +439,6 @@ class V1RenderChunkManager {
     }
     if (geo.abyss) group.add(new THREE.Mesh(geo.abyss, this.mats.abyss));
     if (geo.water) { const m = new THREE.Mesh(geo.water, this.mats.wetOverlay); m.renderOrder = 2; group.add(m); }
-    if (geo.sun) { const m = new THREE.Mesh(geo.sun, this.mats.sun); m.renderOrder = 6; group.add(m); }
     for (const m of group.children) m.matrixAutoUpdate = false;
     const toys = geo.floaters.map((f) => {
       const tk = f.kind + f.color;
@@ -449,17 +454,14 @@ class V1RenderChunkManager {
     const vis = replace ? replace.group.visible : floorVisible(L.lv, this.playerLv);
     group.visible = vis;
     this.waterSys.setChunk(k, this.world, L);
+    this.v1Sun.markDirty();
 
-    // Collect world-space light anchor points for nearby dynamic point lights.
+    // Collect world-space light anchor points for nearby indoor lamps only (sun comes from v1Sun).
     const lampAnchors = [];
     for (const l of L.lamps) {
       const lx = L.ox + l.x + l.w / 2, lz = L.oz + l.z + l.d / 2;
       const ly = (l.y !== undefined ? l.y : (ctx.ceil + L.baseY) - 0.15);
       lampAnchors.push({ x: lx, y: ly, z: lz, k: l.k });
-    }
-    for (const s of L.suns) {
-      if (s.own === false) continue;
-      lampAnchors.push({ x: s.wx, y: (ctx.ceil + L.baseY) - 0.25, z: s.wz, k: 1 });
     }
 
     this.loaded.set(k, {
@@ -656,11 +658,10 @@ export async function bootV1Render(q, wb, fail) {
     const fog = createRoomFog({ color: [0.76, 0.84, 0.86], near: 12, far: 54, strength: 0.9, mode: 'radial' });
     scene.background = new THREE.Color().setRGB(0.76, 0.84, 0.86, THREE.SRGBColorSpace);
 
-    // Workbench lighting: Hemisphere + soft directional sun + dynamic pool of local PointLights.
+    // Workbench lighting: Hemisphere + unified shadowed sun (v1-sun.js) + dynamic pool of local indoor PointLights.
     const hemi = new THREE.HemisphereLight(0xeef6ff, 0x5c727d, 0.2 * look.light.skyStrength);
-    const dirLight = new THREE.DirectionalLight(0xfffaf0, 0.22 * Math.min(2.2, look.light.sunStrength));
-    dirLight.position.set(18, 42, 22);
-    scene.add(hemi, dirLight);
+    scene.add(hemi);
+    const v1Sun = createV1SunSystem(renderer, scene, look.light);
 
     const pointLights = [];
     for (let i = 0; i < POINT_POOL; i++) {
@@ -676,11 +677,10 @@ export async function bootV1Render(q, wb, fail) {
 
     const signAtlas = makeSignAtlas();
     const mats = {
-      static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime),
+      static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun),
       lamp: new THREE.MeshBasicMaterial({ map: signAtlas, vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       sign: makeSignMaterial(signAtlas, fog),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
-      sun: new THREE.MeshBasicMaterial({ map: makeBeamTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, opacity: 0.55 }),
       prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }),
       abyss: new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }),
     };
@@ -688,7 +688,7 @@ export async function bootV1Render(q, wb, fail) {
     // Instantiate latest v1 World with opt-in clean terrain & regular pillars (default v1 untouched).
     const world = new World(seed, { cleanTerrain: true, noScatterPillars: true });
     const player = new Player();
-    const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog);
+    const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog, v1Sun);
     const finish = createFinish(renderer);
     const items = new ItemSet(scene, glowTex);
 
@@ -741,7 +741,7 @@ export async function bootV1Render(q, wb, fail) {
       return { ceil, T: state.T, guide: near ? { x: tgt.x, z: tgt.z, zone: tgt.zone, color: [c.r, c.g, c.b] } : null };
     };
 
-    const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, () => finishes, () => look.light);
+    const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, v1Sun, () => finishes, () => look.light);
     chunks.setWorld(world);
 
     const canStand = (x, z, h) => player.canStand(world, x, z, h);
@@ -980,11 +980,10 @@ export async function bootV1Render(q, wb, fail) {
       const t0 = performance.now();
       setTone(look.light);
       hemi.intensity = 0.2 * look.light.skyStrength;
-      dirLight.intensity = 0.22 * Math.min(2.2, look.light.sunStrength);
-      dirLight.color.setRGB(...look.light.sunColor, THREE.SRGBColorSpace);
+      v1Sun.applyPreset(look.light);
       if (kinds.has('material') || kinds.has('light')) {
         finishes = resolveV1Finishes(look.material);
-        const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime);
+        const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun);
         for (const c of chunks.loaded.values()) {
           for (const m of c.group.children) if (m.material === mats.static) m.material = nextStatic;
         }
@@ -1030,6 +1029,7 @@ export async function bootV1Render(q, wb, fail) {
       syncCamera();
       updateAtmosphere(dt);
       updatePointLights();
+      v1Sun.sync(chunks.loaded.values(), lv, player.x, player.y, player.z);
       causticTime.value = simTime;
       waterSys.setTime(simTime);
       waterSys.renderReflections(camera);
@@ -1073,6 +1073,7 @@ export async function bootV1Render(q, wb, fail) {
         inWater: player.inWater,
         chunks: chunks.count,
         water: waterSys.stats(),
+        sun: v1Sun.info(),
         visited: [...state.visited],
         found: state.found.size,
         zones: world.zones.map((z) => ({ index: z.index, name: ZONE_NAMES[z.index], x: z.x, z: z.z, level: z.level })),
