@@ -31,7 +31,7 @@
 - **如何替換區域房型**：因 `workbench/js/join-rooms.js` 在主頁面與 `workbench/js/bake-worker.js` 中都只依房間 ID 內的 `seed` 呼叫預設 `createJourneyGen(seed)` 重建房間，**跨視窗與背景烘焙都會讀取共用註冊表 `JOURNEY_ZONE_BUILDERS`**。後續單換任一區風格時，直接修改 `workbench/js/journey-gen.js` 中 `JOURNEY_ZONE_BUILDERS` 的對應條目即可，不須重寫主線規劃或串流層。
 - **主線房距調整**：現為固定 MAINLINE_SEQUENCE，未來可在規劃前按各段增減過渡房，距離參數需與種子一起進房間 ID、快取與背景烘焙，非現有功能。
 - **植入既有 `trials` 房型須對齊的四項契約**：
-  1. **`floorStep` 差異（`0.25` vs `0.75`）**：`trials/weave.js`、`trials/shore.js`、`trials/court.js` 採 `floorStep: 0.25`；四區世界為讓 1F／2F／B1 門洞直接以 `floor` 網格數字對接而採 `floorStep: 0.75`（`joinRooms` 要求同視窗一致）。植入時可把細階與淺池轉為絕對高度的 `platform`／`stairs`，或統一換算基準高程。
+  1. **地板高度**　`floorStep` 在立體試走（`weave.js`、`weave-v2.js`）是 0.25 m，在池岸（`shore.js`）與池庭（`court.js`）是 0.30 m，在四區世界是 0.75 m。`joinRooms` 要求同一視窗使用相同單位。接入時先換算地板高程，細階與淺池可用 `platform` 和 `stairs` 指定絕對高度。
   2. **共用屬性**：同視窗內房間須共享 `unit: 1`、`ceiling: 9.5`、`floorStep: 0.75`、`fog`（關閉）與 `sun: [0.32, -1, 0.28]`。
   3. **門位與接口（`port`）**：依規劃器傳入的 `ports` 在指定外牆開出寬 `3` 格、高 `2.6 m` 的乾岸門洞，保持門洞及內側 2 格平地無水且通過 `portsMatch`。
   4. **高程與多層樓板**：對齊 1F 門洞 `'5'`（`3.75 m`）、2F 門洞 `'9'`（`6.75 m`）、B1 門洞 `'2'`（`1.50 m`）；若植入含執行期 `room.decks` 的 `weave-v2` 房型，另須於 `workbench/js/join-rooms.js` 補做 `decks` 座標平移與合併。
