@@ -182,12 +182,16 @@ export function extractChunkWater(world, L, regionWater = null) {
   };
   const tintRGB = regionWater?.tint || null;
   const deepRGB = regionWater?.deepTint || null;
+  const lampScale = typeof regionWater?.lampScale === 'number' ? regionWater.lampScale : 1;
+  const cellAmb = typeof regionWater?.ambientFloor === 'number' ? regionWater.ambientFloor : null;
+  const cellSky = typeof regionWater?.skyStrength === 'number' ? regionWater.skyStrength : null;
+  const hasOuter = L.suns.length > 0;
   const byLevel = new Map();
   const pushCell = (level, x, z, depth, luma, sun, abyss) => {
     const key = Math.round(level * 100);
     let bucket = byLevel.get(key);
     if (!bucket) { bucket = { key, level, cells: [] }; byLevel.set(key, bucket); }
-    bucket.cells.push({ x, z, depth, luma, sun, abyss, tint: tintRGB, deepTint: deepRGB });
+    bucket.cells.push({ x, z, depth, luma, sun, abyss, tint: tintRGB, deepTint: deepRGB, lampScale, cellAmb, cellSky, hasOuter });
   };
   const zoneMult = L.zone === 3 ? 0.55 : L.zone === 2 ? 0.85 : L.cold ? 0.58 : 1.0;
   for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
@@ -325,7 +329,9 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
       if (!grouped.has(k)) { disposePlane(p); planes.delete(k); }
     }
     const skyBase = lin(curLight.skyHorizon).lerp(lin(curLight.skyTop), curWater.skyMix);
-    const skyMul = 0.34 * curLight.skyStrength + curLight.ambientFloor;
+    const bounceMul = Math.max(0, Math.min(4, curLight.bounceGain ?? 1));
+    const ambFloor = Math.max(0, curLight.ambientFloor ?? 0);
+    const skyMul = 0.34 * Math.max(0, curLight.skyStrength ?? 0);
 
     for (const [k, g] of grouped) {
       let p = planes.get(k);
@@ -355,9 +361,15 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
       };
       for (let i = 0; i < n; i++) {
         const c = g.cells[i], x0 = c.x, z0 = c.z, x1 = x0 + 1, z1 = z0 + 1;
-        const lr = c.abyss ? 0.02 : skyBase.x * skyMul * c.luma;
-        const lg = c.abyss ? 0.04 : skyBase.y * skyMul * c.luma;
-        const lb = c.abyss ? 0.07 : skyBase.z * skyMul * c.luma;
+        const lampOn = Math.max(0, c.lampScale ?? 1) * bounceMul;
+        const effSky = c.cellSky !== null && c.cellSky !== undefined ? 0.34 * Math.max(0, c.cellSky) : skyMul;
+        const effAmb = c.cellAmb !== null && c.cellAmb !== undefined ? Math.max(0, c.cellAmb) : ambFloor;
+        const outerMul = c.hasOuter ? effSky : 0;
+        const lightTerm = outerMul * 0.65 + lampOn * 0.34 + effAmb;
+        const abyssLit = Math.min(1, lampOn + (c.hasOuter ? effSky * 2 : 0) + effAmb * 10);
+        const lr = c.abyss ? 0.02 * abyssLit : skyBase.x * lightTerm * c.luma;
+        const lg = c.abyss ? 0.04 * abyssLit : skyBase.y * lightTerm * c.luma;
+        const lb = c.abyss ? 0.07 * abyssLit : skyBase.z * lightTerm * c.luma;
         const ct = c.tint ? lin(c.tint) : baseTint;
         const cd = c.deepTint ? lin(c.deepTint) : baseDeep;
         addVert(x0, z0, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
@@ -490,7 +502,12 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
       }
     },
     update(waterP, lightP) {
-      const lightChanged = curLight !== lightP || curLight.skyStrength !== lightP.skyStrength || curLight.ambientFloor !== lightP.ambientFloor;
+      const lightChanged = curLight !== lightP
+        || curLight.skyStrength !== lightP.skyStrength
+        || curLight.ambientFloor !== lightP.ambientFloor
+        || curLight.bounceGain !== lightP.bounceGain
+        || curLight.lampGain !== lightP.lampGain
+        || curLight.sunStrength !== lightP.sunStrength;
       curWater = waterP;
       curLight = lightP;
       for (const p of planes.values()) {

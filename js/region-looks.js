@@ -20,6 +20,11 @@ export const REGION_KEYS = Object.freeze([
   'waterDeepColor',
   'lampGain',
   'lampColor',
+  'ambientFloor',
+  'skyStrength',
+  'ceilMin',
+  'ceilMax',
+  'ceilStepFreq',
 ]);
 
 const VALID_SCOPES = new Set(REGION_SCOPES.map((s) => s.id));
@@ -56,6 +61,14 @@ export function sanitizeOverrides(raw) {
       if (!VALID_KEYS.has(k)) continue;
       if (k === 'lampGain') {
         if (typeof v === 'number' && Number.isFinite(v)) clean[k] = clamp(v, 0, 3);
+      } else if (k === 'ambientFloor') {
+        if (typeof v === 'number' && Number.isFinite(v)) clean[k] = clamp(v, 0, 0.2);
+      } else if (k === 'skyStrength') {
+        if (typeof v === 'number' && Number.isFinite(v)) clean[k] = clamp(v, 0, 3);
+      } else if (k === 'ceilMin' || k === 'ceilMax') {
+        if (typeof v === 'number' && Number.isFinite(v)) clean[k] = Math.round(clamp(v, 2.0, 14.0) * 20) / 20;
+      } else if (k === 'ceilStepFreq') {
+        if (typeof v === 'number' && Number.isFinite(v)) clean[k] = Math.round(clamp(v, 0, 100));
       } else if (isRGB(v)) {
         clean[k] = v.map((n) => Math.round(clamp(n, 0, 1) * 1000) / 1000);
       }
@@ -91,6 +104,7 @@ export function resolveRegionLook(overrides, scopeOrChunk, baseLook) {
   const baseLight = baseLook.light;
   const hasArch = chain.some((l) => l.archColor !== undefined);
   const archColor = pick('archColor', baseMat.wall);
+  const defaultCeil = primary === 'b1' ? [2.2, 3.0] : primary === 'z2' ? [2.4, 3.2] : [3.0, 8.0];
 
   return {
     scope: primary,
@@ -104,5 +118,28 @@ export function resolveRegionLook(overrides, scopeOrChunk, baseLook) {
     lampGain: pick('lampGain', baseLight.lampGain),
     lampColor: pick('lampColor', [1, 1, 1]),
     hasLampColor: chain.some((l) => l.lampColor !== undefined),
+    ambientFloor: pick('ambientFloor', baseLight.ambientFloor ?? 0),
+    skyStrength: pick('skyStrength', baseLight.skyStrength ?? 1),
+    ceilMin: pick('ceilMin', defaultCeil[0]),
+    ceilMax: pick('ceilMax', defaultCeil[1]),
+    ceilStepFreq: pick('ceilStepFreq', 100),
   };
+}
+
+// Validate merged ceiling bounds for every scope; returns array of { scope, label, reason }.
+export function validateCeilOverrides(overrides, baseLook) {
+  const MIN_CLEARANCE = { b1: 2.2, z2: 2.4, normal: 2.4, z0: 3.0, z1: 4.2, z3: 3.0 };
+  const issues = [];
+  for (const s of REGION_SCOPES) {
+    const r = resolveRegionLook(overrides, s.id, baseLook);
+    if (r.ceilMin > r.ceilMax + 1e-6) {
+      issues.push({ scope: s.id, label: s.label, reason: `最低高度 (${r.ceilMin} m) 高於最高高度 (${r.ceilMax} m)` });
+      continue;
+    }
+    const minReq = MIN_CLEARANCE[s.id];
+    if (minReq !== undefined && r.ceilMax + 1e-6 < minReq) {
+      issues.push({ scope: s.id, label: s.label, reason: `最高高度 (${r.ceilMax} m) 低於必要淨高 (${minReq} m)` });
+    }
+  }
+  return issues;
 }

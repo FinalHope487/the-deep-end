@@ -289,10 +289,19 @@ function shiftLevel(L, b) {
 }
 
 export class World {
-  // opts: optional { cleanTerrain, noScatterPillars } forwarded to continuous regions (default off = original v1)
+  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, poolFreq, poolShare, ceilNormal, ceilB1, ceilZones } forwarded to continuous regions (default off = original v1)
   constructor(seed, opts = null) {
     this.seed = seed >>> 0;
-    this.opts = opts ? { cleanTerrain: Boolean(opts.cleanTerrain), noScatterPillars: Boolean(opts.noScatterPillars) } : { cleanTerrain: false, noScatterPillars: false };
+    this.opts = opts ? {
+      cleanTerrain: Boolean(opts.cleanTerrain),
+      noScatterPillars: Boolean(opts.noScatterPillars),
+      noShortWalls: Boolean(opts.noShortWalls),
+      poolFreq: typeof opts.poolFreq === 'number' && Number.isFinite(opts.poolFreq) ? opts.poolFreq : undefined,
+      poolShare: typeof opts.poolShare === 'number' && Number.isFinite(opts.poolShare) ? opts.poolShare : undefined,
+      ceilNormal: opts.ceilNormal || undefined,
+      ceilB1: opts.ceilB1 || undefined,
+      ceilZones: opts.ceilZones || undefined,
+    } : { cleanTerrain: false, noScatterPillars: false, noShortWalls: false, poolFreq: undefined, poolShare: undefined, ceilNormal: undefined, ceilB1: undefined, ceilZones: undefined };
     this.cache = new Map();
     this.rooms = new Map();      // chunk → its room grid before the edges are cut, and its ceiling variation
     this.doors = new Map();      // doorway → where it sits along the edge and the passage cut on each side (null: the middle)
@@ -303,8 +312,8 @@ export class World {
     this.zones = zones;
     this.exit = exit;
     this.lm = new LevelMap(this.seed, zones, exit);
-    this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', this.opts);
-    this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1', this.opts);
+    this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', this.opts.ceilNormal ? { ...this.opts, ceilSpec: this.opts.ceilNormal } : this.opts);
+    this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1', this.opts.ceilB1 ? { ...this.opts, ceilSpec: this.opts.ceilB1 } : this.opts);
     this.regionChunks = new Map();
     this.items = [];
     for (const z of zones) this.items.push(...this.zoneItems(z));
@@ -574,7 +583,17 @@ export class World {
       sx = qx * 16; sz = qz * 16;
       gox = big.cx0 * CHUNK; goz = big.cz0 * CHUNK;
       L.kind = zone ? 'zone' : 'mega';
-      if (zone) { L.zone = zone.index; L.ceilFixed = ZONE_CEIL[zone.index]; }
+      if (zone) {
+        L.zone = zone.index;
+        const baseCeil = ZONE_CEIL[zone.index];
+        const zSpec = this.opts.ceilZones?.[`z${zone.index}`];
+        if (zSpec) {
+          const lo = Math.min(zSpec.min, zSpec.max), hi = Math.max(zSpec.min, zSpec.max);
+          L.ceilFixed = Math.round(Math.max(lo, Math.min(hi, baseCeil)) * 20) / 20;
+        } else {
+          L.ceilFixed = baseCeil;
+        }
+      }
       else {
         L.ceilFixed = MEGA_CEIL;
         L.mega = { ...src.mega, cx: gox + C_MID, cz: goz + C_MID, rect: [gox + 6, goz + 6, gox + 27, goz + 27], poolR: 10.5 };

@@ -17,6 +17,9 @@ const WIN_GATHER_DIST = 40;
 export const SUN_MASK_GLSL = /* glsl */`
 uniform vec3 uSunDir;
 uniform float uSunExact;
+uniform float uSunStrength;
+uniform float uSkyStrength;
+uniform vec3 uSkyColor;
 uniform int uSkyCount;
 uniform vec4 uSkyRect[${MAX_SUN_SKY}];
 uniform float uSkyTop[${MAX_SUN_SKY}];
@@ -70,6 +73,36 @@ float v1SunMask(vec3 p) {
   }
   return m;
 }
+
+// Local ambient sky bounce reaching only near real skylight/window openings (zero inside sealed rooms).
+// Per-surface region skyStrength is multiplied in the tile shader (vSkyScale), so regions never jump together.
+float v1OuterSkyAmount(vec3 p) {
+  if (uSkyCount == 0 && uWinCount == 0) return 0.0;
+  float s = 0.0;
+  for (int i = 0; i < ${MAX_SUN_SKY}; i++) {
+    if (i >= uSkyCount) break;
+    float topY = uSkyTop[i];
+    if (p.y > topY + 0.15 || p.y < uSkyBase[i] - 3.5) continue;
+    vec4 r = uSkyRect[i];
+    vec2 c = 0.5 * (r.xy + r.zw);
+    vec2 he = 0.5 * (r.zw - r.xy);
+    vec2 dxy = max(abs(p.xz - c) - he, vec2(0.0));
+    float d = length(vec3(dxy.x, max(0.0, topY - p.y) * 0.45, dxy.y));
+    float att = pow(clamp(1.0 - d / 14.0, 0.0, 1.0), 1.7);
+    s = max(s, att * 0.22);
+  }
+  for (int i = 0; i < ${MAX_SUN_WIN}; i++) {
+    if (i >= uWinCount) break;
+    vec3 wc = uWinCenter[i].xyz;
+    vec3 wn = vec3(uWinNorm[i].x, 0.0, uWinNorm[i].y);
+    vec3 rel = p - wc;
+    if (abs(rel.y) > 3.6 || dot(rel, wn) < -0.25) continue;
+    float d = length(rel);
+    float att = pow(clamp(1.0 - d / 13.0, 0.0, 1.0), 1.8);
+    s = max(s, att * 0.2);
+  }
+  return s;
+}
 `;
 
 export function createV1SunSystem(renderer, scene, lightPreset) {
@@ -99,9 +132,14 @@ export function createV1SunSystem(renderer, scene, lightPreset) {
   const lRight = new THREE.Vector3().crossVectors(worldUp, toSun).normalize();
   const lUp = new THREE.Vector3().crossVectors(toSun, lRight).normalize();
 
+  const skyAvg = new THREE.Color().setRGB(...lightPreset.skyHorizon, THREE.SRGBColorSpace)
+    .lerp(new THREE.Color().setRGB(...lightPreset.skyTop, THREE.SRGBColorSpace), 0.35);
   const uniforms = {
     uSunDir: { value: WORKBENCH_SUN_DIR.clone() },
     uSunExact: { value: lightPreset.sunEdges === 'exact' ? 1 : 0 },
+    uSunStrength: { value: lightPreset.sunStrength },
+    uSkyStrength: { value: lightPreset.skyStrength },
+    uSkyColor: { value: new THREE.Vector3(skyAvg.r, skyAvg.g, skyAvg.b) },
     uSkyCount: { value: 0 },
     uSkyRect: { value: Array.from({ length: MAX_SUN_SKY }, () => new THREE.Vector4()) },
     uSkyTop: { value: new Float32Array(MAX_SUN_SKY) },
@@ -236,6 +274,7 @@ uniform vec3 uWinCutMax[${MAX_SUN_WIN}];`)
     uniforms,
     dir: WORKBENCH_SUN_DIR,
     markDirty() { dirty = true; },
+    hasOpenings() { return uniforms.uSkyCount.value > 0 || uniforms.uWinCount.value > 0; },
     applyPreset(nextLight) {
       const sizeChanged = nextLight.shadowMapSize !== curLight.shadowMapSize;
       curLight = nextLight;
@@ -244,6 +283,11 @@ uniform vec3 uWinCutMax[${MAX_SUN_WIN}];`)
       dirLight.castShadow = nextLight.sunStrength > 0.001;
       sh.radius = nextLight.shadowSoftness;
       uniforms.uSunExact.value = nextLight.sunEdges === 'exact' ? 1 : 0;
+      uniforms.uSunStrength.value = nextLight.sunStrength;
+      uniforms.uSkyStrength.value = nextLight.skyStrength;
+      const nextSky = new THREE.Color().setRGB(...nextLight.skyHorizon, THREE.SRGBColorSpace)
+        .lerp(new THREE.Color().setRGB(...nextLight.skyTop, THREE.SRGBColorSpace), 0.35);
+      uniforms.uSkyColor.value.set(nextSky.r, nextSky.g, nextSky.b);
       if (sizeChanged) {
         sh.mapSize.set(nextLight.shadowMapSize, nextLight.shadowMapSize);
         if (sh.map) { sh.map.dispose(); sh.map = null; }

@@ -20,6 +20,15 @@ const CSS = `
 #wbp-reg .reg-bar { display: flex; gap: 6px; margin-top: 8px; }
 #wbp-reg .reg-bar button { flex: 1; min-height: 30px; }
 #wbp-reg .reg-msg { font-size: 11px; color: #95e4df; margin-top: 4px; min-height: 14px; }
+#wbp-gen { margin: 8px 0; border: 1px solid #f0c97566; border-radius: 6px; padding: 6px 8px; background: #221d14cc; }
+#wbp-gen summary { font-weight: bold; color: #f6d58a; cursor: pointer; padding: 4px 0; }
+#wbp-gen .gen-row { display: grid; grid-template-columns: 1fr 1.25fr auto; gap: 6px; align-items: center; min-height: 30px; margin: 2px 0; font-size: 12px; }
+#wbp-gen .gen-row input[type=range] { width: 100%; min-width: 0; }
+#wbp-gen .gen-val { width: 42px; text-align: right; font: 11px monospace; color: #f6d58a; }
+#wbp-gen .gen-chk { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 3px 0; cursor: pointer; }
+#wbp-gen .gen-note { font-size: 11px; color: #ccc; margin: 4px 0; line-height: 1.35; }
+#wbp-gen .gen-btn { width: 100%; min-height: 30px; margin-top: 6px; }
+#wbp-gen .gen-sub { font-size: 11px; color: #95e4df; margin-top: 6px; font-weight: bold; }
 `;
 
 export function mountRegionPanel(container, { overrides, getBaseLook, onChange, onSave }) {
@@ -83,15 +92,16 @@ export function mountRegionPanel(container, { overrides, getBaseLook, onChange, 
     return row;
   }
 
-  function makeGainRow(key, label) {
+  function makeGainRow(key, label, { min = 0, max = 3, step = 0.05, fmt = (n) => n.toFixed(2), onInputHint = null } = {}) {
     const lab = el('span', { className: 'reg-lab', textContent: label });
-    const rng = el('input', { type: 'range', min: '0', max: '3', step: '0.05', 'aria-label': label });
+    const rng = el('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': label });
     const val = el('span', { className: 'reg-val' });
     const rst = el('button', { type: 'button', className: 'reg-rst', textContent: '繼承', title: '恢復繼承上層設定' });
     rng.oninput = () => {
       const n = Number(rng.value);
-      val.textContent = n.toFixed(2);
+      val.textContent = fmt(n);
       setKey(key, n);
+      if (onInputHint) say(onInputHint);
     };
     rst.onclick = () => clearKey(key);
     const row = el('div', { className: 'reg-row' }, lab, el('div', { className: 'reg-rng' }, rng, val), rst);
@@ -103,7 +113,7 @@ export function mountRegionPanel(container, { overrides, getBaseLook, onChange, 
       update(resolved, isOwn) {
         const n = resolved[key];
         rng.value = String(n);
-        val.textContent = n.toFixed(2);
+        val.textContent = fmt(n);
         row.classList.toggle('over', isOwn);
         rst.hidden = !isOwn;
       },
@@ -118,6 +128,11 @@ export function mountRegionPanel(container, { overrides, getBaseLook, onChange, 
     makeColorRow('waterDeepColor', '深水染色'),
     makeGainRow('lampGain', '燈光亮度'),
     makeColorRow('lampColor', '燈光色調'),
+    makeGainRow('ambientFloor', '環境光', { min: 0, max: 0.2, step: 0.005, fmt: (n) => n.toFixed(3) }),
+    makeGainRow('skyStrength', '天空光', { min: 0, max: 3, step: 0.05 }),
+    makeGainRow('ceilMin', '天花板最低 (m)', { min: 2.0, max: 12.0, step: 0.2, fmt: (n) => `${n.toFixed(1)}m`, onInputHint: '請按「套用並以原種子重載」生效' }),
+    makeGainRow('ceilMax', '天花板最高 (m)', { min: 2.0, max: 12.0, step: 0.2, fmt: (n) => `${n.toFixed(1)}m`, onInputHint: '請按「套用並以原種子重載」生效' }),
+    makeGainRow('ceilStepFreq', '斷層頻率 (%)', { min: 0, max: 100, step: 5, fmt: (n) => `${Math.round(n)}%`, onInputHint: '請按「套用並以原種子重載」生效' }),
   );
 
   const resetScopeBtn = el('button', { type: 'button', textContent: '整區重設' });
@@ -152,4 +167,99 @@ export function mountRegionPanel(container, { overrides, getBaseLook, onChange, 
   refresh();
 
   return { refresh, setScope(id) { curScope = id; scopeSel.value = id; refresh(); } };
+}
+
+// World-generation controls (apply + reload with same seed) and live component visibility toggles.
+export function mountWorldGenPanel(container, { genState, visState, wetState, getStats, onApplyReload, onVisChange, onWetChange }) {
+  const box = el('details', { id: 'wbp-gen', open: true });
+  const sum = el('summary', { textContent: '生成設定・元件顯隱' });
+
+  let shortWalls = Boolean(genState.shortWalls);
+  let poolFreqPct = Number(genState.poolFreqPct ?? 60);
+  let poolSharePct = Number(genState.poolSharePct ?? 65);
+
+  const swChk = el('input', { type: 'checkbox', checked: shortWalls });
+  swChk.onchange = () => { shortWalls = swChk.checked; };
+  const swRow = el('label', { className: 'gen-chk' }, swChk, el('span', { textContent: '生成獨立短牆（dashed / stubs）' }));
+
+  const freqVal = el('span', { className: 'gen-val', textContent: `${poolFreqPct}%` });
+  const freqRng = el('input', { type: 'range', min: '0', max: '100', step: '5', value: String(poolFreqPct), 'aria-label': '泳池生成頻率' });
+  freqRng.oninput = () => { poolFreqPct = Number(freqRng.value); freqVal.textContent = `${poolFreqPct}%`; };
+  const freqRow = el('div', { className: 'gen-row' }, el('span', { textContent: '泳池生成頻率' }), freqRng, freqVal);
+
+  const shareVal = el('span', { className: 'gen-val', textContent: `${poolSharePct}%` });
+  const shareRng = el('input', { type: 'range', min: '0', max: '90', step: '5', value: String(poolSharePct), 'aria-label': '水面占比目標' });
+  shareRng.oninput = () => { poolSharePct = Number(shareRng.value); shareVal.textContent = `${poolSharePct}%`; };
+  const shareRow = el('div', { className: 'gen-row' }, el('span', { textContent: '水面占比目標' }), shareRng, shareVal);
+
+  const statLine = el('div', { className: 'gen-note' });
+  const msg = el('div', { className: 'gen-note', style: 'color:#95e4df' });
+  const updateStats = () => {
+    const s = getStats?.();
+    if (!s) { statLine.textContent = ''; return; }
+    statLine.textContent = `實際：有池區 ${s.poolRegPct}% · 水面占比 ${s.waterPct}% · 轉折 ${s.turnsPer100m}/100m · 短邊 ${s.shortEdgePct}%`;
+  };
+
+  const applyBtn = el('button', { type: 'button', className: 'gen-btn save', textContent: '套用並以原種子重載' });
+  applyBtn.onclick = () => {
+    applyBtn.disabled = true;
+    try {
+      const res = onApplyReload({ shortWalls, poolFreqPct, poolSharePct });
+      if (res && res.ok === false) {
+        msg.style.color = '#ff9c8a';
+        msg.textContent = res.message || '設定衝突，已保留原場景';
+        return;
+      }
+      msg.style.color = '#95e4df';
+      updateStats();
+      msg.textContent = `已以原種子重載（短牆${shortWalls ? '開' : '關'}、頻率 ${poolFreqPct}%、占比 ${poolSharePct}%）`;
+    } catch (e) {
+      msg.style.color = '#ff9c8a';
+      msg.textContent = `重載失敗：${e.message || e}`;
+    } finally {
+      applyBtn.disabled = false;
+    }
+  };
+
+  const floatChk = el('input', { type: 'checkbox', checked: visState.floaters !== false });
+  floatChk.onchange = () => onVisChange('floaters', floatChk.checked);
+  const signChk = el('input', { type: 'checkbox', checked: visState.signs !== false });
+  signChk.onchange = () => onVisChange('signs', signChk.checked);
+  const wetChk = el('input', { type: 'checkbox', checked: wetState.distort !== false });
+  wetChk.onchange = () => onWetChange('distort', wetChk.checked);
+
+  box.append(
+    sum,
+    swRow,
+    freqRow,
+    shareRow,
+    statLine,
+    applyBtn,
+    el('div', { className: 'gen-sub', textContent: '即時元件顯隱（不重建建築網格）' }),
+    el('label', { className: 'gen-chk' }, floatChk, el('span', { textContent: '漂浮物（泳圈／浮板／球）' })),
+    el('label', { className: 'gen-chk' }, signChk, el('span', { textContent: '獨立牆貼／標誌' })),
+    el('div', { className: 'gen-note', textContent: '與燈共用網格的導向牌維持顯示。' }),
+    el('div', { className: 'gen-sub', textContent: '鏡頭沾水' }),
+    el('label', { className: 'gen-chk' }, wetChk, el('span', { textContent: '高畫質折射（取消勾選為低畫質水滴）' })),
+    msg,
+  );
+  container.prepend(box);
+  updateStats();
+
+  return {
+    updateStats,
+    sync(nextGen, nextVis, nextWet) {
+      if (nextGen) {
+        shortWalls = Boolean(nextGen.shortWalls); swChk.checked = shortWalls;
+        poolFreqPct = Number(nextGen.poolFreqPct ?? poolFreqPct); freqRng.value = String(poolFreqPct); freqVal.textContent = `${poolFreqPct}%`;
+        poolSharePct = Number(nextGen.poolSharePct ?? poolSharePct); shareRng.value = String(poolSharePct); shareVal.textContent = `${poolSharePct}%`;
+      }
+      if (nextVis) {
+        if (nextVis.floaters !== undefined) floatChk.checked = Boolean(nextVis.floaters);
+        if (nextVis.signs !== undefined) signChk.checked = Boolean(nextVis.signs);
+      }
+      if (nextWet && nextWet.distort !== undefined) wetChk.checked = Boolean(nextWet.distort);
+      updateStats();
+    },
+  };
 }

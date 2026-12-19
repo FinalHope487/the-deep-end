@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveRegionLook, scopeOfChunk, sanitizeOverrides, hexToRgb, rgbToHex } from '../../js/region-looks.js';
+import { resolveRegionLook, scopeOfChunk, sanitizeOverrides, validateCeilOverrides, hexToRgb, rgbToHex } from '../../js/region-looks.js';
 
 const BASE = {
   material: { wall: [0.9, 0.9, 0.9], floor: [0.85, 0.85, 0.85], ceiling: [0.95, 0.95, 0.95] },
@@ -53,4 +53,21 @@ test('hexToRgb and rgbToHex validate and round-trip colors', () => {
   assert.ok(rgb);
   assert.equal(rgbToHex(rgb), '#33a0cc');
   assert.equal(hexToRgb('not-a-color'), null);
+});
+
+test('explicit 0 overrides for ambientFloor/skyStrength and ceiling validation work per scope', () => {
+  const ov = sanitizeOverrides({
+    global: { ambientFloor: 0.04, skyStrength: 1.0, ceilMin: 3, ceilMax: 7, ceilStepFreq: 50 },
+    b1: { ambientFloor: 0, skyStrength: 0, ceilMin: 2.2, ceilMax: 3.0, ceilStepFreq: 0 },
+    z1: { ceilMin: 6, ceilMax: 5 },
+  });
+  const norm = resolveRegionLook(ov, 'normal', BASE);
+  const b1 = resolveRegionLook(ov, 'b1', BASE);
+  assert.equal(norm.ambientFloor, 0.04);
+  assert.equal(norm.skyStrength, 1.0);
+  assert.equal(b1.ambientFloor, 0);
+  assert.equal(b1.skyStrength, 0);
+  assert.equal(b1.ceilStepFreq, 0);
+  const issues = validateCeilOverrides(ov, BASE);
+  assert.ok(issues.some((i) => i.scope === 'z1'));
 });

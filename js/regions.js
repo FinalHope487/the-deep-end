@@ -56,7 +56,7 @@ const windowBuffers = (N = W * W) => ({
 export class Regions {
   // clear(x, z): world tiles that must stay plain dry floor (see World.keepClear); a sealed room keeps 2 tiles off them
   // flavour 'b1': the basement's generator
-  // opts: optional { cleanTerrain, noScatterPillars } (all default false so default v1 stays bit-identical)
+  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, poolFreq, poolShare } (all default off so default v1 stays bit-identical)
   constructor(seed, tension = () => 0, clear = () => false, flavour = '', opts = null) {
     this.seed = seed >>> 0;
     this.b1 = flavour === 'b1';
@@ -64,6 +64,18 @@ export class Regions {
     this.clear = clear;
     this.cleanTerrain = Boolean(opts?.cleanTerrain);
     this.noScatterPillars = Boolean(opts?.noScatterPillars);
+    this.noShortWalls = Boolean(opts?.noShortWalls);
+    this.poolFreq = typeof opts?.poolFreq === 'number' && Number.isFinite(opts.poolFreq)
+      ? Math.max(0, Math.min(1, opts.poolFreq))
+      : undefined;
+    this.poolShare = typeof opts?.poolShare === 'number' && Number.isFinite(opts.poolShare)
+      ? Math.max(0, Math.min(1, opts.poolShare))
+      : undefined;
+    this.ceilSpec = opts?.ceilSpec && typeof opts.ceilSpec === 'object' ? {
+      min: Number(opts.ceilSpec.min),
+      max: Number(opts.ceilSpec.max),
+      stepFreq: Math.max(0, Math.min(100, Number(opts.ceilSpec.stepFreq ?? 100))),
+    } : null;
     this.blocks = new Map();
     this.owners = new Map();
     this.merged = new Map();
@@ -249,7 +261,18 @@ export class Regions {
       P.up = null; P.part = null;
       P.lamps = { algo: weighted(r, [['scatter', 2], ['dark', 2], ['grid', 1]]) };
     } else {
-      P.water = weighted(r, [['dry', 30], ['ankle', 15], ['pools', 45], ['flooded', 10]]);
+      if (this.poolFreq !== undefined) {
+        // Single rng draw so raising poolFreq monotonically converts non-pool regions to 'pools' without shifting later draws.
+        const u = r();
+        const pf = this.poolFreq;
+        if (u < pf) P.water = 'pools';
+        else {
+          const rest = (u - pf) / Math.max(1e-9, 1 - pf);
+          P.water = rest < 30 / 55 ? 'dry' : rest < 45 / 55 ? 'ankle' : 'flooded';
+        }
+      } else {
+        P.water = weighted(r, [['dry', 30], ['ankle', 15], ['pools', 45], ['flooded', 10]]);
+      }
       P.pillars = this.noScatterPillars
         ? weighted(r, [[null, 60], ['grid', 25], ['rows', 15]])
         : weighted(r, [[null, 45], ['grid', 25], ['rows', 15], ['scatter', 15]]);
@@ -272,6 +295,9 @@ export class Regions {
     if (P.water === 'pools') {
       P.pool = { algo: this.cleanTerrain ? 'rects' : pick(r, ['rects', 'disc', 'blob', 'channel', 'ca', 'ring']) };
       Object.assign(P.pool, shapeParams(r, P, this.cleanTerrain));
+      if (this.cleanTerrain && !this.b1 && this.poolShare !== undefined) {
+        P.pool.rects = buildCleanPoolRects(this, P, this.poolShare);
+      }
     }
     if (P.up) Object.assign(P.up, shapeParams(r, P, this.cleanTerrain));
     if (P.water === 'ankle') P.ankle = 0.2 + r() * 0.2;
@@ -360,6 +386,31 @@ export class Regions {
       this.ceils.set(P.id, c);
     }
     return c;
+  }
+
+  // World-aligned straight-edged ceiling bands (stride >= 16 m) used when cleanTerrain + ceilSpec are active.
+  // Eliminates 4 m Voronoi stair-stepping; stepFreq=0 gives a single flat height, higher values turn straight edges into steps.
+  ceilAtTile(wx, wz, P) {
+    if (!this.ceilSpec) return this.ceilOf(P);
+    const lo = Math.max(this.b1 ? 2.2 : 2.4, Math.min(this.ceilSpec.min, this.ceilSpec.max));
+    const hi = Math.max(lo, this.ceilSpec.max);
+    const safeLo = P && P.up ? Math.min(hi, Math.max(lo, P.up.H + 2.4)) : lo;
+    const base = Math.round(((safeLo + hi) * 0.5) * 20) / 20;
+    const freq = this.ceilSpec.stepFreq / 100;
+    if (freq <= 0 || hi - safeLo < 0.05) return base;
+    // Pick one world-aligned dominant grid axis per large 48 m sector so steps stay long & straight (>= 16 m runs).
+    const BAND = 16;
+    const bi = Math.floor(wx / BAND), bj = Math.floor(wz / BAND);
+    const si = Math.floor(bi / 3), sj = Math.floor(bj / 3);
+    const alongX = (hash2(this.seed, si, sj, 8911) & 1) === 0;
+    const idx = alongX ? bj : bi;
+    // Base tier (0) vs raised/stepped tier (1): each band rolls independently against stepFreq.
+    // A single roll per band means adjacent bands transition monotonically with freq from 0% (flat) to 100%.
+    const u = rh01(this.seed, idx, alongX ? sj : si, 8912);
+    if (u >= freq) return Math.round(safeLo * 20) / 20;
+    const highPick = rh01(this.seed, idx, alongX ? sj : si, 8913);
+    const h = safeLo + (hi - safeLo) * (0.45 + 0.55 * highPick);
+    return Math.round(h * 20) / 20;
   }
 
   // work out one region of chunk (cx, cz)'s window that is not cached yet; false when there is none
@@ -537,8 +588,8 @@ export class Regions {
         cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW);
       }
       // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
-      // and shoreline first; then place whole pillars and whole straight/L short walls with >= 2 m clearance.
-      placeCleanStructures(this.seed, this.b1, this.noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
+      // and shoreline first; then place whole pillars and (unless noShortWalls) whole straight/L short walls with >= 2 m clearance.
+      placeCleanStructures(this.seed, this.b1, this.noScatterPillars, this.noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
     }
     yield;
     // 3. heights: pools step down from their rim, raised floors climb from their edge; both count a region boundary as an
@@ -703,7 +754,7 @@ export class Regions {
     for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
       const i = at(x + MARGIN, z + MARGIN), li = z * CHUNK + x, P = regs.get(ids[i]);
       g.regions.add(ids[i]);
-      g.ceilT[li] = this.ceilOf(P);
+      g.ceilT[li] = this.ceilSpec ? this.ceilAtTile(cx * CHUNK + x, cz * CHUNK + z, P) : this.ceilOf(P);
       g.tiles[li] = tt[i]; g.h[li] = hh[i]; g.form[li] = ff[i]; g.wet[li] = wetA[i];
       if (rrdir[i] >= 0) { g.rdir[li] = rrdir[i]; g.rise[li] = rrise[i]; }
       // cleanTerrain 1F derives rails solely from final shoreline and access ramps (including chunk seams).
@@ -1029,14 +1080,139 @@ const CLEAN_CLEAR = 2;   // minimum free floor gap (tiles) between independent s
 const DENSITY_CELL = 16; // world-coordinate 16x16 m budget cell for sparse halls
 const waterKind = (w) => (w === WATER || w === DEEPW ? 1 : w === ANKLE ? 2 : 0);
 
-// Iteratively remove single-tile water tongues, 1-tile dry/water slits, and 2x2 diagonal checkerboard pinches
-// after region boundaries, keep-clear paths, and sealed rooms are carved out. Synchronous per pass for determinism.
+// Build clean, contiguous, axis-aligned pool rectangles inside region P targeting `poolShare` of its usable open ground.
+// Purely deterministic from P's geometry (no RNG consumption), so raising poolShare monotonically grows the pool
+// without altering region selection, pillars, or lamp patterns. Prioritizes one large unbroken rectangle (4 straight sides)
+// and only attaches a second wide wing (>= 4 m shared edge) in strongly L-shaped regions.
+function buildCleanPoolRects(self, P, poolShare) {
+  if (poolShare <= 0) return [];
+  const bw = P.x1 - P.x0 + 1, bd = P.z1 - P.z0 + 1;
+  if (bw < 6 || bd < 6) return [];
+  const inSealed = (x, z) => P.sealed && x >= P.sealed.x - 1 && z >= P.sealed.z - 1 && x <= P.sealed.x + P.sealed.w && z <= P.sealed.z + P.sealed.d;
+  const usable = (x, z) => self.tileId(x, z) === P.id && !self.clear(x, z) && !inSealed(x, z);
+  const blockSet = new Set();
+  for (const [bx, bz] of P.blocks) blockSet.add(tkey(bx, bz));
+  const hasBlock = (bx, bz) => blockSet.has(tkey(bx, bz));
+
+  // Interior tiles stay at least 1 m inside the region outline so walkways and boundary walls remain clear.
+  const canWet = (x, z) => {
+    if (!usable(x, z)) return false;
+    const bx = Math.floor(x / BLOCK), bz = Math.floor(z / BLOCK);
+    const lx = x - bx * BLOCK, lz = z - bz * BLOCK;
+    if (lx === 0 && !hasBlock(bx - 1, bz)) return false;
+    if (lx === BLOCK - 1 && !hasBlock(bx + 1, bz)) return false;
+    if (lz === 0 && !hasBlock(bx, bz - 1)) return false;
+    if (lz === BLOCK - 1 && !hasBlock(bx, bz + 1)) return false;
+    return true;
+  };
+
+  let totalOpen = 0;
+  for (const [bx, bz] of P.blocks) {
+    for (let z = bz * BLOCK; z < bz * BLOCK + BLOCK; z++) for (let x = bx * BLOCK; x < bx * BLOCK + BLOCK; x++) {
+      if (usable(x, z)) totalOpen++;
+    }
+  }
+  const target = Math.floor(totalOpen * poolShare);
+  if (target < 16) return [];
+
+  const rectClear = (x0, z0, x1, z1) => {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (!canWet(x, z)) return false;
+    return true;
+  };
+
+  // Pick a deterministic 4x4 interior seed rectangle closest to the region centroid.
+  let seedRect = null, bestD = Infinity;
+  for (let z = P.z0; z + 3 <= P.z1; z++) for (let x = P.x0; x + 3 <= P.x1; x++) {
+    const d = Math.hypot(x + 2 - P.cx, z + 2 - P.cz);
+    if (d >= bestD) continue;
+    if (rectClear(x, z, x + 3, z + 3)) { bestD = d; seedRect = [x, z, x + 3, z + 3]; }
+  }
+  if (!seedRect) return [];
+
+  // Expand one unbroken rectangle outward one full side at a time (balances aspect ratio and stays straight).
+  let [x0, z0, x1, z1] = seedRect;
+  let area = 16;
+  const colClear = (x, za, zb) => { for (let z = za; z <= zb; z++) if (!canWet(x, z)) return false; return true; };
+  const rowClear = (z, xa, xb) => { for (let x = xa; x <= xb; x++) if (!canWet(x, z)) return false; return true; };
+  while (area < target) {
+    const w = x1 - x0 + 1, d = z1 - z0 + 1;
+    const opts = [];
+    if (x0 - 1 >= P.x0 && colClear(x0 - 1, z0, z1)) opts.push({ dir: 0, gain: d, aspect: (w + 1) / d });
+    if (x1 + 1 <= P.x1 && colClear(x1 + 1, z0, z1)) opts.push({ dir: 1, gain: d, aspect: (w + 1) / d });
+    if (z0 - 1 >= P.z0 && rowClear(z0 - 1, x0, x1)) opts.push({ dir: 2, gain: w, aspect: (d + 1) / w });
+    if (z1 + 1 <= P.z1 && rowClear(z1 + 1, x0, x1)) opts.push({ dir: 3, gain: w, aspect: (d + 1) / w });
+    if (!opts.length) break;
+    opts.sort((a, b) => a.aspect - b.aspect || a.dir - b.dir);
+    const pick = opts[0];
+    if (area >= target * 0.85 && Math.abs(area + pick.gain - target) > Math.abs(area - target)) break;
+    if (pick.dir === 0) x0--;
+    else if (pick.dir === 1) x1++;
+    else if (pick.dir === 2) z0--;
+    else z1++;
+    area += pick.gain;
+  }
+
+  // If the region is strongly non-rectangular (e.g. L-shaped) and we are still well below target,
+  // attach at most one wide flush wing (>= 4 m wide, sharing a full 4+ m edge with the main rectangle) to keep edges long.
+  const rects = [[x0, z0, x1, z1]];
+  if (area < target * 0.72) {
+    const inMain = (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
+    let bestWing = null, bestArea = 0;
+    const tryWingDir = (side) => {
+      if (side === 0 || side === 1) {
+        // Horizontal wing attached to left/right edge of main rect: keep aligned segments >= 4 m tall.
+        const wx = side === 0 ? x0 - 1 : x1 + 1;
+        const step = side === 0 ? -1 : 1;
+        for (let za = z0; za + 3 <= z1; za++) {
+          let zb = za;
+          while (zb + 1 <= z1 && colClear(wx, za, zb + 1)) zb++;
+          if (zb - za + 1 < 4) continue;
+          let we = wx;
+          while (we + step >= P.x0 && we + step <= P.x1 && colClear(we + step, za, zb) && !inMain(we + step, za)) we += step;
+          const a = (Math.abs(we - wx) + 1) * (zb - za + 1);
+          if (a >= 16 && a > bestArea) {
+            const need = Math.max(4, Math.min(Math.abs(we - wx) + 1, Math.ceil((target - area) / (zb - za + 1))));
+            const ex = wx + step * (need - 1);
+            bestArea = a;
+            bestWing = [Math.min(wx, ex), za, Math.max(wx, ex), zb];
+          }
+          za = zb;
+        }
+      } else {
+        const wz = side === 2 ? z0 - 1 : z1 + 1;
+        const step = side === 2 ? -1 : 1;
+        for (let xa = x0; xa + 3 <= x1; xa++) {
+          let xb = xa;
+          while (xb + 1 <= x1 && rowClear(wz, xa, xb + 1)) xb++;
+          if (xb - xa + 1 < 4) continue;
+          let we = wz;
+          while (we + step >= P.z0 && we + step <= P.z1 && rowClear(we + step, xa, xb) && !inMain(xa, we + step)) we += step;
+          const a = (Math.abs(we - wz) + 1) * (xb - xa + 1);
+          if (a >= 16 && a > bestArea) {
+            const need = Math.max(4, Math.min(Math.abs(we - wz) + 1, Math.ceil((target - area) / (xb - xa + 1))));
+            const ez = wz + step * (need - 1);
+            bestArea = a;
+            bestWing = [xa, Math.min(wz, ez), xb, Math.max(wz, ez)];
+          }
+          xa = xb;
+        }
+      }
+    };
+    for (let s = 0; s < 4; s++) tryWingDir(s);
+    if (bestWing) rects.push(bestWing);
+  }
+  return rects;
+}
+
+// Iteratively remove single-tile water tongues, 1-tile dry/water slits, short protruding bumps/notches (< 4 m),
+// and 2x2 diagonal checkerboard pinches after region boundaries, keep-clear paths, and sealed rooms are carved out.
+// Synchronous per pass for determinism.
 function cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW) {
   const isW = (x, z) => inW(x, z) && (water[at(x, z)] === WATER || water[at(x, z)] === DEEPW);
   const canEditDry = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && water[i] === 0 && regs.get(ids[i]).water !== 'sunk';
   const canEditWet = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && water[i] === WATER && regs.get(ids[i]).water !== 'sunk';
 
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 8; pass++) {
     const toDry = [], toWet = [];
     // 1. Single-tile tongues and 1-tile slits.
     for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
@@ -1053,7 +1229,60 @@ function cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW) {
         if (wCnt >= 3 || sameRegX || sameRegZ) toWet.push(i);
       }
     }
-    // 2. 2x2 diagonal checkerboard water pinches: prefer joining into a wide channel if legal, else drain to separate cleanly.
+    // 2. Short straight-shore bumps / notches (length 1..3 m, depth 1 m) along X and Z runs.
+    const smoothRuns = (alongX, targetWet) => {
+      const uMax = W - 2, vMax = W - 2;
+      for (let v = 1; v <= vMax; v++) {
+        let u = 1;
+        while (u <= uMax) {
+          const i0 = alongX ? at(u, v) : at(v, u);
+          const curW = isW(alongX ? u : v, alongX ? v : u);
+          if (curW !== targetWet) { u++; continue; }
+          const reg0 = ids[i0];
+          let uEnd = u;
+          while (uEnd + 1 <= uMax) {
+            const x2 = alongX ? uEnd + 1 : v, z2 = alongX ? v : uEnd + 1;
+            if (isW(x2, z2) !== targetWet || ids[at(x2, z2)] !== reg0) break;
+            uEnd++;
+          }
+          const len = uEnd - u + 1;
+          if (len <= 3 && u > 1 && uEnd < uMax) {
+            const xL = alongX ? u - 1 : v, zL = alongX ? v : u - 1;
+            const xR = alongX ? uEnd + 1 : v, zR = alongX ? v : uEnd + 1;
+            const flankedByOpp = isW(xL, zL) !== targetWet && isW(xR, zR) !== targetWet;
+            if (flankedByOpp) {
+              // Check one perpendicular side is all opposite (notch/bump sitting on a straight bank).
+              let allPos = true, allNeg = true;
+              for (let k = u; k <= uEnd; k++) {
+                const xP = alongX ? k : v + 1, zP = alongX ? v + 1 : k;
+                const xN = alongX ? k : v - 1, zN = alongX ? v - 1 : k;
+                if (!inW(xP, zP) || isW(xP, zP) === targetWet) allPos = false;
+                if (!inW(xN, zN) || isW(xN, zN) === targetWet) allNeg = false;
+              }
+              if (allPos || allNeg) {
+                let ok = true;
+                const list = [];
+                for (let k = u; k <= uEnd; k++) {
+                  const idx = alongX ? at(k, v) : at(v, k);
+                  if (targetWet ? !canEditWet(idx) : !canEditDry(idx)) { ok = false; break; }
+                  list.push(idx);
+                }
+                if (ok) {
+                  if (targetWet) toDry.push(...list);
+                  else toWet.push(...list);
+                }
+              }
+            }
+          }
+          u = uEnd + 1;
+        }
+      }
+    };
+    smoothRuns(true, false);  // fill narrow dry notches (<= 3 m) inside a straight pool bank
+    smoothRuns(false, false);
+    smoothRuns(true, true);   // trim narrow water bumps (<= 3 m) protruding from a straight pool bank
+    smoothRuns(false, true);
+    // 3. 2x2 diagonal checkerboard water pinches: prefer joining into a wide channel if legal, else drain to separate cleanly.
     for (let z = 1; z < W - 2; z++) for (let x = 1; x < W - 2; x++) {
       const i00 = at(x, z), i10 = at(x + 1, z), i01 = at(x, z + 1), i11 = at(x + 1, z + 1);
       const w00 = isW(x, z), w10 = isW(x + 1, z), w01 = isW(x, z + 1), w11 = isW(x + 1, z + 1);
@@ -1077,7 +1306,7 @@ function cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW) {
 // Plan B placement for cleanTerrain: fixed world-coordinate priority so positive/negative chunk load orders match.
 // Also enforces a sparse 16x16 m density budget shared across ordinary columns, boundary column rows,
 // independent short walls, and pillarpool pairs/triplets so sightlines stay open across halls.
-function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW) {
+function placeCleanStructures(seed, b1, noScatterPillars, noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW) {
   const N = W * W;
   for (let i = 0; i < N; i++) if (tiles[i] === WALL || tiles[i] === BARS) baseWall[i] = 1;
   const clearOfMask = (wx, wz, mask) => {
@@ -1206,8 +1435,8 @@ function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, til
     pillarMask[A.i] = 1;
   }
 
-  // B1 keeps its maze walls (not 1F independent stubs/dashed walls).
-  if (b1) return;
+  // B1 keeps its maze walls (not 1F independent stubs/dashed walls); skip short walls when noShortWalls is on.
+  if (b1 || noShortWalls) return;
 
   // 2. Enumerate whole straight runs ('dashed') and whole straight/L walls ('stubs').
   //    Reject any whole piece if any tile crosses region or dry/wet boundaries, falls inside a closed 16x16 cell,
