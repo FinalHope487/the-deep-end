@@ -49,7 +49,7 @@ const windowBuffers = (N = W * W) => ({
   keep: new Uint8Array(N), fixedH: new Float32Array(N), shut: new Uint8Array(N), dW: new Int16Array(N), dU: new Int16Array(N),
   upSize: new Int32Array(N), tt: new Uint8Array(N), hh: new Float32Array(N), ff: new Uint8Array(N), wetA: new Uint8Array(N),
   pocket: new Uint8Array(N), stamp: new Int32Array(N), q: new Int32Array(N), seen: new Int32Array(N),
-  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N),
+  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N), boundCol: new Uint8Array(N),
 });
 
 export class Regions {
@@ -399,9 +399,9 @@ export class Regions {
   *chunkSteps(cx, cz, B) {
     const clear = this.clear;
     const ox = cx * CHUNK - MARGIN, oz = cz * CHUNK - MARGIN, N = W * W;
-    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask']) B[k].fill(0);
+    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask', 'boundCol']) B[k].fill(0);
     B.hh.fill(0); B.fixedH.fill(NaN); B.upSize.fill(-1);
-    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask } = B;
+    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol } = B;
     const regs = new Map();
     {   // region ids block by block
       const bx0 = Math.floor(ox / BLOCK), bz0 = Math.floor(oz / BLOCK), nb = Math.ceil((ox + W) / BLOCK) - bx0;
@@ -454,7 +454,13 @@ export class Regions {
         if (!closed) continue;
         const along = d < 2 ? wz : wx;
         if (st === 1 && rh01(this.seed, wx, wz, 8311) < 0.18) continue;          // a broken wall: holes here and there
-        if (st === 3) { if (((along % 2) + 2) % 2 === 0) { tiles[i] = WALL; form[i] = FORM_CYL; } continue; }   // a row of columns
+        if (st === 3) {
+          if (((along % 2) + 2) % 2 === 0) {
+            if (this.cleanTerrain && !this.b1) boundCol[i] = 1;
+            else { tiles[i] = WALL; form[i] = FORM_CYL; }
+          }
+          continue;
+        }   // a row of columns
         tiles[i] = WALL; form[i] = 0;
       }
     }
@@ -526,7 +532,7 @@ export class Regions {
       vis.fill(0);
       // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
       // and shoreline first; then place whole pillars and whole straight/L short walls with >= 2 m clearance.
-      placeCleanStructures(this.seed, this.b1, this.noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, at, inW);
+      placeCleanStructures(this.seed, this.b1, this.noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
     }
     yield;
     // 3. heights: pools step down from their rim, raised floors climb from their edge; both count a region boundary as an
@@ -868,10 +874,13 @@ function pillarAt(seed, P, x, z) {
 }
 
 const CLEAN_CLEAR = 2;   // minimum free floor gap (tiles) between independent structures and main walls/doorways
+const DENSITY_CELL = 16; // world-coordinate 16x16 m budget cell for sparse halls
 const waterKind = (w) => (w === WATER || w === DEEPW ? 1 : w === ANKLE ? 2 : 0);
 
 // Plan B placement for cleanTerrain: fixed world-coordinate priority so positive/negative chunk load orders match.
-function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, at, inW) {
+// Also enforces a sparse 16x16 m density budget shared across ordinary columns, boundary column rows,
+// independent short walls, and pillarpool pairs/triplets so sightlines stay open across halls.
+function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW) {
   const N = W * W;
   for (let i = 0; i < N; i++) if (tiles[i] === WALL || tiles[i] === BARS) baseWall[i] = 1;
   const clearOfMask = (wx, wz, mask) => {
@@ -894,18 +903,57 @@ function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, til
     return true;
   };
 
-  // 1. Place columns first as whole single-tile objects; preserve intra-group spacing, enforce 2 m clearance vs
-  //    main walls/boundaries/doorways/sealed rooms and against columns belonging to other regions.
+  // Helper: deterministic sparse budget per world 16x16 cell (non-pillarpool 1F regions).
+  // ~60% of cells stay completely empty; the rest allow at most 2 independent columns and 1 whole short wall.
+  const cellOpen = (ci, cj) => rh01(seed, ci, cj, 8470) >= 0.6;
+  const isPillarPoolCol = (P) => P.arche === 'pillarpool';
+
+  // 1. Collect candidate columns (ordinary, boundary row, and pillarpool pairs/triplets).
   const pilCands = [];
+  const ppGroups = new Set();
   for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
-    const i = at(x, z), P = regs.get(ids[i]);
-    if (!P.pillars || (noScatterPillars && P.pillars.algo === 'scatter')) continue;
-    if (b1 && water[i] === WATER) continue;
-    const wx = ox + x, wz = oz + z;
-    if (!pillarAt(seed, P, wx, wz)) continue;
+    const i = at(x, z), P = regs.get(ids[i]), wx = ox + x, wz = oz + z;
+    if (!b1 && P.arche === 'pillarpool') {
+      // Pillarpool: keep at most one small pair or triplet (spacing 4-5 m) per 16x16 cell.
+      const ci = Math.floor(wx / DENSITY_CELL), cj = Math.floor(wz / DENSITY_CELL);
+      const gk = tkey(ci, cj);
+      if (ppGroups.has(gk)) continue;
+      ppGroups.add(gk);
+      if (rh01(seed, ci, cj, 8471) < 0.45) continue;
+      const h = hash2(seed, ci, cj, 8472);
+      const cnt = (h & 1) ? 3 : 2;
+      const alongX = ((h >> 1) & 1) === 1;
+      const step = 4 + ((h >> 2) & 1);
+      const ox0 = ci * DENSITY_CELL + 3 + ((h >> 4) % Math.max(1, DENSITY_CELL - 6 - (cnt - 1) * step));
+      const oz0 = cj * DENSITY_CELL + 3 + ((h >> 8) % Math.max(1, DENSITY_CELL - 6 - (alongX ? 0 : (cnt - 1) * step)));
+      const members = [];
+      let allOk = true;
+      for (let k = 0; k < cnt; k++) {
+        const px = ox0 + (alongX ? k * step : 0), pz = oz0 + (alongX ? 0 : k * step);
+        const lx = px - ox, lz = pz - oz;
+        if (!inW(lx, lz)) { allOk = false; break; }
+        const pi = at(lx, lz);
+        if (ids[pi] !== P.id || !clearFixed(px, pz)) { allOk = false; break; }
+        members.push({ wx: px, wz: pz, i: pi });
+      }
+      if (!allOk) continue;
+      for (const m of members) pilCands.push({ wx: m.wx, wz: m.wz, i: m.i, region: P.id, round: true, pp: true, pri: hash2(seed, m.wx, m.wz, 8451) });
+      continue;
+    }
+    const wantBound = !b1 && boundCol[i] === 1;
+    const wantOrd = P.pillars && !(noScatterPillars && P.pillars.algo === 'scatter') && !(b1 && water[i] === WATER) && pillarAt(seed, P, wx, wz);
+    if (!wantBound && !wantOrd) continue;
     if (!clearFixed(wx, wz)) continue;
-    pilCands.push({ wx, wz, i, region: P.id, round: Boolean(P.pillars.round), pri: hash2(seed, wx, wz, 8450) });
+    if (!b1 && !isPillarPoolCol(P)) {
+      const ci = Math.floor(wx / DENSITY_CELL), cj = Math.floor(wz / DENSITY_CELL);
+      if (!cellOpen(ci, cj)) continue;
+    }
+    const round = wantBound ? true : Boolean(P.pillars.round);
+    const pri = hash2(seed, wx, wz, wantBound ? 8452 : 8450);
+    pilCands.push({ wx, wz, i, region: P.id, round, pp: false, pri });
   }
+
+  // Filter peer clearance (2 m between different regions) and shared 16x16 cell cap (<= 2 non-pillarpool columns).
   const pilDrop = new Uint8Array(pilCands.length);
   for (let a = 0; a < pilCands.length; a++) {
     const A = pilCands[a];
@@ -916,6 +964,41 @@ function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, til
         const aWins = A.pri > B.pri || (A.pri === B.pri && (A.wx < B.wx || (A.wx === B.wx && A.wz < B.wz)));
         if (aWins) pilDrop[b] = 1; else pilDrop[a] = 1;
       }
+    }
+  }
+  if (!b1) {
+    // Non-cascading sliding density cap over 16x16 cells: keep top 2 columns per cell.
+    const byCell = new Map();
+    for (let a = 0; a < pilCands.length; a++) {
+      const A = pilCands[a];
+      if (pilDrop[a] || A.pp) continue;
+      const ck = tkey(Math.floor(A.wx / DENSITY_CELL), Math.floor(A.wz / DENSITY_CELL));
+      let arr = byCell.get(ck);
+      if (!arr) { arr = []; byCell.set(ck, arr); }
+      arr.push(a);
+    }
+    for (const arr of byCell.values()) {
+      arr.sort((ia, ib) => {
+        const A = pilCands[ia], B = pilCands[ib];
+        return B.pri - A.pri || A.wx - B.wx || A.wz - B.wz;
+      });
+      for (let k = 2; k < arr.length; k++) pilDrop[arr[k]] = 1;
+    }
+    // Sliding 16x16 window (<= 2 non-pillarpool columns within ±8 m).
+    const survivors = [];
+    for (let a = 0; a < pilCands.length; a++) if (!pilDrop[a] && !pilCands[a].pp) survivors.push(a);
+    for (const a of survivors) {
+      const A = pilCands[a];
+      let higher = 0;
+      for (const b of survivors) {
+        if (a === b) continue;
+        const B = pilCands[b];
+        if (Math.abs(A.wx - B.wx) <= 8 && Math.abs(A.wz - B.wz) <= 8) {
+          const bWins = B.pri > A.pri || (B.pri === A.pri && (B.wx < A.wx || (B.wx === A.wx && B.wz < A.wz)));
+          if (bWins) higher++;
+        }
+      }
+      if (higher >= 2) pilDrop[a] = 1;
     }
   }
   for (let a = 0; a < pilCands.length; a++) {
@@ -930,13 +1013,16 @@ function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, til
   if (b1) return;
 
   // 2. Enumerate whole straight runs ('dashed') and whole straight/L walls ('stubs').
-  //    Reject any whole piece if any tile crosses region or dry/wet boundaries, or comes within 2 m of
-  //    main walls/boundaries/doorways/sealed rooms/columns; resolve peer clashes deterministically by priority.
+  //    Reject any whole piece if any tile crosses region or dry/wet boundaries, falls inside a closed 16x16 cell,
+  //    or comes within 2 m of main walls/boundaries/doorways/sealed rooms/columns.
   const partCands = [];
   const x0 = ox, z0 = oz, x1 = ox + W - 1, z1 = oz + W - 1;
   const tryPart = (P, cells, pri) => {
     if (!cells.length) return;
     let w0 = -1;
+    const cxm = cells.reduce((s, p) => s + p[0], 0) / cells.length;
+    const czm = cells.reduce((s, p) => s + p[1], 0) / cells.length;
+    if (!cellOpen(Math.floor(cxm / DENSITY_CELL), Math.floor(czm / DENSITY_CELL))) return;
     for (const [wx, wz] of cells) {
       const lx = wx - ox, lz = wz - oz;
       if (!inW(lx, lz)) return;
@@ -952,7 +1038,7 @@ function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, til
       if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
       if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
     }
-    partCands.push({ cells, minX, maxX, minZ, maxZ, pri, ax: cells[0][0], az: cells[0][1] });
+    partCands.push({ cells, minX, maxX, minZ, maxZ, cx: cxm, cz: czm, pri, ax: cells[0][0], az: cells[0][1] });
   };
   for (const P of regs.values()) {
     const Q = P.part;
@@ -994,6 +1080,7 @@ function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, til
     }
   }
   const partClash = (A, B) => {
+    if (Math.abs(A.cx - B.cx) <= 8 && Math.abs(A.cz - B.cz) <= 8) return true;   // <= 1 short wall per sliding 16x16 m window
     if (A.maxX + CLEAN_CLEAR < B.minX || B.maxX + CLEAN_CLEAR < A.minX) return false;
     if (A.maxZ + CLEAN_CLEAR < B.minZ || B.maxZ + CLEAN_CLEAR < A.minZ) return false;
     for (const [ax, az] of A.cells) for (const [bx, bz] of B.cells) {
