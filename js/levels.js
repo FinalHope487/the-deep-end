@@ -1,6 +1,6 @@
 // Multi-level pieces: stair-room templates (two stacked floors), the new zone 2, sealed rooms, slides,
 // auto rails and context signs. Pure data on grids (see tiles.js), so it runs in node for unit tests.
-import { inFillet } from './shapes.js';
+import { inFillet, doorwayAxis } from './shapes.js';
 import {
   FLOOR, WALL, SHALLOW, DEEP, RAMP, SPIRAL, BARS, COLS, VOID, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, DEEP_WATER,
   UP_H, SLAB, DIRS, TAU, STEP_UP, STEP_DOWN, walkable, newGrid, addUpper, fill, fillUp, mark, ramp, rampFrac, spiralH,
@@ -265,6 +265,81 @@ export const EERIE_SHARE = 0.22;   // of region chunks: one of them, shown from 
 const GIANT = [SIGN.W_NOLOOK, SIGN.W_DEPTH, SIGN.D_HUGE, SIGN.X_GLYPH, SIGN.X_CAUTION, SIGN.F_INF, SIGN.R_ANSWER];
 const SWARM = [SIGN.T_HOLES, SIGN.T_EYES, SIGN.T_HANDS, SIGN.T_SEEDS];
 
+const WALL_R = 0.45;   // matches chunkmesh.js rounded wall corner radius
+const cornerBit = (sx, sz) => 1 << ((sx > 0 ? 1 : 0) + (sz > 0 ? 2 : 0));
+
+// Whether a rounded-corner cut exists on wall tile (tx, tz) of a region grid (mirrors chunkmesh.js).
+function tileRoundMask(g, tx, tz) {
+  if (g.kind !== 'region' || g.up) return 0;
+  const n = g.n;
+  if (tx < 0 || tz < 0 || tx >= n || tz >= n) return 0;
+  const i = tz * n + tx;
+  if (g.tiles[i] !== WALL || (g.form[i] & FORM_CYL)) return 0;
+  const cell = (x, z) => (x >= 0 && z >= 0 && x < n && z < n ? z * n + x : -1);
+  const ceilOfLocal = (idx) => (g.ceilT ? g.ceilT[idx] : 4);
+  let mask = 0;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const a = cell(tx + sx, tz), b = cell(tx, tz + sz), c = cell(tx + sx, tz + sz);
+    if (a < 0 || b < 0 || c < 0) continue;
+    if (g.tiles[a] !== FLOOR || g.tiles[b] !== FLOOR || g.tiles[c] !== FLOOR) continue;
+    if (Math.abs(g.h[a] - g.h[b]) > 1e-3 || Math.abs(g.h[a] - g.h[c]) > 1e-3) continue;
+    const ca = ceilOfLocal(a), cb = ceilOfLocal(b), cc = ceilOfLocal(c);
+    if (Math.abs(ca - cb) > 0.01 || Math.abs(ca - cc) > 0.01) continue;
+    mask |= cornerBit(sx, sz);
+  }
+  return mask;
+}
+
+// Shared flat-wall rectangle check for ordinary, upper-floor, and eerie/large random signs and graffiti.
+// Rejects round columns, rounded-corner cuts, arched doorway jambs, non-coplanar gaps, and floor/ceiling clips.
+export function flatWallRectOk(g, cx, cz, dx, dz, w, h, yCenter, opts = {}) {
+  const n = g.n;
+  const isUp = Boolean(opts.up);
+  const cellAt = (x, z) => (x >= 0 && z >= 0 && x < n && z < n ? [g, z * n + x] : [g, 0]);
+  const alongU = dx ? cz : cx;
+  const uMin = alongU - w / 2, uMax = alongU + w / 2;
+  const yMin = yCenter - h / 2, yMax = yCenter + h / 2;
+  const wt = dx ? Math.floor(cx - dx * 0.5) : Math.floor(cz - dz * 0.5);
+  const ft = wt + (dx || dz);
+  if (wt < 0 || ft < 0 || wt >= n || ft >= n) return false;
+  const u0 = Math.floor(uMin + 0.001), u1 = Math.floor(uMax - 0.001);
+  if (u0 < 0 || u1 >= n || u1 < u0) return false;
+
+  for (let u = u0; u <= u1; u++) {
+    const tx = dx ? wt : u, tz = dx ? u : wt;
+    const fx = dx ? ft : u, fz = dx ? u : ft;
+    if (tx < 0 || tz < 0 || tx >= n || tz >= n || fx < 0 || fz < 0 || fx >= n || fz >= n) return false;
+    const ti = tz * n + tx, fi = fz * n + fx;
+    if (isUp) {
+      if (!g.up || g.up.tiles[ti] !== WALL) return false;
+      const uft = g.up.tiles[fi];
+      if (uft !== FLOOR && uft !== SHALLOW) return false;
+      const fBase = g.up.h[fi] + (uft === SHALLOW ? SHALLOW_DEPTH : 0);
+      const cTop = g.up.h[fi] + (opts.ceil ?? 2.8);
+      if (yMin < fBase + 0.02 || yMax > cTop - 0.05) return false;
+    } else {
+      if (g.tiles[ti] !== WALL || (g.form[ti] & FORM_CYL)) return false;
+      const fTile = g.tiles[fi];
+      if (fTile !== FLOOR && fTile !== SHALLOW && fTile !== RAMP) return false;
+      if (g.block[fi]) return false;
+      if (!g.low[fi] && !g.up && fx >= 1 && fz >= 1 && fx < n - 1 && fz < n - 1 && doorwayAxis(g, cellAt, fx, fz) >= 0) return false;
+      const rc = tileRoundMask(g, tx, tz);
+      if (rc) {
+        if (rc & (dx ? cornerBit(dx, -1) : cornerBit(-1, dz))) {
+          if (uMin < u + WALL_R + 0.01) return false;
+        }
+        if (rc & (dx ? cornerBit(dx, 1) : cornerBit(1, dz))) {
+          if (uMax > u + 1 - WALL_R - 0.01) return false;
+        }
+      }
+      const fBase = fTile === RAMP ? g.h[fi] + g.rise[fi] : fTile === SHALLOW ? g.h[fi] + SHALLOW_DEPTH : g.h[fi];
+      const cTop = g.ceilT ? g.ceilT[fi] : (opts.ceil ?? 3.6);
+      if (yMin < fBase + 0.02 || yMax > cTop - 0.05) return false;
+    }
+  }
+  return true;
+}
+
 // a straight run of plain wall with level open floor in front, long enough for a sign `w` wide (half a metre spare at each
 // end, clear of a rounded corner), high enough under the ceiling, with no sign on it yet; the sign goes in its middle
 function wallRun(g, r, w, h) {
@@ -286,6 +361,7 @@ function wallRun(g, r, w, h) {
       if (g.signs.some((s) => Math.hypot(s.x - cx, s.z - cz) < w / 2 + 1)) continue;
       const y = base + Math.max(g.tiles[(z + dz) * n + x + dx] === SHALLOW ? SHALLOW_DEPTH : 0, 0) + 0.25 + h / 2;
       if (y + h / 2 > top - 0.2) continue;
+      if (!flatWallRectOk(g, cx, cz, dx, dz, w, h, y, { ceil: 4 })) continue;
       runs.push({ x: cx, z: cz, y, nx: dx, nz: dz });
     }
   }
@@ -317,7 +393,8 @@ export function autoSigns(g, r, count, opts = {}) {
   const n = g.n, faces = [];
   const lo = opts.margin ?? 1;
   for (let z = lo; z < n; z++) for (let x = lo; x < n; x++) {
-    if (g.tiles[z * n + x] !== WALL) continue;
+    const i = z * n + x;
+    if (g.tiles[i] !== WALL || (g.form[i] & FORM_CYL)) continue;
     for (const [dx, dz] of DIRS) {
       const nx = x + dx, nz = z + dz;
       if (nx < 1 || nz < 1 || nx >= n - 1 || nz >= n - 1) continue;
@@ -342,30 +419,40 @@ export function autoSigns(g, r, count, opts = {}) {
       else if (t === RAMP || t === SPIRAL) stairs++;
     }
     const gate = opts.gate;
-    const put = (cell, o = {}) => signOn(g, x, z, dx, dz, cell, gate === undefined ? o : { ...o, minT: Math.max(o.minT ?? 0, gate) });
+    const put = (cell, o = {}) => {
+      const graphic = isGraphic(cell);
+      const sw = o.w ?? (graphic ? 0.46 : 0.66), sh = o.h ?? (graphic ? 0.46 : 0.33);
+      const j = fz * n + fx;
+      const base = g.tiles[j] === RAMP ? g.h[j] + g.rise[j] / 2 : g.tiles[j] === SHALLOW ? g.h[j] + SHALLOW_DEPTH : g.h[j];
+      const yc = base + (o.y ?? 1.55);
+      if (!flatWallRectOk(g, x + 0.5 + dx * 0.5, z + 0.5 + dz * 0.5, dx, dz, sw, sh, yc, { ceil: 3.6 })) return false;
+      signOn(g, x, z, dx, dz, cell, gate === undefined ? o : { ...o, minT: Math.max(o.minT ?? 0, gate) });
+      return true;
+    };
     // a gated (ordinary) room's sign shows from its gate on; the picture is drawn from what that tension allows
     const pickFrom = (tbl) => { const ok = tbl.filter(([, m]) => m <= gate); return ok[(r() * ok.length) | 0]; };
     const dry = g.tiles[fz * n + fx] === FLOOR;   // chalk is drawn by a child standing on dry floor, never from the water
+    let placed = false;
     if (gate !== undefined && dry && (g.dark[fz * n + fx] || r() < 0.3)) {
       const [cell] = pickFrom([...CHALK, ...CHALK_MORE]);
-      put(cell, { y: 0.55 + r() * 0.5, minT: gate });
+      placed = put(cell, { y: 0.55 + r() * 0.5, minT: gate });
     } else if (gate !== undefined && (deep || shallow) && r() < 0.4 && ODD.some(([, m]) => m <= gate)) {
-      put(pickFrom(ODD)[0], { minT: gate });
+      placed = put(pickFrom(ODD)[0], { minT: gate });
     } else if (gate !== undefined && !deep && !shallow && !(stairs && g.up) && r() < 0.5 && ODD.some(([, m]) => m <= gate)) {
-      put(pickFrom(ODD)[0], { minT: gate });
+      placed = put(pickFrom(ODD)[0], { minT: gate });
     } else if (g.dark[fz * n + fx] && dry) {
       const [cell, minT] = CHALK[(r() * CHALK.length) | 0];
-      put(cell, { y: 0.55 + r() * 0.5, minT });
+      placed = put(cell, { y: 0.55 + r() * 0.5, minT });
     } else if (deep) {
-      if (r() < 0.5) put(SIGN.DEEP, { weird: SIGN.W_DEPTH });
-      else put(SIGN.P_NODIVE, { weird: SIGN.P_NOTURN });
-    } else if (shallow) put(SIGN.DEPTH, { weird: SIGN.W_DEPTH });
-    else if (stairs && g.up) put(SIGN.UP2F, { weird: SIGN.W_3F });
+      if (r() < 0.5) placed = put(SIGN.DEEP, { weird: SIGN.W_DEPTH });
+      else placed = put(SIGN.P_NODIVE, { weird: SIGN.P_NOTURN });
+    } else if (shallow) placed = put(SIGN.DEPTH, { weird: SIGN.W_DEPTH });
+    else if (stairs && g.up) placed = put(SIGN.UP2F, { weird: SIGN.W_3F });
     else {
       const [cell, weird] = PLAIN[(r() * PLAIN.length) | 0];
-      put(cell, { weird });
+      placed = put(cell, { weird });
     }
-    chosen.push([x, z]);
+    if (placed) chosen.push([x, z]);
   }
   // the upper floor gets a couple of its own
   if (g.up && opts.upper !== false && opts.gate === undefined) {
@@ -379,10 +466,17 @@ export function autoSigns(g, r, count, opts = {}) {
       }
     }
     const pick = [[SIGN.NORUN, SIGN.W_NOLOOK, 0], [SIGN.G_HANDS, -1, 0.3], [SIGN.WET, -1, 0], [SIGN.CHALK_TEXT, -1, 0.4]];
-    for (let k = 0; k < Math.min(2, up.length); k++) {
+    let placedUp = 0;
+    for (let tries = 0; tries < Math.min(12, up.length) && placedUp < Math.min(2, up.length); tries++) {
       const [x, z, dx, dz] = up[(r() * up.length) | 0];
       const [cell, weird, minT] = pick[(r() * pick.length) | 0];
-      signOn(g, x, z, dx, dz, cell, { up: true, weird, minT, y: cell >= 16 || cell === SIGN.CHALK_TEXT ? 0.8 : 1.55 });
+      const graphic = isGraphic(cell);
+      const sw = graphic ? 0.46 : 0.66, sh = graphic ? 0.46 : 0.33;
+      const yOff = cell >= 16 || cell === SIGN.CHALK_TEXT ? 0.8 : 1.55;
+      const j = (z + dz) * n + (x + dx);
+      if (!flatWallRectOk(g, x + 0.5 + dx * 0.5, z + 0.5 + dz * 0.5, dx, dz, sw, sh, g.up.h[j] + yOff, { up: true, ceil: 2.8 })) continue;
+      signOn(g, x, z, dx, dz, cell, { up: true, weird, minT, y: yOff });
+      placedUp++;
     }
   }
 }

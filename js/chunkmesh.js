@@ -248,7 +248,7 @@ export function* buildChunkSteps(world, L, opts) {
   const WB = L.baseY || 0;   // B1 / 2F chunks stand on a floor lifted by this much
   const ceil = opts.ceil + WB;
   const rich = Boolean(opts.rich);
-  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
+  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), signs = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
   const up = L.up;
   const lit = !!L.poolLit;   // a room lit only by its pool lamps: no ceiling lamps, a dark ceiling, bright white water
   const inside = (x, z) => x >= 0 && z >= 0 && x < 16 && z < 16;
@@ -1204,26 +1204,27 @@ export function* buildChunkSteps(world, L, opts) {
     buildBeam(sun, b, b.sky ? ceilAt(b.wx, b.wz) : ceil, (x, z) => world.floorAt(x, z) ?? 0);
   }
   yield;
-  const signQuad = (s, cell, mirror = false) => {
+  const signQuad = (buf, s, cell, mirror = false, off = 0.015) => {
     const [u0, v0, u1, v1] = cellUV(cell);
     const R = [s.nz, 0, -s.nx], hw = s.w / 2, hh = s.h / 2;
-    const c = [s.x + s.nx * 0.015, s.y, s.z + s.nz * 0.015];
+    const c = [s.x + s.nx * off, s.y, s.z + s.nz * off];
     const m = lightAt(allLamps, s.x - ox, s.z - oz, floods) * darkF(s.x - ox + s.nx * 0.5, s.z - oz + s.nz * 0.5) * 0.9 + 0.1;
     const col = [m, m, m];
     const p = [c[0] - R[0] * hw, c[1] - hh, c[2] - R[2] * hw, c[0] + R[0] * hw, c[1] - hh, c[2] + R[2] * hw,
       c[0] + R[0] * hw, c[1] + hh, c[2] + R[2] * hw, c[0] - R[0] * hw, c[1] + hh, c[2] - R[2] * hw];
     const uv = mirror ? [u1, v0, u0, v0, u0, v1, u1, v1] : [u0, v0, u1, v0, u1, v1, u0, v1];
-    lamps.quad(p, uv, col);
+    buf.quad(p, uv, col);
   };
   for (const s of L.signs) {
     if (T < s.minT) continue;
     const odd = s.weird >= 0 && T > 0.45 && hash01(s.x, s.z, 7) < (T - 0.35) * 1.4;
-    signQuad(s, odd ? s.weird : s.cell);
+    // Keep random signs and graffiti flush with the wall (2 mm + polygonOffset) in their own fog-matched mesh.
+    signQuad(signs, s, odd ? s.weird : s.cell, false, 0.002);
   }
-  for (const g of guideSigns) signQuad(g, g.cell, g.mirror);
+  for (const g of guideSigns) signQuad(lamps, g, g.cell, g.mirror, 0.015);
 
   return {
-    static: st.geometry(), lamps: lamps.geometry(), water: water.geometry(), sun: sun.geometry(), abyss: ab.geometry(),
+    static: st.geometry(), lamps: lamps.geometry(), signs: signs.geometry(), water: water.geometry(), sun: sun.geometry(), abyss: ab.geometry(),
     floaters: L.floaters, guide: guideSigns.length > 0, poolLamps,
   };
 }

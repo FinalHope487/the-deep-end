@@ -179,6 +179,43 @@ function adaptStaticGeometry(geo, L, finishes, lightP) {
   return geo;
 }
 
+// Match random wall signs/graffiti brightness to adaptStaticGeometry so distant decals never glow through fog.
+function adaptSignGeometry(geo, L, lightP) {
+  const col = geo.attributes.color;
+  const zoneAtmosphere = L.zone === 3 ? [0.68, 0.78, 0.94] : L.zone === 2 ? [0.76, 0.94, 0.9] : L.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
+  const coldTint = L.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
+  const gain = 0.44 * clamp(lightP.bounceGain, 0.25, 3.0);
+  const floorMin = L.zone === 3 ? 0.28 : L.cold ? 0.28 : 0.16;
+  const amb = Math.max(0.04, lightP.ambientFloor);
+  const lift = (v) => clamp(floorMin + (1 - floorMin) * Math.pow(clamp(v, 0, 2.0), 1.15), floorMin, 1.8);
+  for (let i = 0; i < col.count; i++) {
+    const r = lift(col.getX(i)) * gain * zoneAtmosphere[0] * coldTint[0] + amb;
+    const g = lift(col.getY(i)) * gain * zoneAtmosphere[1] * coldTint[1] + amb;
+    const b = lift(col.getZ(i)) * gain * zoneAtmosphere[2] * coldTint[2] + amb;
+    col.setXYZ(i, r * 0.94, g * 0.94, b * 0.94);
+  }
+  col.needsUpdate = true;
+}
+
+function makeSignMaterial(atlas, fog) {
+  const mat = new THREE.MeshBasicMaterial({
+    map: atlas,
+    vertexColors: true,
+    alphaTest: 0.5,
+    side: THREE.FrontSide,
+    depthTest: true,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
+  });
+  mat.onBeforeCompile = (sh) => {
+    if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
+  };
+  mat.customProgramCacheKey = () => `v1r-sign|fog:${fog ? fog.mode : 'none'}`;
+  return mat;
+}
+
 function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime) {
   const tile = createTileMaterial(matP, true);
   tile.defines.TILE_VAR = '';
@@ -389,6 +426,11 @@ class V1RenderChunkManager {
       group.add(m);
     }
     if (geo.lamps) group.add(new THREE.Mesh(geo.lamps, this.mats.lamp));
+    if (geo.signs) {
+      adaptSignGeometry(geo.signs, L, this.getLight());
+      const sm = new THREE.Mesh(geo.signs, this.mats.sign);
+      group.add(sm);
+    }
     if (geo.abyss) group.add(new THREE.Mesh(geo.abyss, this.mats.abyss));
     if (geo.water) { const m = new THREE.Mesh(geo.water, this.mats.wetOverlay); m.renderOrder = 2; group.add(m); }
     if (geo.sun) { const m = new THREE.Mesh(geo.sun, this.mats.sun); m.renderOrder = 6; group.add(m); }
@@ -632,9 +674,11 @@ export async function bootV1Render(q, wb, fail) {
     const glowTex = makeGlowTexture();
     let finishes = resolveV1Finishes(look.material);
 
+    const signAtlas = makeSignAtlas();
     const mats = {
       static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime),
-      lamp: new THREE.MeshBasicMaterial({ map: makeSignAtlas(), vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      lamp: new THREE.MeshBasicMaterial({ map: signAtlas, vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      sign: makeSignMaterial(signAtlas, fog),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       sun: new THREE.MeshBasicMaterial({ map: makeBeamTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, opacity: 0.55 }),
       prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }),
@@ -946,6 +990,14 @@ export async function bootV1Render(q, wb, fail) {
         }
         mats.static.dispose();
         mats.static = nextStatic;
+        if (mats.sign) {
+          const nextSign = makeSignMaterial(signAtlas, fog);
+          for (const c of chunks.loaded.values()) {
+            for (const m of c.group.children) if (m.material === mats.sign) m.material = nextSign;
+          }
+          mats.sign.dispose();
+          mats.sign = nextSign;
+        }
         chunks.rebuildAllStatic();
         chunks.flush(player.x, player.z, STREAM_RADIUS);
       }
