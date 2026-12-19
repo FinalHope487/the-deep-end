@@ -8,7 +8,8 @@
 
 - 從選房頁 `http://127.0.0.1:8080/rooms.html` 頂部入口進入，或直開 `http://127.0.0.1:8080/?journey=28`。
 - 有效種子為整數 `1..2147483647`（例：`1`、`2`、`34`、`28`、`29`、`48`）；無效種子明確報錯。
-- 既有的 `?world=<seed>` 與 `?sheet=<id>`（含所有 `trial-*` 試走）保留原行為。
+- 旅程僅支援預設 `reach=1`（視窗不超出 16 盞燈上限）；若傳入非 `1` 或格式錯誤的 `reach` 參數，啟動前明確報錯。
+- 既有的 `?world=<seed>`（保留 `reach=1..4`）與 `?sheet=<id>`（含所有 `trial-*` 試走）維持原行為。
 
 ## 路線、高程與串流
 
@@ -21,7 +22,7 @@
 | 區 4 · 深水黑池 | B1（安全乾岸 `1.50 m`／深池 `0.00 m` 與深水井，水位 `1.35 m`） | 無天窗、深色飾面、護欄與高位暖琥珀引導燈（高於人眼 `>= 1.45 m`），含支線棧橋 |
 | 發光出口 | B1 聖殿（`1.50 m` 階梯升至 `2.25 m`） | `rooms/journey-exit.room.json`，天窗與暖金光牆 |
 
-- 串流：重用 `workbench/js/world-stream.js` 滑動視窗與 `workbench/js/join-rooms.js`，預設 `workbench/sheets/journey.json`（`method=m2`、`quality=low`）於 `bake-worker.js` 背景烘焙，並以 LRU 快取最近視窗供折返免重烘。
+- 串流：重用 `workbench/js/world-stream.js` 滑動視窗（`reach=1`）與 `workbench/js/join-rooms.js`，預設 `workbench/sheets/journey.json`（`method=m2`、`quality=low`）於 `bake-worker.js` 背景烘焙，並以保留視窗 BFS 房間順序的鍵值做 LRU 快取，供折返免重烘。
 - 進度：由 `workbench/js/journey-state.js` 依真實座標與樓層高程判定四區抵達；未走過全部四區時進入出口不會通關，走完四區進出口後觸發通關回饋並維持可自由移動與折返。
 
 ## 新房間生成器風格接入（已接／尚未接）

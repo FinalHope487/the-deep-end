@@ -12,6 +12,15 @@ const call = (op, { headers = {}, body = '{}' } = {}) => new Promise((ok, no) =>
   const r = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/looks-api/${op}`, headers: { 'content-length': Buffer.byteLength(body), ...headers } }, (res) => { res.resume(); res.on('end', () => ok(res.statusCode)); });
   r.on('error', no); r.end(body);
 });
+const get = (reqPath) => new Promise((ok, no) => {
+  const r = http.request({ host: '127.0.0.1', port, method: 'GET', path: reqPath }, (res) => {
+    let data = '';
+    res.setEncoding('utf8');
+    res.on('data', (c) => { data += c; });
+    res.on('end', () => ok({ status: res.statusCode, body: data }));
+  });
+  r.on('error', no); r.end();
+});
 const body = fs.readFileSync(file('neutral'), 'utf8'), own = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, [path.join(here, 'serve.mjs'), `--port=${port}`]);
 await new Promise((ok, no) => { server.stdout.once('data', ok); server.once('exit', () => no(new Error('server did not start'))); });
@@ -29,6 +38,9 @@ try {
   check('save as new never overwrites', s === 409 && fs.readFileSync(file(`${P}-c`), 'utf8') === 'kept', s);
   s = await call(`delete?kind=finish&id=${P}-c`, { headers: { host: `localhost:${port}`, origin: `http://localhost:${port}` } });
   check('delete works from localhost', s === 200 && !fs.existsSync(file(`${P}-c`)), s);
+  const sheetsRes = await get('/sheets.json');
+  const sheetIds = sheetsRes.status === 200 ? JSON.parse(sheetsRes.body).map((x) => x.id) : [];
+  check('/sheets.json excludes world and journey', sheetsRes.status === 200 && sheetIds.length > 0 && !sheetIds.includes('world') && !sheetIds.includes('journey'), `${sheetsRes.status}, count=${sheetIds.length}`);
 } finally {
   server.kill();
   for (const id of ['a', 'b', 'c']) fs.rmSync(file(`${P}-${id}`), { force: true });

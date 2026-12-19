@@ -34,22 +34,52 @@ const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
 const PORT_NAME = { N: 'north', S: 'south', E: 'east', W: 'west' };
 const ROOM_ID_RE = /^journey-s([1-9]\d*)-r(\d+)$/;
 
-export function parseJourneySeed(raw) {
+export function tryParseJourneySeed(raw) {
   if (typeof raw === 'number') {
     if (!Number.isSafeInteger(raw) || raw < 1 || raw > 2147483647) {
-      throw new Error(`journey seed must be a positive integer (1..2147483647), got "${raw}"`);
+      return { ok: false, error: `journey seed must be a positive integer (1..2147483647), got "${raw}"` };
     }
-    return raw;
+    return { ok: true, seed: raw };
   }
   const str = String(raw ?? '').trim();
   if (!/^[1-9]\d*$/.test(str)) {
-    throw new Error(`journey seed must be a positive integer, got "${raw}"`);
+    return { ok: false, error: `journey seed must be a positive integer, got "${raw}"` };
   }
   const n = Number(str);
   if (!Number.isSafeInteger(n) || n < 1 || n > 2147483647) {
-    throw new Error(`journey seed out of range (1..2147483647), got "${raw}"`);
+    return { ok: false, error: `journey seed out of range (1..2147483647), got "${raw}"` };
   }
-  return n;
+  return { ok: true, seed: n };
+}
+
+export function parseJourneySeed(raw) {
+  const res = tryParseJourneySeed(raw);
+  if (!res.ok) throw new Error(res.error);
+  return res.seed;
+}
+
+export function parseJourneyReach(raw, fallback = JOURNEY_DEFAULT_REACH) {
+  const value = raw === null || raw === undefined ? fallback : raw;
+  if (typeof value === 'number') {
+    if (value !== JOURNEY_DEFAULT_REACH) {
+      throw new Error(`journey reach must be ${JOURNEY_DEFAULT_REACH}, got "${value}"`);
+    }
+    return value;
+  }
+  if (typeof value === 'string') {
+    const str = value.trim();
+    if (/^[1-9]\d*$/.test(str) && Number(str) === JOURNEY_DEFAULT_REACH) {
+      return JOURNEY_DEFAULT_REACH;
+    }
+  }
+  throw new Error(`journey reach must be ${JOURNEY_DEFAULT_REACH}, got "${value}"`);
+}
+
+export function journeyBakeCacheKey(members, swapKey) {
+  if (!Array.isArray(members) || members.length === 0) {
+    throw new Error('journey bake cache key requires a non-empty members array');
+  }
+  return `${members.join(',')}|${swapKey}`;
 }
 
 export function isJourneyRoomId(id) {
@@ -407,7 +437,8 @@ function buildZone1Room({ id, w, d, ports, archetype, rand }) {
   const [ox, oz] = rc.portInside(outP);
   const [ix, iz] = rc.portInside(inP);
   rc.addLamp('point', [ox, 6.4, oz], [1.0, 0.9, 0.7], 15, 20, { glow: 2.8 });
-  rc.addLamp('point', [mx + 0.5, 6.8, mz + 0.5], [1.0, 0.94, 0.8], 12, 18, { glow: 2.4 });
+  const midLampZ = archetype === 0 ? mz - 1.5 : mz + 0.5;
+  rc.addLamp('point', [mx + 0.5, 6.8, midLampZ], [1.0, 0.94, 0.8], 12, 18, { glow: 2.4 });
   rc.addCamera('main', [ix, 3.75 + 1.6, iz], [ox, 3.75 + 1.4, oz]);
   return rc.toJSON();
 }
@@ -513,7 +544,7 @@ function buildZone2Branch({ id, w, d, ports }) {
   // Keep 3-cell perimeter clear of any port wall; raised sunlit pool terrace in the center
   rc.carve(6, 4, w - 4, d - 4, '6', '.');
   rc.addStairs(3, mz - 1, 5, mz + 1, 'E', 3.75, 4.5, 3);
-  if (w >= 13 && d >= 13) rc.addPlatform(7, 5, w - 5, d - 5, 4.1, '0', 'c');
+  if (w >= 13 && d >= 13) rc.addPlatform(7, 5, w - 5, d - 5, 4.2, '0', 'c');
   rc.addSkylight(5, 4, w - 4, d - 4);
   const [ix, iz] = rc.portInside(rc.portSpecs[0]);
   rc.addLamp('point', [mx + 1, 7.2, mz + 0.5], [1.0, 0.95, 0.8], 12, 18, { glow: 2.5 });
@@ -1118,10 +1149,11 @@ export function createJourneyGen(seedInput, { startText = null, exitText = null,
   // ---- world-stream compatible window(i, reach) ----
   function window(i, reach = JOURNEY_DEFAULT_REACH) {
     if (!placed[i]) throw new Error(`journey: no room ${i}`);
+    const hops = parseJourneyReach(reach);
     const members = [i], dist = new Map([[i, 0]]);
     for (let n = 0; n < members.length; n++) {
       const a = members[n];
-      if (dist.get(a) >= reach) continue;
+      if (dist.get(a) >= hops) continue;
       for (const l of Object.values(placed[a].links)) {
         if (!l || dist.has(l.to)) continue;
         dist.set(l.to, dist.get(a) + 1);

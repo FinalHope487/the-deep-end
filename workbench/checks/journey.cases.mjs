@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { here } from './fixtures.mjs';
-import { createJourneyGen, parseJourneySeed, JOURNEY_ZONES, JOURNEY_ZONE_BUILDERS, JOURNEY_DEFAULT_REACH } from '../js/journey-gen.js';
+import { createJourneyGen, parseJourneySeed, tryParseJourneySeed, parseJourneyReach, journeyBakeCacheKey, JOURNEY_ZONES, JOURNEY_ZONE_BUILDERS, JOURNEY_DEFAULT_REACH } from '../js/journey-gen.js';
 import { createJourneyState } from '../js/journey-state.js';
 import { loadSheetRoom } from '../js/join-rooms.js';
 import { parseRoom } from '../js/room.js';
 import { windowSheet } from '../js/world-stream.js';
 import { mergeLamps } from '../js/kit/lamp-math.js';
+import { createWorld } from '../js/move/world.js';
 
 const readRoom = async (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8');
 
@@ -21,12 +22,39 @@ export default [
     report('journey', 'zone names do not duplicate their floorLabel prefix', JOURNEY_ZONES.every((z) => !z.name.startsWith(z.floorLabel)));
 
     let badRejected = true;
-    for (const bad of ['', '0', '-5', 'abc', '28.5']) {
+    for (const bad of ['', '0', '-5', 'abc', '28.5', '028', '2147483648']) {
       let threw = false;
       try { parseJourneySeed(bad); } catch { threw = true; }
-      if (!threw) badRejected = false;
+      if (!threw || tryParseJourneySeed(bad).ok) badRejected = false;
     }
-    report('journey', 'invalid journey seeds throw explicit errors', badRejected);
+    report('journey', 'invalid journey seeds throw explicit errors and fail shared validator', badRejected);
+
+    let reachGuardOk = parseJourneyReach(null) === 1
+      && parseJourneyReach(undefined, 1) === 1
+      && parseJourneyReach(1) === 1
+      && parseJourneyReach('1') === 1;
+    for (const bad of [0, -1, 2, 3, 4, '', ' ', '0', '2', '3', '1.5', '01', 'abc']) {
+      let threw = false;
+      try { parseJourneyReach(bad); } catch { threw = true; }
+      if (!threw) reachGuardOk = false;
+    }
+    let badFallbackThrew = false;
+    try { parseJourneyReach(null, 2); } catch { badFallbackThrew = true; }
+    let windowBadReachThrew = true;
+    for (const [g, idx, badReach] of [[gens[0], 12, 2], [gens[4], 12, 3]]) {
+      let threw = false;
+      try { g.window(idx, badReach); } catch { threw = true; }
+      if (!threw) windowBadReachThrew = false;
+    }
+    report('journey', 'parseJourneyReach and gen.window enforce reach=1 and reject invalid values explicitly', reachGuardOk && badFallbackThrew && windowBadReachThrew);
+
+    const kA = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k');
+    const kB = journeyBakeCacheKey([15, 1, 0, 2], 'swap-k');
+    const kA2 = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k');
+    const kDiff = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k2');
+    let emptyKeyThrew = false;
+    try { journeyBakeCacheKey([], 'swap-k'); } catch { emptyKeyThrew = true; }
+    report('journey', 'journeyBakeCacheKey preserves BFS member order and distinguishes swap keys', kA !== kB && kA === kA2 && kA !== kDiff && emptyKeyThrew, `${kA} vs ${kB}`);
 
     let allJoin = true, maxLamps = 0, err = '';
     for (const g of gens) {
@@ -102,6 +130,45 @@ export default [
       }
     }
     report('journey', 'shared JOURNEY_ZONE_BUILDERS builds parseable zone-accurate rooms matching generated output for every zone:role', registryOk, registryErr || `${registryKeys.length} zone:role builders`);
+
+    // Verify z1:hall archetype 0 central lamp is above open floor (never buried inside '#')
+    let z1Arch0Checked = 0, z1LampOpen = true, z1LampDetail = '';
+    for (const g of gens) {
+      for (const n of g.placed.filter((x) => x.zone === 'z1' && x.role === 'hall' && x.archetype === 0)) {
+        z1Arch0Checked++;
+        const pr = parseRoom(g.buildRoomText(n.i));
+        for (const [li, l] of pr.lamps.entries()) {
+          const cx = Math.floor(l.pos[0] / pr.unit), cz = Math.floor(l.pos[2] / pr.unit);
+          const cell = pr.plan[cz]?.[cx];
+          if (cell !== '.' || l.pos[1] >= pr.ceiling) {
+            z1LampOpen = false;
+            z1LampDetail = `seed ${g.seed} room ${n.i} lamp ${li} at [${l.pos.join(',')}] cell=${cell}`;
+            break;
+          }
+        }
+      }
+    }
+    report('journey', 'z1:hall archetype 0 lamps sit above open floor cells', z1Arch0Checked > 0 && z1LampOpen, z1LampDetail || `${z1Arch0Checked} rooms checked`);
+
+    // Verify z2:branch terrace-to-pool drop stays <= 0.35 m (0.30 m) so disabling ledgeStop cannot trap the player
+    let z2BranchChecked = 0, z2PoolSafe = true, z2PoolDetail = '';
+    for (const g of gens) {
+      for (const n of g.placed.filter((x) => x.zone === 'z2' && x.role === 'branch')) {
+        const pr = parseRoom(g.buildRoomText(n.i));
+        if (pr.w < 13 || pr.d < 13) continue;
+        z2BranchChecked++;
+        const wld = createWorld(pr);
+        const terraceY = wld.groundHeight(6.5, 4.5);
+        const poolY = wld.groundHeight(7.5, 5.5);
+        const drop = Number((terraceY - poolY).toFixed(3));
+        if (!(drop > 0 && drop <= 0.35)) {
+          z2PoolSafe = false;
+          z2PoolDetail = `seed ${g.seed} room ${n.i}: drop ${drop}m (terrace=${terraceY}, pool=${poolY})`;
+          break;
+        }
+      }
+    }
+    report('journey', 'z2:branch terrace pool drop is step-out safe (<= 0.35 m)', z2BranchChecked > 0 && z2PoolSafe, z2PoolDetail || `${z2BranchChecked} branches checked`);
   }],
 
   ['journey-progression', async (report) => {

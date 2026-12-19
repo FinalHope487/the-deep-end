@@ -31,6 +31,7 @@
   .journey-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .journey-primary { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px; background: #2d7e79; color: #fff; font: 600 14px/1 system-ui, sans-serif; text-decoration: none; }
   .journey-primary:hover, .journey-primary:focus-visible { background: #389791; outline: 2px solid #95e4df; outline-offset: 2px; }
+  .journey-primary[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
   .journey-chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid #334a49; background: #1c2626; color: #cce7e4; font: 500 13px/1 ui-monospace, monospace; text-decoration: none; }
   .journey-chip:hover, .journey-chip:focus-visible { border-color: #95e4df; background: #233232; outline: none; }
   .journey-form { display: inline-flex; gap: 6px; align-items: center; }
@@ -43,7 +44,7 @@
 <body>
 <header>
   <h1>選房間</h1>
-  <a href="/?journey=28">四區整合世界（Seed 28）</a>
+  <a id="j-header" href="/?journey=28">四區整合世界（Seed 28）</a>
   <a href="/courts.html?weave">立體試走與剖面</a>
   <a href="/courts.html">池庭平面圖與三視角</a>
   <input type="search" id="q" placeholder="搜尋（例：pool、k4、light）" autofocus>
@@ -71,6 +72,7 @@
 </main>
 <script type="module">
 // Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
+import { tryParseJourneySeed } from './js/journey-gen.js';
 const GROUPS = [
   ['立體交錯', id => id.startsWith('trial-weave-')],
   ['池庭 · 連續種子', id => /^trial-court-[1-8]$/.test(id)],
@@ -96,14 +98,37 @@ $('q').addEventListener('input', () => render());
 
 const href = (q) => { const p = new URLSearchParams(q); if ($('panel').checked) p.set('panel', '1'); if ($('stats').checked) p.set('stats', '1'); return '/index.html?' + p; };
 const journeyHref = (seed) => { const p = new URLSearchParams({ journey: String(seed) }); if ($('panel').checked) p.set('panel', '1'); if ($('stats').checked) p.set('stats', '1'); return '/?' + p; };
+const readJourneySeed = () => {
+  const res = tryParseJourneySeed($('j-seed').value);
+  $('j-seed').setCustomValidity(res.ok ? '' : '請輸入 1 到 2147483647 的正整數種子');
+  return res;
+};
 function syncJourneyLinks() {
-  const s = $('j-seed').value.trim() || '28';
-  $('j-start').href = journeyHref(s);
-  $('j-start').textContent = `進入旅程（Seed ${s}）`;
+  $('j-header').href = journeyHref(28);
   for (const el of document.querySelectorAll('.journey-chip')) el.href = journeyHref(el.dataset.seed);
+  const res = readJourneySeed();
+  if (res.ok) {
+    $('j-start').href = journeyHref(res.seed);
+    $('j-start').removeAttribute('aria-disabled');
+    $('j-start').textContent = `進入旅程（Seed ${res.seed}）`;
+  } else {
+    $('j-start').removeAttribute('href');
+    $('j-start').setAttribute('aria-disabled', 'true');
+    $('j-start').textContent = '進入旅程（請輸入有效種子）';
+  }
 }
 $('j-seed').addEventListener('input', syncJourneyLinks);
-$('j-form').addEventListener('submit', (e) => { e.preventDefault(); const n = Number($('j-seed').value); if (Number.isInteger(n) && n >= 1) location.href = journeyHref(n); });
+$('j-start').addEventListener('click', (e) => {
+  const res = readJourneySeed();
+  if (!res.ok) { e.preventDefault(); $('j-seed').reportValidity(); }
+});
+$('j-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const res = readJourneySeed();
+  if (!res.ok) { $('j-seed').reportValidity(); return; }
+  location.href = journeyHref(res.seed);
+});
+syncJourneyLinks();
 let rooms = [];
 function card(r) {
   const a = document.createElement('a');
@@ -140,7 +165,7 @@ function render() {
 try {
   const r = await fetch('/sheets.json');
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  rooms = [...(await r.json()).filter((s) => s.id !== 'journey'), { id: 'world', label: '無限世界（world=1）', query: { world: '1' } }];
+  rooms = [...await r.json(), { id: 'world', label: '無限世界（world=1）', query: { world: '1' } }];
   render();
 } catch (e) { $('list').innerHTML = `<p class="empty">讀不到房間清單（${e.message}）。請用 node workbench/serve.mjs 開工作臺。</p>`; }
 </script>

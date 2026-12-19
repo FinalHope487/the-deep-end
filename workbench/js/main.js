@@ -74,12 +74,11 @@ async function boot() {
     world = { seed: WORLD, gen, reach, sun, current, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: false };
     roomSheet = windowSheet(win, sun);
   } else if (JOURNEY !== null) {
-    const [{ createJourneyGen, JOURNEY_DEFAULT_REACH }, { createJourneyState }] = await Promise.all([import('./journey-gen.js'), import('./journey-state.js')]);
-    const reach = Number(q.get('reach') ?? sheet.journey?.reach ?? JOURNEY_DEFAULT_REACH);
-    if (!Number.isInteger(reach) || reach < 1 || reach > 4) throw new Error(`reach must be a whole number from 1 to 4, got "${q.get('reach')}"`);
+    const [{ createJourneyGen, parseJourneyReach, journeyBakeCacheKey }, { createJourneyState }] = await Promise.all([import('./journey-gen.js'), import('./journey-state.js')]);
+    const reach = parseJourneyReach(q.get('reach'), sheet.journey?.reach);
     const gen = createJourneyGen(JOURNEY);
     const win = gen.window(gen.startIndex, reach);
-    world = { seed: gen.seed, gen, reach, sun: gen.sun, current: gen.startIndex, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: true };
+    world = { seed: gen.seed, gen, reach, sun: gen.sun, current: gen.startIndex, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: true, bakeCacheKey: journeyBakeCacheKey };
     roomSheet = windowSheet(win, gen.sun);
     const hud = SHOT ? null : (await import('./journey-hud.js')).createJourneyHUD(gen.seed);
     journey = { seed: gen.seed, gen, state: createJourneyState(gen), hud, history: [] };
@@ -509,7 +508,7 @@ async function boot() {
       let out = null, prep = performance.now() - t0, key;
       for (;;) {
         key = swapKey();
-        const cacheId = world.isJourney ? `${[...win.members].sort((a, b) => a - b).join(',')}|${key}` : null;
+        const cacheId = world.isJourney ? world.bakeCacheKey(win.members, key) : null;
         if (cacheId && journeyBakeCache.has(cacheId) && !world.failNextBuild) {
           out = journeyBakeCache.get(cacheId);
           journeyBakeCache.delete(cacheId);

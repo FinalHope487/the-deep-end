@@ -29,7 +29,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url === '/sheets.json') { // the room picker (rooms.html): every sheet id, and whether pictures/<id>.jpg exists to show beside it
-    const out = fs.readdirSync(path.join(here, 'sheets')).filter((n) => n.endsWith('.json') && n !== 'world.json').map((n) => n.slice(0, -5)).sort()
+    const out = fs.readdirSync(path.join(here, 'sheets')).filter((n) => n.endsWith('.json') && n !== 'world.json' && n !== 'journey.json').map((n) => n.slice(0, -5)).sort()
       .map((id) => ({ id, picture: fs.existsSync(path.join(repo, 'pictures', `${id.replace(/-rebuild$/, '')}.jpg`)) ? `${id.replace(/-rebuild$/, '')}.jpg` : null }));
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(out));
