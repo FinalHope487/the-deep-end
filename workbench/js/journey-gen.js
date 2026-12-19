@@ -212,17 +212,21 @@ function createRoomCanvas(id, w, d, baseFloorDigit, waterDefs = []) {
     return true;
   }
 
-  function addSkylight(x0, z0, x1, z1) {
+  function addSkylight(x0, z0, x1, z1, { round = false } = {}) {
     const ax = Math.max(2, Math.round(x0)), bx = Math.min(w - 3, Math.round(x1));
     const az = Math.max(2, Math.round(z0)), bz = Math.min(d - 3, Math.round(z1));
     if (ax > bx || az > bz) return false;
+    const wantRound = Boolean(round);
+    if (wantRound && (bx - ax < 2 || bz - az < 2)) return false;
     for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) if (plan[z][x] !== '.') return false;
     const bounds = { x0: ax, x1: bx + 1, z0: az, z1: bz + 1 };
     for (const s of skylights) {
       if (ax - 1 <= s.x[1] && s.x[0] - 1 <= bx && az - 1 <= s.z[1] && s.z[0] - 1 <= bz) return false;
     }
     for (const c of columns) if (boxOver(bounds, c)) return false;
-    const obj = { type: 'surfaceOpening', surface: 'ceiling', x: [ax, bx], z: [az, bz], depth: 1 };
+    const obj = wantRound
+      ? { type: 'surfaceOpening', surface: 'ceiling', x: [ax, bx], z: [az, bz], round: true }
+      : { type: 'surfaceOpening', surface: 'ceiling', x: [ax, bx], z: [az, bz], depth: 1 };
     skylights.push(obj);
     objects.push(obj);
     return true;
@@ -248,7 +252,7 @@ function createRoomCanvas(id, w, d, baseFloorDigit, waterDefs = []) {
     return true;
   }
 
-  function addColumn(cx, cz, shape, baseSize, topSize, height) {
+  function addColumn(cx, cz, shape, baseSize, topSize, height, { flare = null } = {}) {
     const half = Math.max(baseSize, topSize) / 2;
     const bounds = { x0: cx - half, x1: cx + half, z0: cz - half, z1: cz + half };
     const x0 = Math.floor(bounds.x0 - 0.05), x1 = Math.floor(bounds.x1 + 0.05);
@@ -269,8 +273,9 @@ function createRoomCanvas(id, w, d, baseFloorDigit, waterDefs = []) {
     for (const h of floorHoles) if (boxOver(bounds, { x0: h.x[0], x1: h.x[1] + 1, z0: h.z[0], z1: h.z[1] + 1 })) return false;
     for (const c of columns) if (boxOver(bounds, c)) return false;
     for (const r of railings) if (boxOver(bounds, r)) return false;
+    const hasFlare = shape === 'funnel' && Number.isFinite(flare) && flare >= 1;
     columns.push(bounds);
-    objects.push({ type: 'column', center: [cx, cz], shape, baseSize, topSize, height: clampedH });
+    objects.push({ type: 'column', center: [cx, cz], shape, baseSize, topSize, height: clampedH, ...(hasFlare ? { flare } : null) });
     return true;
   }
 
@@ -348,11 +353,68 @@ function createRoomCanvas(id, w, d, baseFloorDigit, waterDefs = []) {
   }
 
   return {
-    w, d, plan, floor, water, objects, portSpecs,
+    w, d, plan, floor, water, objects, portSpecs, skylights, columns, railings, aprons, usedHeights,
     carve, wallBox, addPort, portInside, canLift, addPlatform, addStairs,
     addSkylight, addFloorShaft, addColumn, addRailing, addWallPipe,
     addLamp, addFinish, addCamera, toJSON,
   };
+}
+
+// Find the closest open floor cell center inside [2..w-3] x [2..d-3] so lamps are never buried inside '#'.
+function findOpenLampCell(rc, targetX, targetZ) {
+  const tx = Math.max(2, Math.min(rc.w - 3, Math.round(targetX)));
+  const tz = Math.max(2, Math.min(rc.d - 3, Math.round(targetZ)));
+  let best = null, bestDist = Infinity;
+  for (let z = 2; z <= rc.d - 3; z++) {
+    for (let x = 2; x <= rc.w - 3; x++) {
+      if (rc.plan[z][x] !== '.') continue;
+      const dist = Math.hypot(x - tx, z - tz);
+      if (dist < bestDist) { bestDist = dist; best = [x + 0.5, z + 0.5]; }
+    }
+  }
+  return best ?? rc.portInside(rc.portSpecs[0]);
+}
+
+// Guarantee every port inside cell is connected across open floor cells (carves a 2-cell dry corridor only if isolated).
+function ensurePortsConnected(rc, ports, digit) {
+  if (ports.length < 2) return;
+  const targets = ports.map((p) => portTargetCell(rc.w, rc.d, p.wall, p.from));
+  const [sx, sz] = targets[0];
+  const seen = new Set([sz * rc.w + sx]);
+  const queue = [[sx, sz]];
+  for (let i = 0; i < queue.length; i++) {
+    const [x, z] = queue[i];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      if (nx < 1 || nz < 1 || nx > rc.w - 2 || nz > rc.d - 2) continue;
+      const k = nz * rc.w + nx;
+      if (seen.has(k) || rc.plan[nz][nx] !== '.') continue;
+      seen.add(k);
+      queue.push([nx, nz]);
+    }
+  }
+  for (let i = 1; i < targets.length; i++) {
+    const [tx, tz] = targets[i];
+    if (!seen.has(tz * rc.w + tx)) {
+      const x0 = Math.min(sx, tx), x1 = Math.max(sx, tx);
+      const z0 = Math.min(sz, tz), z1 = Math.max(sz, tz);
+      rc.carve(x0, sz, x1, Math.min(rc.d - 2, sz + 1), digit, '.');
+      rc.carve(tx, z0, Math.min(rc.w - 2, tx + 1), z1, digit, '.');
+    }
+  }
+}
+
+// Helper to guarantee at least one ceiling skylight in a sunlit zone.
+function ensureSkylight(rc, preferredBoxes) {
+  if (rc.skylights.length > 0) return;
+  for (const [x0, z0, x1, z1, opts] of preferredBoxes) {
+    if (rc.addSkylight(x0, z0, x1, z1, opts)) return;
+  }
+  for (let z = 2; z <= rc.d - 4; z++) {
+    for (let x = 2; x <= rc.w - 4; x++) {
+      if (rc.addSkylight(x, z, x + 1, z + 1)) return;
+    }
+  }
 }
 
 // Helper: carve a 3-cell-wide dry walkway connecting port (x, z) to target (tx, tz) via L-bend.
@@ -372,7 +434,7 @@ function portTargetCell(w, d, wall, from) {
 }
 
 // ============================================================================
-// Zone 1: 暖白淺水大廳 (Warm White Shallow-Water Hall, 1F y=3.75 m)
+// Zone 1: 暖白淺水大廳 — 池庭 (court) 風格 (1F y=3.75 m, 淺池 3.50 m, 水位 3.70 m)
 // ============================================================================
 function buildZone1Room({ id, w, d, ports, archetype, rand }) {
   const rc = createRoomCanvas(id, w, d, '5');
@@ -380,90 +442,155 @@ function buildZone1Room({ id, w, d, ports, archetype, rand }) {
   for (const p of ports) rc.addPort(p.wall, p.from, '5');
 
   const mx = Math.floor(w / 2), mz = Math.floor(d / 2);
-  // Shallow water pool floor at 3.50 m (platform over '4' = 3.00 m), water at 3.70 m -> 0.20 m ankle-deep!
-  // Step up to 3.75 m dry deck is 0.25 m <= stepHeight (0.35 m), so impossible to get stuck.
-  const px0 = 4, px1 = w - 5, pz0 = 4, pz1 = d - 5;
-
-  if (archetype === 0) {
-    // Twin-loop: central dry columned island dividing a broad sunlit shallow basin into two loops
-    const ix0 = mx - 2, ix1 = mx + 2, iz0 = mz - 2, iz1 = mz + 2;
-    rc.addPlatform(px0, pz0, px1, iz0 - 1, 3.5, '4', 'a');
-    rc.addPlatform(px0, iz1 + 1, px1, pz1, 3.5, '4', 'a');
-    rc.addPlatform(px0, iz0, ix0 - 1, iz1, 3.5, '4', 'a');
-    rc.addPlatform(ix1 + 1, iz0, px1, iz1, 3.5, '4', 'a');
-    // Central island wall core + columns creating two distinct left/right loop sightlines
-    rc.wallBox(mx - 1, mz - 1, mx + 1, mz + 1);
-    rc.addColumn(mx - 1.5, pz0 - 0.5, 'square', 0.75, 0.75, 5.75);
-    rc.addColumn(mx + 2.5, pz1 + 1.5, 'square', 0.75, 0.75, 5.75);
-    rc.addSkylight(px0 + 1, pz0, px1 - 1, iz0 - 1);
-    rc.addSkylight(px0 + 1, iz1 + 1, px1 - 1, pz1);
-  } else if (archetype === 1) {
-    // Serpentine baffle hall: staggered interior warm-white walls forcing S-turns across shallow pools
-    const b1x = Math.max(6, Math.floor(w * 0.36));
-    const b2x = Math.min(w - 7, Math.floor(w * 0.64));
-    const flip = rand() < 0.5;
-    if (flip) {
-      rc.wallBox(b1x, 4, b1x, d - 6);
-      rc.wallBox(b2x, 5, b2x, d - 5);
-    } else {
-      rc.wallBox(b1x, 5, b1x, d - 5);
-      rc.wallBox(b2x, 4, b2x, d - 6);
-    }
-    // Shallow water strips inside the bays (clear of baffle walls)
-    rc.addPlatform(4, 5, b1x - 1, d - 6, 3.5, '4', 'a');
-    rc.addPlatform(b1x + 1, 5, b2x - 1, d - 6, 3.5, '4', 'a');
-    rc.addPlatform(b2x + 1, 5, w - 5, d - 6, 3.5, '4', 'a');
-    rc.addSkylight(b1x + 1, 5, b2x - 1, d - 6);
-    rc.addSkylight(4, 5, b1x - 1, Math.min(d - 6, 9));
-  } else {
-    // Stepping-island wading hall: expansive shallow water with dry stone stepping pads & funnel columns
-    const midX = mx, midZ = mz;
-    rc.addPlatform(px0, pz0, midX - 2, midZ - 2, 3.5, '4', 'a');
-    rc.addPlatform(midX + 2, pz0, px1, midZ - 2, 3.5, '4', 'a');
-    rc.addPlatform(px0, midZ + 2, midX - 2, pz1, 3.5, '4', 'a');
-    rc.addPlatform(midX + 2, midZ + 2, px1, pz1, 3.5, '4', 'a');
-    // Water channels between dry stepping pads
-    rc.addPlatform(midX - 1, pz0, midX + 1, midZ - 2, 3.5, '4', 'a');
-    rc.addPlatform(midX - 1, midZ + 2, midX + 1, pz1, 3.5, '4', 'a');
-    rc.addColumn(midX - 0.5, midZ - 0.5, 'square', 0.8, 0.8, 5.75);
-    rc.addColumn(midX + 1.5, midZ + 1.5, 'square', 0.8, 0.8, 5.75);
-    rc.addSkylight(px0 + 1, pz0 + 1, midX - 2, pz1 - 1);
-    rc.addSkylight(midX + 3, pz0 + 1, px1 - 1, pz1 - 1);
+  const usedWalls = new Set(ports.map((p) => p.wall));
+  // Helper: recede a short segment of a port-free outer edge (court.js outer edge recede motif).
+  const recedeCorner = (side, depth, x0, x1, z0, z1) => {
+    if (usedWalls.has(side)) return;
+    rc.wallBox(x0, z0, x1, z1);
+  };
+  if (rand() < 0.75) {
+    const pick = rand();
+    if (pick < 0.5) recedeCorner('N', 1, 2, Math.min(mx - 2, 6), 1, 1 + (rand() < 0.4 ? 1 : 0));
+    else recedeCorner('S', 1, Math.max(mx + 2, w - 7), w - 3, d - 2 - (rand() < 0.4 ? 1 : 0), d - 2);
   }
 
-  // Warm guiding lamps: one near room heart, one pulling toward the outgoing port
+  // Shallow water pool floor at 3.50 m (platform over '4' = 3.00 m), water at 3.70 m -> 0.20 m ankle-deep.
+  // Step up to 3.75 m dry deck is 0.25 m <= stepHeight (0.35 m), so impossible to get stuck.
+  const px0 = 3, px1 = w - 4, pz0 = 3, pz1 = d - 4;
+
+  if (archetype === 0) {
+    // 雙庭貫水池庭 (Two connected shallow courts with one wet crossing and one dry bridge + round skylight)
+    const splitVert = rand() < 0.65;
+    if (splitVert) {
+      const sx = mx + (rand() < 0.5 ? -1 : 0);
+      const wetZ0 = 4, wetZ1 = 6;
+      const dryZ0 = d - 7, dryZ1 = d - 5;
+      // Partial central divider wall with wet north channel & dry south crossing
+      rc.wallBox(sx, 1, sx, wetZ0 - 1);
+      rc.wallBox(sx, wetZ1 + 1, sx, dryZ0 - 1);
+      rc.wallBox(sx, dryZ1 + 1, sx, d - 2);
+      // Two shallow water basins linked through the wet channel
+      const leftPad = px0 + 1, rightPad = px1 - 1;
+      rc.addPlatform(leftPad, pz0 + 1, sx - 2, pz1 - 1, 3.5, '4', 'a');
+      rc.addPlatform(sx + 2, pz0 + 1, rightPad, pz1 - 1, 3.5, '4', 'a');
+      rc.addPlatform(sx - 1, wetZ0, sx + 1, wetZ1, 3.5, '4', 'a');
+      // Round colonnade along the larger bay edge
+      const colBayX = sx - 1 >= w - 2 - sx ? sx - 1.5 : sx + 2.5;
+      rc.addColumn(colBayX, dryZ0 - 0.5, 'round', 0.9, 0.9, 5.75);
+      rc.addColumn(sx - (sx - leftPad >= rightPad - sx ? 3.5 : -4.5), pz0 + 0.5, 'round', 0.9, 0.9, 5.75);
+      // Round skylight in primary bay, rectangular skylight in secondary bay (keep >=1 cell gap)
+      if (sx - 2 - leftPad >= 2 && pz1 - 1 - (pz0 + 1) >= 2) {
+        rc.addSkylight(leftPad + 1, pz0 + 1, Math.min(sx - 2, leftPad + 5), Math.min(pz1 - 1, pz0 + 5), { round: true });
+      }
+      rc.addSkylight(sx + 2, pz0 + 2, rightPad - 1, pz1 - 2);
+    } else {
+      const sz = mz;
+      const wetX0 = 5, wetX1 = 7;
+      const dryX0 = w - 8, dryX1 = w - 6;
+      rc.wallBox(1, sz, wetX0 - 1, sz);
+      rc.wallBox(wetX1 + 1, sz, dryX0 - 1, sz);
+      rc.wallBox(dryX1 + 1, sz, w - 2, sz);
+      rc.addPlatform(px0 + 1, pz0 + 1, px1 - 1, sz - 2, 3.5, '4', 'a');
+      rc.addPlatform(px0 + 1, sz + 2, px1 - 1, pz1 - 1, 3.5, '4', 'a');
+      rc.addPlatform(wetX0, sz - 1, wetX1, sz + 1, 3.5, '4', 'a');
+      rc.addColumn(mx + 0.5, sz - 1.5, 'round', 0.9, 0.9, 5.75);
+      rc.addColumn(mx + 0.5, sz + 2.5, 'round', 0.9, 0.9, 5.75);
+      rc.addSkylight(px0 + 2, pz0 + 1, Math.min(px1 - 2, px0 + 6), Math.min(sz - 2, pz0 + 4), { round: true });
+      rc.addSkylight(mx + 1, sz + 2, px1 - 2, pz1 - 1);
+    }
+  } else if (archetype === 1) {
+    // 交錯三灣折返池庭 (Three staggered court bays forcing S-turn sightlines & wet/dry margin choices)
+    const b1x = Math.max(6, Math.floor(w * 0.35));
+    const b2x = Math.min(w - 7, Math.floor(w * 0.65));
+    const flip = rand() < 0.5;
+    if (flip) {
+      rc.wallBox(b1x, 1, b1x, d - 6);
+      rc.wallBox(b2x, 5, b2x, d - 2);
+    } else {
+      rc.wallBox(b1x, 5, b1x, d - 2);
+      rc.wallBox(b2x, 1, b2x, d - 6);
+    }
+    // Shallow water basins inside the three bays with dry bank margins
+    rc.addPlatform(4, 4, b1x - 1, d - 5, 3.5, '4', 'a');
+    rc.addPlatform(b1x + 1, 4, b2x - 1, d - 5, 3.5, '4', 'a');
+    rc.addPlatform(b2x + 1, 4, w - 5, d - 5, 3.5, '4', 'a');
+    // Subtle corner column markers framing the central bay
+    rc.addColumn(b1x - 0.5, flip ? d - 3.5 : 3.5, 'round', 0.85, 0.85, 5.75);
+    rc.addColumn(b2x + 1.5, flip ? 3.5 : d - 3.5, 'round', 0.85, 0.85, 5.75);
+    // Round skylight in central bay when wide enough, plus secondary rect skylight
+    if (!rc.addSkylight(b1x + 1, mz - 2, b2x - 1, mz + 2, { round: true })) {
+      rc.addSkylight(b1x + 1, 5, b2x - 1, d - 6);
+    }
+    rc.addSkylight(4, flip ? d - 8 : 5, b1x - 2, flip ? d - 5 : 8);
+  } else {
+    // 列柱多池中庭 (Open courtyard with asymmetric shallow basins, dry stone causeways & colonnade)
+    const offset = rand() < 0.5 ? -1 : 1;
+    const cx = mx + offset;
+    const cz = mz;
+    // Four asymmetric shallow basins separated by a crisp cross dry-stone causeway
+    rc.addPlatform(4, 4, cx - 1, cz - 1, 3.5, '4', 'a');
+    rc.addPlatform(cx + 1, 4, w - 5, cz - 1, 3.5, '4', 'a');
+    rc.addPlatform(4, cz + 1, cx - 1, d - 5, 3.5, '4', 'a');
+    rc.addPlatform(cx + 1, cz + 1, w - 5, d - 5, 3.5, '4', 'a');
+    // Court-style round colonnade along a port-free side promenade (N or S)
+    const colZ = !usedWalls.has('N') ? 2.5 : !usedWalls.has('S') ? d - 2.5 : cz + 0.5;
+    for (let x = 5.5; x <= w - 5.5; x += 4.5) {
+      rc.addColumn(x, colZ, 'round', 0.9, 0.9, 5.75);
+    }
+    // Feature round skylight over the central intersection / larger half
+    if (!rc.addSkylight(cx - 2, cz - 2, cx + 2, cz + 2, { round: true })) {
+      rc.addSkylight(4, 4, cx - 1, cz - 1);
+    }
+    rc.addSkylight(cx + 2, cz + 1, w - 6, d - 6);
+  }
+
+  ensurePortsConnected(rc, ports, '5');
+  ensureSkylight(rc, [[mx - 2, mz - 2, mx + 2, mz + 2, { round: true }], [px0 + 1, pz0 + 1, px1 - 1, pz1 - 1]]);
+
+  // Warm guiding lamps guaranteed on open floor cells (never buried inside '#')
   const outP = rc.portSpecs.find((p) => p.wall === ports[1]?.wall) ?? rc.portSpecs[0];
   const inP = rc.portSpecs[0];
   const [ox, oz] = rc.portInside(outP);
   const [ix, iz] = rc.portInside(inP);
-  rc.addLamp('point', [ox, 6.4, oz], [1.0, 0.9, 0.7], 15, 20, { glow: 2.8 });
-  const midLampZ = archetype === 0 ? mz - 1.5 : mz + 0.5;
-  rc.addLamp('point', [mx + 0.5, 6.8, midLampZ], [1.0, 0.94, 0.8], 12, 18, { glow: 2.4 });
+  const [lx1, lz1] = findOpenLampCell(rc, ox, oz);
+  const [lx2, lz2] = findOpenLampCell(rc, mx, archetype === 0 ? mz - 2 : mz);
+  rc.addLamp('point', [lx1, 6.4, lz1], [1.0, 0.9, 0.7], 15, 20, { glow: 2.8 });
+  rc.addLamp('point', [lx2, 6.8, lz2], [1.0, 0.94, 0.8], 12, 18, { glow: 2.4 });
   rc.addCamera('main', [ix, 3.75 + 1.6, iz], [ox, 3.75 + 1.4, oz]);
   return rc.toJSON();
 }
 
-// Zone 1 side branch: sunlit warm-white shallow-pool gallery
-function buildZone1Branch({ id, w, d, ports }) {
+// Zone 1 side branch: sunlit court-style shallow-pool gallery with round colonnade & skylight
+function buildZone1Branch({ id, w, d, ports, rand }) {
   const rc = createRoomCanvas(id, w, d, '5');
   rc.carve(1, 1, w - 2, d - 2, '5', '.');
   for (const p of ports) rc.addPort(p.wall, p.from, '5');
   const mx = Math.floor(w / 2), mz = Math.floor(d / 2);
+  const inWall = ports[0].wall;
+  // Subtle recessed alcove on a wall opposite the entrance
+  const opp = OPP[inWall];
+  if (opp === 'N') rc.wallBox(3, 1, 5, 2);
+  else if (opp === 'S') rc.wallBox(w - 6, d - 3, w - 4, d - 2);
+  else if (opp === 'E') rc.wallBox(w - 3, 3, w - 2, 5);
+  else rc.wallBox(1, d - 6, 2, d - 4);
+  // Asymmetric shallow water court basin (3.50 m, water 'a' 3.70 m -> 0.20 m deep)
   rc.addPlatform(4, 4, w - 5, d - 5, 3.5, '4', 'a');
-  rc.addColumn(3.5, 3.5, 'square', 0.7, 0.7, 5.75);
-  rc.addColumn(w - 3.5, d - 3.5, 'square', 0.7, 0.7, 5.75);
-  rc.addSkylight(5, 5, w - 6, d - 6);
+  rc.addColumn(3.5, 3.5, 'round', 0.8, 0.8, 5.75);
+  rc.addColumn(w - 3.5, d - 3.5, 'round', 0.8, 0.8, 5.75);
+  if (rand() < 0.5) rc.addColumn(w - 3.5, 3.5, 'round', 0.8, 0.8, 5.75);
+  ensureSkylight(rc, [[4, 4, w - 5, d - 5, { round: true }], [5, 5, w - 6, d - 6]]);
   const [ix, iz] = rc.portInside(rc.portSpecs[0]);
-  rc.addLamp('point', [mx + 0.5, 6.5, mz + 0.5], [1.0, 0.92, 0.72], 14, 18, { glow: 2.6 });
+  const [lx, lz] = findOpenLampCell(rc, mx, mz);
+  rc.addLamp('point', [lx, 6.5, lz], [1.0, 0.92, 0.72], 14, 18, { glow: 2.6 });
   rc.addCamera('main', [ix, 3.75 + 1.6, iz], [mx + 0.5, 3.75 + 1.4, mz + 0.5]);
   return rc.toJSON();
 }
 
 // ============================================================================
-// Zone 2: 陽光天井階梯高低池 (Sunlit Courtyard Stepped Multi-Level Pools, 1F <-> 1.5F)
+// Zone 2: 陽光天井階梯高低池 — 池岸 (shore) 風格 (1F 3.75 m <-> 1.5F 4.50 m, 雙水位 b=3.60 / c=4.42)
 // ============================================================================
-function buildZone2Room({ id, w, d, ports, archetype }) {
-  // Two distinct water levels: lower pool b (3.60 m) and upper terrace pool c (4.42 m)
+function buildZone2Room({ id, w, d, ports, archetype, rand }) {
+  // Two distinct water levels: lower central pool b (3.60 m) and upper shore pool c (4.42 m)
   const rc = createRoomCanvas(id, w, d, '5', [
     { id: 'b', level: 3.6 },
     { id: 'c', level: 4.42 },
@@ -472,70 +599,172 @@ function buildZone2Room({ id, w, d, ports, archetype }) {
   for (const p of ports) rc.addPort(p.wall, p.from, '5');
 
   const mx = Math.floor(w / 2), mz = Math.floor(d / 2);
-  // Central raised sunlit terrace at '6' (4.50 m), accessed via 3-step stairs (0.25 m/step) on opposite sides!
-  // Perimeter stays dry at '5' (3.75 m) around all ports so every port connects seamlessly.
-  const tx0 = 7, tx1 = w - 8, tz0 = 5, tz1 = d - 6;
-  rc.carve(tx0, tz0, tx1, tz1, '6', '.');
+  // Shore-style 4 corner landings [NW, NE, SE, SW] inside the safe dry outer promenade (margin 4 on W/E/N/S
+  // keeps every port apron on '5' = 3.75 m untouched and guarantees seamless room joining).
+  const x0 = 4, x1 = w - 5, z0 = 4, z1 = d - 5;
+  const lw = 5, rw = 5;
+  const nd = 3, sd = 4; // South landings are 5x4 (plenty of room for a 3x2 upper pool c with 1-cell rim)
+  const lEnd = x0 + lw - 1, rStart = x1 - rw + 1;
+  const nEnd = z0 + nd - 1, sStart = z1 - sd + 1;
+  // Middle basin between the 4 corner landings
+  const bx0 = lEnd + 1, bx1 = rStart - 1; // width 3..6
+  const bz0 = nEnd + 1, bz1 = sStart - 1; // depth 3..6
 
-  // West stairs (rising E: x = 4..6, 3 steps 3.75 -> 4.50) and East stairs (rising W: x = w-7..w-5)
-  const stZ0 = Math.max(tz0 + 1, mz - 1), stZ1 = Math.min(tz1 - 1, mz + 1);
-  rc.addStairs(tx0 - 3, stZ0, tx0 - 1, stZ1, 'E', 3.75, 4.5, 3);
-  rc.addStairs(tx1 + 1, stZ0, tx1 + 3, stZ1, 'W', 3.75, 4.5, 3);
+  // Draw shore mask (1..14, never all-low or all-high) ensuring at least one roomy south corner is high for pool c
+  let mask = 1 + Math.floor(rand() * 14);
+  if (archetype === 0) mask |= 0b0100; // ensure SE high
+  else if (archetype === 1) mask |= 0b1000; // ensure SW high
+  else mask |= 0b1100; // ensure both south corners high
+  if (mask === 15) mask = 0b1101; // keep at least one low corner (NE low)
+  const high = [0, 1, 2, 3].map((i) => Boolean(mask & (1 << i)));
 
-  // Upper pool on the 4.50 m terrace (floor 4.10 m, water c at 4.42 m -> 0.32 m depth, stepped via 2 steps)
-  if (tx1 - tx0 >= 6 && tz1 - tz0 >= 6) {
-    const upX0 = tx0 + 2, upX1 = tx1 - 2;
-    const upZ0 = archetype === 1 ? tz0 + 1 : tz0 + 2;
-    const upZ1 = archetype === 1 ? tz1 - 2 : tz1 - 2;
-    if (upX1 - upX0 >= 3 && upZ1 - upZ0 >= 2 && rc.canLift(upX0, upZ0, upX1, upZ1)) {
-      rc.addPlatform(upX0 + 2, upZ0, upX1, upZ1, 4.1, '0', 'c');
-      rc.addStairs(upX0, upZ0, upX0 + 1, upZ1, 'W', 4.1, 4.5, 2, 'c');
+  // Corner landing rectangles: 0=NW, 1=NE, 2=SE, 3=SW
+  const corners = [
+    { x0, z0, x1: lEnd, z1: nEnd },
+    { x0: rStart, z0, x1, z1: nEnd },
+    { x0: rStart, z0: sStart, x1, z1 },
+    { x0, z0: sStart, x1: lEnd, z1 },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const c = corners[i];
+    rc.carve(c.x0, c.z0, c.x1, c.z1, high[i] ? '6' : '5', '.');
+  }
+
+  // Edge transitions between adjacent landings (clockwise: 0:N, 1:E, 2:S, 3:W)
+  const changes = [0, 1, 2, 3].filter((i) => high[i] !== high[(i + 1) % 4]);
+  const cut = rand() < 0.65 && changes.length > 0 ? changes[Math.floor(rand() * changes.length)] : -1;
+
+  for (let i = 0; i < 4; i++) {
+    const next = high[(i + 1) % 4];
+    const horizontal = i % 2 === 0;
+    const isHighPair = high[i] && next;
+
+    if (i === cut) {
+      // Visual screening wing wall (shore.js cut motif): hides the opposite bridge while keeping the central basin & outer '5' walkway clear
+      if (i === 0) rc.wallBox(mx, z0, mx, nEnd);
+      else if (i === 2) rc.wallBox(mx, sStart, mx, z1);
+      else if (i === 1) rc.wallBox(rStart, mz, x1, mz);
+      else rc.wallBox(x0, mz, lEnd, mz);
+    } else if (isHighPair) {
+      // Dry high bridge connecting two high landings + railing on the basin-facing edge
+      if (i === 0) {
+        rc.carve(bx0, z0, bx1, nEnd, '6', '.');
+        rc.addRailing([bx0 + 0.2, nEnd + 0.65], [bx1 + 0.8, nEnd + 0.65], 0.95);
+      } else if (i === 2) {
+        rc.carve(bx0, sStart, bx1, z1, '6', '.');
+        rc.addRailing([bx0 + 0.2, sStart + 0.35], [bx1 + 0.8, sStart + 0.35], 0.95);
+      } else if (i === 1) {
+        rc.carve(rStart, bz0, x1, bz1, '6', '.');
+        rc.addRailing([rStart + 0.35, bz0 + 0.2], [rStart + 0.35, bz1 + 0.8], 0.95);
+      } else {
+        rc.carve(x0, bz0, lEnd, bz1, '6', '.');
+        rc.addRailing([lEnd + 0.65, bz0 + 0.2], [lEnd + 0.65, bz1 + 0.8], 0.95);
+      }
+    } else if (high[i] !== next) {
+      // 3-step straight stairs between low '5' (3.75 m) and high '6' (4.50 m), 0.25 m/step
+      const dir = (next ? 'ESWN' : 'WNES')[i];
+      if (horizontal) {
+        const zs = i === 0 ? z0 : sStart, ze = i === 0 ? nEnd : z1;
+        // For i=0 (N), corner i (NW) is on the left (bx0); for i=2 (S), corner i (SE) is on the right (bx1)
+        const highAtMin = i === 0 ? high[i] : next;
+        if (bx1 - bx0 > 2) {
+          if (highAtMin) rc.carve(bx0 + 3, zs, bx1, ze, '5', '.');
+          else rc.carve(bx0, zs, bx1 - 3, ze, '5', '.');
+        }
+        const stX0 = highAtMin ? bx0 : bx1 - 2;
+        rc.addStairs(stX0, zs, stX0 + 2, ze, dir, 3.75, 4.5, 3);
+      } else {
+        const xs = i === 1 ? rStart : x0, xe = i === 1 ? x1 : lEnd;
+        // For i=1 (E), corner i (NE) is on the top (bz0); for i=3 (W), corner i (SW) is on the bottom (bz1)
+        const highAtMin = i === 1 ? high[i] : next;
+        if (bz1 - bz0 > 2) {
+          if (highAtMin) rc.carve(xs, bz0 + 3, xe, bz1, '5', '.');
+          else rc.carve(xs, bz0, xe, bz1 - 3, '5', '.');
+        }
+        const stZ0 = highAtMin ? bz0 : bz1 - 2;
+        rc.addStairs(xs, stZ0, xe, stZ0 + 2, dir, 3.75, 4.5, 3);
+      }
     }
   }
 
-  // Archetype variation: baffle pier or courtyard colonnade (placed BEFORE lower pools so platforms never overlap walls)
-  if (archetype === 0) {
-    rc.addColumn(tx0 + 0.5, tz0 + 0.5, 'square', 0.7, 0.7, 5.0);
-    rc.addColumn(tx1 + 0.5, tz1 + 0.5, 'square', 0.7, 0.7, 5.0);
-  } else if (archetype === 1) {
-    // Force climbing over the stepped terrace by blocking the north/south low bypasses (stays clear of port aprons)
-    if (!ports.some((p) => p.wall === 'N')) rc.wallBox(mx, 1, mx, tz0 - 1);
-    if (!ports.some((p) => p.wall === 'S')) rc.wallBox(mx, tz1 + 1, mx, d - 2);
-  } else {
-    rc.addColumn(tx0 + 0.5, tz1 + 0.5, 'square', 0.7, 0.7, 5.0);
-    rc.addColumn(tx1 + 0.5, tz0 + 0.5, 'square', 0.7, 0.7, 5.0);
+  // Ensure every high corner is reachable from the outer '5' perimeter via stairs (even if cut broke a corner bridge).
+  const southPoolCorner = high[2] ? corners[2] : corners[3];
+  const highPoolX0 = southPoolCorner.x0 + 1, highPoolX1 = southPoolCorner.x1 - 1;
+  const highPoolZ0 = southPoolCorner.z0 + 1, highPoolZ1 = southPoolCorner.z1 - 1;
+  rc.addPlatform(highPoolX0, highPoolZ0, highPoolX1, highPoolZ1, 4.2, '0', 'c');
+
+  // If a high corner has NO stair attached directly from low perimeter (rare all-3-high corner case), carve a clean 3-step access from its outer side.
+  if (high[2] && high[1] && high[3] && !high[0]) {
+    // SW/SE/NE all high: NE (1) connects to NW (0) by stair, SW (3) connects to NW (0) by stair — already connected!
   }
 
-  // Lower sunken reflection pools beside the terrace (floor 3.25 m, water b at 3.60 m -> 0.35 m depth, with stairs!)
-  // Require BOTH pool platform and its stairs to pass canLift together so no stair ever lacks its low landing.
-  if (tz0 >= 5) {
-    const lx0 = tx0 + 1, lx1 = archetype === 1 ? mx - 1 : tx1 - 1;
-    if (lx1 - lx0 >= 4 && rc.canLift(lx0, 2, lx1, tz0 - 2)) {
-      rc.addPlatform(lx0 + 2, 2, lx1, tz0 - 2, 3.25, '0', 'b');
-      rc.addStairs(lx0, 2, lx0 + 1, tz0 - 2, 'W', 3.25, 3.75, 2, 'b');
-    }
-  }
-  if (d - 1 - tz1 >= 5) {
-    const lx0 = archetype === 1 ? mx + 1 : tx0 + 1, lx1 = tx1 - 1;
-    if (lx1 - lx0 >= 4 && rc.canLift(lx0, tz1 + 2, lx1, d - 3)) {
-      rc.addPlatform(lx0, tz1 + 2, lx1 - 2, d - 3, 3.25, '0', 'b');
-      rc.addStairs(lx1 - 1, tz1 + 2, lx1, d - 3, 'E', 3.25, 3.75, 2, 'b');
+  // Central lower reflection pool b (floor 3.25 m, water 3.60 m -> 0.35 m deep) with 2-step stairs to any clear '5' edge
+  if (bx1 - bx0 >= 2 && bz1 - bz0 >= 2 && rc.canLift(bx0, bz0, bx1, bz1)) {
+    const clearRow5 = (xA, zA, xB, zB) => {
+      for (let z = zA; z <= zB; z++) for (let x = xA; x <= xB; x++) {
+        if (rc.plan[z][x] !== '.' || rc.floor[z][x] !== '5' || rc.usedHeights.has(z * rc.w + x)) return false;
+      }
+      return true;
+    };
+    if (bz1 - bz0 >= 2 && clearRow5(bx0, nEnd, bx1, nEnd)) {
+      rc.addStairs(bx0, bz0, bx1, bz0 + 1, 'N', 3.25, 3.75, 2, 'b');
+      if (bz1 >= bz0 + 2) rc.addPlatform(bx0, bz0 + 2, bx1, bz1, 3.25, '0', 'b');
+    } else if (bz1 - bz0 >= 2 && clearRow5(bx0, sStart, bx1, sStart)) {
+      rc.addStairs(bx0, bz1 - 1, bx1, bz1, 'S', 3.25, 3.75, 2, 'b');
+      if (bz1 - 2 >= bz0) rc.addPlatform(bx0, bz0, bx1, bz1 - 2, 3.25, '0', 'b');
+    } else if (bx1 - bx0 >= 2 && clearRow5(lEnd, bz0, lEnd, bz1)) {
+      rc.addStairs(bx0, bz0, bx0 + 1, bz1, 'W', 3.25, 3.75, 2, 'b');
+      if (bx1 >= bx0 + 2) rc.addPlatform(bx0 + 2, bz0, bx1, bz1, 3.25, '0', 'b');
+    } else if (bx1 - bx0 >= 2 && clearRow5(rStart, bz0, rStart, bz1)) {
+      rc.addStairs(bx1 - 1, bz0, bx1, bz1, 'E', 3.25, 3.75, 2, 'b');
+      if (bx1 - 2 >= bx0) rc.addPlatform(bx0, bz0, bx1 - 2, bz1, 3.25, '0', 'b');
+    } else {
+      rc.addPlatform(bx0, bz0, bx1, bz1, 3.25, '0', 'b');
     }
   }
 
-  // Wide courtyard skylight pouring direct sunlight onto the terrace & pools (inset clear of corner columns!)
-  rc.addSkylight(tx0 + 1, tz0 + 1, tx1 - 1, tz1 - 1);
+  // Optional side reflection pools on the outer north/south '5' strips if room allows (adds depth on wider rooms)
+  if (!ports.some((p) => p.wall === 'N') && z0 >= 4 && !high[0] && !high[1]) {
+    if (rc.canLift(bx0, 1, bx1, 2) && bx1 - bx0 >= 4) {
+      rc.addPlatform(bx0 + 2, 1, bx1, 2, 3.25, '0', 'b');
+      rc.addStairs(bx0, 1, bx0 + 1, 2, 'W', 3.25, 3.75, 2, 'b');
+    }
+  }
+
+  // Signature shore.js elements: central round skylight over the basin + K4 flared funnel columns
+  ensureSkylight(rc, [[bx0, bz0, bx1, bz1, { round: true }], [bx0, bz0, bx1, bz1]]);
+  const funnelCandidates = [
+    [lEnd - 0.5, z0 - 1.5],
+    [rStart + 1.5, z0 - 1.5],
+    [lEnd - 0.5, z1 + 2.5],
+    [rStart + 1.5, z1 + 2.5],
+    [x0 - 1.5, mz + 0.5],
+    [x1 + 2.5, mz + 0.5],
+  ];
+  let funnels = 0;
+  for (const [fx, fz] of funnelCandidates) {
+    if (funnels >= 2) break;
+    if (rc.addColumn(fx, fz, 'funnel', 0.9, 1.8, 5.75, { flare: 2 })) funnels++;
+  }
+  if (funnels === 0) {
+    for (const [fx, fz] of [[2.5, 2.5], [w - 2.5, 2.5], [2.5, d - 2.5], [w - 2.5, d - 2.5]]) {
+      if (rc.addColumn(fx, fz, 'funnel', 0.85, 1.65, 5.75, { flare: 2 })) break;
+    }
+  }
+
+  ensurePortsConnected(rc, ports, '5');
 
   const outP = rc.portSpecs.find((p) => p.wall === ports[1]?.wall) ?? rc.portSpecs[0];
   const inP = rc.portSpecs[0];
   const [ox, oz] = rc.portInside(outP);
   const [ix, iz] = rc.portInside(inP);
-  rc.addLamp('point', [ox, 6.5, oz], [1.0, 0.95, 0.82], 12, 18, { glow: 2.5 });
+  const [lx, lz] = findOpenLampCell(rc, ox, oz);
+  rc.addLamp('point', [lx, 6.5, lz], [1.0, 0.95, 0.82], 12, 18, { glow: 2.5 });
   rc.addCamera('main', [ix, 3.75 + 1.6, iz], [mx + 0.5, 4.5 + 1.4, mz + 0.5]);
   return rc.toJSON();
 }
 
-// Zone 2 side branch: elevated sunlit terrace overlook with reflection basin
+// Zone 2 side branch: shore-style elevated sunlit terrace overlook with pool c, railing, funnel column & round skylight
 function buildZone2Branch({ id, w, d, ports }) {
   const rc = createRoomCanvas(id, w, d, '5', [{ id: 'c', level: 4.42 }]);
   rc.carve(1, 1, w - 2, d - 2, '5', '.');
@@ -544,10 +773,19 @@ function buildZone2Branch({ id, w, d, ports }) {
   // Keep 3-cell perimeter clear of any port wall; raised sunlit pool terrace in the center
   rc.carve(6, 4, w - 4, d - 4, '6', '.');
   rc.addStairs(3, mz - 1, 5, mz + 1, 'E', 3.75, 4.5, 3);
-  if (w >= 13 && d >= 13) rc.addPlatform(7, 5, w - 5, d - 5, 4.2, '0', 'c');
-  rc.addSkylight(5, 4, w - 4, d - 4);
+  if (w >= 13 && d >= 13) {
+    rc.addPlatform(7, 5, w - 5, d - 5, 4.2, '0', 'c');
+    // Shore-style railing along north rim of the elevated terrace (row z=4 is plain '6', clear of pool & stairs)
+    rc.addRailing([6.4, 4.3], [w - 3.6, 4.3], 0.95);
+  }
+  // Funnel column at an open dry corner on '5' away from port aprons
+  for (const [fx, fz] of [[4.5, 2.5], [4.5, d - 2.5], [w - 2.5, 2.5], [w - 2.5, d - 2.5]]) {
+    if (rc.addColumn(fx, fz, 'funnel', 0.75, 1.5, 5.75, { flare: 2 })) break;
+  }
+  ensureSkylight(rc, [[5, 4, w - 4, d - 4, { round: true }], [5, 4, w - 4, d - 4]]);
   const [ix, iz] = rc.portInside(rc.portSpecs[0]);
-  rc.addLamp('point', [mx + 1, 7.2, mz + 0.5], [1.0, 0.95, 0.8], 12, 18, { glow: 2.5 });
+  const [lx, lz] = findOpenLampCell(rc, mx + 1, mz);
+  rc.addLamp('point', [lx, 7.2, lz], [1.0, 0.95, 0.8], 12, 18, { glow: 2.5 });
   rc.addCamera('main', [ix, 3.75 + 1.6, iz], [mx + 1, 4.5 + 1.4, mz + 0.5]);
   return rc.toJSON();
 }
@@ -1018,7 +1256,7 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
     ];
     const spec = { id: file, zone: step.zone, role: step.role, w, d, ports, archetype: arch, seed: seed * 1009 + roomIdx * 97, inWall, outWall, inFrom, outFrom };
     const node = addNode(
-      { file, off, w, d, main: true, hop: cur.hop + 1, zone: step.zone, role: step.role, elevation: step.elev, archetype: arch },
+      { file, off, w, d, main: true, hop: cur.hop + 1, zone: step.zone, role: step.role, elevation: step.elev, archetype: arch, roomSeed: spec.seed },
       spec,
     );
     linkNodes(cur.i, PORT_NAME[curOutWall], node.i, PORT_NAME[inWall]);
@@ -1068,7 +1306,7 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
         const bFile = `journey-s${seed}-r${bIdx}`;
         const bSpec = { id: bFile, zone: zoneId, role: 'branch', w: bw, d: bd, ports: [{ wall: bInWall, from: bInFrom }], archetype: -1, seed: seed * 1009 + bIdx * 97 };
         const bNode = addNode(
-          { file: bFile, off: bOff, w: bw, d: bd, main: false, hop: host.hop + 1, zone: zoneId, role: 'branch', elevation: host.elevation, archetype: -1 },
+          { file: bFile, off: bOff, w: bw, d: bd, main: false, hop: host.hop + 1, zone: zoneId, role: 'branch', elevation: host.elevation, archetype: -1, roomSeed: bSpec.seed },
           bSpec,
         );
         linkNodes(host.i, PORT_NAME[bWall], bNode.i, PORT_NAME[bInWall]);
@@ -1096,7 +1334,7 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
                 const bFile = `journey-s${seed}-r${bIdx}`;
                 const bSpec = { id: bFile, zone: zoneId, role: 'branch', w: sz, d: sz, ports: [{ wall: bInWall, from: bInFrom }], archetype: -1, seed: seed * 1009 + bIdx * 97 };
                 const bNode = addNode(
-                  { file: bFile, off: bOff, w: sz, d: sz, main: false, hop: host.hop + 1, zone: zoneId, role: 'branch', elevation: host.elevation, archetype: -1 },
+                  { file: bFile, off: bOff, w: sz, d: sz, main: false, hop: host.hop + 1, zone: zoneId, role: 'branch', elevation: host.elevation, archetype: -1, roomSeed: bSpec.seed },
                   bSpec,
                 );
                 linkNodes(host.i, PORT_NAME[bWall], bNode.i, PORT_NAME[bInWall]);

@@ -8,6 +8,7 @@ import { parseRoom } from '../js/room.js';
 import { windowSheet } from '../js/world-stream.js';
 import { mergeLamps } from '../js/kit/lamp-math.js';
 import { createWorld } from '../js/move/world.js';
+import { rng } from '../js/rng.js';
 
 const readRoom = async (id) => fs.readFileSync(path.join(here, 'rooms', `${id}.room.json`), 'utf8');
 
@@ -80,7 +81,7 @@ export default [
     const zoneExpect = {
       'z1:hall': (r) => r.ports.every((p) => p.floor === 3.75) && r.surfaceOpenings.some((o) => o.surface === 'ceiling'),
       'z1:branch': (r) => r.ports.every((p) => p.floor === 3.75) && r.surfaceOpenings.some((o) => o.surface === 'ceiling'),
-      'z2:courtyard': (r) => r.ports.every((p) => p.floor === 3.75) && r.surfaceOpenings.some((o) => o.surface === 'ceiling') && r.waterBodies.has('b') && r.waterBodies.has('c'),
+      'z2:courtyard': (r) => r.ports.every((p) => p.floor === 3.75) && r.surfaceOpenings.some((o) => o.surface === 'ceiling') && Boolean(r.waterGrid) && r.waterGrid.join('').includes('b') && r.waterGrid.join('').includes('c'),
       'z2:branch': (r) => r.ports.every((p) => p.floor === 3.75) && r.surfaceOpenings.some((o) => o.surface === 'ceiling') && r.waterBodies.has('c'),
       'z2:ascent': (r) => r.ports.some((p) => p.floor === 3.75) && r.ports.some((p) => p.floor === 6.75) && r.stairs.length >= 2,
       'z3:pipe': (r) => r.ports.every((p) => p.floor === 6.75) && !r.surfaceOpenings.some((o) => o.surface === 'ceiling') && r.pipes.length > 0,
@@ -112,16 +113,14 @@ export default [
           outFrom: ports[1]?.from,
         };
         try {
-          const candidates = [0, 0.9].map((rVal) => JOURNEY_ZONE_BUILDERS[key]({ ...baseSpec, rand: () => rVal }));
-          for (const text of candidates) {
-            const parsed = parseRoom(text);
-            const portsSame = parsed.ports.length === actual.ports.length
-              && parsed.ports.every((p, idx) => p.wall === actual.ports[idx].wall && p.from === actual.ports[idx].from && p.to === actual.ports[idx].to && p.floor === actual.ports[idx].floor);
-            if (parsed.id !== node.file || parsed.format !== 2 || parsed.w !== actual.w || parsed.d !== actual.d || parsed.floorStep !== actual.floorStep || !portsSame || !zoneExpect[key](parsed)) {
-              throw new Error(`${key}: parsed room contract mismatch`);
-            }
+          const text = JOURNEY_ZONE_BUILDERS[key]({ ...baseSpec, rand: rng('journey-room', node.roomSeed) });
+          const parsed = parseRoom(text);
+          const portsSame = parsed.ports.length === actual.ports.length
+            && parsed.ports.every((p, idx) => p.wall === actual.ports[idx].wall && p.from === actual.ports[idx].from && p.to === actual.ports[idx].to && p.floor === actual.ports[idx].floor);
+          if (parsed.id !== node.file || parsed.format !== 2 || parsed.w !== actual.w || parsed.d !== actual.d || parsed.floorStep !== actual.floorStep || !portsSame || !zoneExpect[key](parsed)) {
+            throw new Error(`${key}: parsed room contract mismatch`);
           }
-          if (!candidates.includes(actualText)) throw new Error(`${key}: direct builder output does not match generated room text`);
+          if (text !== actualText) throw new Error(`${key}: direct builder output does not match generated room text`);
         } catch (e) {
           registryOk = false;
           registryErr = e.message;
@@ -131,11 +130,11 @@ export default [
     }
     report('journey', 'shared JOURNEY_ZONE_BUILDERS builds parseable zone-accurate rooms matching generated output for every zone:role', registryOk, registryErr || `${registryKeys.length} zone:role builders`);
 
-    // Verify z1:hall archetype 0 central lamp is above open floor (never buried inside '#')
-    let z1Arch0Checked = 0, z1LampOpen = true, z1LampDetail = '';
+    // Verify ALL z1:hall lamps sit above open floor cells and show court-style geometry (round columns / round skylight / divider walls)
+    let z1Checked = 0, z1LampOpen = true, z1CourtStyled = true, z1LampDetail = '';
     for (const g of gens) {
-      for (const n of g.placed.filter((x) => x.zone === 'z1' && x.role === 'hall' && x.archetype === 0)) {
-        z1Arch0Checked++;
+      for (const n of g.placed.filter((x) => x.zone === 'z1' && x.role === 'hall')) {
+        z1Checked++;
         const pr = parseRoom(g.buildRoomText(n.i));
         for (const [li, l] of pr.lamps.entries()) {
           const cx = Math.floor(l.pos[0] / pr.unit), cz = Math.floor(l.pos[2] / pr.unit);
@@ -146,9 +145,42 @@ export default [
             break;
           }
         }
+        const hasRoundCol = pr.columns.some((c) => c.shape === 'round');
+        const hasRoundHole = pr.surfaceOpenings.some((o) => o.surface === 'ceiling' && o.round);
+        if (!hasRoundCol && !hasRoundHole) {
+          z1CourtStyled = false;
+          z1LampDetail = `seed ${g.seed} room ${n.i}: missing court round column or round skylight`;
+        }
       }
     }
-    report('journey', 'z1:hall archetype 0 lamps sit above open floor cells', z1Arch0Checked > 0 && z1LampOpen, z1LampDetail || `${z1Arch0Checked} rooms checked`);
+    report('journey', 'z1:hall court-style rooms keep all lamps above open floor cells and feature round columns or skylights', z1Checked > 0 && z1LampOpen && z1CourtStyled, z1LampDetail || `${z1Checked} rooms checked`);
+
+    // Verify ALL z2:courtyard rooms show shore-style dual water (b/c), stairs, funnel column or round skylight, and open-cell lamps
+    let z2Checked = 0, z2ShoreOk = true, z2Detail = '';
+    for (const g of gens) {
+      for (const n of g.placed.filter((x) => x.zone === 'z2' && x.role === 'courtyard')) {
+        z2Checked++;
+        const pr = parseRoom(g.buildRoomText(n.i));
+        const wGrid = pr.waterGrid ? pr.waterGrid.join('') : '';
+        const hasWater = wGrid.includes('b') && wGrid.includes('c');
+        const hasStairs = pr.stairs.length >= 1;
+        const hasShoreMark = pr.columns.some((c) => c.shape === 'funnel') || pr.surfaceOpenings.some((o) => o.surface === 'ceiling' && o.round);
+        let lampsOk = true;
+        for (const [li, l] of pr.lamps.entries()) {
+          const cx = Math.floor(l.pos[0] / pr.unit), cz = Math.floor(l.pos[2] / pr.unit);
+          if (pr.plan[cz]?.[cx] !== '.' || l.pos[1] >= pr.ceiling) {
+            lampsOk = false;
+            z2Detail = `seed ${g.seed} room ${n.i} lamp ${li} buried`;
+          }
+        }
+        if (!hasWater || !hasStairs || !hasShoreMark || !lampsOk) {
+          z2ShoreOk = false;
+          if (!z2Detail) z2Detail = `seed ${g.seed} room ${n.i}: water=${hasWater} stairs=${hasStairs} shoreMark=${hasShoreMark}`;
+          break;
+        }
+      }
+    }
+    report('journey', 'z2:courtyard shore-style rooms have dual water, stairs, funnel/round skylight, and open lamps', z2Checked > 0 && z2ShoreOk, z2Detail || `${z2Checked} rooms checked`);
 
     // Verify z2:branch terrace-to-pool drop stays <= 0.35 m (0.30 m) so disabling ledgeStop cannot trap the player
     let z2BranchChecked = 0, z2PoolSafe = true, z2PoolDetail = '';
