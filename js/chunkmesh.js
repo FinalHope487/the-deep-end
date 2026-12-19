@@ -1292,16 +1292,29 @@ function buildSpiral(st, s, ceil, floorC, wallC, railC, shade) {
 const TUBE_SEGS = 14;
 function buildTube(st, s, T) {
   const base = mix(SLIDE_COLORS[s.color], COL.brown, Math.min(0.85, T * 0.8));
-  const pts = s.pts, segs = TUBE_SEGS, U = [0.06, 0.06];
+  // Drop near-duplicate consecutive samples so tangents never collapse to zero length.
+  const pts = [];
+  for (const p of s.pts) {
+    if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1], p[2] - pts[pts.length - 1][2]) > 1e-3) pts.push(p);
+  }
+  if (pts.length < 2) return;
+  const segs = TUBE_SEGS, U = [0.06, 0.06];
   const rings = [];
-  let along = 0;
+  let along = 0, prevSx = 1, prevSz = 0;
   for (let k = 0; k < pts.length; k++) {
     if (k) along += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2]);
     const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
     let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
     const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
-    // side vector (horizontal, perpendicular) and up vector
-    let sx = -tz, sz = tx; const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
+    // side vector (horizontal, perpendicular), falling back to previous side when nearly vertical to prevent pinching
+    let sx = -tz, sz = tx;
+    const sl = Math.hypot(sx, sz);
+    if (sl > 1e-3) {
+      sx /= sl; sz /= sl;
+      prevSx = sx; prevSz = sz;
+    } else {
+      sx = prevSx; sz = prevSz;
+    }
     const ux = ty * sz, uy = tz * sx - tx * sz, uz = -ty * sx;   // t × side
     const band = Math.floor(along / 0.7) % 2 ? 0.86 : 1;
     const ring = [];
