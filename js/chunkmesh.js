@@ -621,8 +621,17 @@ export function* buildChunkSteps(world, L, opts) {
   // light at a wall face's ends is read half a metre out on the open side, so the wall fades with the floor
   const ADJ = DIRS.map(([ddx, ddz]) => (px, pz) => darkF(px - ox + ddx * 0.45, pz - oz + ddz * 0.45));
   const hang = new Uint8Array(256);   // tiles held up over an abyss (a diving board): their underside is drawn below
-  // rounded wall corners on region floor: an outside corner of a wall whose two open sides and the tile across the corner
-  // are dry floor at one height is cut back to a quarter circle (collision keeps the whole tile)
+  // Rounded wall corners on region floor: an outside corner of a wall whose two open sides and diagonal corner
+  // are dry floor at one height is cut back to a quarter circle (collision keeps the whole tile).
+  // Never cut back a wall corner that serves as a doorway jamb (keeps arch faces flush and jambs solid).
+  const isDoorCell = (lx, lz) => {
+    const [M, j] = cellAt(lx, lz);
+    const localX = inside(lx, lz) ? lx : (ox + lx - M.ox);
+    const localZ = inside(lx, lz) ? lz : (oz + lz - M.oz);
+    if (localX < 1 || localZ < 1 || localX > 14 || localZ > 14 || M.low[j] || M.up) return false;
+    const cellM = (tx, tz) => world.cellOf(M.ox + tx, M.oz + tz);
+    return doorwayAxis(M, cellM, localX, localZ) >= 0;
+  };
   const roundC = new Uint8Array(256);
   if (L.kind === 'region' && !up) for (let i = 0; i < 256; i++) {
     if (L.tiles[i] !== WALL || (L.form[i] & FORM_CYL)) continue;
@@ -633,6 +642,7 @@ export function* buildChunkSteps(world, L, opts) {
       if (Math.abs(A.h[a] - B.h[b]) > 1e-3 || Math.abs(A.h[a] - C.h[c]) > 1e-3) continue;
       const ca = ceilOf(A, a, ceil), cb = ceilOf(B, b, ceil), cc = ceilOf(C, c, ceil);
       if (Math.abs(ca - cb) > 0.01 || Math.abs(ca - cc) > 0.01) continue;
+      if (isDoorCell(x + sx, z) || isDoorCell(x, z + sz)) continue;
       roundC[i] |= cornerBit(sx, sz);
     }
   }
@@ -1020,7 +1030,10 @@ export function* buildChunkSteps(world, L, opts) {
       // the wall over the opening, on each end of a run of doorways (between two of them it would be inside the stone)
       for (const sgn of [-1, 1]) {
         const nx = x + (axis === 0 ? sgn : 0), nz = z + (axis === 1 ? sgn : 0);
-        if (doorwayAxis(L, cellAt, nx, nz) === axis && !L.low[nz * 16 + nx]) continue;
+        const ni = nz * 16 + nx;
+        const sameArch = doorwayAxis(L, cellAt, nx, nz) === axis && !L.low[ni]
+          && Math.abs(L.h[ni] - f) < 1e-3 && Math.abs(ceilOf(L, ni, ceil) - top) < 0.01;
+        if (sameArch) continue;
         for (let k = 0; k < pts.length - 1; k++) {
           const a = pts[k], b = pts[k + 1], lo = [sy + a[1], sy + b[1]], hi = [top, top];
           if (axis === 1) st.wallZ(sgn < 0 ? oz + z : oz + z + 1, cx + a[0], cx + b[0], lo, hi, sgn, wallC, wallC, lightAt2);
