@@ -10,7 +10,7 @@
 // field of land height shared by all its regions (winding channels along a contour, basins in the low ground, ditches).
 // Pure data, no three.js.
 import { hash2, mulberry32 } from './rng.js';
-import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, RAMP, BARS, STEP_UP, STEP_DOWN, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, FORM_CYL, FORM_DEEPER, TAU, newGrid } from './tiles.js';
+import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, RAMP, BARS, COLS, SPIRAL, VOID, STEP_UP, STEP_DOWN, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, FORM_CYL, FORM_DEEPER, TAU, newGrid, walkable, rampFrac } from './tiles.js';
 import { POOL_STEP, edgeOf } from './levels.js';
 
 export const BLOCK = 4;            // region outlines follow a 4 m lattice
@@ -653,10 +653,15 @@ export class Regions {
       else hh[i] = Math.min(P.up.H, RAISE_STEP * (dU[i] < 0 ? 6 : dU[i]));
     }
     yield;
+    // 4b. For cleanTerrain 1F, carve 2 m wide pool stairs BEFORE pocket-filling so deep pools with stairs are never mistaken for shut-in pockets.
+    if (this.cleanTerrain && !this.b1) {
+      addFlatPoolStairs(this.seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, stamp, B.q, at, inW);
+    }
     // pockets: a few tiles that walls, columns and ledges happen to shut in, no way into them from 10 tiles off (walked
     // backwards from the tile: who can step onto it). They are filled in as wall. Sealed rooms are shut in on purpose
     // pocket: 0 unknown, 1 reachable, 2 shut in
-    const standable = (i) => (tt[i] === FLOOR || tt[i] === SHALLOW) && !shut[i];
+    const cleanF1 = this.cleanTerrain && !this.b1;
+    const standable = (i) => (tt[i] === FLOOR || tt[i] === SHALLOW || (cleanF1 && tt[i] === RAMP)) && !shut[i];
     const POCKET_R = this.b1 ? MARGIN - 1 : 10;   // B1's mazes shut bigger pockets in
     let round = 0;
     const resolve = (i0) => {
@@ -672,7 +677,11 @@ export class Regions {
           const a = x + DX4[d], b = z + DZ4[d];
           if (!inW(a, b)) { open = true; break; }
           const j = at(a, b);
-          if (stamp[j] === round || !standable(j) || !canStepH(hh[j], hh[i])) continue;
+          if (stamp[j] === round || !standable(j)) continue;
+          const okStep = cleanF1 && (tt[j] === RAMP || tt[i] === RAMP)
+            ? canStepH(hh[j] + (tt[j] === RAMP ? rrise[j] * rampFrac(rrdir[j], (x - a) > 0 ? 1 : (x - a) < 0 ? 0 : 0.5, (z - b) > 0 ? 1 : (z - b) < 0 ? 0 : 0.5) : 0), hh[i] + (tt[i] === RAMP ? rrise[i] * rampFrac(rrdir[i], (a - x) > 0 ? 1 : (a - x) < 0 ? 0 : 0.5, (b - z) > 0 ? 1 : (b - z) < 0 ? 0 : 0.5) : 0))
+            : canStepH(hh[j], hh[i]);
+          if (!okStep) continue;
           stamp[j] = round; seen[sn++] = j;
         }
       }
@@ -683,11 +692,6 @@ export class Regions {
       const i = at(x, z);
       if (standable(i) && !pocket[i]) resolve(i);
       if (pocket[i] === 2) { tt[i] = WALL; hh[i] = 0; ff[i] = 0; wetA[i] = 0; rrdir[i] = -1; rrise[i] = 0; }
-    }
-    if (this.cleanTerrain && !this.b1) {
-      // Place 2 m wide straight pool-entry ramps on steep flat-bottomed pools; if a pool cannot fit any valid stair,
-      // shallow it to SHALLOW_FLOOR so no player can ever get trapped in a one-way pool.
-      addFlatPoolStairs(this.seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, stamp, B.q, at, inW);
     }
 
     // 5. the chunk itself
@@ -702,6 +706,32 @@ export class Regions {
       g.ceilT[li] = this.ceilOf(P);
       g.tiles[li] = tt[i]; g.h[li] = hh[i]; g.form[li] = ff[i]; g.wet[li] = wetA[i];
       if (rrdir[i] >= 0) { g.rdir[li] = rrdir[i]; g.rise[li] = rrise[i]; }
+      // cleanTerrain 1F derives rails solely from final shoreline and access ramps (including chunk seams).
+      if (this.cleanTerrain && !this.b1) {
+        if (walkable(tt[i]) && tt[i] !== SPIRAL && !shut[i]) {
+          const wx = x + MARGIN, wz = z + MARGIN;
+          const topW = (idx, fx, fz) => {
+            const t = tt[idx];
+            if (t === WALL || t === VOID) return null;
+            if (t === RAMP && rrdir[idx] >= 0) return hh[idx] + rrise[idx] * rampFrac(rrdir[idx], fx, fz);
+            return hh[idx];
+          };
+          for (let d = 0; d < 4; d++) {
+            const dx = DX4[d], dz = DZ4[d], nx = wx + dx, nz = wz + dz;
+            const j = at(nx, nz), tb = tt[j];
+            if (shut[j] || tb === SPIRAL || tb === WALL || tb === VOID || tb === DEEP || tb === BARS || tb === COLS) continue;
+            const [x0, z0, x1, z1] = edgeOf(x, z, d);
+            const a0 = topW(i, x0 - x - dx * 0.02, z0 - z - dz * 0.02);
+            const a1 = topW(i, x1 - x - dx * 0.02, z1 - z - dz * 0.02);
+            const b0 = topW(j, x0 - (x + dx) + dx * 0.02, z0 - (z + dz) + dz * 0.02);
+            const b1 = topW(j, x1 - (x + dx) + dx * 0.02, z1 - (z + dz) + dz * 0.02);
+            if (a0 !== null && b0 !== null && (a0 - b0 + a1 - b1) / 2 >= 0.7 - 1e-6) {
+              g.rails.push({ x0, z0, x1, z1, y0: a0, y1: a1, ax: x, az: z });
+            }
+          }
+        }
+        continue;
+      }
       // the rail round a small pool: on every edge between its dry floor and its water, but for the gap
       if (!P.rail || tt[i] !== FLOOR || shut[i]) continue;
       for (let d = 0; d < 4; d++) {

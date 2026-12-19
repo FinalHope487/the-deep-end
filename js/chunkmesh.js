@@ -1085,12 +1085,28 @@ export function* buildChunkSteps(world, L, opts) {
   yield;
   // ---------- rails, bars, pillars ----------
   st.tag = SURF_METAL;
+  // Deduplicate posts across corners and close every free rail end with a supporting end post.
+  const postKey = (px, py, pz) => `${Math.round(px * 100)},${Math.round(py * 100)},${Math.round(pz * 100)}`;
+  const railPosts = new Set();
+  const addRailPost = (px, py, pz, rh, color) => {
+    const pk = postKey(px, py, pz);
+    if (railPosts.has(pk)) return;
+    railPosts.add(pk);
+    st.beam([px, py, pz], [px, py + rh, pz], 0.05, color);
+  };
+  const railStarts = new Set();
+  for (const rl of L.rails) railStarts.add(postKey(rl.x0, rl.y0, rl.z0));
+  for (const [nx, nz] of [[16, 8], [-1, 8], [8, 16], [8, -1], [16, 16], [-1, 16], [16, -1], [-1, -1]]) {
+    const [M] = cellAt(nx, nz);
+    if (M && M !== L && M.rails) for (const rl of M.rails) railStarts.add(postKey(rl.x0, rl.y0, rl.z0));
+  }
   for (const rl of L.rails) {
     const rust = mix(railC, COL.rust, hash01(rl.x0, rl.z0, 3) * T * 0.6);
-    // one post per segment (the neighbouring segment brings the other), a top rail, thin balusters
     const RH = rl.h ?? RAIL_H;   // a half-sunk fence in a deep pool is taller than a rail
+    addRailPost(rl.x0, rl.y0, rl.z0, RH, rust);
+    // Add an end post whenever the rail segment ends without another segment starting at that vertex.
+    if (!railStarts.has(postKey(rl.x1, rl.y1, rl.z1))) addRailPost(rl.x1, rl.y1, rl.z1, RH, rust);
     const top0 = [rl.x0, rl.y0 + RH, rl.z0], top1 = [rl.x1, rl.y1 + RH, rl.z1];
-    st.beam([rl.x0, rl.y0, rl.z0], top0, 0.05, rust);
     st.beam(top0, top1, 0.05, rust);
     const nx = rl.z1 - rl.z0, nz = rl.x0 - rl.x1;   // normal of the rail's plane
     for (const f of [0.25, 0.5, 0.75]) {
