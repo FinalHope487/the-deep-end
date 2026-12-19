@@ -108,8 +108,9 @@ async function boot() {
   // item 2 (light test): the method and its low-cost form; "legacy" (the default) is the bench as it always was
   let method = q.get('method') ?? sheet.method ?? 'legacy'; // switchable while running (setMethod)
   const quality = q.get('quality') ?? sheet.quality ?? 'full';
+  const helperQuality = quality === 'full' ? 'full' : 'low';
   if (!['legacy', 'm1', 'm2', 'm3'].includes(method)) throw new Error(`light method must be "legacy", "m1", "m2" or "m3", got "${method}"`);
-  if (quality !== 'full' && quality !== 'low') throw new Error(`light quality must be "full" or "low", got "${quality}"`);
+  if (quality !== 'full' && quality !== 'low' && quality !== 'fast') throw new Error(`light quality must be "full", "low" or "fast", got "${quality}"`);
   let lamps = mergeLamps(sheet.lamps, room.lamps); // item 25: sheet and room together; every one has its mark
   let lightingLamps = lamps.filter((l) => l.lights);
   const aspect = sheet.view?.aspect; // item 39: same limits as shots.mjs
@@ -149,7 +150,7 @@ async function boot() {
     const gl = renderer.getContext();
     const used = (r.sources.some((s) => s.type === 'sun') ? 1 : 0) + (tile.map ? 1 : 0) + (tile.bumpMap ? 1 : 0) + (shade ? 1 : 0);
     const units = Math.min(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS));
-    return splitLamps(litNow, { quality, freeUnits: units - used, maxTextureSize: renderer.capabilities.maxTextureSize, shadowSize: light.lampShadowSize });
+    return splitLamps(litNow, { quality: helperQuality, freeUnits: units - used, maxTextureSize: renderer.capabilities.maxTextureSize, shadowSize: light.lampShadowSize });
   }
   let failMidBuild = false; // test hook (world.failNextBuild = 'mid'): the next build throws once the room's new mesh and textures exist
   function build(kinds, pre = null) {
@@ -188,13 +189,13 @@ async function boot() {
       const litNow = effectiveLamps(lightingLamps, light.lampGain);
       const shade = shadeOn(light);
       const split = splitFor(light, tile, shade, litNow); // method 1: which lamps are live and cast shadows; the others are lit per vertex
-      const baked = split ? lampSamples(split.perVertex, quality) : [];
+      const baked = split ? lampSamples(split.perVertex, helperQuality) : [];
       const lightmap = method === 'm2' && at('indirect') ? fromBake(pre?.lightmap) ?? lightmapFor(room, solid, surf, light, lampSamples(litNow), quality, shade, world !== null) : null;
       window.__lightStats = lightmap?.stats; // none after a switch away from the light texture
       // method 3: no gather at all; every light is live, one ambient value stands for the bounces
       let live = null;
       if (method === 'm3') {
-        const samples = [...lampSamples(litNow, quality), ...fillLamps(room, light, quality)];
+        const samples = [...lampSamples(litNow, helperQuality), ...fillLamps(room, light, helperQuality)];
         live = { samples, ambient: ambientOf(room, surf, light, samples) };
         live.sampleWater = liveWater(room, solid, surf, light, samples, live.ambient);
       }
@@ -224,7 +225,7 @@ async function boot() {
       const varied = !!surf.tileVar?.some((v) => v > 0); // item 40: a shade per tile
       if (varied) for (const [a, v] of [['aTileVar', surf.tileVar], ['aTileSeed', surf.tileSeed]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       // item 36: glazed tiles reflect the bright openings; no shader code while every gloss is 0 or there is nothing to reflect (sky off and no lamp panel)
-      const rects = perFace && at('indirect') && surf.gloss?.some((g) => g > 0) ? glossRects(room, light, lin, quality === 'low' ? GLOSS_LOW : GLOSS_MAX, method === 'm1' || method === 'm2' ? lamps : []) : [];
+      const rects = perFace && at('indirect') && surf.gloss?.some((g) => g > 0) ? glossRects(room, light, lin, helperQuality === 'low' ? GLOSS_LOW : GLOSS_MAX, method === 'm1' || method === 'm2' ? lamps : []) : [];
       if (rects.length) for (const [a, v] of [['aGloss', surf.gloss], ['aGlossRough', surf.glossRough]]) geo.setAttribute(a, new THREE.Float32BufferAttribute(v, 1));
       geo.setIndex(surf.idx);
       let lightTex = null, directTex = null;
@@ -273,7 +274,7 @@ async function boot() {
         if (sunMask.on) sunMask.patch(sh, THREE.ShaderChunk.lights_fragment_begin);
         if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
         if (perFace) patchGrout(sh, matP.bump);
-        if (rects.length) glossPatch(sh, rects, quality !== 'low', THREE);
+        if (rects.length) glossPatch(sh, rects, helperQuality !== 'low', THREE);
         if (painted) patchComponent(sh);
         if (corner && directTex) { // method 2: shade only what is not the lamps' direct light
           sh.uniforms.lmDirect = { value: directTex };
@@ -315,7 +316,7 @@ async function boot() {
       // method 1: the chosen lamps as live lights with shadows; the low form takes one sample per rect lamp (user, 2026-12-10: keep the lamps)
       lampStats = split && { shadowed: split.shadowed.length, samples: split.units, atlasPixels: split.pixels, perVertex: split.perVertex.length };
       if (mesh.lamps) { scene.remove(mesh.lamps); mesh.lamps.traverse((o) => o.dispose?.()); mesh.lamps = null; }
-      if (split?.shadowed.length) { mesh.lamps = liveLamps(lampSamples(split.shadowed, quality), { size: light.lampShadowSize }); scene.add(mesh.lamps); }
+      if (split?.shadowed.length) { mesh.lamps = liveLamps(lampSamples(split.shadowed, helperQuality), { size: light.lampShadowSize }); scene.add(mesh.lamps); }
     }
     if (lightChanged && at('sun')) {
       if (mesh.sun) { scene.remove(mesh.sun, mesh.sun.target, mesh.sun.userData.lid); mesh.sun.shadow.map?.dispose(); mesh.sun.userData.lid.geometry.dispose(); mesh.sun.userData.lid.material.dispose(); }
@@ -348,7 +349,7 @@ async function boot() {
     try {
       mesh.corner?.render();
       if (bare || view === 'no-fog') withoutRoomFog(fog, () => renderer.render(scene, camera)); else renderer.render(scene, camera);
-      if (!bare && view !== 'no-finish') finish.render(look.finish, quality);
+      if (!bare && view !== 'no-finish') finish.render(look.finish, helperQuality);
       else finish.dispose();
     } finally {
       for (const m of hidden) m.visible = true;
@@ -430,7 +431,7 @@ async function boot() {
       const surf = buildSurfaces(r, matLin), tile = createTileMaterial(matP, !!surf.grout);
       const split = splitFor(light, tile, shadeOn(light), litNow, r);
       tile.map?.dispose(); tile.bumpMap?.dispose(); tile.dispose();
-      baked = split ? lampSamples(split.perVertex, quality) : [];
+      baked = split ? lampSamples(split.perVertex, helperQuality) : [];
     }
     return { method, indirect: at('indirect'), quality, light, matLin, lamps: method === 'm1' || method === 'm2' ? lampSamples(litNow) : [], baked, shade: shadeOn(light), water: at('water') && { deep: look.water.deepStrength > 0 }, fallback: world !== null };
   }

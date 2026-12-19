@@ -20,8 +20,10 @@ export function createJourneyHUD(seed, pace = 'normal') {
     .j-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.22); transition: background .25s ease, transform .25s ease; }
     .j-dot.done { background: #95e4df; transform: scale(1.1); }
     .j-dot.now { box-shadow: 0 0 0 2px rgba(149, 228, 223, 0.45); }
-    .j-sync { width: 6px; height: 6px; border-radius: 50%; background: #e6b85c; opacity: 0; transition: opacity .2s ease; }
-    .j-sync.on { opacity: 1; }
+    .j-sync { display: none; align-items: center; gap: 5px; font-size: 12px; color: #f2cf84; white-space: nowrap; }
+    .j-sync::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #e6b85c; animation: j-pulse 1.1s ease-in-out infinite; }
+    .j-sync.on { display: inline-flex; }
+    @keyframes j-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
     .j-toast { position: fixed; left: 50%; top: 64px; transform: translate(-50%, -6px); z-index: 9;
       padding: 10px 18px; border-radius: 16px; background: rgba(16, 18, 20, 0.86); color: #fff;
       border: 1px solid rgba(255, 255, 255, 0.16); font: 600 15px/1.35 system-ui, -apple-system, sans-serif;
@@ -40,7 +42,8 @@ export function createJourneyHUD(seed, pace = 'normal') {
       background: rgba(255,255,255,0.1); color: #fff; font: 500 14px/1 system-ui, sans-serif; cursor: pointer; }
     .j-done button:hover, .j-done button:focus-visible { background: rgba(149, 228, 223, 0.22); border-color: #95e4df; outline: none; }
     @media (prefers-reduced-motion: reduce) {
-      .j-dot, .j-sync, .j-toast, .j-done { transition: none; }
+      .j-dot, .j-toast, .j-done { transition: none; }
+      .j-sync::before { animation: none; }
     }
     @media (max-width: 600px) {
       .j-hud { top: 8px; padding: 6px 12px; gap: 8px; font-size: 13px; }
@@ -81,7 +84,8 @@ export function createJourneyHUD(seed, pace = 'normal') {
 
   const syncEl = document.createElement('span');
   syncEl.className = 'j-sync';
-  syncEl.title = '載入相鄰區域';
+  syncEl.textContent = '載入相鄰區域';
+  syncEl.setAttribute('aria-hidden', 'true');
 
   bar.append(floorEl, zoneEl, dotsEl, syncEl);
 
@@ -127,6 +131,7 @@ export function createJourneyHUD(seed, pace = 'normal') {
       d.classList.toggle('now', snap.currentZone === id);
     }
     syncEl.classList.toggle('on', Boolean(pending));
+    syncEl.setAttribute('aria-hidden', pending ? 'false' : 'true');
 
     for (const ev of events) {
       if (ev.type === 'zone-arrived') {

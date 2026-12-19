@@ -3,7 +3,7 @@
   "start": "journey-start",
   "exit": "journey-exit",
   "defaultSeed": 28,
-  "reach": 1,
+  "reach": 2,
   "pace": "normal"
  },
  "light": "light-test-sky",
@@ -11,7 +11,7 @@
  "material": "tilevar-demo",
  "feel": "mid",
  "method": "m2",
- "quality": "low",
+ "quality": "fast",
  "view": {
   "aspect": 1.78,
   "fov": 72

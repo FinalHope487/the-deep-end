@@ -13,7 +13,8 @@ export const JOURNEY_WATER_LEVEL = 3.7;
 export const JOURNEY_SUN = [0.32, -1, 0.28];
 export const JOURNEY_PORT_WIDTH = 3;
 export const JOURNEY_PORT_HEIGHT = 2.6;
-export const JOURNEY_DEFAULT_REACH = 1;
+export const JOURNEY_DEFAULT_REACH = 2;
+export const JOURNEY_MAX_REACH = 2;
 export const JOURNEY_PACES = Object.freeze(['short', 'normal', 'long']);
 export const JOURNEY_DEFAULT_PACE = 'normal';
 
@@ -63,18 +64,17 @@ export function parseJourneySeed(raw) {
 export function parseJourneyReach(raw, fallback = JOURNEY_DEFAULT_REACH) {
   const value = raw === null || raw === undefined ? fallback : raw;
   if (typeof value === 'number') {
-    if (value !== JOURNEY_DEFAULT_REACH) {
-      throw new Error(`journey reach must be ${JOURNEY_DEFAULT_REACH}, got "${value}"`);
-    }
-    return value;
+    if (Number.isInteger(value) && value >= 1 && value <= JOURNEY_MAX_REACH) return value;
+    throw new Error(`journey reach must be 1..${JOURNEY_MAX_REACH}, got "${value}"`);
   }
   if (typeof value === 'string') {
     const str = value.trim();
-    if (/^[1-9]\d*$/.test(str) && Number(str) === JOURNEY_DEFAULT_REACH) {
-      return JOURNEY_DEFAULT_REACH;
+    if (/^[1-9]\d*$/.test(str)) {
+      const n = Number(str);
+      if (n >= 1 && n <= JOURNEY_MAX_REACH) return n;
     }
   }
-  throw new Error(`journey reach must be ${JOURNEY_DEFAULT_REACH}, got "${value}"`);
+  throw new Error(`journey reach must be 1..${JOURNEY_MAX_REACH}, got "${value}"`);
 }
 
 export function parseJourneyPace(raw, fallback = JOURNEY_DEFAULT_PACE) {
@@ -544,10 +544,21 @@ function buildZone1Room({ id, w, d, ports, archetype, rand }) {
     rc.addPlatform(cx + 1, 4, w - 5, cz - 1, 3.5, '4', 'a');
     rc.addPlatform(4, cz + 1, cx - 1, d - 5, 3.5, '4', 'a');
     rc.addPlatform(cx + 1, cz + 1, w - 5, d - 5, 3.5, '4', 'a');
-    // Court-style round colonnade along a port-free side promenade (N or S)
-    const colZ = !usedWalls.has('N') ? 2.5 : !usedWalls.has('S') ? d - 2.5 : cz + 0.5;
-    for (let x = 5.5; x <= w - 5.5; x += 4.5) {
-      rc.addColumn(x, colZ, 'round', 0.9, 0.9, 5.75);
+    // Court-style round colonnade along guaranteed clear dry promenade strips (never overlapping shallow-pool usedHeights).
+    const usedSet = new Set(ports.map((p) => p.wall));
+    const colStrips = [];
+    if (!usedSet.has('N')) colStrips.push(() => { for (let x = 5.5; x <= w - 5.5; x += 4.5) rc.addColumn(x, 2.5, 'round', 0.9, 0.9, 5.75); });
+    if (!usedSet.has('S')) colStrips.push(() => { for (let x = 5.5; x <= w - 5.5; x += 4.5) rc.addColumn(x, d - 2.5, 'round', 0.9, 0.9, 5.75); });
+    if (!usedSet.has('W')) colStrips.push(() => { for (let z = 4.5; z <= d - 4.5; z += 4.5) rc.addColumn(2.5, z, 'round', 0.9, 0.9, 5.75); });
+    if (!usedSet.has('E')) colStrips.push(() => { for (let z = 4.5; z <= d - 4.5; z += 4.5) rc.addColumn(w - 2.5, z, 'round', 0.9, 0.9, 5.75); });
+    for (const run of colStrips) {
+      run();
+      if (rc.columns.length >= 2) break;
+    }
+    if (rc.columns.length < 2) {
+      for (const [px, pz] of [[2.5, 2.5], [w - 2.5, 2.5], [2.5, d - 2.5], [w - 2.5, d - 2.5], [3.5, 3.5], [w - 3.5, 3.5], [3.5, d - 3.5], [w - 3.5, d - 3.5]]) {
+        if (rc.addColumn(px, pz, 'round', 0.9, 0.9, 5.75) && rc.columns.length >= 2) break;
+      }
     }
     // Feature round skylight over the central intersection / larger half
     if (!rc.addSkylight(cx - 2, cz - 2, cx + 2, cz + 2, { round: true })) {
@@ -557,6 +568,11 @@ function buildZone1Room({ id, w, d, ports, archetype, rand }) {
   }
 
   ensurePortsConnected(rc, ports, '5');
+  if (rc.columns.length < 2) {
+    for (const [px, pz] of [[2.5, 2.5], [w - 2.5, 2.5], [2.5, d - 2.5], [w - 2.5, d - 2.5], [3.5, 3.5], [w - 3.5, 3.5], [3.5, d - 3.5], [w - 3.5, d - 3.5]]) {
+      if (rc.addColumn(px, pz, 'round', 0.9, 0.9, 5.75) && rc.columns.length >= 2) break;
+    }
+  }
   ensureSkylight(rc, [[mx - 2, mz - 2, mx + 2, mz + 2, { round: true }], [px0 + 1, pz0 + 1, px1 - 1, pz1 - 1]]);
 
   // Warm guiding lamps guaranteed on open floor cells (never buried inside '#')
@@ -1077,14 +1093,13 @@ function buildZone4Room({ id, w, d, ports, archetype }) {
   rc.addFinish('base', ['wall', 'ceiling', 'floor', 'soffit', 'column']);
   rc.addFinish('accent', ['riser', 'lintel', 'reveal']);
 
-  // Local warm amber shore & doorway beacons placed >= 1.45 m above B1 eye height (3.10 m) and clear of outer-wall doorway lintels
+  // Local warm amber shore & doorway beacons placed >= 1.45 m above B1 eye height (3.10 m) and clear of outer-wall doorway lintels (max 2 per main room so reach=2 stays <= 16 lamps).
   const outP = rc.portSpecs.find((p) => p.wall === ports[1]?.wall) ?? rc.portSpecs[0];
   const inP = rc.portSpecs[0];
   const [ox, oz] = rc.portInside(outP);
   const [ix, iz] = rc.portInside(inP);
-  rc.addLamp('point', [ix, 4.6, iz], [1.0, 0.74, 0.38], 30, 24, { glow: 3.4 });
-  rc.addLamp('point', [mx + 0.5, 4.7, archetype === 1 ? d - 2.5 : mz + 0.5], [1.0, 0.72, 0.36], 34, 26, { glow: 3.6 });
-  rc.addLamp('point', [ox, 4.55, oz], [1.0, 0.86, 0.56], 40, 26, { glow: 3.8 });
+  rc.addLamp('point', [ix, 4.6, iz], [1.0, 0.74, 0.38], 24, 24, { glow: 3.2 });
+  rc.addLamp('point', [ox, 4.55, oz], [1.0, 0.84, 0.52], 32, 24, { glow: 3.6 });
   rc.addCamera('main', [ix, 1.5 + 1.6, iz], [mx + 0.5, 2.2, mz + 0.5]);
   return rc.toJSON();
 }
@@ -1106,8 +1121,7 @@ function buildZone4Branch({ id, w, d, ports }) {
   rc.addFinish('base', ['wall', 'ceiling', 'floor', 'riser', 'soffit', 'column']);
   rc.addFinish('accent', ['lintel', 'reveal']);
   const [ix, iz] = rc.portInside(rc.portSpecs[0]);
-  rc.addLamp('point', [ix, 4.6, iz], [1.0, 0.76, 0.42], 28, 22, { glow: 3.4 });
-  rc.addLamp('point', [mx + 0.5, 4.7, mz + 0.5], [0.42, 0.82, 0.96], 32, 22, { glow: 3.8 });
+  rc.addLamp('point', [mx + 0.5, 4.7, mz + 0.5], [0.42, 0.82, 0.96], 28, 22, { glow: 3.6 });
   rc.addCamera('main', [ix, 1.5 + 1.6, iz], [mx + 0.5, 2.4, mz + 0.5]);
   return rc.toJSON();
 }

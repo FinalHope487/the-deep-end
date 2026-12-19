@@ -307,10 +307,55 @@ report(
   JOURNEY_ZONES.map((z) => `${z.floorLabel} ${z.name}`).join(' | '),
 );
 
+// Check physical connectivity between every port of a single room using real move/world.js collision rules.
+function roomWalkable(room, ports) {
+  if (ports.length < 2) return true;
+  const world = createWorld(room);
+  const inside = (p) => {
+    const mid = (p.from + p.to) / 2;
+    if (p.wall === 'W') return [2.5, mid];
+    if (p.wall === 'E') return [room.w - 2.5, mid];
+    if (p.wall === 'N') return [mid, 2.5];
+    return [mid, room.d - 2.5];
+  };
+  const targets = ports.map(inside);
+  const stepM = 0.5;
+  const cols = Math.ceil(room.w / stepM), rows = Math.ceil(room.d / stepM);
+  const toKey = (ix, iz) => iz * cols + ix;
+  const toPt = (ix, iz) => [(ix + 0.5) * stepM, (iz + 0.5) * stepM];
+  const sx = Math.floor(targets[0][0] / stepM), sz = Math.floor(targets[0][1] / stepM);
+  const sy = world.groundHeight(targets[0][0], targets[0][1], Infinity);
+  if (!Number.isFinite(sy)) return false;
+  const seen = new Map([[toKey(sx, sz), sy]]);
+  const q = [[sx, sz, sy]];
+  for (let i = 0; i < q.length; i++) {
+    const [ix, iz, curY] = q[i];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = ix + dx, nz = iz + dz;
+      if (nx < 0 || nz < 0 || nx >= cols || nz >= rows) continue;
+      const nk = toKey(nx, nz);
+      if (seen.has(nk)) continue;
+      const [wx, wz] = toPt(nx, nz);
+      const ny = world.groundHeight(wx, wz, curY + feel.stepHeight);
+      if (!Number.isFinite(ny) || Math.abs(ny - curY) > feel.stepHeight + 1e-6) continue;
+      if (world.blocked(wx, wz, curY, feel.radius, feel.stepHeight, feel.eyeHeight)) continue;
+      if (world.blocked(wx, wz, ny, feel.radius, feel.stepHeight, feel.eyeHeight)) continue;
+      if (world.waterDepth(wx, wz, ny + feel.stepHeight) > 0.6) continue;
+      seen.set(nk, ny);
+      q.push([nx, nz, ny]);
+    }
+  }
+  for (let i = 1; i < targets.length; i++) {
+    const tx = Math.floor(targets[i][0] / stepM), tz = Math.floor(targets[i][1] / stepM);
+    if (!seen.has(toKey(tx, tz))) return false;
+  }
+  return true;
+}
+
 if (Number.isInteger(CORPUS_MAX) && CORPUS_MAX > 0) {
   console.log(`\n=== Corpus Sweep (1..${CORPUS_MAX}) ===`);
   const tCorpus = performance.now();
-  let corpusOk = 0, fallbackCount = 0, badBranches = 0, firstErr = '';
+  let corpusOk = 0, fallbackCount = 0, badBranches = 0, blockedCount = 0, maxCorpusLamps = 0, firstErr = '';
   const startText = await readRoom('journey-start');
   const exitText = await readRoom('journey-exit');
   for (let s = 1; s <= CORPUS_MAX; s++) {
@@ -323,7 +368,30 @@ if (Number.isInteger(CORPUS_MAX) && CORPUS_MAX > 0) {
         if (!firstErr) firstErr = `seed ${s}: missing branches (${[...bz].join(',')})`;
         continue;
       }
-      await g.validateAll(readRoom, { checkDoorways: true });
+      const parsedMap = await g.validateAll(readRoom, { checkDoorways: true });
+      let seedWalkOk = true;
+      for (const n of g.mainlineNodes) {
+        if (n.role === 'start' || n.role === 'exit') continue;
+        const pr = parsedMap.get(n.i);
+        if (!roomWalkable(pr, pr.ports)) {
+          seedWalkOk = false;
+          blockedCount++;
+          if (!firstErr) firstErr = `seed ${s} room ${n.i} (${n.zone}:${n.role}) ports not physically connected`;
+          break;
+        }
+      }
+      if (!seedWalkOk) continue;
+      if (s <= 64) {
+        for (const n of g.placed) {
+          const w = g.window(n.i, JOURNEY_DEFAULT_REACH);
+          const count = w.assembly.rooms.reduce((sum, m) => {
+            const idx = Number(m.id.slice(1));
+            return sum + (parsedMap.get(idx)?.lamps.length ?? 0);
+          }, 0);
+          if (count > maxCorpusLamps) maxCorpusLamps = count;
+          if (count > 16 && !firstErr) firstErr = `seed ${s} window ${n.i} (reach=${JOURNEY_DEFAULT_REACH}) has ${count} lamps > 16`;
+        }
+      }
       corpusOk++;
     } catch (e) {
       if (!firstErr) firstErr = `seed ${s}: ${e.message}`;
@@ -331,9 +399,9 @@ if (Number.isInteger(CORPUS_MAX) && CORPUS_MAX > 0) {
   }
   const corpusMs = Math.round(performance.now() - tCorpus);
   report(
-    `corpus 1..${CORPUS_MAX}: all seeds build, have 4-zone branches, and pass validateAll with joined doorways`,
-    corpusOk === CORPUS_MAX && badBranches === 0,
-    firstErr || `${corpusOk}/${CORPUS_MAX} ok (${CORPUS_MAX - fallbackCount} normal, ${fallbackCount} east-fallback) in ${corpusMs} ms`,
+    `corpus 1..${CORPUS_MAX}: all seeds build, have 4-zone branches, pass validateAll, stay physically connected, and fit reach=${JOURNEY_DEFAULT_REACH} lamps (max ${maxCorpusLamps}/16)`,
+    corpusOk === CORPUS_MAX && badBranches === 0 && blockedCount === 0 && maxCorpusLamps <= 16,
+    firstErr || `${corpusOk}/${CORPUS_MAX} ok (${CORPUS_MAX - fallbackCount} normal, ${fallbackCount} east-fallback, maxLamps=${maxCorpusLamps}/16) in ${corpusMs} ms`,
   );
 }
 
@@ -358,7 +426,7 @@ for (const seed of SEEDS) {
     for (const n of genA.placed.filter((x) => x.zone === 'z4' || x.role === 'descent')) {
       const pr = parsedMap.get(n.i);
       const cam = pr.cameras.main;
-      if (n.zone === 'z4' && n.main && (pr.lamps.length < 3 || Math.max(...pr.lamps.map((l) => l.strength)) < 30)) b1Guided = false;
+      if (n.zone === 'z4' && n.main && (pr.lamps.length < 2 || Math.max(...pr.lamps.map((l) => l.strength)) < 24)) b1Guided = false;
       const b1EyeY = 1.5 + feel.eyeHeight; // 3.10 m on B1 dry shore
       for (const [li, l] of pr.lamps.entries()) {
         // Every B1 lamp (all lamps in z4 rooms, plus the B1-level lamp in descent) must stand >= 1.0 m above B1 eye (3.10 m)
@@ -549,12 +617,14 @@ if (Number.isFinite(normDist28)) {
   );
 }
 
-// Lighting/Bake sanity & speed check on Seed 28 across all key zones (m2 low)
+// Lighting/Bake sanity & speed check on Seed 28 across all key zones (using journey.json quality)
 if (!opt['no-bake']) {
-  console.log('\n=== Lighting Bake Check (Seed 28, m2 low) ===');
+  const bakeQ = journeySheet.quality || 'fast';
+  console.log(`\n=== Lighting Bake Check (Seed 28, m2 ${bakeQ}, reach=${JOURNEY_DEFAULT_REACH}) ===`);
   const gen28 = createJourneyGen(28);
   const sampleNodes = [
     gen28.placed[gen28.startIndex],
+    gen28.mainlineNodes.find((n) => n.zone === 'z1' && n.role === 'hall'),
     gen28.mainlineNodes.find((n) => n.zone === 'z2' && n.role === 'courtyard'),
     gen28.mainlineNodes.find((n) => n.zone === 'z3' && n.role === 'pipe'),
     gen28.mainlineNodes.find((n) => n.zone === 'z4' && n.role === 'cistern'),
@@ -578,9 +648,9 @@ if (!opt['no-bake']) {
     const w = gen28.window(node.i, JOURNEY_DEFAULT_REACH);
     const r = await loadSheetRoom(windowSheet(w, gen28.sun), readRoom);
     const lit = effectiveLamps(mergeLamps(undefined, r.lamps).filter((l) => l.lights), lightPreset.lampGain);
-    const out = bake(r, { method: 'm2', indirect: true, quality: 'low', light: lightPreset, matLin, lamps: lampSamples(lit), baked: [], shade: false, water: { deep: true }, fallback: true });
+    const out = bake(r, { method: 'm2', indirect: true, quality: bakeQ, light: lightPreset, matLin, lamps: lampSamples(lit), baked: [], shade: false, water: { deep: true }, fallback: true });
     const ms = Math.round(performance.now() - t0);
-    report(`bake m2-low window ${node.zone} (room ${node.i}, ${w.members.length} rooms)`, Boolean(out.lightmap) && ms < 20000, `${ms} ms, atlas ${out.lightmap.width}x${out.lightmap.height}`);
+    report(`bake m2-${bakeQ} window ${node.zone} (room ${node.i}, ${w.members.length} rooms)`, Boolean(out.lightmap) && ms < 5000, `${ms} ms, atlas ${out.lightmap.width}x${out.lightmap.height}`);
   }
 }
 

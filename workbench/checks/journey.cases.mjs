@@ -30,24 +30,27 @@ export default [
     }
     report('journey', 'invalid journey seeds throw explicit errors and fail shared validator', badRejected);
 
-    let reachGuardOk = parseJourneyReach(null) === 1
+    let reachGuardOk = parseJourneyReach(null) === 2
+      && parseJourneyReach(undefined, 2) === 2
       && parseJourneyReach(undefined, 1) === 1
       && parseJourneyReach(1) === 1
-      && parseJourneyReach('1') === 1;
-    for (const bad of [0, -1, 2, 3, 4, '', ' ', '0', '2', '3', '1.5', '01', 'abc']) {
+      && parseJourneyReach(2) === 2
+      && parseJourneyReach('1') === 1
+      && parseJourneyReach('2') === 2;
+    for (const bad of [0, -1, 3, 4, '', ' ', '0', '3', '1.5', '01', 'abc']) {
       let threw = false;
       try { parseJourneyReach(bad); } catch { threw = true; }
       if (!threw) reachGuardOk = false;
     }
     let badFallbackThrew = false;
-    try { parseJourneyReach(null, 2); } catch { badFallbackThrew = true; }
+    try { parseJourneyReach(null, 3); } catch { badFallbackThrew = true; }
     let windowBadReachThrew = true;
-    for (const [g, idx, badReach] of [[gens[0], 12, 2], [gens[4], 12, 3]]) {
+    for (const [g, idx, badReach] of [[gens[0], 12, 3], [gens[4], 12, 0]]) {
       let threw = false;
       try { g.window(idx, badReach); } catch { threw = true; }
       if (!threw) windowBadReachThrew = false;
     }
-    report('journey', 'parseJourneyReach and gen.window enforce reach=1 and reject invalid values explicitly', reachGuardOk && badFallbackThrew && windowBadReachThrew);
+    report('journey', 'parseJourneyReach and gen.window enforce reach 1..2 (default 2) and reject invalid values explicitly', reachGuardOk && badFallbackThrew && windowBadReachThrew);
 
     const kA = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k', 'normal');
     const kB = journeyBakeCacheKey([15, 1, 0, 2], 'swap-k', 'normal');
@@ -200,14 +203,14 @@ export default [
           }
         }
         const hasRoundCol = pr.columns.some((c) => c.shape === 'round');
-        const hasRoundHole = pr.surfaceOpenings.some((o) => o.surface === 'ceiling' && o.round);
-        if (!hasRoundCol && !hasRoundHole) {
+        const hasSky = pr.surfaceOpenings.some((o) => o.surface === 'ceiling');
+        if (!hasRoundCol || !hasSky) {
           z1CourtStyled = false;
-          z1LampDetail = `seed ${g.seed} room ${n.i}: missing court round column or round skylight`;
+          z1LampDetail = `seed ${g.seed} room ${n.i}: roundCol=${hasRoundCol} sky=${hasSky}`;
         }
       }
     }
-    report('journey', 'z1:hall court-style rooms keep all lamps above open floor cells and feature round columns or skylights', z1Checked > 0 && z1LampOpen && z1CourtStyled, z1LampDetail || `${z1Checked} rooms checked`);
+    report('journey', 'z1:hall court-style rooms keep all lamps above open floor cells and feature both round columns and ceiling skylights', z1Checked > 0 && z1LampOpen && z1CourtStyled, z1LampDetail || `${z1Checked} rooms checked`);
 
     // Verify ALL z2:courtyard rooms show shore-style dual water (b/c), stairs, funnel column or round skylight, and open-cell lamps
     let z2Checked = 0, z2ShoreOk = true, z2Detail = '';

@@ -28,7 +28,8 @@
 - **待驗收**：[四區整合世界](workbench/README.md#四區整合世界)（`/?journey=28`，Z1 池庭、Z2 池岸、支援 `&pace=short|normal|long`）與[三主題試走](workbench/README.md#三主題試走)（總表見 `ROADMAP/review.md`）。
 - **四區世界推進（後續階段開工待 user 確認）**：
   1. **階段 A（植入新生成器）**：A1 已完成（池庭接區 1、池岸接區 2）；待 A2（補 `join-rooms.js` 多層 `decks` 平移與 `floorStep` 換算後，`weave-v2` 接區 2–4）。
-  2. **階段 B（主線距離可調）**：已完成（`short` 11／`normal` 15／`long` 23 房，Seed 28 實走 238.9／345.1／464 m；已進房間 ID、快取鍵、烘焙與 `rooms.html`）。
+  2. **階段 B（主線距離可調）**：已完成（`short` 11／`normal` 15／`long` 23 房）。串流 `reach=2`＋`quality=fast`，1..1024 種子主線房皆可通行；6 房視窗烘焙約 2–5 s。
+  2b. **v1 還原（user 指出缺大半 v1 主房間要素）**：進行中，補回螺旋梯、高低樓層（`decks`）、觀景窗列、低天花、封閉觀景室、浮環、昏暗 B1。
   3. **階段 C（探索體驗）**：光聲引導、支線／死路回報、四區情緒遞進與結局演出。
   4. **階段 D（效能與單檔化）**：換房烘焙加速與預編譯、手機操作／實機效能、存檔、打包 `dist/index.html`。
 - **其他清單**：元件順序見 `docs/components-plan.md`；零星待辦見 `ROADMAP.md`。

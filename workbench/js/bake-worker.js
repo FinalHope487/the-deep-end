@@ -10,11 +10,12 @@ import { buildLightmap, LIGHTMAP_FORMS } from './kit/lightmap.js';
 import { buildLocalIndirect, computeIndirect } from './kit/indirect.js';
 
 // The light texture of method 2 at `quality`. fallback (the endless world, whose windows of rooms differ in size): a window whose texture
-// at "full" is over a size limit of lightmap.js gets the "low" one (0.5 m texels, 1 bounce) instead of failing.
+// at "full" is over a size limit of lightmap.js gets "low" (0.5 m texels, 1 bounce), and if "low" still exceeds a limit, "fast" (0.75 m, 24 rays).
 export function lightmapFor(room, solid, surf, light, lamps, quality, shade, fallback) {
   try { return buildLightmap(room, solid, surf, light, lamps, LIGHTMAP_FORMS[quality], shade); } catch (err) {
-    if (!fallback || quality === 'low' || !String(err.message).startsWith('lightmap: ')) throw err;
-    return buildLightmap(room, solid, surf, light, lamps, LIGHTMAP_FORMS.low, shade);
+    if (!fallback || quality === 'fast' || !String(err.message).startsWith('lightmap: ')) throw err;
+    const next = quality === 'full' ? 'low' : 'fast';
+    return lightmapFor(room, solid, surf, light, lamps, next, shade, fallback);
   }
 }
 
