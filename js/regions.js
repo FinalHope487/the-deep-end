@@ -49,6 +49,7 @@ const windowBuffers = (N = W * W) => ({
   keep: new Uint8Array(N), fixedH: new Float32Array(N), shut: new Uint8Array(N), dW: new Int16Array(N), dU: new Int16Array(N),
   upSize: new Int32Array(N), tt: new Uint8Array(N), hh: new Float32Array(N), ff: new Uint8Array(N), wetA: new Uint8Array(N),
   pocket: new Uint8Array(N), stamp: new Int32Array(N), q: new Int32Array(N), seen: new Int32Array(N),
+  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N),
 });
 
 export class Regions {
@@ -398,9 +399,9 @@ export class Regions {
   *chunkSteps(cx, cz, B) {
     const clear = this.clear;
     const ox = cx * CHUNK - MARGIN, oz = cz * CHUNK - MARGIN, N = W * W;
-    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp']) B[k].fill(0);
+    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask']) B[k].fill(0);
     B.hh.fill(0); B.fixedH.fill(NaN); B.upSize.fill(-1);
-    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp } = B;
+    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask } = B;
     const regs = new Map();
     {   // region ids block by block
       const bx0 = Math.floor(ox / BLOCK), bz0 = Math.floor(oz / BLOCK), nb = Math.ceil((ox + W) / BLOCK) - bx0;
@@ -427,8 +428,13 @@ export class Regions {
       else if (this.b1 && !this.cleanTerrain) water[i] = landWater(this.seed, P, wx, wz);
       if (P.up && !water[i] && shapeAt(P, P.up, x, z)) up[i] = 1;
       if (this.b1 && water[i] === WATER) continue;   // B1's channels run on through its walls
-      if (P.pillars && !(this.noScatterPillars && P.pillars.algo === 'scatter') && pillarAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = P.pillars.round ? FORM_CYL : 0; }
-      if (P.part && partAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = 0; }
+      if (!this.cleanTerrain) {
+        if (P.pillars && !(this.noScatterPillars && P.pillars.algo === 'scatter') && pillarAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = P.pillars.round ? FORM_CYL : 0; }
+        if (P.part && partAt(this.seed, P, wx, wz)) { tiles[i] = WALL; form[i] = 0; }
+      } else if (this.b1 && P.part && partAt(this.seed, P, wx, wz)) {
+        // B1 keeps its maze lattice intact (no independent stubs/dashed walls in B1).
+        tiles[i] = WALL; form[i] = 0;
+      }
     }
     yield;
     // 2. boundaries: drawn on the lower id's side, one tile thick
@@ -518,6 +524,9 @@ export class Regions {
         if (!edge && qn < 4) for (let k = 0; k < qn; k++) water[q[k]] = 0;
       }
       vis.fill(0);
+      // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
+      // and shoreline first; then place whole pillars and whole straight/L short walls with >= 2 m clearance.
+      placeCleanStructures(this.seed, this.b1, this.noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, at, inW);
     }
     yield;
     // 3. heights: pools step down from their rim, raised floors climb from their edge; both count a region boundary as an
@@ -578,7 +587,30 @@ export class Regions {
     ff.set(form);
     for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
       const i = at(x, z), P = regs.get(ids[i]);
-      if (tiles[i] === WALL || tiles[i] === BARS) { tt[i] = tiles[i]; continue; }
+      if (tiles[i] === WALL || tiles[i] === BARS) {
+        tt[i] = tiles[i];
+        // Record pre-column shoreline water state and floor height on round columns so chunkmesh and v1-water
+        // share one source of truth (dry shoreline columns stay dry; submerged columns stay wet with no hole).
+        if (this.cleanTerrain && tiles[i] === WALL && (form[i] & FORM_CYL)) {
+          if (water[i] === WATER) {
+            wetA[i] = 1;
+            const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P), dd = dW[i] < 0 ? 6 : dW[i];
+            const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);
+            hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
+            if (h < SHALLOW_FLOOR - 0.01) ff[i] |= FORM_DEEPER;
+          } else if (water[i] === DEEPW) {
+            wetA[i] = 1;
+            hh[i] = DEEP_FLOOR;
+          } else if (water[i] === ANKLE) {
+            wetA[i] = 1;
+            hh[i] = -P.ankle;
+          } else {
+            wetA[i] = 0;
+            hh[i] = 0;
+          }
+        }
+        continue;
+      }
       if (water[i] === DEEPW) { tt[i] = DEEP; hh[i] = DEEP_FLOOR; continue; }
       if (wet(i)) {
         tt[i] = SHALLOW;
@@ -833,6 +865,160 @@ function pillarAt(seed, P, x, z) {
     return x === px && z === pz;
   }
   return false;
+}
+
+const CLEAN_CLEAR = 2;   // minimum free floor gap (tiles) between independent structures and main walls/doorways
+const waterKind = (w) => (w === WATER || w === DEEPW ? 1 : w === ANKLE ? 2 : 0);
+
+// Plan B placement for cleanTerrain: fixed world-coordinate priority so positive/negative chunk load orders match.
+function placeCleanStructures(seed, b1, noScatterPillars, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, at, inW) {
+  const N = W * W;
+  for (let i = 0; i < N; i++) if (tiles[i] === WALL || tiles[i] === BARS) baseWall[i] = 1;
+  const clearOfMask = (wx, wz, mask) => {
+    const lx = wx - ox, lz = wz - oz;
+    for (let dz = -CLEAN_CLEAR; dz <= CLEAN_CLEAR; dz++) for (let dx = -CLEAN_CLEAR; dx <= CLEAN_CLEAR; dx++) {
+      const a = lx + dx, b = lz + dz;
+      if (!inW(a, b)) continue;
+      if (mask[at(a, b)]) return false;
+    }
+    return true;
+  };
+  const clearFixed = (wx, wz) => {
+    const lx = wx - ox, lz = wz - oz;
+    for (let dz = -CLEAN_CLEAR; dz <= CLEAN_CLEAR; dz++) for (let dx = -CLEAN_CLEAR; dx <= CLEAN_CLEAR; dx++) {
+      const a = lx + dx, b = lz + dz;
+      if (!inW(a, b)) continue;
+      const j = at(a, b);
+      if (keep[j] || shut[j] || baseWall[j]) return false;
+    }
+    return true;
+  };
+
+  // 1. Place columns first as whole single-tile objects; preserve intra-group spacing, enforce 2 m clearance vs
+  //    main walls/boundaries/doorways/sealed rooms and against columns belonging to other regions.
+  const pilCands = [];
+  for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
+    const i = at(x, z), P = regs.get(ids[i]);
+    if (!P.pillars || (noScatterPillars && P.pillars.algo === 'scatter')) continue;
+    if (b1 && water[i] === WATER) continue;
+    const wx = ox + x, wz = oz + z;
+    if (!pillarAt(seed, P, wx, wz)) continue;
+    if (!clearFixed(wx, wz)) continue;
+    pilCands.push({ wx, wz, i, region: P.id, round: Boolean(P.pillars.round), pri: hash2(seed, wx, wz, 8450) });
+  }
+  const pilDrop = new Uint8Array(pilCands.length);
+  for (let a = 0; a < pilCands.length; a++) {
+    const A = pilCands[a];
+    for (let b = a + 1; b < pilCands.length; b++) {
+      const B = pilCands[b];
+      if (A.region === B.region) continue;
+      if (Math.abs(A.wx - B.wx) <= CLEAN_CLEAR && Math.abs(A.wz - B.wz) <= CLEAN_CLEAR) {
+        const aWins = A.pri > B.pri || (A.pri === B.pri && (A.wx < B.wx || (A.wx === B.wx && A.wz < B.wz)));
+        if (aWins) pilDrop[b] = 1; else pilDrop[a] = 1;
+      }
+    }
+  }
+  for (let a = 0; a < pilCands.length; a++) {
+    if (pilDrop[a]) continue;
+    const A = pilCands[a];
+    tiles[A.i] = WALL;
+    form[A.i] = A.round ? FORM_CYL : 0;
+    pillarMask[A.i] = 1;
+  }
+
+  // B1 keeps its maze walls (not 1F independent stubs/dashed walls).
+  if (b1) return;
+
+  // 2. Enumerate whole straight runs ('dashed') and whole straight/L walls ('stubs').
+  //    Reject any whole piece if any tile crosses region or dry/wet boundaries, or comes within 2 m of
+  //    main walls/boundaries/doorways/sealed rooms/columns; resolve peer clashes deterministically by priority.
+  const partCands = [];
+  const x0 = ox, z0 = oz, x1 = ox + W - 1, z1 = oz + W - 1;
+  const tryPart = (P, cells, pri) => {
+    if (!cells.length) return;
+    let w0 = -1;
+    for (const [wx, wz] of cells) {
+      const lx = wx - ox, lz = wz - oz;
+      if (!inW(lx, lz)) return;
+      const i = at(lx, lz);
+      if (ids[i] !== P.id) return;
+      const wk = waterKind(water[i]);
+      if (w0 < 0) w0 = wk;
+      else if (wk !== w0) return;   // never cross dry/wet shoreline
+      if (!clearFixed(wx, wz) || !clearOfMask(wx, wz, pillarMask)) return;
+    }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [wx, wz] of cells) {
+      if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+      if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+    }
+    partCands.push({ cells, minX, maxX, minZ, maxZ, pri, ax: cells[0][0], az: cells[0][1] });
+  };
+  for (const P of regs.values()) {
+    const Q = P.part;
+    if (!Q) continue;
+    const rx0 = Math.max(x0, P.x0), rx1 = Math.min(x1, P.x1), rz0 = Math.max(z0, P.z0), rz1 = Math.min(z1, P.z1);
+    if (rx0 > rx1 || rz0 > rz1) continue;
+    if (Q.algo === 'dashed') {
+      const step = Q.run + Q.gap;
+      const addRuns = (alongX) => {
+        const u0 = alongX ? rx0 : rz0, u1 = alongX ? rx1 : rz1;
+        const v0 = alongX ? rz0 : rx0, v1 = alongX ? rz1 : rx1;
+        for (let v = v0; v <= v1; v++) {
+          if (mod(v - Q.o, Q.every) !== 0) continue;
+          let uStart = u0 - mod(u0 + Q.o, step);
+          if (uStart < u0) uStart += step;
+          for (let u = uStart; u <= u1; u += step) {
+            const cells = [];
+            for (let k = 0; k < Q.run; k++) cells.push(alongX ? [u + k, v] : [v, u + k]);
+            tryPart(P, cells, hash2(seed, alongX ? u : v, alongX ? v : u, alongX ? 8460 : 8461));
+          }
+        }
+      };
+      addRuns(Q.alongX);
+      if (Q.both) addRuns(!Q.alongX);
+    } else if (Q.algo === 'stubs') {
+      const c = Q.cell;
+      for (let cj = Math.floor(rz0 / c); cj <= Math.floor(rz1 / c); cj++) {
+        for (let ci = Math.floor(rx0 / c); ci <= Math.floor(rx1 / c); ci++) {
+          if (hash2(seed, ci, cj, 8410) / 4294967296 >= Q.p) continue;
+          const h = hash2(seed, ci, cj, 8411), len = 2 + (h % 3);
+          const ax = ci * c + 2 + ((h >> 4) % 2), az = cj * c + 2 + ((h >> 6) % 2);
+          const shape = (h >> 8) % 3;
+          const cells = [];
+          if (shape === 0 || shape === 1) for (let k = 0; k < len; k++) cells.push([ax + k, az]);
+          if (shape === 0 || shape === 2) for (let k = shape === 0 ? 1 : 0; k < len; k++) cells.push([ax, az + k]);
+          tryPart(P, cells, hash2(seed, ci, cj, 8462));
+        }
+      }
+    }
+  }
+  const partClash = (A, B) => {
+    if (A.maxX + CLEAN_CLEAR < B.minX || B.maxX + CLEAN_CLEAR < A.minX) return false;
+    if (A.maxZ + CLEAN_CLEAR < B.minZ || B.maxZ + CLEAN_CLEAR < A.minZ) return false;
+    for (const [ax, az] of A.cells) for (const [bx, bz] of B.cells) {
+      if (Math.abs(ax - bx) <= CLEAN_CLEAR && Math.abs(az - bz) <= CLEAN_CLEAR) return true;
+    }
+    return false;
+  };
+  const partDrop = new Uint8Array(partCands.length);
+  for (let a = 0; a < partCands.length; a++) {
+    const A = partCands[a];
+    for (let b = a + 1; b < partCands.length; b++) {
+      const B = partCands[b];
+      if (!partClash(A, B)) continue;
+      const aWins = A.pri > B.pri || (A.pri === B.pri && (A.ax < B.ax || (A.ax === B.ax && A.az < B.az)));
+      if (aWins) partDrop[b] = 1; else partDrop[a] = 1;
+    }
+  }
+  for (let a = 0; a < partCands.length; a++) {
+    if (partDrop[a]) continue;
+    for (const [wx, wz] of partCands[a].cells) {
+      const i = at(wx - ox, wz - oz);
+      tiles[i] = WALL;
+      form[i] = 0;
+    }
+  }
 }
 
 // partitions: dashed walls (runs of 2-4 m with 2 m gaps, lines 6-9 m apart) or short stubs in some cells

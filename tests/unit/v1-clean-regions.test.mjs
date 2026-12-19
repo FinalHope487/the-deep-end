@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { World, SPAWN, layoutHash } from '../../js/world.js';
-import { FLOOR, SHALLOW } from '../../js/tiles.js';
+import { FLOOR, SHALLOW, WALL, FORM_CYL, DIRS, groundWater } from '../../js/tiles.js';
 
 // Opt-in cleanTerrain + noScatterPillars contract for v1 continuous regions.
 // Verifies: default v1 is unchanged, opt-in mode removes fragmented pool/raised terrain
@@ -117,4 +117,46 @@ test('cleanTerrain + noScatterPillars preserves reachability to all 4 landmarks,
     for (let i = 0; i < 256; i++) if (L.tiles[i] === SHALLOW) poolTiles++;
   }
   assert.ok(poolTiles >= 20, `expected clean shallow pools near spawn, got ${poolTiles} tiles`);
+});
+
+test('cleanTerrain Plan B keeps rectangular pools, order-independent layout, and exact column shoreline state', () => {
+  const opts = { cleanTerrain: true, noScatterPillars: true };
+  const a = new World(28, opts);
+  const b = new World(28, opts);
+  const coords = [];
+  for (let cz = -4; cz <= 4; cz++) for (let cx = -4; cx <= 4; cx++) coords.push([cx, cz]);
+  const fwd = coords.map(([cx, cz]) => layoutHash(a.layout(cx, cz)));
+  const rev = [...coords].reverse().map(([cx, cz]) => layoutHash(b.layout(cx, cz))).reverse();
+  assert.deepEqual(fwd, rev, 'cleanTerrain Plan B layout must be independent of chunk load order');
+
+  for (const P of a.regions.params.values()) {
+    if (P.water === 'pools') assert.equal(P.pool.algo, 'rects', `1F region ${P.id} pool must be rects`);
+  }
+
+  let dryCount = 0, wetCount = 0, nonBoundaryTouch = 0;
+  for (let cz = -3; cz <= 3; cz++) for (let cx = -3; cx <= 3; cx++) {
+    const L = a.layout(cx, cz);
+    if (L.kind !== 'region') continue;
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const i = z * 16 + x, wx = L.ox + x, wz = L.oz + z;
+      if (L.tiles[i] !== WALL || !(L.form[i] & FORM_CYL)) continue;
+      const gw = groundWater(L, i);
+      const isWet = gw === gw;
+      assert.equal(isWet, L.wet[i] === 1, `column (${wx},${wz}) groundWater must match recorded wet flag`);
+      if (isWet) wetCount++; else dryCount++;
+
+      // Ignore region boundary intersections; independent columns must keep clear of square walls.
+      const rid = a.regions.tileId(wx, wz);
+      let isBoundary = false;
+      for (const [dx, dz] of DIRS) if (a.regions.tileId(wx + dx, wz + dz) !== rid) isBoundary = true;
+      if (!isBoundary) {
+        for (const [dx, dz] of DIRS) {
+          const [M, j] = a.cellOf(wx + dx, wz + dz);
+          if (M.tiles[j] === WALL && !(M.form[j] & FORM_CYL)) nonBoundaryTouch++;
+        }
+      }
+    }
+  }
+  assert.ok(dryCount > 0 && wetCount > 0, `expected both dry and wet columns, got dry=${dryCount}, wet=${wetCount}`);
+  assert.equal(nonBoundaryTouch, 0, `expected 0 non-boundary round columns touching square walls, got ${nonBoundaryTouch}`);
 });

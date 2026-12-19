@@ -60,14 +60,13 @@ function resolveV1Finishes(matP) {
     groutColour: linRGB(groutColor),
     tileVar,
   });
-  const pf = matP.finishes?.pool;
+  const floorFinish = base(matP.floor, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14);
   return {
-    [SURF_FLOOR]: base(matP.floor, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14),
+    [SURF_FLOOR]: floorFinish,
     [SURF_WALL]: base(matP.wall, matP.tileSize, matP.groutWidth, matP.groutColor, 0.16),
     [SURF_CEIL]: base(matP.ceiling, Math.max(0.45, matP.tileSize * 2), matP.groutWidth * 0.8, matP.groutColor, 0.08),
-    [SURF_POOL]: pf
-      ? base(pf.colour, pf.tileSize, pf.groutWidth, pf.groutColour, pf.tileVariation ?? 0.35)
-      : base([0.55, 0.78, 0.82], 0.15, 0.008, [0.88, 0.94, 0.95], 0.32),
+    // Keep SURF_POOL classification for water shading/caustics, using the floor tile finish.
+    [SURF_POOL]: floorFinish,
   };
 }
 
