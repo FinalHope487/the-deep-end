@@ -11,7 +11,7 @@ export class UI {
     this.h = handlers;
     this.el = {};
     for (const id of ['title', 'hud', 'menu', 'end', 'fade', 'btn-start', 'btn-continue', 'btn-settings', 'btn-pause',
-      'btn-resume', 'btn-title', 'btn-again', 'btn-jump', 'btn-jump-title', 'btn-jump-back', 'jump', 'jump-list', 'jump-flag', 'toast-zone', 'toast-item', 'fps', 'joy', 'joy-knob', 'hint',
+      'btn-resume', 'btn-title', 'btn-again', 'toast-zone', 'toast-item', 'fps', 'joy', 'joy-knob', 'hint',
       'opt-volume', 'opt-quality', 'opt-fps', 'opt-bgm', 'menu-stats', 'menu-title', 'st-explore', 'st-dist', 'st-time', 'st-zones',
       'st-items', 'end-explore', 'end-dist', 'end-time', 'end-items', 'quality-now']) this.el[id] = $(id);
     const e = this.el;
@@ -22,45 +22,13 @@ export class UI {
     e['btn-resume'].onclick = () => this.h.onResume();
     e['btn-title'].onclick = () => this.h.onToTitle();
     e['btn-again'].onclick = () => this.h.onAgain();
-    e['btn-jump'].onclick = () => this.showJump();
-    e['btn-jump-title'].onclick = () => this.showJump();
-    e['btn-jump-back'].onclick = () => { e.jump.hidden = true; };
     e['opt-volume'].oninput = () => this.h.onSettings({ volume: +e['opt-volume'].value / 100 });
     e['opt-quality'].onchange = () => this.h.onSettings({ quality: e['opt-quality'].value });
     e['opt-fps'].onchange = () => this.h.onSettings({ showFps: e['opt-fps'].checked });
     e['opt-bgm'].onchange = () => this.h.onSettings({ bgm: e['opt-bgm'].checked });
     this.toastTimers = {};
+    this.zoneQueueTimer = null;
   }
-
-  // one button per jump target; picking one hands its id to onJump
-  buildJumpList(targets) {
-    const list = this.el['jump-list'];
-    list.replaceChildren();
-    for (const t of targets) {
-      const b = document.createElement('button');
-      b.className = 'btn';
-      b.textContent = t.label;
-      b.dataset.jump = t.id;
-      b.dataset.label = t.label;
-      b.onclick = () => this.pickJump(b, t);
-      list.append(b);
-    }
-  }
-
-  // a jump replaces the progress: with something to lose, the button asks once more, saying so
-  pickJump(b, t) {
-    const list = this.el['jump-list'];
-    if (!this.h.hasProgress() || b.dataset.sure) { this.h.onJump(t.id); return; }
-    for (const o of list.children) { delete o.dataset.sure; o.textContent = o.dataset.label; }
-    b.dataset.sure = '1';
-    b.textContent = `再按一次：確定跳到${t.label}（目前進度與存檔將遺失）`;
-  }
-
-  showJump() {
-    for (const o of this.el['jump-list'].children) { delete o.dataset.sure; o.textContent = o.dataset.label; }
-    this.el.jump.hidden = false;
-  }
-  setJumped(on) { this.el['jump-flag'].hidden = !on; }
 
   setHint(isTouch) {
     this.el.hint.textContent = isTouch
@@ -80,7 +48,6 @@ export class UI {
     this.el.title.hidden = false;
     this.el.hud.hidden = true;
     this.el.menu.hidden = true;
-    this.el.jump.hidden = true;
     this.el.end.hidden = true;
     this.el.fade.className = '';
     this.el['btn-continue'].hidden = !hasSave;
@@ -95,7 +62,6 @@ export class UI {
     this.el.fade.className = '';
     this.el.title.hidden = true;
     this.el.menu.hidden = true;
-    this.el.jump.hidden = true;
     this.el.end.hidden = true;
     this.el.hud.hidden = false;
   }
@@ -106,7 +72,6 @@ export class UI {
     this.el['menu-stats'].hidden = !inGame;
     this.el['btn-resume'].textContent = inGame ? '繼續探索' : '返回';
     this.el['btn-title'].hidden = !inGame;
-    this.el['btn-jump'].hidden = !inGame;
     this.el['menu-title'].textContent = inGame ? '暫停' : '設定';
     this.menuInGame = inGame;
     if (stats) this.updateStats(stats);
@@ -125,14 +90,21 @@ export class UI {
 
   setQualityLabel(text) { this.el['quality-now'].textContent = text; }
 
-  toast(which, text) {
+  toast(which, text, followUp = null) {
     const el = this.el[which === 'zone' ? 'toast-zone' : 'toast-item'];
     el.textContent = text;
     el.classList.remove('show');
     void el.offsetWidth;
     el.classList.add('show');
     clearTimeout(this.toastTimers[which]);
-    this.toastTimers[which] = setTimeout(() => el.classList.remove('show'), 2000);
+    if (which === 'zone') clearTimeout(this.zoneQueueTimer);
+    const dur = which === 'zone' ? 2400 : 2000;
+    this.toastTimers[which] = setTimeout(() => {
+      el.classList.remove('show');
+      if (which === 'zone' && followUp) {
+        this.zoneQueueTimer = setTimeout(() => this.toast('zone', followUp), 350);
+      }
+    }, dur);
   }
 
   setJoy(j) {

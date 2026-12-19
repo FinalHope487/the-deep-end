@@ -14,7 +14,6 @@ import { WetScreen } from './wet.js';
 import { AudioSys } from './audio.js';
 import { loadGame, saveGame, clearGame, loadSettings, saveSettings } from './save.js';
 import { Quality, QUALITY_LEVELS } from './quality.js';
-import { JUMP_TARGETS } from './jump.js';
 import { PATCH, patchOf } from './levelmap.js';
 import { MEGA_FOG } from './mega.js';
 import { UI } from './ui.js';
@@ -121,7 +120,7 @@ const settings = loadSettings();
 const game = {
   mode: 'title', world: null, visited: [false, false, false, false], found: new Set(), lastZone: -1,
   elapsed: 0, saveTimer: 0, exitUnlocked: false, endTimer: 0, lastInWater: false, zoneNow: -1,
-  runs: 0, redraw: 0, jumped: false, wayKey: '', fogK: 1, megaK: 0,
+  runs: 0, redraw: 0, wayKey: '', fogK: 1, megaK: 0,
 };
 const player = new Player();
 const atmos = new Atmosphere(scene, mats);
@@ -133,8 +132,8 @@ const wet = new WetScreen();
 const audio = new AudioSys();
 audio.volume = settings.volume;
 
-// guide glow (one sprite, moved toward the current target; walls hide it, it only shows through openings)
-// and the exit door
+// overhead beacon: a subtle high ceiling-mounted point of light pointing toward the next target
+// (replaces the giant distant light ball; walls hide it via depthTest)
 const guide = new THREE.Sprite(new THREE.SpriteMaterial({
   map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
 }));
@@ -160,9 +159,8 @@ const door = new THREE.Group();
 
 const ui = new UI({
   onStart: startNew, onContinue: continueGame, onPause: pause, onResume: resume, onToTitle: toTitle,
-  onAgain: startNew, onSettings: changeSettings, onJump: jumpTo, hasProgress,
+  onAgain: startNew, onSettings: changeSettings,
 });
-ui.buildJumpList(JUMP_TARGETS);
 ui.setHint(touchMode);
 function setTouchMode(on) {
   if (on === touchMode) return;
@@ -259,7 +257,6 @@ async function prepareS2At(x,z,requiredOnly=false){
   s2Pending=pending;return pending;
 }
 
-// level jump: replaces the progress with the one a player arriving there would have (game.jumped only shows the flag)
 const visitedCount = () => game.visited.filter(Boolean).length;
 const explorePct = () => visitedCount() * 15 + game.found.size * (40 / 12);
 
@@ -329,15 +326,9 @@ function beginPlaying() {
   if (touchMode && !TEST_MODE) { try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch { /* unsupported */ } }
 }
 
-function endJump() {
-  game.jumped = false;
-  ui.setJumped(false);
-}
-
 const spawnOf = () => game.world.spawn || { x: SPAWN.x, z: SPAWN.z, yaw: 0, h: 0 };
 
 function resetProgress() {
-  endJump();
   game.visited = [false, false, false, false];
   game.found = new Set();
   game.lastZone = -1;
@@ -387,7 +378,6 @@ async function continueGame() {
   if(flowPending)return;
   flowPending=true;
   try{
-  endJump();
   const s = loadGame(GEN, NS);
   if (!s) { ui.showTitle(false); return; }
   setWorld(s.seed);
@@ -423,45 +413,6 @@ async function continueGame() {
   }finally{flowPending=false;}
 }
 
-// something a jump would overwrite: a save, or progress made since the title
-function hasProgress() { return !!loadGame(GEN, NS) || game.visited.some(Boolean) || game.found.size > 0; }
-
-function jumpTo(id) {
-  const target = JUMP_TARGETS.find((t) => t.id === id);
-  if (GEN === 2 || !target || !game.world || (game.mode !== 'title' && game.mode !== 'paused')) return;
-  const spot = target.spot(game.world, (x, z, h) => player.canStand(game.world, x, z, h));
-  if (!spot) return;
-  // the progress of a player arriving there: the zones before it are done, nothing else is; the world is rebuilt round the new tension
-  const zone = /^zone(\d)$/.exec(id);
-  game.visited = [0, 1, 2, 3].map((i) => (zone ? i < +zone[1] - 1 : true));
-  game.found = new Set();
-  game.lastZone = -1;
-  game.elapsed = 0;
-  player.distance = 0;
-  game.exitUnlocked = visitedCount() === 4;
-  door.visible = game.exitUnlocked;
-  game.zoneNow = -1;
-  game.lastInWater = false;
-  game.runs++;
-  presence.reset();
-  wet.wet = 0;
-  atmos.T = tensionTarget(visitedCount(), game.elapsed);
-  // a new World of the same seed: its pool depths and every chunk (ceilings, signs, guides) follow the new tension
-  const seed = game.world.seed;
-  game.world = null;
-  setWorld(seed);
-  game.world.tension = atmos.T;
-  const spot2 = target.spot(game.world, (x, z, h) => player.canStand(game.world, x, z, h)) || spot;
-  items.setItems(game.world.items, game.found);
-  player.teleport(game.world, spot2.x, spot2.z, spot2.yaw, spot2.h);
-  chunks.refreshGuides();
-  chunks.flush(player.x, player.z, quality.cfg.radius);
-  game.jumped = true;
-  ui.setJumped(true);
-  beginPlaying();
-  persist();
-}
-
 function pause() {
   if (game.mode !== 'playing') return;
   game.mode = 'paused';
@@ -482,7 +433,6 @@ function resume() {
 
 function toTitle() {
   persist();
-  endJump();
   game.mode = 'title';
   input.setEnabled(false);
   presence.reset();
@@ -538,21 +488,24 @@ function updatePlaying(dt) {
   game.lastInWater = player.inWater;
   game.elapsed += dt;
 
-  // zones
+  // zones: show big title ONLY on first entry when player floor matches zone level; queue exit-unlock notice after 4th zone title
   const z = w.zoneAtChunk(Math.floor(player.x / CHUNK), Math.floor(player.z / CHUNK));
   const zi = z ? z.index : -1;
-  if (zi !== game.zoneNow) {
-    game.zoneNow = zi;
-    if (zi >= 0) {
-      ui.toast('zone', ZONE_NAMES[zi]);
+  const pLv = Math.round(player.floorH / LEVEL_H);
+  const zKey = z && pLv === z.level ? zi : -1;
+  if (zKey !== game.zoneNow) {
+    game.zoneNow = zKey;
+    if (zKey >= 0) {
       const was = game.lastZone;
-      game.lastZone = zi;   // every visit, not just the first: a broken save goes back to the landmark seen most recently
-      if (!game.visited[zi]) {
-        game.visited[zi] = true;
-        if (visitedCount() === 4) { game.exitUnlocked = true; door.visible = true; }
+      game.lastZone = zKey;   // every visit, not just the first: a broken save goes back to the landmark seen most recently
+      if (!game.visited[zKey]) {
+        game.visited[zKey] = true;
+        const unlocked = visitedCount() === 4;
+        if (unlocked) { game.exitUnlocked = true; door.visible = true; }
+        ui.toast('zone', ZONE_NAMES[zKey], unlocked ? '出口已解鎖' : null);
         chunks.refreshGuides();   // door signs and lamps now point at the next target
         persist();
-      } else if (was !== zi) persist();
+      } else if (was !== zKey) persist();
     }
   }
 
@@ -578,15 +531,20 @@ function hFovHalf() {
 function updateGuide() {
   const tgt = currentTarget();
   const m = guide.material;
-  if (!tgt || game.mode === 'title') { m.opacity = 0; return; }
+  if (!tgt || game.mode === 'title' || (game.exitUnlocked && Math.hypot(player.x - game.world.exit.x, player.z - game.world.exit.z) < EXIT_RADIUS * 2)) {
+    m.opacity = 0; return;
+  }
   const dx = tgt.x - player.x, dz = tgt.z - player.z, d = Math.hypot(dx, dz) || 1;
-  const reach = Math.min(d, atmos.fogFar * 0.9);
-  guide.position.set(player.x + (dx / d) * reach, (tgt.y ?? player.floorH) + 1.9, player.z + (dz / d) * reach);
-  const s = 4 + reach * 0.35;
-  guide.scale.set(s, s, 1);
+  const reach = Math.min(d, 14);
+  const bx = player.x + (dx / d) * reach, bz = player.z + (dz / d) * reach;
+  const bcx = Math.floor(bx / CHUNK), bcz = Math.floor(bz / CHUNK);
+  const bL = game.world?.layout(bcx, bcz);
+  const localCeil = bL ? (bL.baseY + (bL.ceilT ? bL.ceilT[Math.max(0, Math.min(15, Math.floor(bz - bL.oz))) * 16 + Math.max(0, Math.min(15, Math.floor(bx - bL.ox)))] : (bL.ceilFixed || atmos.ceiling()))) : player.floorH + 4.5;
+  guide.position.set(bx, Math.max(player.floorH + 2.3, localCeil - 0.35), bz);
+  guide.scale.set(0.7, 0.7, 1);
   m.color.setHex(tgt.color);
-  const fadeNear = Math.min(1, Math.max(0, (d - 10) / 25));
-  m.opacity = (0.16 + 0.16 * atmos.T) * fadeNear;
+  const fadeNear = Math.min(1, Math.max(0, (d - 8) / 14));
+  m.opacity = (0.48 + 0.18 * atmos.T) * fadeNear;
 }
 
 // film grain: a fixed noise tile, high quality only (a full-screen blend layer costs fill rate)
@@ -724,7 +682,7 @@ if (TEST_MODE) {
     state: () => ({
       gen: GEN, mode: game.mode, runs: game.runs, x: player.x, z: player.z, y: player.y, yaw: player.yaw, inWater: player.inWater, wet: wet.wet,
       tension: atmos.T, fogFar: scene.fog.far, explore: explorePct(), visited: [...game.visited], found: [...game.found],
-      jumped: game.jumped, elapsed: game.elapsed, distance: player.distance, exitUnlocked: game.exitUnlocked, doorVisible: door.visible,
+      elapsed: game.elapsed, distance: player.distance, exitUnlocked: game.exitUnlocked, doorVisible: door.visible,
       loadedChunks: chunks.count, pendingChunks: chunks.pending(), seed: game.world.seed, floorH: player.floorH, riding: player.riding, climbing: player.climbing,
       guideOpacity: guide.material.opacity, guideDepthTest: guide.material.depthTest,
       quality: { level: quality.level, scale: quality.pixelRatio, setting: quality.setting },
