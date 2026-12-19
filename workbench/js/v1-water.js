@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { applyRoomFog, withoutRoomFog } from './kit/fog.js';
 import { SUN_MASK_GLSL, WORKBENCH_SUN_DIR } from './v1-sun.js';
-import { CHUNK, SHALLOW, DEEP, VOID, SHALLOW_DEPTH, groundWater } from '/v1js/tiles.js';
+import { CHUNK, SHALLOW, DEEP, overPit, SHALLOW_DEPTH, visibleWater } from '/v1js/tiles.js';
 import { lightAt, lampFloods } from '/v1js/lighting.js';
 
 const CLIP_SKIRT = 0.03;
@@ -182,10 +182,10 @@ export function extractChunkWater(world, L) {
   const zoneMult = L.zone === 3 ? 0.55 : L.zone === 2 ? 0.85 : L.cold ? 0.58 : 1.0;
   for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
     const i = z * CHUNK + x;
-    const lv = groundWater(L, i);
+    const lv = visibleWater(L, i);
     if (lv === lv) {
       const wx = ox + x, wz = oz + z;
-      const isAbyss = L.tiles[i] === VOID;
+      const isAbyss = overPit(L, i);
       const depth = isAbyss ? 6.0 : Math.max(0.15, lv - L.h[i]);
       const m = lightAt(allLamps, x + 0.5, z + 0.5, floods);
       const s = L.suns.length ? sunAt(wx + 0.5, wz + 0.5) : 0;

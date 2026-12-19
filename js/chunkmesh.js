@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import { lightAt, lampFloods, lampGlow } from './lighting.js';
 import {
   FLOOR, WALL, SHALLOW, DEEP, RAMP, SPIRAL, BARS, COLS, VOID, SHALLOW_DEPTH, DEEP_FLOOR, UP_H, SLAB, HEADROOM, RAIL_H,
-  DIRS, groundWater, DEEP_WATER, FORM_CYL, FORM_RIMWET, FORM_LOW, LOW_DROP, FORM_ARCH, FORM_ARCH_Z, FORM_CROWN, VAULT_R, VAULT_SPRING, VAULT_CROWN,
+  DIRS, groundWater, visibleWater, overPit, ABYSS_WATER, DEEP_WATER, FORM_CYL, FORM_RIMWET, FORM_LOW, LOW_DROP, FORM_ARCH, FORM_ARCH_Z, FORM_CROWN, VAULT_R, VAULT_SPRING, VAULT_CROWN,
 } from './tiles.js';
-import { floorTop, SIGN, SLIDE_COLORS, TUBE_R, ATLAS_W, ATLAS_H, cellRect } from './levels.js';
+import { floorTop, SIGN, SLIDE_COLORS, TUBE_R, ATLAS_W, ATLAS_H, cellRect, WALL_R, cornerBit } from './levels.js';
 import { doorwayAxis, archSpring, archPoints, ARCH_R, cornerDir } from './shapes.js';
 
 const DARK = 0.24;          // light left at the mouth of a dark corridor
@@ -29,7 +29,7 @@ const WATER_SHALLOW = [0.5, 0.88, 0.93], WATER_DEEP = [0.05, 0.3, 0.56];   // te
 const WET_SHEEN = [0.9, 0.96, 1];
 const ABYSS_BLACK = [0, 0.004, 0.012];   // what the water of an abyss pool fades to
 const ABYSS_WATER_COL = [0.008, 0.02, 0.045];   // the water of an abyss pool: ink blue, nearly black
-const PIT_DEPTH = 8, PIT_LIT = 2.5, PIT_FADE = 1;   // an abyss pit: its floor is this far below the walkway; its walls stay lit down to the water line (PIT_LIT) and are black one PIT_FADE m under it
+const PIT_DEPTH = 8, PIT_LIT = -ABYSS_WATER, PIT_FADE = 1;   // an abyss pit: its floor is this far below the walkway; its walls stay lit down to the water line (PIT_LIT) and are black one PIT_FADE m under it
 const POOL_LAMP_MIN_TILES = 36;   // a deep pool at least 6 × 6 gets underwater lamps; small and shallow ones do not
 const FRAME_COL = [0.2, 0.22, 0.24], FRAME_W = 0.12;   // dark frame round skylights and windows
 const TILE_UV = 0.06;                     // a spot inside one tile of the tile texture: flat colour for props
@@ -236,8 +236,7 @@ export function buildChunkGeometry(world, L, opts) {
 }
 
 // the same build as a generator: it yields between its sections so a caller can spread one chunk over several frames
-const WALL_R = 0.45, ARC_N = 4;   // rounded wall corners on region floor: radius, segments in the quarter circle
-const cornerBit = (sx, sz) => 1 << ((sx > 0 ? 1 : 0) + (sz > 0 ? 2 : 0));
+const ARC_N = 4;   // segments in a rounded wall corner
 const BOARD_T = 0.3;   // a diving board's thickness: its fascia and the underside below it
 export const COL_R = 0.4;   // round columns are 0.8 m across (batch 6)
 
@@ -548,7 +547,7 @@ export function* buildChunkSteps(world, L, opts) {
   const wkeys = new Int16Array(256).fill(-1);
   const levels = [];
   for (let i = 0; i < 256; i++) {
-    const lv = groundWater(L, i);
+    const lv = visibleWater(L, i);
     if (lv !== lv) continue;
     let k = levels.indexOf(lv);
     if (k < 0) { k = levels.length; levels.push(lv); }
@@ -685,16 +684,26 @@ export function* buildChunkSteps(world, L, opts) {
       // shared edge end points (world) and points nudged into each side
       const ex0 = ox + x + (dx > 0 ? 1 : 0), ez0 = oz + z + (dz > 0 ? 1 : 0);
       const ex1 = dx ? ex0 : ex0 + 1, ez1 = dx ? ez0 + 1 : ez0;
-      if (nt === VOID) {   // the edge of an abyss: a curtain dropping into the dark off the walkway, a thin fascia under a board
+      // The pit continues under the diving boards. Close its rim at walkway height,
+      // independently of the board fascia above, including across chunk boundaries.
+      const pitRim = overPit(M, j) && !overPit(L, i);
+      if (pitRim) {
+        const c = shade(poolC, (ex0 + ex1) / 2, (ez0 + ez1) / 2);
+        const wl = WB - PIT_LIT, mid = wl - PIT_FADE;
+        const glow = visibleWater(M, j) === wl ? poolGlow : null;
+        const band = (lo, hi, cb, ct, light) => {
+          if (dx) ab.wallX(ex0, ez0, ez1, lo, hi, dx, cb, ct, ADJ[d], light);
+          else ab.wallZ(ez0, ex0, ex1, lo, hi, dz, cb, ct, ADJ[d], light);
+        };
+        band(wl, WB, c, c, glow);
+        band(mid, wl, BLACK, c, glow);
+        band(WB - PIT_DEPTH, mid, BLACK, BLACK);
+      }
+      if (nt === VOID && !pitRim) {
         if (t === WALL) continue;
         const a0 = floorTop(L, i, ex0 - dx * 0.01, ez0 - dz * 0.01), a1 = floorTop(L, i, ex1 - dx * 0.01, ez1 - dz * 0.01);
-        if (a0 === null) continue;
-        const mx = (ex0 + ex1) / 2, mz = (ez0 + ez1) / 2, c = shade(poolC, mx, mz);
-        if (Math.max(a0, a1) - WB < 0.05) {
-          const wl = [a0 - PIT_LIT, a1 - PIT_LIT], mid = [a0 - PIT_LIT - PIT_FADE, a1 - PIT_LIT - PIT_FADE], bot = WB - PIT_DEPTH, glow = M.wet[j] === 1 ? poolGlow : null;
-          if (dx) { ab.wallX(ex0, ez0, ez1, wl, [a0, a1], dx, c, c, ADJ[d], glow); ab.wallX(ex0, ez0, ez1, mid, wl, dx, BLACK, c, ADJ[d], glow); ab.wallX(ex0, ez0, ez1, bot, mid, dx, BLACK, BLACK); }
-          else { ab.wallZ(ez0, ex0, ex1, wl, [a0, a1], dz, c, c, ADJ[d], glow); ab.wallZ(ez0, ex0, ex1, mid, wl, dz, BLACK, c, ADJ[d], glow); ab.wallZ(ez0, ex0, ex1, bot, mid, dz, BLACK, BLACK); }
-        } else {
+        if (a0 !== null && Math.max(a0, a1) - WB >= 0.05) {
+          const c = shade(poolC, (ex0 + ex1) / 2, (ez0 + ez1) / 2);
           st.tag = SURF_WALL;
           if (dx) st.wallX(ex0, ez0, ez1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dx, mul(c, 0.7), c);
           else st.wallZ(ez0, ex0, ex1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dz, mul(c, 0.7), c);
@@ -703,7 +712,10 @@ export function* buildChunkSteps(world, L, opts) {
         continue;
       }
       let b0, b1, cylWet = NaN;
-      if (ntIsCyl) {
+      if (pitRim) {
+        // Solid stairs and platforms on shore meet the pit wall at walkway height.
+        b0 = b1 = WB;
+      } else if (ntIsCyl) {
         const info = cylFloorInfo(M, j);
         if (!info) continue;
         b0 = b1 = info.base;
@@ -856,7 +868,7 @@ export function* buildChunkSteps(world, L, opts) {
   // the bottom of an abyss: black, whatever the fog
   {
     const pk = new Int16Array(256).fill(-1);
-    for (let i = 0; i < 256; i++) if (L.tiles[i] === VOID) pk[i] = 0;
+    for (let i = 0; i < 256; i++) if (overPit(L, i)) pk[i] = 0;
     greedyRects(pk, (x, z, w, d) => ab.flat(ox + x, oz + z, ox + x + w, oz + z + d, WB - PIT_DEPTH, BLACK));
   }
 

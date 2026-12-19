@@ -1,7 +1,60 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { World } from '../../js/world.js';
-import { loadChunkManager } from './mesh-helper.mjs';
+import { loadChunkManager, loadMesher, quadsOf } from './mesh-helper.mjs';
+import { ABYSS_WATER, DIRS } from '../../js/tiles.js';
+
+test('diving boards leave the entire abyss bottom, rim and optional water intact', async () => {
+  const { buildChunkGeometry } = await loadMesher();
+  const world = new World(28);
+  const variants = new Set();
+  for (const m of world.megasNear(8, 8, 12)) {
+    const key = [m.round, m.water].join('/');
+    if (m.type !== 'abyss' || variants.has(key)) continue;
+    variants.add(key);
+    const bottom = new Set(), water = new Set(), rim = new Set(), supports = new Set();
+    for (let j = 0; j < 4; j++) {
+      const L = world.layout(m.cx0 + j % 2, m.cz0 + (j >> 1));
+      const geo = buildChunkGeometry(world, L, { ceil: L.ceilFixed, T: 0 });
+      for (const q of quadsOf(geo.static)) {
+        const ys = q.map(p => p[1] - L.baseY);
+        if (Math.min(...ys) !== 0 || Math.max(...ys) <= 0) continue;
+        const xs = q.map(p => p[0]), zs = q.map(p => p[2]);
+        supports.add([Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)].join());
+      }
+      for (const q of [...quadsOf(geo.abyss), ...quadsOf(geo.water)]) {
+        const xs = q.map(p => p[0]), ys = q.map(p => p[1] - L.baseY), zs = q.map(p => p[2]);
+        const x0 = Math.min(...xs), z0 = Math.min(...zs);
+        if (Math.min(...ys) !== Math.max(...ys)) {
+          if (Math.max(...ys) === 0) rim.add([x0, z0, Math.max(...xs), Math.max(...zs)].join());
+          continue;
+        }
+        if (ys[0] >= 0) continue;
+        const surface = ys[0] === ABYSS_WATER ? water : bottom;
+        for (let x = x0; x < Math.max(...xs); x++) for (let z = z0; z < Math.max(...zs); z++) surface.add([x, z].join());
+      }
+    }
+    const { cx, cz, poolR, rect } = world.layout(m.cx0, m.cz0).mega;
+    const expected = new Set();
+    for (let x = rect[0]; x < rect[2]; x++) for (let z = rect[1]; z < rect[3]; z++) {
+      if (!m.round || Math.hypot(x + 0.5 - cx, z + 0.5 - cz) <= poolR) expected.add([x, z].join());
+    }
+    assert.deepEqual(bottom, expected, key + ' bottom');
+    assert.deepEqual(water, m.water ? expected : new Set(), key + ' water');
+    const edges = new Set();
+    for (const tile of expected) {
+      const [x, z] = tile.split(',').map(Number);
+      for (const [dx, dz] of DIRS) {
+        if (expected.has([x + dx, z + dz].join())) continue;
+        const edge = [x + Math.max(dx, 0), z + Math.max(dz, 0), x + 1 + Math.min(dx, 0), z + 1 + Math.min(dz, 0)].join();
+        edges.add(edge);
+        if (world.hAt(x + dx, z + dz) > 0) assert.ok(supports.has(edge), 'open platform at ' + edge);
+      }
+    }
+    assert.deepEqual(rim, edges, key + ' perimeter');
+  }
+  assert.equal(variants.size, 4);
+});
 
 // Layer: fast unit.
 // N06/N23: bounded incremental loading completes.

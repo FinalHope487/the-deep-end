@@ -266,8 +266,8 @@ export const EERIE_SHARE = 0.22;   // of region chunks: one of them, shown from 
 const GIANT = [SIGN.W_NOLOOK, SIGN.W_DEPTH, SIGN.D_HUGE, SIGN.X_GLYPH, SIGN.X_CAUTION, SIGN.F_INF, SIGN.R_ANSWER];
 const SWARM = [SIGN.T_HOLES, SIGN.T_EYES, SIGN.T_HANDS, SIGN.T_SEEDS];
 
-const WALL_R = 0.45;   // matches chunkmesh.js rounded wall corner radius
-const cornerBit = (sx, sz) => 1 << ((sx > 0 ? 1 : 0) + (sz > 0 ? 2 : 0));
+export const WALL_R = 0.45;   // shared by sign placement and rounded wall geometry
+export const cornerBit = (sx, sz) => 1 << ((sx > 0 ? 1 : 0) + (sz > 0 ? 2 : 0));
 
 // Whether a rounded-corner cut exists on wall tile (tx, tz) of a region grid (mirrors chunkmesh.js).
 function tileRoundMask(g, tx, tz) {
