@@ -324,7 +324,7 @@ function roomWalkable(room, ports) {
   const toKey = (ix, iz) => iz * cols + ix;
   const toPt = (ix, iz) => [(ix + 0.5) * stepM, (iz + 0.5) * stepM];
   const sx = Math.floor(targets[0][0] / stepM), sz = Math.floor(targets[0][1] / stepM);
-  const sy = world.groundHeight(targets[0][0], targets[0][1], Infinity);
+  const sy = world.groundHeight(targets[0][0], targets[0][1], ports[0].floor + feel.stepHeight);
   if (!Number.isFinite(sy)) return false;
   const seen = new Map([[toKey(sx, sz), sy]]);
   const q = [[sx, sz, sy]];

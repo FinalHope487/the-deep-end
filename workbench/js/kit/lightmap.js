@@ -11,7 +11,7 @@ import { createSurfaceTracer } from './surface-trace.js';
 import { makeRoomExit } from './indirect.js';
 import { lampIrradiance } from './lamp-math.js';
 
-export const LIGHTMAP_FORMS = { full: { texel: 0.25, rays: 128, bounces: 4 }, low: { texel: 0.5, rays: 128, bounces: 1 }, fast: { texel: 0.75, rays: 24, bounces: 1 } };
+export const LIGHTMAP_FORMS = { full: { texel: 0.25, rays: 128, bounces: 4 }, low: { texel: 0.5, rays: 128, bounces: 1 }, fast: { texel: 0.85, rays: 16, bounces: 1 } };
 export const MAX_LIGHTMAP_SIZE = 2048, MAX_LIGHTMAP_LINKS = 8000000;
 const MAX_LATTICE_TEXELS = 128000; // the curved and sloped triangles together. Thin ones have about half as many samples, links = samples x 128 rays: 8 M at 62 k. The largest room uses 100 k
 const MAX_DIST = 14, ATLAS_W = 1024;

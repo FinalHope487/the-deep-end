@@ -32,18 +32,48 @@ const covers = (o, x, z, parsed) => {
   return on && along >= o.from && along < o.to;
 };
 
-// entries: [{ id, text }] (text: a room file). connections: [["a.port", "b.port"], ...]. Returns the text of one format 2 room file.
+// Attach runtime-only multi-layer deck boxes to a parsed room and build `room.deckCells`.
+export function attachDecks(room, decks) {
+  if (!Array.isArray(decks) || decks.length === 0) return room;
+  const u = room.unit, W = room.w * u, D = room.d * u, H = room.ceiling;
+  const eps = 1e-6;
+  const deckCells = new Map();
+  for (let i = 0; i < decks.length; i++) {
+    const b = decks[i];
+    if (!b || ![b.x0, b.z0, b.x1, b.z1, b.y0, b.y1].every(Number.isFinite)) {
+      throw new Error(`room "${room.id}": deck ${i} has non-finite coordinates`);
+    }
+    if (!(b.x0 >= -eps && b.x0 < b.x1 && b.x1 <= W + eps && b.z0 >= -eps && b.z0 < b.z1 && b.z1 <= D + eps && b.y0 >= -eps && b.y0 < b.y1 && b.y1 <= H + eps)) {
+      throw new Error(`room "${room.id}": deck ${i} (${b.x0}..${b.x1}, ${b.z0}..${b.z1}, ${b.y0}..${b.y1}) out of bounds (${W}x${D}x${H})`);
+    }
+    const z0 = Math.max(0, Math.floor(b.z0 / u)), z1 = Math.min(room.d - 1, Math.ceil(b.z1 / u) - 1);
+    const x0 = Math.max(0, Math.floor(b.x0 / u)), x1 = Math.min(room.w - 1, Math.ceil(b.x1 / u) - 1);
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        const k = z * room.w + x;
+        let list = deckCells.get(k);
+        if (!list) { list = []; deckCells.set(k, list); }
+        list.push(b);
+      }
+    }
+  }
+  room.decks = decks;
+  room.deckCells = deckCells;
+  return room;
+}
+
+// entries: [{ id, text, decks? }] (text: a room file). connections: [["a.port", "b.port"], ...]. Returns { text, decks }.
 // loose (the endless world's window of rooms): a port left out of `connections` is dropped (its cells stay wall), and one room is enough.
 //   An outer-wall opening or windowRow that another room of the window would face is dropped too (its "=" cells become wall): there the
 //   wall looks into the world, not outside.
 // sun: a sun direction for the joined room even when none of its rooms has one (the endless world's sun does not depend on the window).
-export function joinRooms(id, entries, connections, { loose = false, sun = null } = {}) {
+export function joinRoomsCore(id, entries, connections, { loose = false, sun = null } = {}) {
   const fail = (msg) => { throw new Error(`assembly "${id}": ${msg}`); };
   if (!Array.isArray(entries) || entries.length < (loose ? 1 : 2)) fail(`"rooms" must list at least ${loose ? 1 : 2} room${loose ? '' : 's'}`);
   const rooms = new Map();
   for (const e of entries) {
     if (typeof e.id !== 'string' || !e.id || e.id.includes('.') || rooms.has(e.id)) fail(`room id "${e.id}" must be a unique non-empty string without "."`);
-    rooms.set(e.id, { id: e.id, src: JSON.parse(e.text), parsed: parseRoom(e.text), off: null });
+    rooms.set(e.id, { id: e.id, src: JSON.parse(e.text), parsed: parseRoom(e.text), decks: Array.isArray(e.decks) ? e.decks : [], off: null });
   }
   const list = [...rooms.values()], first = list[0].parsed, u = first.unit;
   for (const r of list) for (const k of SHARED) if (JSON.stringify(r.parsed[k]) !== JSON.stringify(first[k])) fail(`rooms "${list[0].id}" and "${r.id}" differ in "${k}"`);
@@ -173,11 +203,32 @@ export function joinRooms(id, entries, connections, { loose = false, sun = null 
     }
   }
 
+  // translate and validate runtime decks
+  const mergedDecks = [];
+  const eps = 1e-6;
+  for (const r of list) {
+    if (!r.decks.length) continue;
+    const dx = r.off[0] * u, dz = r.off[1] * u;
+    for (let i = 0; i < r.decks.length; i++) {
+      const b = r.decks[i];
+      if (!b || ![b.x0, b.z0, b.x1, b.z1, b.y0, b.y1].every(Number.isFinite)) fail(`room "${r.id}": deck ${i} has non-finite coordinates`);
+      const moved = { ...b, x0: b.x0 + dx, z0: b.z0 + dz, x1: b.x1 + dx, z1: b.z1 + dz };
+      if (!(moved.x0 >= -eps && moved.x0 < moved.x1 && moved.x1 <= W * u + eps && moved.z0 >= -eps && moved.z0 < moved.z1 && moved.z1 <= D * u + eps && moved.y0 >= -eps && moved.y0 < moved.y1 && moved.y1 <= first.ceiling + eps)) {
+        fail(`room "${r.id}": deck ${i} out of joined bounds (${W * u}x${D * u}x${first.ceiling})`);
+      }
+      mergedDecks.push(moved);
+    }
+  }
+
   // the water grid is always written: a wall cell of the plan may be dry floor once its doorway is carved
   const grids = { plan: plan.map((row) => row.join('')), floor: floor.map((row) => row.join('')), water: water.map((row) => row.join('')) };
   const out = { id, format: 2, unit: u, ceiling: first.ceiling, floorStep: first.floorStep, waterLevel: first.waterLevel, grids, objects };
   if (list[0].src.fog) out.fog = list[0].src.fog;
-  return JSON.stringify(out);
+  return { text: JSON.stringify(out), decks: mergedDecks };
+}
+
+export function joinRooms(id, entries, connections, opts) {
+  return joinRoomsCore(id, entries, connections, opts).text;
 }
 
 // the room of a sheet: sheet.room (one file), or sheet.assembly (several joined). readRoom(id) gives the text of a room file.
@@ -203,10 +254,12 @@ export async function loadSheetRoom(sheet, readRoom) {
       const parsed = journeyMod.parseJourneyRoomId(r.room);
       if (!parsed) throw new Error(`assembly "${a.id}": invalid journey room id "${r.room}"`);
       const gen = journeyMod.createJourneyGen(parsed.seed, { pace: parsed.pace });
-      entries.push({ id: r.id, text: gen.buildRoomText(parsed.index) });
+      const data = gen.buildRoomData(parsed.index);
+      entries.push({ id: r.id, text: data.text, decks: data.decks });
     } else {
       entries.push({ id: r.id, text: await readRoom(r.room) });
     }
   }
-  return parseRoom(joinRooms(a.id, entries, a.connections, { loose: a.loose === true, sun: a.sun ?? null }));
+  const { text, decks } = joinRoomsCore(a.id, entries, a.connections, { loose: a.loose === true, sun: a.sun ?? null });
+  return attachDecks(parseRoom(text), decks);
 }

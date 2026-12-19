@@ -3,7 +3,7 @@ import path from 'node:path';
 import { here } from './fixtures.mjs';
 import { createJourneyGen, parseJourneySeed, tryParseJourneySeed, parseJourneyReach, parseJourneyPace, parseJourneyRoomId, journeyBakeCacheKey, JOURNEY_ZONES, JOURNEY_ZONE_BUILDERS, JOURNEY_DEFAULT_REACH, JOURNEY_PACES } from '../js/journey-gen.js';
 import { createJourneyState } from '../js/journey-state.js';
-import { loadSheetRoom } from '../js/join-rooms.js';
+import { loadSheetRoom, joinRoomsCore, attachDecks } from '../js/join-rooms.js';
 import { parseRoom } from '../js/room.js';
 import { windowSheet } from '../js/world-stream.js';
 import { mergeLamps } from '../js/kit/lamp-math.js';
@@ -129,8 +129,35 @@ export default [
     }
     report('journey', 'regression & reference seeds parse, validate doorways, have 4-zone branches, and stay within 16 lamps', allJoin && maxLamps <= 16, err || `max lamps ${maxLamps}/16`);
 
+    // Verify joinRoomsCore + attachDecks translate decks by room offset x unit and expose walkable groundHeight
+    {
+      const mkSimple = (id, portWall, portName) => JSON.stringify({
+        id, format: 2, unit: 1, ceiling: 6, waterLevel: 0.2, floorStep: 0.5,
+        grids: {
+          plan: ['########', '#......#', '#......#', '#......#', '#......#', '#......#', '#......#', '########'],
+          floor: Array(8).fill('22222222'),
+        },
+        objects: [
+          { type: 'sun', dir: [0.3, -1, 0.2] },
+          { type: 'port', name: portName, wall: portWall, from: 2, to: 5, height: 2.5 },
+          { type: 'camera', name: 'main', pos: [3.5, 2.6, 3.5], look: [4.5, 2.5, 3.5] },
+        ],
+      });
+      const deckB = [{ x0: 2, z0: 2, x1: 4, z1: 4, y0: 2.5, y1: 3.0, walk: true }];
+      const { text: jt, decks: jd } = joinRoomsCore(
+        'deck-merge-test',
+        [{ id: 'a', text: mkSimple('a', 'E', 'east') }, { id: 'b', text: mkSimple('b', 'W', 'west'), decks: deckB }],
+        [['a.east', 'b.west']],
+      );
+      const jr = attachDecks(parseRoom(jt), jd);
+      const wld = createWorld(jr);
+      const shiftedOk = jd.length === 1 && jd[0].x0 === 10 && jd[0].x1 === 12 && jd[0].z0 === 2 && jd[0].z1 === 4;
+      const walkOk = wld.groundHeight(11, 3, 3.2) === 3.0 && wld.groundHeight(11, 3, 1.5) === 1.0;
+      report('journey', 'joinRoomsCore + attachDecks translate decks by room offset and expose walkable upper floor', shiftedOk && walkOk, `deck=[${jd[0]?.x0}..${jd[0]?.x1},${jd[0]?.z0}..${jd[0]?.z1}]`);
+    }
+
     // Verify shared JOURNEY_ZONE_BUILDERS registry covers every procedural zone:role,
-    // emits parseable zone-accurate Format 2 rooms, and matches actual generated room output
+    // emits parseable zone-accurate Format 2 rooms (with decks), and matches actual generated room output
     const refGen = createJourneyGen(28, { fresh: true });
     const procNodes = refGen.placed.filter((n) => n.role !== 'start' && n.role !== 'exit');
     const registryKeys = Object.keys(JOURNEY_ZONE_BUILDERS).sort();
@@ -153,8 +180,8 @@ export default [
     if (registryOk) {
       for (const key of registryKeys) {
         const node = procNodes.find((n) => `${n.zone}:${n.role}` === key);
-        const actualText = refGen.buildRoomText(node.i);
-        const actual = parseRoom(actualText);
+        const actualData = refGen.buildRoomData(node.i);
+        const actual = attachDecks(parseRoom(actualData.text), actualData.decks);
         const ports = actual.ports.map((p) => ({ wall: p.wall, from: p.from }));
         const baseSpec = {
           id: node.file,
@@ -170,14 +197,17 @@ export default [
           outFrom: ports[1]?.from,
         };
         try {
-          const text = JOURNEY_ZONE_BUILDERS[key]({ ...baseSpec, rand: rng('journey-room', node.roomSeed) });
-          const parsed = parseRoom(text);
+          const out = JOURNEY_ZONE_BUILDERS[key]({ ...baseSpec, rand: rng('journey-room', node.roomSeed) });
+          const data = typeof out === 'string' ? { text: out, decks: [] } : { text: out.text, decks: out.decks ?? [] };
+          const parsed = attachDecks(parseRoom(data.text), data.decks);
           const portsSame = parsed.ports.length === actual.ports.length
             && parsed.ports.every((p, idx) => p.wall === actual.ports[idx].wall && p.from === actual.ports[idx].from && p.to === actual.ports[idx].to && p.floor === actual.ports[idx].floor);
           if (parsed.id !== node.file || parsed.format !== 2 || parsed.w !== actual.w || parsed.d !== actual.d || parsed.floorStep !== actual.floorStep || !portsSame || !zoneExpect[key](parsed)) {
             throw new Error(`${key}: parsed room contract mismatch`);
           }
-          if (text !== actualText) throw new Error(`${key}: direct builder output does not match generated room text`);
+          if (data.text !== actualData.text || JSON.stringify(data.decks) !== JSON.stringify(actualData.decks)) {
+            throw new Error(`${key}: direct builder output does not match generated room data`);
+          }
         } catch (e) {
           registryOk = false;
           registryErr = e.message;
@@ -187,12 +217,13 @@ export default [
     }
     report('journey', 'shared JOURNEY_ZONE_BUILDERS builds parseable zone-accurate rooms matching generated output for every zone:role', registryOk, registryErr || `${registryKeys.length} zone:role builders`);
 
-    // Verify ALL z1:hall lamps sit above open floor cells and show court-style geometry (round columns / round skylight / divider walls)
+    // Verify ALL z1:hall lamps sit above open floor cells and show v1 court landmarks (round columns, skylight, entry threshold deck, roundProp/windowRow)
     let z1Checked = 0, z1LampOpen = true, z1CourtStyled = true, z1LampDetail = '';
     for (const g of gens) {
       for (const n of g.placed.filter((x) => x.zone === 'z1' && x.role === 'hall')) {
         z1Checked++;
-        const pr = parseRoom(g.buildRoomText(n.i));
+        const d = g.buildRoomData(n.i);
+        const pr = attachDecks(parseRoom(d.text), d.decks);
         for (const [li, l] of pr.lamps.entries()) {
           const cx = Math.floor(l.pos[0] / pr.unit), cz = Math.floor(l.pos[2] / pr.unit);
           const cell = pr.plan[cz]?.[cx];
@@ -204,24 +235,59 @@ export default [
         }
         const hasRoundCol = pr.columns.some((c) => c.shape === 'round');
         const hasSky = pr.surfaceOpenings.some((o) => o.surface === 'ceiling');
-        if (!hasRoundCol || !hasSky) {
+        const hasThreshold = (pr.decks ?? []).some((dk) => dk.walk === false && dk.y1 === pr.ceiling && dk.y0 < pr.ceiling - 1.5);
+        const hasDetail = pr.roundProps.length > 0 || pr.windowRows.length > 0;
+        if (!hasRoundCol || !hasSky || !hasThreshold || !hasDetail) {
           z1CourtStyled = false;
-          z1LampDetail = `seed ${g.seed} room ${n.i}: roundCol=${hasRoundCol} sky=${hasSky}`;
+          z1LampDetail = `seed ${g.seed} room ${n.i}: roundCol=${hasRoundCol} sky=${hasSky} thr=${hasThreshold} detail=${hasDetail}`;
         }
       }
     }
-    report('journey', 'z1:hall court-style rooms keep all lamps above open floor cells and feature both round columns and ceiling skylights', z1Checked > 0 && z1LampOpen && z1CourtStyled, z1LampDetail || `${z1Checked} rooms checked`);
+    report('journey', 'z1:hall rooms keep open lamps and feature round columns, skylights, entry threshold, and roundProp/windowRow', z1Checked > 0 && z1LampOpen && z1CourtStyled, z1LampDetail || `${z1Checked} rooms checked`);
 
-    // Verify ALL z2:courtyard rooms show shore-style dual water (b/c), stairs, funnel column or round skylight, and open-cell lamps
+    // Verify ALL z2:courtyard rooms show v1 shore + 2F deck gallery (walkable via BFS to y >= 6.5!), spiralStair, windowRow, ladder, funnel/round skylight
     let z2Checked = 0, z2ShoreOk = true, z2Detail = '';
     for (const g of gens) {
       for (const n of g.placed.filter((x) => x.zone === 'z2' && x.role === 'courtyard')) {
         z2Checked++;
-        const pr = parseRoom(g.buildRoomText(n.i));
+        const d = g.buildRoomData(n.i);
+        const pr = attachDecks(parseRoom(d.text), d.decks);
         const wGrid = pr.waterGrid ? pr.waterGrid.join('') : '';
         const hasWater = wGrid.includes('b') && wGrid.includes('c');
-        const hasStairs = pr.stairs.length >= 1;
+        const hasDeck2F = (pr.decks ?? []).some((dk) => dk.walk && dk.y1 >= 6.5);
+        const hasSpiral = pr.spiralStairs.length >= 1;
+        const hasWin = pr.windowRows.length >= 1;
+        const hasLadder = pr.ladders.length >= 1;
         const hasShoreMark = pr.columns.some((c) => c.shape === 'funnel') || pr.surfaceOpenings.some((o) => o.surface === 'ceiling' && o.round);
+        let reached2F = false;
+        if (hasDeck2F) {
+          const wld = createWorld(pr);
+          const p0 = pr.ports[0];
+          const mid = (p0.from + p0.to) / 2;
+          const start = p0.wall === 'W' ? [2.5, mid] : p0.wall === 'E' ? [pr.w - 2.5, mid] : p0.wall === 'N' ? [mid, 2.5] : [mid, pr.d - 2.5];
+          const cols = Math.ceil(pr.w / 0.5), rows = Math.ceil(pr.d / 0.5);
+          const keyOf = (ix, iz) => iz * cols + ix;
+          const sx = Math.floor(start[0] / 0.5), sz = Math.floor(start[1] / 0.5);
+          const sy = wld.groundHeight(start[0], start[1], p0.floor + 0.35);
+          const seen = new Set([keyOf(sx, sz) + ':' + Math.round(sy * 4)]);
+          const q = [[sx, sz, sy]];
+          for (let i = 0; i < q.length; i++) {
+            const [ix, iz, cy] = q[i];
+            if (cy >= 6.5) { reached2F = true; break; }
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              const nx = ix + dx, nz = iz + dz;
+              if (nx < 0 || nz < 0 || nx >= cols || nz >= rows) continue;
+              const wx = (nx + 0.5) * 0.5, wz = (nz + 0.5) * 0.5;
+              const ny = wld.groundHeight(wx, wz, cy + 0.35);
+              if (!Number.isFinite(ny) || Math.abs(ny - cy) > 0.35 + 1e-6) continue;
+              if (wld.blocked(wx, wz, cy, 0.25, 0.35, 1.6) || wld.blocked(wx, wz, ny, 0.25, 0.35, 1.6)) continue;
+              const nk = keyOf(nx, nz) + ':' + Math.round(ny * 4);
+              if (seen.has(nk)) continue;
+              seen.add(nk);
+              q.push([nx, nz, ny]);
+            }
+          }
+        }
         let lampsOk = true;
         for (const [li, l] of pr.lamps.entries()) {
           const cx = Math.floor(l.pos[0] / pr.unit), cz = Math.floor(l.pos[2] / pr.unit);
@@ -230,14 +296,73 @@ export default [
             z2Detail = `seed ${g.seed} room ${n.i} lamp ${li} buried`;
           }
         }
-        if (!hasWater || !hasStairs || !hasShoreMark || !lampsOk) {
+        if (!hasWater || !hasDeck2F || !reached2F || !hasSpiral || !hasWin || !hasLadder || !hasShoreMark || !lampsOk) {
           z2ShoreOk = false;
-          if (!z2Detail) z2Detail = `seed ${g.seed} room ${n.i}: water=${hasWater} stairs=${hasStairs} shoreMark=${hasShoreMark}`;
+          if (!z2Detail) z2Detail = `seed ${g.seed} room ${n.i}: water=${hasWater} deck2F=${hasDeck2F} reach2F=${reached2F} spiral=${hasSpiral} win=${hasWin} ladder=${hasLadder} shore=${hasShoreMark}`;
           break;
         }
       }
     }
-    report('journey', 'z2:courtyard shore-style rooms have dual water, stairs, funnel/round skylight, and open lamps', z2Checked > 0 && z2ShoreOk, z2Detail || `${z2Checked} rooms checked`);
+    report('journey', 'z2:courtyard rooms have dual water, walkable 2F deck (BFS>=6.5m), spiralStair, windowRow, ladder, and funnel/round sky', z2Checked > 0 && z2ShoreOk, z2Detail || `${z2Checked} rooms checked`);
+
+    // Verify Z3 pipe rooms: drop ceiling decks, windowRow, wallPipe, grille, zero skylights, lamps below drop ceiling
+    let z3Checked = 0, z3Ok = true, z3Detail = '';
+    for (const g of gens) {
+      for (const n of g.placed.filter((x) => x.zone === 'z3' && x.role === 'pipe')) {
+        z3Checked++;
+        const d = g.buildRoomData(n.i);
+        const pr = attachDecks(parseRoom(d.text), d.decks);
+        const hasDrop = (pr.decks ?? []).some((dk) => dk.walk === false && dk.y0 <= 9.5);
+        const hasWin = pr.windowRows.length >= 1;
+        const hasPipe = pr.pipes.length >= 1;
+        const hasGrille = pr.props.some((p) => p.kind === 'grille');
+        const noSky = !pr.surfaceOpenings.some((o) => o.surface === 'ceiling');
+        let lampsOk = true;
+        for (const l of pr.lamps) {
+          for (const dk of pr.decks ?? []) {
+            if (l.pos[0] >= dk.x0 && l.pos[0] <= dk.x1 && l.pos[2] >= dk.z0 && l.pos[2] <= dk.z1 && l.pos[1] >= dk.y0) {
+              lampsOk = false;
+              z3Detail = `seed ${g.seed} room ${n.i}: lamp y=${l.pos[1]} inside drop ceiling y0=${dk.y0}`;
+            }
+          }
+        }
+        if (!hasDrop || !hasWin || !hasPipe || !hasGrille || !noSky || !lampsOk) {
+          z3Ok = false;
+          if (!z3Detail) z3Detail = `seed ${g.seed} room ${n.i}: drop=${hasDrop} win=${hasWin} pipe=${hasPipe} grille=${hasGrille} noSky=${noSky} lamps=${lampsOk}`;
+          break;
+        }
+      }
+    }
+    report('journey', 'z3:pipe rooms have drop ceilings, windowRow, wallPipe, grille, zero skylights, and lamps below ceilings', z3Checked > 0 && z3Ok, z3Detail || `${z3Checked} rooms checked`);
+
+    // Verify Z4 cisterns: entry threshold deck, floating roundProp ring, ladder, zero skylights, lamps clear of decks
+    let z4Checked = 0, z4Ok = true, z4Detail = '';
+    for (const g of gens) {
+      for (const n of g.placed.filter((x) => x.zone === 'z4' && x.role === 'cistern')) {
+        z4Checked++;
+        const d = g.buildRoomData(n.i);
+        const pr = attachDecks(parseRoom(d.text), d.decks);
+        const hasThr = (pr.decks ?? []).some((dk) => dk.walk === false && dk.y1 === pr.ceiling && dk.y0 <= 4.5);
+        const hasRing = pr.roundProps.some((rp) => rp.kind === 'ring' && rp.lift >= 1.0);
+        const hasLadder = pr.ladders.length >= 1;
+        const noSky = !pr.surfaceOpenings.some((o) => o.surface === 'ceiling');
+        let lampsOk = true;
+        for (const l of pr.lamps) {
+          for (const dk of pr.decks ?? []) {
+            if (l.pos[0] >= dk.x0 && l.pos[0] <= dk.x1 && l.pos[2] >= dk.z0 && l.pos[2] <= dk.z1 && l.pos[1] >= dk.y0) {
+              lampsOk = false;
+              z4Detail = `seed ${g.seed} room ${n.i}: lamp y=${l.pos[1]} inside threshold y0=${dk.y0}`;
+            }
+          }
+        }
+        if (!hasThr || !hasRing || !hasLadder || !noSky || !lampsOk) {
+          z4Ok = false;
+          if (!z4Detail) z4Detail = `seed ${g.seed} room ${n.i}: thr=${hasThr} ring=${hasRing} ladder=${hasLadder} noSky=${noSky} lamps=${lampsOk}`;
+          break;
+        }
+      }
+    }
+    report('journey', 'z4:cistern rooms have entry threshold, floating ring, ladder, zero skylights, and lamps clear of decks', z4Checked > 0 && z4Ok, z4Detail || `${z4Checked} rooms checked`);
 
     // Verify z2:branch terrace-to-pool drop stays <= 0.35 m (0.30 m) so disabling ledgeStop cannot trap the player
     let z2BranchChecked = 0, z2PoolSafe = true, z2PoolDetail = '';
