@@ -19,6 +19,8 @@ import { Input } from '/v1js/input.js';
 import { ItemSet } from '/v1js/items.js';
 import { JUMP_TARGETS } from '/v1js/jump.js';
 import { WetScreen } from '/v1js/wet.js';
+import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS } from '/v1js/path-guide.js';
+import { lightAt, lampFloods } from '/v1js/lighting.js';
 import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/textures.js';
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
@@ -77,8 +79,48 @@ function resolveV1Finishes(matP, regionLook = null) {
   };
 }
 
+// Sample world-position local indoor light (lamp brightness, region lamp tint, bounceGain, ambientFloor, skyScale).
+// Shared by slide tubes, metal rails, and dynamic floating props so objects match the room around them across chunks.
+function sampleLocalLightRGB(world, fallbackL, wx, wz, lightP, getRegionLook, floodCache) {
+  const cx = Math.floor(wx / CHUNK), cz = Math.floor(wz / CHUNK);
+  const vL = world ? world.layout(cx, cz) : fallbackL;
+  const ck = `${cx},${cz}`;
+  let entry = floodCache.get(ck);
+  if (!entry) {
+    const lamps = vL.glow || vL.lamps || [];
+    const floods = lamps.length ? lampFloods(lamps, (tx, tz) => {
+      if (tx >= 0 && tz >= 0 && tx < CHUNK && tz < CHUNK) return vL.tiles[tz * CHUNK + tx] !== WALL;
+      if (!world) return true;
+      const [M, j] = world.cellOf(vL.ox + tx, vL.oz + tz);
+      return M.tiles[j] !== WALL;
+    }) : [];
+    entry = { lamps, floods };
+    floodCache.set(ck, entry);
+  }
+  const rl = getRegionLook ? getRegionLook(vL) : null;
+  const gain = 0.44 * clamp(lightP.bounceGain, 0, 4.0);
+  const lampEff = rl ? rl.lampGain : lightP.lampGain;
+  const lampScale = lightP.lampGain > 1e-4 ? lampEff / lightP.lampGain : lampEff;
+  const lampTint = rl ? linRGB(rl.lampColor) : [1, 1, 1];
+  const zoneAtmosphere = vL.zone === 3 ? [0.68, 0.78, 0.94] : vL.zone === 2 ? [0.76, 0.94, 0.9] : vL.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
+  const coldTint = vL.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
+  const floorMin = vL.zone === 3 ? 0.28 : vL.cold ? 0.28 : 0.16;
+  const amb = Math.max(0, rl ? rl.ambientFloor : lightP.ambientFloor);
+  const skyEff = Math.max(0, rl ? rl.skyStrength : lightP.skyStrength);
+  const lx = wx - vL.ox, lz = wz - vL.oz;
+  const m = entry.lamps.length ? lightAt(entry.lamps, lx, lz, entry.floods) : 0;
+  const luma = clamp(floorMin + (1 - floorMin) * Math.pow(clamp(0.4 + 1.15 * m, 0, 2.0), 1.15), floorMin, 1.8);
+  const base = luma * gain * lampScale;
+  return {
+    r: base * lampTint[0] * zoneAtmosphere[0] * coldTint[0] + amb,
+    g: base * lampTint[1] * zoneAtmosphere[1] * coldTint[1] + amb,
+    b: base * lampTint[2] * zoneAtmosphere[2] * coldTint[2] + amb,
+    sky: skyEff,
+  };
+}
+
 // Convert v1 chunkmesh static BufferGeometry into a PBR workbench-tiled BufferGeometry.
-function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null) {
+function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null, world = null, getRegionLook = null) {
   geo.computeVertexNormals();
   const pos = geo.attributes.position;
   const nor = geo.attributes.normal;
@@ -122,6 +164,7 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null) {
   const amb = Math.max(0, regionLook ? regionLook.ambientFloor : lightP.ambientFloor);
   const skyEff = Math.max(0, regionLook ? regionLook.skyStrength : lightP.skyStrength);
   aSkyScale.fill(skyEff);
+  const floodCache = new Map();
 
   for (let i = 0; i < n; i++) {
     const tag = cls ? Math.round(cls.getX(i)) : SURF_WALL;
@@ -129,7 +172,8 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null) {
     const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
 
     if (tag === SURF_METAL || tag === SURF_TUBE) {
-      // Untiled prop (railing, ladder, bars, slide tube): keep vibrant colour, no grout.
+      // Untiled prop (railing, ladder, bars, slide tube): sample true world-space lighting per vertex
+      // so long cross-region slides reflect each end's room lamps, tint, ambientFloor, and sky openings.
       const boost = tag === SURF_TUBE ? 1.05 : 1.0;
       nextCol[i * 3] = srgbToLin(clamp(cr * boost, 0, 1));
       nextCol[i * 3 + 1] = srgbToLin(clamp(cg * boost, 0, 1));
@@ -138,10 +182,13 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null) {
       aGrout[i] = 0;
       aGroutCol[i * 3] = 1; aGroutCol[i * 3 + 1] = 1; aGroutCol[i * 3 + 2] = 1;
       aTileVar[i] = 0; aTileSeed[i] = 0;
-      const indP = (tag === SURF_TUBE ? 0.52 : 0.44) * gain * lampScale;
-      aInd[i * 3] = indP * lampTint[0] * coldTint[0] + amb;
-      aInd[i * 3 + 1] = indP * lampTint[1] * coldTint[1] + amb;
-      aInd[i * 3 + 2] = indP * lampTint[2] * coldTint[2] + amb;
+      const wx = pos.getX(i), wz = pos.getZ(i);
+      const sl = sampleLocalLightRGB(world, L, wx, wz, lightP, getRegionLook, floodCache);
+      const shadeK = tag === SURF_TUBE ? (0.86 + 0.14 * Math.max(0, ny)) : 0.96;
+      aInd[i * 3] = sl.r * shadeK;
+      aInd[i * 3 + 1] = sl.g * shadeK;
+      aInd[i * 3 + 2] = sl.b * shadeK;
+      aSkyScale[i] = sl.sky;
       continue;
     }
 
@@ -280,7 +327,7 @@ function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime, v1Sun) {
   tile.defines.TILE_VAR = '';
   const causticUniforms = {
     uV1CausTime: causticTime,
-    uV1CausAmt: { value: Math.max(0.28, waterP.caustics || 0) },
+    uV1CausAmt: { value: waterP.caustics || 0 },
     uV1CausScale: { value: waterP.causticScale || 0.9 },
     uV1CausSpeed: { value: waterP.causticSpeed || 0.35 },
     uV1CausFade: { value: waterP.causticFade || 2.5 },
@@ -341,6 +388,35 @@ reflectedLight.indirectDiffuse += indLit;`);
   return tile;
 }
 
+function makeWorkbenchPropMaterial(v1Sun, fog) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec3 aInd;
+attribute float aSkyScale;
+varying vec3 vInd;
+varying float vSkyScale;
+varying vec3 vWpos;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vInd = aInd;
+vSkyScale = aSkyScale;
+vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vInd;
+varying float vSkyScale;
+varying vec3 vWpos;`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
+reflectedLight.indirectDiffuse += diffuseColor.rgb * (vInd + outerSky);`);
+    if (v1Sun) v1Sun.patchTileShader(sh, THREE.ShaderChunk.lights_fragment_begin);
+    if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
+  };
+  mat.customProgramCacheKey = () => `v1r-prop|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}`;
+  return mat;
+}
+
 function toyGeometry(kind, color) {
   const base = new THREE.Color(TOY_COLORS[color]), white = new THREE.Color(0xf4f2ea), faded = kind === 'ring';
   let g;
@@ -386,6 +462,7 @@ class V1RenderChunkManager {
     this.pcx = NaN; this.pcz = NaN; this.radius = -1;
     this.playerLv = 0;
     this.toys = {};
+    this.floodCache = new Map();
   }
 
   applyComponentVisibility() {
@@ -405,6 +482,7 @@ class V1RenderChunkManager {
     this.job = null;
     this.world = world;
     this.pcx = NaN;
+    this.floodCache.clear();
   }
 
   dispose(c) {
@@ -501,7 +579,7 @@ class V1RenderChunkManager {
     const regionLook = this.getRegionLook(L);
     const visState = this.getVisState ? this.getVisState() : { floaters: true, signs: true };
     if (geo.static) {
-      adaptStaticGeometry(geo.static, L, resolveV1Finishes(this.getMat(), regionLook), curLight, regionLook);
+      adaptStaticGeometry(geo.static, L, resolveV1Finishes(this.getMat(), regionLook), curLight, regionLook, this.world, this.getRegionLook);
       const m = new THREE.Mesh(geo.static, this.mats.static);
       m.receiveShadow = true;
       m.castShadow = true;
@@ -530,10 +608,19 @@ class V1RenderChunkManager {
     const toys = geo.floaters.map((f) => {
       const tk = f.kind + f.color;
       this.toys[tk] ||= toyGeometry(f.kind, f.color);
-      const m = new THREE.Mesh(this.toys[tk], this.mats.prop);
-      m.userData = { shared: true, f };
+      const g = this.toys[tk].clone();
+      const vn = g.attributes.position.count;
+      const aInd = new Float32Array(vn * 3);
+      const aSky = new Float32Array(vn);
+      g.setAttribute('aInd', new THREE.BufferAttribute(aInd, 3));
+      g.setAttribute('aSkyScale', new THREE.BufferAttribute(aSky, 1));
+      const m = new THREE.Mesh(g, this.mats.prop);
+      m.userData = { shared: false, f, lastLx: NaN, lastLz: NaN, layout: L };
       m.position.set(f.x, f.y, f.z);
+      m.castShadow = true;
+      m.receiveShadow = true;
       m.visible = visState.floaters !== false;
+      this.updateToyLight(m, curLight);
       group.add(m);
       return m;
     });
@@ -565,13 +652,42 @@ class V1RenderChunkManager {
     });
   }
 
+  updateToyLight(m, lightP) {
+    const sl = sampleLocalLightRGB(this.world, m.userData.layout, m.position.x, m.position.z, lightP, this.getRegionLook, this.floodCache);
+    const indAttr = m.geometry.attributes.aInd;
+    const skyAttr = m.geometry.attributes.aSkyScale;
+    const ia = indAttr.array, sa = skyAttr.array;
+    for (let i = 0; i < sa.length; i++) {
+      ia[i * 3] = sl.r;
+      ia[i * 3 + 1] = sl.g;
+      ia[i * 3 + 2] = sl.b;
+      sa[i] = sl.sky;
+    }
+    indAttr.needsUpdate = true;
+    skyAttr.needsUpdate = true;
+    m.userData.lastLx = m.position.x;
+    m.userData.lastLz = m.position.z;
+  }
+
+  refreshAllToyLights() {
+    this.floodCache.clear();
+    const lightP = this.getLight();
+    for (const c of this.loaded.values()) {
+      for (const m of c.toys) this.updateToyLight(m, lightP);
+    }
+  }
+
   animate(t) {
+    const lightP = this.getLight();
     for (const c of this.loaded.values()) {
       if (!c.group.visible) continue;
       for (const m of c.toys) {
         const f = m.userData.f, a = t * 0.12 + f.phase;
         m.position.set(f.x + Math.cos(a) * 0.18, f.y + 0.02 + Math.sin(t * 1.4 + f.phase) * 0.025, f.z + Math.sin(a) * 0.18);
         m.rotation.set(Math.sin(t * 0.9 + f.phase) * 0.06, f.phase + t * 0.07, Math.cos(t * 1.1 + f.phase) * 0.06);
+        if (!(Math.hypot(m.position.x - m.userData.lastLx, m.position.z - m.userData.lastLz) < 0.06)) {
+          this.updateToyLight(m, lightP);
+        }
       }
     }
   }
@@ -813,7 +929,7 @@ export async function bootV1Render(q, wb, fail) {
       lamp: new THREE.MeshBasicMaterial({ map: signAtlas, vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       sign: makeSignMaterial(signAtlas, fog),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
-      prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }),
+      prop: makeWorkbenchPropMaterial(v1Sun, fog),
       abyss: new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }),
     };
 
@@ -897,13 +1013,20 @@ export async function bootV1Render(q, wb, fail) {
       scene.add(door);
     }
 
-    // Overhead beacon: subtle high ceiling-mounted point of light pointing toward currentTarget()
-    // (replaces the giant distant light ball; walls hide it via depthTest).
-    const guide = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
-    }));
-    guide.renderOrder = 10;
-    scene.add(guide);
+    // Overhead guide beads: a trail of small depth-tested ceiling-clamped points along the walkable path ahead.
+    const guideGroup = new THREE.Group();
+    scene.add(guideGroup);
+    const guideBeads = [];
+    for (let i = 0; i < GUIDE_MAX_BEADS; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
+      }));
+      sp.renderOrder = 10;
+      guideGroup.add(sp);
+      guideBeads.push(sp);
+    }
+    const guide = guideBeads[0];
+    const guideCache = { key: '', px: NaN, pz: NaN, pts: [] };
 
     const stairSpots = (pi, pj) => [[-1, 1], [3, 1], [1, -1], [1, 3]].map(([a, b]) => ({ x: (pi * PATCH + a) * CHUNK + 8, z: (pj * PATCH + b) * CHUNK + 8 }));
     const nearestSpot = (spots) => spots.reduce((a, b) => (Math.hypot(b.x - player.x, b.z - player.z) < Math.hypot(a.x - player.x, a.z - player.z) ? b : a));
@@ -991,19 +1114,114 @@ export async function bootV1Render(q, wb, fail) {
       };
     }
 
+    let lastReloadReport = null;
+    function snapshotArea(w, cx0, cz0, halfR, lv) {
+      const map = new Map();
+      for (let wz = cz0 - halfR; wz <= cz0 + halfR; wz++) {
+        for (let wx = cx0 - halfR; wx <= cx0 + halfR; wx++) {
+          const L = w.layout(Math.floor(wx / CHUNK), Math.floor(wz / CHUNK));
+          if (L.lv !== lv) continue;
+          const lx = wx - L.ox, lz = wz - L.oz;
+          const i = lz * CHUNK + lx;
+          const ceil = L.baseY + (L.ceilT ? L.ceilT[i] : (L.ceilFixed || 5));
+          map.set(`${wx},${wz}`, {
+            t: L.tiles[i],
+            h: Math.round(L.h[i] * 100),
+            wet: L.wet[i],
+            c: Math.round(ceil * 100),
+            kind: L.kind,
+          });
+        }
+      }
+      return map;
+    }
+
     function applyReload(nextGen = {}) {
       const issues = validateCeilOverrides(regionOverrides, look);
       if (issues.length) {
         return { ok: false, issues, message: `天花板衝突：${issues.map((i) => `${i.label} ${i.reason}`).join('；')}` };
       }
+      const prevGen = { ...genState };
+      const px = player.x, pz = player.z, pyaw = player.yaw, ph = player.floorH;
+      const pLv = Math.round(ph / LEVEL_H);
+      const ptx = Math.floor(px), ptz = Math.floor(pz);
+      const curLBefore = world.layout(Math.floor(px / CHUNK), Math.floor(pz / CHUNK));
+      const sameSettings = (nextGen.shortWalls === undefined || Boolean(nextGen.shortWalls) === prevGen.shortWalls)
+        && (nextGen.poolFreqPct === undefined || Number(nextGen.poolFreqPct) === prevGen.poolFreqPct)
+        && (nextGen.poolSharePct === undefined || Number(nextGen.poolSharePct) === prevGen.poolSharePct);
+
+      // Snapshot player's immediate 17x17 area and wider 64 m search band for change reporting.
+      const beforeNear = snapshotArea(world, ptx, ptz, 8, pLv);
+      const beforeWide = snapshotArea(world, ptx, ptz, 48, pLv);
+
       if (nextGen.shortWalls !== undefined) genState.shortWalls = Boolean(nextGen.shortWalls);
       if (nextGen.poolFreqPct !== undefined) genState.poolFreqPct = clamp(Number(nextGen.poolFreqPct), 0, 100);
       if (nextGen.poolSharePct !== undefined) genState.poolSharePct = clamp(Number(nextGen.poolSharePct), 0, 90);
-      const px = player.x, pz = player.z, pyaw = player.yaw, ph = player.floorH;
       world = new World(seed, makeWorldOpts());
       world.tension = state.T;
+      guideCache.key = '';
       chunks.setWorld(world);
       items.setItems(world.items, state.found);
+
+      let localTerrainChanged = 0, localCeilChanged = 0;
+      for (const [k, a] of beforeNear) {
+        const [wx, wz] = k.split(',').map(Number);
+        const L = world.layout(Math.floor(wx / CHUNK), Math.floor(wz / CHUNK));
+        if (L.lv !== pLv) continue;
+        const i = (wz - L.oz) * CHUNK + (wx - L.ox);
+        const c = Math.round((L.baseY + (L.ceilT ? L.ceilT[i] : (L.ceilFixed || 5))) * 100);
+        if (L.tiles[i] !== a.t || Math.round(L.h[i] * 100) !== a.h || L.wet[i] !== a.wet) localTerrainChanged++;
+        if (c !== a.c) localCeilChanged++;
+      }
+
+      // Find nearest changed walkable tile in wider neighborhood so player can optionally jump inspect it.
+      let totalWideChanged = 0;
+      let changedSpot = null, bestD = Infinity;
+      for (const [k, a] of beforeWide) {
+        const [wx, wz] = k.split(',').map(Number);
+        const L = world.layout(Math.floor(wx / CHUNK), Math.floor(wz / CHUNK));
+        if (L.lv !== pLv) continue;
+        const i = (wz - L.oz) * CHUNK + (wx - L.ox);
+        const c = Math.round((L.baseY + (L.ceilT ? L.ceilT[i] : (L.ceilFixed || 5))) * 100);
+        const diff = L.tiles[i] !== a.t || Math.round(L.h[i] * 100) !== a.h || L.wet[i] !== a.wet || c !== a.c;
+        if (!diff) continue;
+        totalWideChanged++;
+        const d = Math.hypot(wx + 0.5 - px, wz + 0.5 - pz);
+        if (d < bestD && (L.tiles[i] === FLOOR || L.tiles[i] === SHALLOW) && player.canStand(world, wx + 0.5, wz + 0.5, L.h[i])) {
+          bestD = d;
+          changedSpot = { x: wx + 0.5, z: wz + 0.5, h: L.h[i], yaw: pyaw };
+        }
+      }
+
+      const localChanged = localTerrainChanged + localCeilChanged;
+      const inFixedLandmark = curLBefore.kind !== 'region';
+      let reason = 'changed';
+      let summary = `眼前 17×17 格：地形/水 ${localTerrainChanged} 格、天花板 ${localCeilChanged} 格變動`;
+      if (localChanged === 0) {
+        if (inFixedLandmark) {
+          reason = 'fixed-landmark';
+          summary = `眼前 17×17 格無變化（目前在固定地標／特殊房，一般區設定不改動此處；附近另有 ${totalWideChanged} 格變動）`;
+        } else if (sameSettings && totalWideChanged === 0) {
+          reason = 'unchanged-settings';
+          summary = '眼前 17×17 格無變化（設定與上次相同，結果重現一致）';
+        } else {
+          reason = 'same-sample';
+          summary = `眼前 17×17 格無變化（此處抽樣結果相同；附近另有 ${totalWideChanged} 格變動）`;
+        }
+      }
+      lastReloadReport = {
+        localTerrainChanged,
+        localCeilChanged,
+        localChanged,
+        totalWideChanged,
+        inFixedLandmark,
+        sameSettings,
+        reason,
+        summary,
+        changedSpot,
+        returnSpot: { x: px, z: pz, h: ph, yaw: pyaw },
+      };
+
       if (player.canStand(world, px, pz, ph)) {
         player.teleport(world, px, pz, pyaw, ph);
       } else {
@@ -1014,7 +1232,7 @@ export async function bootV1Render(q, wb, fail) {
       chunks.flush(player.x, player.z, STREAM_RADIUS);
       syncCamera();
       frame(0);
-      return { ok: true };
+      return { ok: true, report: lastReloadReport };
     }
 
     const canStand = (x, z, h) => player.canStand(world, x, z, h);
@@ -1237,23 +1455,38 @@ export async function bootV1Render(q, wb, fail) {
         hud?.zoneTitle('已抵達發光出口');
       }
 
-      // Sync doorway signs & overhead beacon to shared currentTarget() (cross-floor stair routing).
+      // Sync doorway signs & overhead walkable path guide beads to shared currentTarget() (cross-floor stair routing).
       const tgt = currentTarget();
       const wayKey = tgt ? `${tgt.x},${tgt.z}` : '';
       if (wayKey !== state.wayKey) { state.wayKey = wayKey; chunks.refreshGuides(); }
       if (tgt) {
-        const gdx = tgt.x - player.x, gdz = tgt.z - player.z, gd = Math.hypot(gdx, gdz) || 1;
-        const reach = Math.min(gd, 14);
-        const bx = player.x + (gdx / gd) * reach, bz = player.z + (gdz / gd) * reach;
-        const bL = world.layout(Math.floor(bx / CHUNK), Math.floor(bz / CHUNK));
-        const localCeil = bL.baseY + (bL.ceilT ? bL.ceilT[Math.max(0, Math.min(15, Math.floor(bz - bL.oz))) * 16 + Math.max(0, Math.min(15, Math.floor(bx - bL.ox)))] : (bL.ceilFixed || 5));
-        guide.position.set(bx, Math.max(player.floorH + 2.3, localCeil - 0.35), bz);
-        guide.material.color.setHex(tgt.color);
-        const fadeNear = clamp((gd - 8) / 14, 0, 1);
-        guide.material.opacity = (0.48 + 0.18 * state.T) * fadeNear;
-        guide.scale.set(0.7, 0.7, 1);
+        const gKey = `${tgt.x.toFixed(1)},${tgt.z.toFixed(1)},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
+        if (guideCache.key !== gKey) {
+          // Freeze trail positions in world space per target/floor (no real-time path updates while walking).
+          guideCache.key = gKey;
+          guideCache.px = player.x;
+          guideCache.pz = player.z;
+          guideCache.pts = buildGuidePath(world, player.x, player.z, tgt);
+          const beads = sampleGuideBeads(world, guideCache.pts, player.x, player.z, player.y, tgt, GUIDE_MAX_BEADS);
+          for (let i = 0; i < guideBeads.length; i++) {
+            const sp = guideBeads[i];
+            const b = beads[i];
+            if (!b) { sp.material.opacity = 0; sp.userData.baseOpacity = 0; continue; }
+            sp.position.set(b.x, b.y, b.z);
+            sp.scale.set(b.scale, b.scale, 1);
+            sp.material.color.setHex(tgt.color);
+            sp.userData.baseOpacity = b.opacity;
+            sp.material.opacity = b.opacity;
+          }
+        }
+        // Only hide a bead once the player passes right through it; positions stay completely fixed.
+        for (const sp of guideBeads) {
+          if (!sp.userData.baseOpacity) continue;
+          const d = Math.hypot(sp.position.x - player.x, sp.position.z - player.z);
+          sp.material.opacity = d < 1.2 ? 0 : sp.userData.baseOpacity;
+        }
       } else {
-        guide.material.opacity = 0;
+        for (const sp of guideBeads) { sp.material.opacity = 0; sp.userData.baseOpacity = 0; }
       }
 
       if (hud) {
@@ -1290,12 +1523,13 @@ export async function bootV1Render(q, wb, fail) {
         }
         chunks.rebuildAllStatic();
         chunks.flush(player.x, player.z, STREAM_RADIUS);
+        chunks.refreshAllToyLights();
       }
       if (kinds.has('water') || kinds.has('light')) {
         waterSys.update(look.water, look.light);
         if (mats.static.userData.causticUniforms) {
           const cu = mats.static.userData.causticUniforms;
-          cu.uV1CausAmt.value = Math.max(0.28, look.water.caustics || 0);
+          cu.uV1CausAmt.value = look.water.caustics || 0;
           cu.uV1CausScale.value = look.water.causticScale || 0.9;
           cu.uV1CausSpeed.value = look.water.causticSpeed || 0.35;
           cu.uV1CausFade.value = look.water.causticFade || 2.5;
@@ -1324,7 +1558,9 @@ export async function bootV1Render(q, wb, fail) {
       v1Sun.sync(chunks.loaded.values(), lv, player.x, player.y, player.z);
       causticTime.value = simTime;
       waterSys.setTime(simTime);
+      guideGroup.visible = false;
       waterSys.renderReflections(camera);
+      guideGroup.visible = true;
       renderer.render(scene, camera);
       finish.render(look.finish, 'full');
       wet.renderOverlay(renderer, wetState.distort);
@@ -1344,6 +1580,7 @@ export async function bootV1Render(q, wb, fail) {
       wetState,
       jumpTo,
       applyReload,
+      getLastReloadReport: () => lastReloadReport,
       measurePools: measureLoadedPoolStats,
       setComponentVisible: (kind, on) => {
         if (kind === 'floaters' || kind === 'signs') {
@@ -1396,6 +1633,8 @@ export async function bootV1Render(q, wb, fail) {
         exitUnlocked: state.exitUnlocked,
         exitReached: state.exitReached,
         beacon: { opacity: Number(guide.material.opacity.toFixed(3)), y: Number(guide.position.y.toFixed(2)), scale: Number(guide.scale.x.toFixed(2)) },
+        guideBeads: guideBeads.filter((s) => s.material.opacity > 0.01).map((s) => ({ x: +s.position.x.toFixed(2), y: +s.position.y.toFixed(2), z: +s.position.z.toFixed(2), opacity: +s.material.opacity.toFixed(2) })),
+        causticsAmt: mats.static.userData.causticUniforms ? mats.static.userData.causticUniforms.uV1CausAmt.value : 0,
         target: currentTarget(),
         regionScope: scopeOfChunk(world.layout(Math.floor(player.x / CHUNK), Math.floor(player.z / CHUNK))),
         found: state.found.size,
@@ -1410,12 +1649,14 @@ export async function bootV1Render(q, wb, fail) {
         Object.assign(regionOverrides, clean);
         chunks.rebuildAllStatic();
         chunks.flush(player.x, player.z, STREAM_RADIUS);
+        chunks.refreshAllToyLights();
         frame(0);
       },
       resetRegionOverride: (scope) => {
         delete regionOverrides[scope];
         chunks.rebuildAllStatic();
         chunks.flush(player.x, player.z, STREAM_RADIUS);
+        chunks.refreshAllToyLights();
         frame(0);
       },
       saveRegionOverrides: async () => {
@@ -1491,6 +1732,14 @@ export async function bootV1Render(q, wb, fail) {
             wetState,
             getStats: () => measureLoadedPoolStats(5),
             onApplyReload: (nextGen) => applyReload(nextGen),
+            onJumpSpot: (spot) => {
+              if (!spot) return;
+              player.teleport(world, spot.x, spot.z, spot.yaw ?? player.yaw, spot.h ?? player.floorH);
+              chunks.setLevel(Math.round(player.floorH / LEVEL_H));
+              chunks.flush(player.x, player.z, STREAM_RADIUS);
+              syncCamera();
+              frame(0);
+            },
             onVisChange: (kind, on) => api.setComponentVisible(kind, on),
             onWetChange: (key, on) => { if (key === 'distort') api.setWetDistort(on); },
           });

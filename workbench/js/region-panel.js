@@ -170,7 +170,7 @@ export function mountRegionPanel(container, { overrides, getBaseLook, onChange, 
 }
 
 // World-generation controls (apply + reload with same seed) and live component visibility toggles.
-export function mountWorldGenPanel(container, { genState, visState, wetState, getStats, onApplyReload, onVisChange, onWetChange }) {
+export function mountWorldGenPanel(container, { genState, visState, wetState, getStats, onApplyReload, onJumpSpot, onVisChange, onWetChange }) {
   const box = el('details', { id: 'wbp-gen', open: true });
   const sum = el('summary', { textContent: '生成設定・元件顯隱' });
 
@@ -193,11 +193,30 @@ export function mountWorldGenPanel(container, { genState, visState, wetState, ge
   const shareRow = el('div', { className: 'gen-row' }, el('span', { textContent: '水面占比目標' }), shareRng, shareVal);
 
   const statLine = el('div', { className: 'gen-note' });
+  const localLine = el('div', { className: 'gen-note', style: 'color:#f6d58a' });
   const msg = el('div', { className: 'gen-note', style: 'color:#95e4df' });
+  const navBar = el('div', { style: 'display:flex;gap:6px;margin-top:4px' });
+  const goChangeBtn = el('button', { type: 'button', textContent: '前往附近已變更處', style: 'flex:1;min-height:28px;font-size:11px', hidden: true });
+  const backBtn = el('button', { type: 'button', textContent: '回原位', style: 'flex:0.7;min-height:28px;font-size:11px', hidden: true });
+  let lastReport = null;
+  goChangeBtn.onclick = () => {
+    if (lastReport?.changedSpot && onJumpSpot) {
+      onJumpSpot(lastReport.changedSpot);
+      backBtn.hidden = false;
+    }
+  };
+  backBtn.onclick = () => {
+    if (lastReport?.returnSpot && onJumpSpot) {
+      onJumpSpot(lastReport.returnSpot);
+      backBtn.hidden = true;
+    }
+  };
+  navBar.append(goChangeBtn, backBtn);
+
   const updateStats = () => {
     const s = getStats?.();
     if (!s) { statLine.textContent = ''; return; }
-    statLine.textContent = `實際：有池區 ${s.poolRegPct}% · 水面占比 ${s.waterPct}% · 轉折 ${s.turnsPer100m}/100m · 短邊 ${s.shortEdgePct}%`;
+    statLine.textContent = `固定樣本（原點 1F 一般區）：有池區 ${s.poolRegPct}% · 水面占比 ${s.waterPct}% · 轉折 ${s.turnsPer100m}/100m · 短邊 ${s.shortEdgePct}%`;
   };
 
   const applyBtn = el('button', { type: 'button', className: 'gen-btn save', textContent: '套用並以原種子重載' });
@@ -207,11 +226,18 @@ export function mountWorldGenPanel(container, { genState, visState, wetState, ge
       const res = onApplyReload({ shortWalls, poolFreqPct, poolSharePct });
       if (res && res.ok === false) {
         msg.style.color = '#ff9c8a';
+        localLine.textContent = '天花板衝突未套用，已保留原場景。';
         msg.textContent = res.message || '設定衝突，已保留原場景';
         return;
       }
+      lastReport = res?.report || null;
       msg.style.color = '#95e4df';
       updateStats();
+      if (lastReport) {
+        localLine.textContent = lastReport.summary;
+        goChangeBtn.hidden = !lastReport.changedSpot;
+        backBtn.hidden = true;
+      }
       msg.textContent = `已以原種子重載（短牆${shortWalls ? '開' : '關'}、頻率 ${poolFreqPct}%、占比 ${poolSharePct}%）`;
     } catch (e) {
       msg.style.color = '#ff9c8a';
@@ -235,6 +261,8 @@ export function mountWorldGenPanel(container, { genState, visState, wetState, ge
     shareRow,
     statLine,
     applyBtn,
+    localLine,
+    navBar,
     el('div', { className: 'gen-sub', textContent: '即時元件顯隱（不重建建築網格）' }),
     el('label', { className: 'gen-chk' }, floatChk, el('span', { textContent: '漂浮物（泳圈／浮板／球）' })),
     el('label', { className: 'gen-chk' }, signChk, el('span', { textContent: '獨立牆貼／標誌' })),

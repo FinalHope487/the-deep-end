@@ -17,6 +17,7 @@ import { Quality, QUALITY_LEVELS } from './quality.js';
 import { PATCH, patchOf } from './levelmap.js';
 import { MEGA_FOG } from './mega.js';
 import { UI } from './ui.js';
+import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS } from './path-guide.js';
 import { World2, primaryHall } from './gen2.js';
 import { CellManager2 } from './cells2.js';
 import { S2Planner, s2TileAt, s2TilesNear, s2ReadyDistance } from './gen2-s2-client.js';
@@ -132,13 +133,19 @@ const wet = new WetScreen();
 const audio = new AudioSys();
 audio.volume = settings.volume;
 
-// overhead beacon: a subtle high ceiling-mounted point of light pointing toward the next target
-// (replaces the giant distant light ball; walls hide it via depthTest)
-const guide = new THREE.Sprite(new THREE.SpriteMaterial({
-  map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
-}));
-guide.renderOrder = 10;
-scene.add(guide);
+// overhead guide beads: a trail of small depth-tested points following walkable paths ahead
+// (keeps walls occluding them; replaces the old single distant light orb)
+const guideBeads = [];
+for (let i = 0; i < GUIDE_MAX_BEADS; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
+  }));
+  sp.renderOrder = 10;
+  scene.add(sp);
+  guideBeads.push(sp);
+}
+const guide = guideBeads[0];
+const guideCache = { key: '', px: NaN, pz: NaN, pts: [] };
 const door = new THREE.Group();
 {
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 2.4), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide }));
@@ -530,21 +537,34 @@ function hFovHalf() {
 
 function updateGuide() {
   const tgt = currentTarget();
-  const m = guide.material;
-  if (!tgt || game.mode === 'title' || (game.exitUnlocked && Math.hypot(player.x - game.world.exit.x, player.z - game.world.exit.z) < EXIT_RADIUS * 2)) {
-    m.opacity = 0; return;
+  if (!tgt || GEN === 2 || !game.world || game.mode === 'title' || (game.exitUnlocked && Math.hypot(player.x - game.world.exit.x, player.z - game.world.exit.z) < EXIT_RADIUS * 2)) {
+    for (const sp of guideBeads) sp.material.opacity = 0;
+    return;
   }
-  const dx = tgt.x - player.x, dz = tgt.z - player.z, d = Math.hypot(dx, dz) || 1;
-  const reach = Math.min(d, 14);
-  const bx = player.x + (dx / d) * reach, bz = player.z + (dz / d) * reach;
-  const bcx = Math.floor(bx / CHUNK), bcz = Math.floor(bz / CHUNK);
-  const bL = game.world?.layout(bcx, bcz);
-  const localCeil = bL ? (bL.baseY + (bL.ceilT ? bL.ceilT[Math.max(0, Math.min(15, Math.floor(bz - bL.oz))) * 16 + Math.max(0, Math.min(15, Math.floor(bx - bL.ox)))] : (bL.ceilFixed || atmos.ceiling()))) : player.floorH + 4.5;
-  guide.position.set(bx, Math.max(player.floorH + 2.3, localCeil - 0.35), bz);
-  guide.scale.set(0.7, 0.7, 1);
-  m.color.setHex(tgt.color);
-  const fadeNear = Math.min(1, Math.max(0, (d - 8) / 14));
-  m.opacity = (0.48 + 0.18 * atmos.T) * fadeNear;
+  const key = `${tgt.x.toFixed(1)},${tgt.z.toFixed(1)},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
+  if (guideCache.key !== key) {
+    // Freeze the trail in world space once per target/floor instead of re-computing every step.
+    guideCache.key = key;
+    guideCache.px = player.x;
+    guideCache.pz = player.z;
+    guideCache.pts = buildGuidePath(game.world, player.x, player.z, tgt);
+    const beads = sampleGuideBeads(game.world, guideCache.pts, player.x, player.z, player.y, tgt, GUIDE_MAX_BEADS);
+    for (let i = 0; i < guideBeads.length; i++) {
+      const sp = guideBeads[i];
+      const b = beads[i];
+      if (!b) { sp.material.opacity = 0; sp.userData.baseOpacity = 0; continue; }
+      sp.position.set(b.x, b.y, b.z);
+      sp.scale.set(b.scale, b.scale, 1);
+      sp.material.color.setHex(tgt.color);
+      sp.userData.baseOpacity = b.opacity;
+      sp.material.opacity = b.opacity;
+    }
+  }
+  for (const sp of guideBeads) {
+    if (!sp.userData.baseOpacity) continue;
+    const d = Math.hypot(sp.position.x - player.x, sp.position.z - player.z);
+    sp.material.opacity = d < 1.2 ? 0 : sp.userData.baseOpacity;
+  }
 }
 
 // film grain: a fixed noise tile, high quality only (a full-screen blend layer costs fill rate)
