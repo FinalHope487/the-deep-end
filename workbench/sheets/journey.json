@@ -3,7 +3,8 @@
   "start": "journey-start",
   "exit": "journey-exit",
   "defaultSeed": 28,
-  "reach": 1
+  "reach": 1,
+  "pace": "normal"
  },
  "light": "light-test-sky",
  "water": "deep-demo",

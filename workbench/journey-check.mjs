@@ -507,6 +507,48 @@ for (const seed of SEEDS) {
 report(`multi-seed: all ${SEEDS.length} seeds produce distinct macro layouts`, new Set(signatures).size === SEEDS.length, `${new Set(signatures).size}/${SEEDS.length} unique`);
 report(`multi-seed: all ${SEEDS.length} seeds produce distinct walked routes`, new Set(routeFingerprints).size === SEEDS.length, `${new Set(routeFingerprints).size}/${SEEDS.length} unique`);
 
+// Pace (short / normal / long) corpus sweep & real-movement distance scaling check on Seed 28
+console.log('\n=== Pace Scaling Check (short / normal / long) ===');
+const paceStartText = await readRoom('journey-start');
+const paceExitText = await readRoom('journey-exit');
+const paceDists = {};
+for (const pace of ['short', 'long']) {
+  let okCount = 0, fbCount = 0, pErr = '';
+  for (let s = 1; s <= 64; s++) {
+    try {
+      const pg = createJourneyGen(s, { pace, startText: paceStartText, exitText: paceExitText, fresh: true });
+      if (pg.layoutMode === 'east-fallback') fbCount++;
+      const bz = new Set(pg.branchNodes.map((b) => b.zone));
+      if (!['z1', 'z2', 'z3', 'z4'].every((z) => bz.has(z))) throw new Error(`seed ${s} pace ${pace}: missing branches`);
+      await pg.validateAll(readRoom, { checkDoorways: true });
+      okCount++;
+    } catch (e) {
+      if (!pErr) pErr = `seed ${s}: ${e.message}`;
+    }
+  }
+  report(`pace ${pace}: corpus 1..64 builds with 4-zone branches and valid doorways`, okCount === 64, pErr || `${okCount}/64 ok (${64 - fbCount} normal, ${fbCount} east-fallback)`);
+
+  const g28p = createJourneyGen(28, { pace, fresh: true });
+  const mainOrder = g28p.mainlineNodes.map((n) => n.i);
+  const st = createJourneyState(g28p);
+  const res = await simulateJourneyWalk(g28p, mainOrder, st, JOURNEY_DEFAULT_REACH);
+  const snap = st.snapshot();
+  paceDists[pace] = snap.distanceWalked;
+  report(
+    `pace ${pace}: Seed 28 real mover walks Start -> 4 zones -> Exit`,
+    res.ok && snap.completed && snap.visited.length === 4 && res.maxSwapDrift < 0.01 && res.maxWaterDepth <= 0.6,
+    res.ok ? `rooms=${g28p.mainlineNodes.length}, dist=${snap.distanceWalked}m, swaps=${res.swaps}, maxWater=${res.maxWaterDepth.toFixed(2)}m` : res.reason,
+  );
+}
+const normDist28 = replayManifest.seeds[28]?.measuredWalkDistanceM;
+if (Number.isFinite(normDist28)) {
+  report(
+    'pace scaling: Seed 28 walk distance strictly increases short < normal < long',
+    paceDists.short < normDist28 && normDist28 < paceDists.long,
+    `short=${paceDists.short}m < normal(w/branch)=${normDist28}m < long=${paceDists.long}m`,
+  );
+}
+
 // Lighting/Bake sanity & speed check on Seed 28 across all key zones (m2 low)
 if (!opt['no-bake']) {
   console.log('\n=== Lighting Bake Check (Seed 28, m2 low) ===');

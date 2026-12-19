@@ -198,10 +198,11 @@ export async function loadSheetRoom(sheet, readRoom) {
   const entries = [];
   let journeyMod = null;
   for (const r of a.rooms) {
-    if (/^journey-s[1-9]\d*-r\d+$/.test(r.room)) {
+    if (/^journey-s\d/.test(String(r.room))) {
       journeyMod ??= await import('./journey-gen.js');
       const parsed = journeyMod.parseJourneyRoomId(r.room);
-      const gen = journeyMod.createJourneyGen(parsed.seed);
+      if (!parsed) throw new Error(`assembly "${a.id}": invalid journey room id "${r.room}"`);
+      const gen = journeyMod.createJourneyGen(parsed.seed, { pace: parsed.pace });
       entries.push({ id: r.id, text: gen.buildRoomText(parsed.index) });
     } else {
       entries.push({ id: r.id, text: await readRoom(r.room) });

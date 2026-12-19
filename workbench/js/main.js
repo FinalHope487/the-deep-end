@@ -74,14 +74,15 @@ async function boot() {
     world = { seed: WORLD, gen, reach, sun, current, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: false };
     roomSheet = windowSheet(win, sun);
   } else if (JOURNEY !== null) {
-    const [{ createJourneyGen, parseJourneyReach, journeyBakeCacheKey }, { createJourneyState }] = await Promise.all([import('./journey-gen.js'), import('./journey-state.js')]);
+    const [{ createJourneyGen, parseJourneyReach, parseJourneyPace, journeyBakeCacheKey }, { createJourneyState }] = await Promise.all([import('./journey-gen.js'), import('./journey-state.js')]);
     const reach = parseJourneyReach(q.get('reach'), sheet.journey?.reach);
-    const gen = createJourneyGen(JOURNEY);
+    const pace = parseJourneyPace(q.get('pace'), sheet.journey?.pace);
+    const gen = createJourneyGen(JOURNEY, { pace });
     const win = gen.window(gen.startIndex, reach);
-    world = { seed: gen.seed, gen, reach, sun: gen.sun, current: gen.startIndex, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: true, bakeCacheKey: journeyBakeCacheKey };
+    world = { seed: gen.seed, pace: gen.pace, gen, reach, sun: gen.sun, current: gen.startIndex, members: win.members, origin: win.origin, swaps: 0, pending: null, lastSwap: null, isJourney: true, bakeCacheKey: journeyBakeCacheKey };
     roomSheet = windowSheet(win, gen.sun);
-    const hud = SHOT ? null : (await import('./journey-hud.js')).createJourneyHUD(gen.seed);
-    journey = { seed: gen.seed, gen, state: createJourneyState(gen), hud, history: [] };
+    const hud = SHOT ? null : (await import('./journey-hud.js')).createJourneyHUD(gen.seed, gen.pace);
+    journey = { seed: gen.seed, pace: gen.pace, gen, state: createJourneyState(gen), hud, history: [] };
   }
   // the room and what is made from it: replaced together when the world/journey swaps its window
   let room = await loadSheetRoom(roomSheet, readRoom);
@@ -508,7 +509,7 @@ async function boot() {
       let out = null, prep = performance.now() - t0, key;
       for (;;) {
         key = swapKey();
-        const cacheId = world.isJourney ? world.bakeCacheKey(win.members, key) : null;
+        const cacheId = world.isJourney ? world.bakeCacheKey(win.members, key, world.pace) : null;
         if (cacheId && journeyBakeCache.has(cacheId) && !world.failNextBuild) {
           out = journeyBakeCache.get(cacheId);
           journeyBakeCache.delete(cacheId);

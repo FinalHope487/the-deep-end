@@ -35,7 +35,10 @@
   .journey-chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid #334a49; background: #1c2626; color: #cce7e4; font: 500 13px/1 ui-monospace, monospace; text-decoration: none; }
   .journey-chip:hover, .journey-chip:focus-visible { border-color: #95e4df; background: #233232; outline: none; }
   .journey-form { display: inline-flex; gap: 6px; align-items: center; }
-  .journey-form input { width: 88px; min-height: 36px; padding: 0 10px; border: 1px solid #3a4c4b; border-radius: 8px; background: #0d1212; color: #eee; font: 13px ui-monospace, monospace; }
+  .journey-form input, .journey-pace { min-height: 36px; padding: 0 10px; border: 1px solid #3a4c4b; border-radius: 8px; background: #0d1212; color: #eee; font: 13px ui-monospace, monospace; }
+  .journey-form input { width: 88px; }
+  .journey-pace { font-family: system-ui, sans-serif; cursor: pointer; }
+  .journey-pace:focus-visible { border-color: #95e4df; outline: none; }
   .journey-form button { min-height: 36px; padding: 0 12px; border: 1px solid #3a4c4b; border-radius: 8px; background: #222e2e; color: #e6f2f1; font: 500 13px/1 system-ui, sans-serif; cursor: pointer; }
   .journey-form button:hover, .journey-form button:focus-visible { border-color: #95e4df; outline: none; }
   @media(max-width:740px) { .trials { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; } .journey { padding: 14px; } }
@@ -62,6 +65,11 @@
       <a class="journey-chip" data-seed="28" href="/?journey=28">Seed 28</a>
       <a class="journey-chip" data-seed="29" href="/?journey=29">Seed 29</a>
       <a class="journey-chip" data-seed="48" href="/?journey=48">Seed 48</a>
+      <select class="journey-pace" id="j-pace" aria-label="主線距離">
+        <option value="short">短程</option>
+        <option value="normal" selected>標準</option>
+        <option value="long">長程 · 近 v1 尺度</option>
+      </select>
       <form class="journey-form" id="j-form">
         <input type="number" id="j-seed" min="1" max="2147483647" step="1" value="28" aria-label="自訂旅程種子">
         <button type="submit">開啟種子</button>
@@ -72,7 +80,7 @@
 </main>
 <script type="module">
 // Room picker: lists workbench/sheets/ (from serve.mjs /sheets.json) and opens index.html?sheet=<id>. Typed URLs still work as before.
-import { tryParseJourneySeed } from './js/journey-gen.js';
+import { tryParseJourneySeed, JOURNEY_PACES, JOURNEY_DEFAULT_PACE } from './js/journey-gen.js';
 const GROUPS = [
   ['立體交錯', id => id.startsWith('trial-weave-')],
   ['池庭 · 連續種子', id => /^trial-court-[1-8]$/.test(id)],
@@ -97,7 +105,17 @@ for (const k of ['panel', 'stats']) $(k).addEventListener('change', () => { stor
 $('q').addEventListener('input', () => render());
 
 const href = (q) => { const p = new URLSearchParams(q); if ($('panel').checked) p.set('panel', '1'); if ($('stats').checked) p.set('stats', '1'); return '/index.html?' + p; };
-const journeyHref = (seed) => { const p = new URLSearchParams({ journey: String(seed) }); if ($('panel').checked) p.set('panel', '1'); if ($('stats').checked) p.set('stats', '1'); return '/?' + p; };
+const savedPace = store.get('pace');
+$('j-pace').value = JOURNEY_PACES.includes(savedPace) ? savedPace : JOURNEY_DEFAULT_PACE;
+const currentPace = () => (JOURNEY_PACES.includes($('j-pace').value) ? $('j-pace').value : JOURNEY_DEFAULT_PACE);
+const journeyHref = (seed) => {
+  const p = new URLSearchParams({ journey: String(seed) });
+  const pace = currentPace();
+  if (pace !== JOURNEY_DEFAULT_PACE) p.set('pace', pace);
+  if ($('panel').checked) p.set('panel', '1');
+  if ($('stats').checked) p.set('stats', '1');
+  return '/?' + p;
+};
 const readJourneySeed = () => {
   const res = tryParseJourneySeed($('j-seed').value);
   $('j-seed').setCustomValidity(res.ok ? '' : '請輸入 1 到 2147483647 的正整數種子');
@@ -117,6 +135,7 @@ function syncJourneyLinks() {
     $('j-start').textContent = '進入旅程（請輸入有效種子）';
   }
 }
+$('j-pace').addEventListener('change', () => { store.set('pace', currentPace()); syncJourneyLinks(); });
 $('j-seed').addEventListener('input', syncJourneyLinks);
 $('j-start').addEventListener('click', (e) => {
   const res = readJourneySeed();

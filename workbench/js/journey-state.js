@@ -123,6 +123,7 @@ export function createJourneyState(gen) {
   function snapshot() {
     return {
       seed: gen.seed,
+      pace: gen.pace,
       currentZone,
       currentZoneMeta: zoneMeta(currentZone),
       currentRoom,

@@ -14,6 +14,8 @@ export const JOURNEY_SUN = [0.32, -1, 0.28];
 export const JOURNEY_PORT_WIDTH = 3;
 export const JOURNEY_PORT_HEIGHT = 2.6;
 export const JOURNEY_DEFAULT_REACH = 1;
+export const JOURNEY_PACES = Object.freeze(['short', 'normal', 'long']);
+export const JOURNEY_DEFAULT_PACE = 'normal';
 
 export const JOURNEY_ZONES = Object.freeze([
   { id: 'z1', order: 1, floorLabel: '1F', name: '暖白淺水大廳', minY: 3.1, maxY: 4.5 },
@@ -32,7 +34,7 @@ export const JOURNEY_EXIT_ZONE = Object.freeze({
 
 const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
 const PORT_NAME = { N: 'north', S: 'south', E: 'east', W: 'west' };
-const ROOM_ID_RE = /^journey-s([1-9]\d*)-r(\d+)$/;
+const ROOM_ID_RE = /^journey-s([1-9]\d*)(?:-p(short|normal|long))?-r(\d+)$/;
 
 export function tryParseJourneySeed(raw) {
   if (typeof raw === 'number') {
@@ -75,11 +77,21 @@ export function parseJourneyReach(raw, fallback = JOURNEY_DEFAULT_REACH) {
   throw new Error(`journey reach must be ${JOURNEY_DEFAULT_REACH}, got "${value}"`);
 }
 
-export function journeyBakeCacheKey(members, swapKey) {
+export function parseJourneyPace(raw, fallback = JOURNEY_DEFAULT_PACE) {
+  const value = raw === null || raw === undefined ? fallback : raw;
+  if (typeof value === 'string') {
+    const str = value.trim();
+    if (JOURNEY_PACES.includes(str)) return str;
+  }
+  throw new Error(`journey pace must be one of "short", "normal", "long", got "${value}"`);
+}
+
+export function journeyBakeCacheKey(members, swapKey, pace = JOURNEY_DEFAULT_PACE) {
   if (!Array.isArray(members) || members.length === 0) {
     throw new Error('journey bake cache key requires a non-empty members array');
   }
-  return `${members.join(',')}|${swapKey}`;
+  const resolvedPace = parseJourneyPace(pace);
+  return `${resolvedPace}|${members.join(',')}|${swapKey}`;
 }
 
 export function isJourneyRoomId(id) {
@@ -89,7 +101,7 @@ export function isJourneyRoomId(id) {
 export function parseJourneyRoomId(id) {
   const m = ROOM_ID_RE.exec(String(id ?? ''));
   if (!m) return null;
-  return { seed: Number(m[1]), index: Number(m[2]) };
+  return { seed: Number(m[1]), pace: m[2] ?? JOURNEY_DEFAULT_PACE, index: Number(m[3]) };
 }
 
 const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
@@ -1144,26 +1156,34 @@ function choosePortFrom(span, r) {
 const genCache = new Map();
 export function clearJourneyGenCache() { genCache.clear(); }
 
-const MAINLINE_SEQUENCE = [
-  { zone: 'z1', role: 'hall', level: '5', elev: 3.75, allowTurn: true },
-  { zone: 'z1', role: 'hall', level: '5', elev: 3.75, allowTurn: true },
-  { zone: 'z1', role: 'hall', level: '5', elev: 3.75, allowTurn: false }, // exits E into Z2
-  { zone: 'z2', role: 'courtyard', level: '5', elev: 3.75, allowTurn: true },
-  { zone: 'z2', role: 'courtyard', level: '5', elev: 3.75, allowTurn: false }, // exits E into Ascent
-  { zone: 'z2', role: 'ascent', level: '5->9', elev: 5.25, allowTurn: false }, // W (1F) -> E (2F)
-  { zone: 'z3', role: 'pipe', level: '9', elev: 6.75, allowTurn: true },
-  { zone: 'z3', role: 'pipe', level: '9', elev: 6.75, allowTurn: true },
-  { zone: 'z3', role: 'pipe', level: '9', elev: 6.75, allowTurn: false }, // exits E into Descent
-  { zone: 'z3', role: 'descent', level: '9->2', elev: 4.0, allowTurn: false }, // W (2F) -> E (B1)
-  { zone: 'z4', role: 'cistern', level: '2', elev: 1.5, allowTurn: true },
-  { zone: 'z4', role: 'cistern', level: '2', elev: 1.5, allowTurn: true },
-  { zone: 'z4', role: 'cistern', level: '2', elev: 1.5, allowTurn: false }, // exits E into Exit
-];
+const PACE_COUNTS = Object.freeze({
+  short: Object.freeze({ z1: 2, z2: 1, z3: 2, z4: 2 }),
+  normal: Object.freeze({ z1: 3, z2: 2, z3: 3, z4: 3 }),
+  long: Object.freeze({ z1: 5, z2: 4, z3: 5, z4: 5 }),
+});
+
+function buildMainlineSequence(pace) {
+  const c = PACE_COUNTS[parseJourneyPace(pace)];
+  const seq = [];
+  const pushZone = (zone, role, level, elev, count) => {
+    for (let i = 0; i < count; i++) {
+      seq.push({ zone, role, level, elev, allowTurn: i < count - 1 });
+    }
+  };
+  pushZone('z1', 'hall', '5', 3.75, c.z1);
+  pushZone('z2', 'courtyard', '5', 3.75, c.z2);
+  seq.push({ zone: 'z2', role: 'ascent', level: '5->9', elev: 5.25, allowTurn: false }); // W (1F) -> E (2F)
+  pushZone('z3', 'pipe', '9', 6.75, c.z3);
+  seq.push({ zone: 'z3', role: 'descent', level: '9->2', elev: 4.0, allowTurn: false }); // W (2F) -> E (B1)
+  pushZone('z4', 'cistern', '2', 1.5, c.z4);
+  return seq;
+}
 
 // Explicit geometric layout pass: returns { ok: true, ... } or { ok: false, reason } on geometric overlap only (never catches exceptions).
 // eastOnly=false keeps the exact RNG sequence and layouts of previously succeeding seeds unchanged.
 // eastOnly=true advances strictly east while preserving seeded dimensions, port offsets, archetypes, and 4-zone side branches.
-function planWorldLayout(seed, { eastOnly, startText, exitText }) {
+function planWorldLayout(seed, { pace, eastOnly, startText, exitText }) {
+  const mainlineSeq = buildMainlineSequence(pace);
   const rand = rng('journey-v1', seed);
   const pickInt = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
 
@@ -1202,8 +1222,8 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
 
   const baseArch = seed % 3;
   let lastTurn = null;
-  for (let idx = 0; idx < MAINLINE_SEQUENCE.length; idx++) {
-    const step = MAINLINE_SEQUENCE[idx];
+  for (let idx = 0; idx < mainlineSeq.length; idx++) {
+    const step = mainlineSeq[idx];
     const inWall = OPP[curOutWall];
     const arch = (baseArch + idx + Math.floor(rand() * 2)) % 3;
 
@@ -1249,7 +1269,7 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
     if (outWall === 'N' || outWall === 'S') lastTurn = outWall;
 
     const roomIdx = placed.length;
-    const file = `journey-s${seed}-r${roomIdx}`;
+    const file = `journey-s${seed}-p${pace}-r${roomIdx}`;
     const ports = [
       { wall: inWall, from: inFrom },
       { wall: outWall, from: outFrom },
@@ -1303,7 +1323,7 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
 
         hostSpec.ports.push({ wall: bWall, from: hostFrom });
         const bIdx = placed.length;
-        const bFile = `journey-s${seed}-r${bIdx}`;
+        const bFile = `journey-s${seed}-p${pace}-r${bIdx}`;
         const bSpec = { id: bFile, zone: zoneId, role: 'branch', w: bw, d: bd, ports: [{ wall: bInWall, from: bInFrom }], archetype: -1, seed: seed * 1009 + bIdx * 97 };
         const bNode = addNode(
           { file: bFile, off: bOff, w: bw, d: bd, main: false, hop: host.hop + 1, zone: zoneId, role: 'branch', elevation: host.elevation, archetype: -1, roomSeed: bSpec.seed },
@@ -1331,7 +1351,7 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
                 if (!fits(rectOf(bOff, sz, sz))) continue;
                 hostSpec.ports.push({ wall: bWall, from: hostFrom });
                 const bIdx = placed.length;
-                const bFile = `journey-s${seed}-r${bIdx}`;
+                const bFile = `journey-s${seed}-p${pace}-r${bIdx}`;
                 const bSpec = { id: bFile, zone: zoneId, role: 'branch', w: sz, d: sz, ports: [{ wall: bInWall, from: bInFrom }], archetype: -1, seed: seed * 1009 + bIdx * 97 };
                 const bNode = addNode(
                   { file: bFile, off: bOff, w: sz, d: sz, main: false, hop: host.hop + 1, zone: zoneId, role: 'branch', elevation: host.elevation, archetype: -1, roomSeed: bSpec.seed },
@@ -1353,17 +1373,18 @@ function planWorldLayout(seed, { eastOnly, startText, exitText }) {
   return { ok: true, placed, specs, roomTexts, startNode, exitNode, layoutMode: eastOnly ? 'east-fallback' : 'normal' };
 }
 
-export function createJourneyGen(seedInput, { startText = null, exitText = null, fresh = false } = {}) {
+export function createJourneyGen(seedInput, { pace = JOURNEY_DEFAULT_PACE, startText = null, exitText = null, fresh = false } = {}) {
   const seed = parseJourneySeed(seedInput);
+  const resolvedPace = parseJourneyPace(pace);
   const useCache = !fresh;
-  const cacheKey = `${seed}|${startText ? startText.length : 0}|${exitText ? exitText.length : 0}`;
+  const cacheKey = `${seed}|${resolvedPace}|${startText ? startText.length : 0}|${exitText ? exitText.length : 0}`;
   if (useCache && genCache.has(cacheKey)) return genCache.get(cacheKey);
 
   // Explicit geometric result fallback (never catches general exceptions):
   // Try normal seeded turns first (preserving all existing successful seeds), then deterministic east-only fallback if geometry overlaps.
-  let plan = planWorldLayout(seed, { eastOnly: false, startText, exitText });
+  let plan = planWorldLayout(seed, { pace: resolvedPace, eastOnly: false, startText, exitText });
   if (!plan.ok) {
-    plan = planWorldLayout(seed, { eastOnly: true, startText, exitText });
+    plan = planWorldLayout(seed, { pace: resolvedPace, eastOnly: true, startText, exitText });
   }
   if (!plan.ok) throw new Error(plan.reason);
 
@@ -1411,7 +1432,7 @@ export function createJourneyGen(seedInput, { startText = null, exitText = null,
     return {
       members,
       assembly: {
-        id: `journey-${seed}-w${i}`,
+        id: `journey-${seed}-${resolvedPace}-w${i}`,
         rooms: members.map((m) => ({ id: `n${m}`, room: placed[m].file })),
         connections,
         loose: true,
@@ -1451,7 +1472,7 @@ export function createJourneyGen(seedInput, { startText = null, exitText = null,
     return async (fileId) => {
       const parsed = parseJourneyRoomId(fileId);
       if (parsed) {
-        if (parsed.seed !== seed) throw new Error(`journey room "${fileId}" belongs to seed ${parsed.seed}, expected ${seed}`);
+        if (parsed.seed !== seed || parsed.pace !== resolvedPace) throw new Error(`journey room "${fileId}" belongs to seed ${parsed.seed} (${parsed.pace}), expected ${seed} (${resolvedPace})`);
         return buildRoomText(parsed.index);
       }
       if (roomTexts.has(fileId)) return roomTexts.get(fileId);
@@ -1499,6 +1520,7 @@ export function createJourneyGen(seedInput, { startText = null, exitText = null,
 
   const gen = {
     seed,
+    pace: resolvedPace,
     layoutMode,
     unit: JOURNEY_UNIT,
     sun: JOURNEY_SUN,

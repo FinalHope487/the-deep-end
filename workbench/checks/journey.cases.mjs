@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { here } from './fixtures.mjs';
-import { createJourneyGen, parseJourneySeed, tryParseJourneySeed, parseJourneyReach, journeyBakeCacheKey, JOURNEY_ZONES, JOURNEY_ZONE_BUILDERS, JOURNEY_DEFAULT_REACH } from '../js/journey-gen.js';
+import { createJourneyGen, parseJourneySeed, tryParseJourneySeed, parseJourneyReach, parseJourneyPace, parseJourneyRoomId, journeyBakeCacheKey, JOURNEY_ZONES, JOURNEY_ZONE_BUILDERS, JOURNEY_DEFAULT_REACH, JOURNEY_PACES } from '../js/journey-gen.js';
 import { createJourneyState } from '../js/journey-state.js';
 import { loadSheetRoom } from '../js/join-rooms.js';
 import { parseRoom } from '../js/room.js';
@@ -49,13 +49,67 @@ export default [
     }
     report('journey', 'parseJourneyReach and gen.window enforce reach=1 and reject invalid values explicitly', reachGuardOk && badFallbackThrew && windowBadReachThrew);
 
-    const kA = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k');
-    const kB = journeyBakeCacheKey([15, 1, 0, 2], 'swap-k');
-    const kA2 = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k');
-    const kDiff = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k2');
+    const kA = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k', 'normal');
+    const kB = journeyBakeCacheKey([15, 1, 0, 2], 'swap-k', 'normal');
+    const kA2 = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k', 'normal');
+    const kDiff = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k2', 'normal');
+    const kLong = journeyBakeCacheKey([0, 1, 2, 15], 'swap-k', 'long');
     let emptyKeyThrew = false;
     try { journeyBakeCacheKey([], 'swap-k'); } catch { emptyKeyThrew = true; }
-    report('journey', 'journeyBakeCacheKey preserves BFS member order and distinguishes swap keys', kA !== kB && kA === kA2 && kA !== kDiff && emptyKeyThrew, `${kA} vs ${kB}`);
+    let badPaceKeyThrew = false;
+    try { journeyBakeCacheKey([0, 1], 'swap-k', 'huge'); } catch { badPaceKeyThrew = true; }
+    report('journey', 'journeyBakeCacheKey preserves BFS member order and distinguishes swap keys and pace', kA !== kB && kA === kA2 && kA !== kDiff && kA !== kLong && emptyKeyThrew && badPaceKeyThrew, `${kA} vs ${kB} vs ${kLong}`);
+
+    let paceGuardOk = parseJourneyPace(null) === 'normal'
+      && parseJourneyPace(undefined, 'long') === 'long'
+      && JOURNEY_PACES.every((p) => parseJourneyPace(p) === p && parseJourneyPace(` ${p} `) === p);
+    for (const bad of ['', ' ', 'huge', 'medium', 1, 'NORMAL']) {
+      let threw = false;
+      try { parseJourneyPace(bad); } catch { threw = true; }
+      if (!threw) paceGuardOk = false;
+    }
+    let badPaceFallbackThrew = false;
+    try { parseJourneyPace(null, 'huge'); } catch { badPaceFallbackThrew = true; }
+    const ridNew = parseJourneyRoomId('journey-s28-plong-r12');
+    const ridOld = parseJourneyRoomId('journey-s28-r12');
+    const ridBad = parseJourneyRoomId('journey-s28-phuge-r12');
+    report(
+      'journey',
+      'parseJourneyPace and parseJourneyRoomId validate pace and preserve legacy ID compatibility',
+      paceGuardOk && badPaceFallbackThrew && ridNew?.seed === 28 && ridNew?.pace === 'long' && ridNew?.index === 12 && ridOld?.seed === 28 && ridOld?.pace === 'normal' && ridOld?.index === 12 && ridBad === null,
+    );
+
+    let paceScaleOk = true, paceScaleErr = '';
+    const paceGens = {};
+    let paceMaxLamps = 0;
+    try {
+      for (const p of JOURNEY_PACES) {
+        const pg = createJourneyGen(28, { pace: p, fresh: true });
+        paceGens[p] = pg;
+        await pg.validateAll(readRoom, { checkDoorways: true });
+        const bz = new Set(pg.branchNodes.map((b) => b.zone));
+        if (!['z1', 'z2', 'z3', 'z4'].every((z) => bz.has(z))) throw new Error(`pace ${p}: missing branch zone`);
+        for (const n of pg.placed) {
+          const wObj = pg.window(n.i, JOURNEY_DEFAULT_REACH);
+          const rm = await loadSheetRoom(windowSheet(wObj, pg.sun), readRoom);
+          paceMaxLamps = Math.max(paceMaxLamps, mergeLamps(undefined, rm.lamps).length);
+        }
+      }
+      if (!(paceGens.short.mainlineNodes.length < paceGens.normal.mainlineNodes.length && paceGens.normal.mainlineNodes.length < paceGens.long.mainlineNodes.length)) {
+        paceScaleOk = false;
+        paceScaleErr = `counts: ${paceGens.short.mainlineNodes.length}/${paceGens.normal.mainlineNodes.length}/${paceGens.long.mainlineNodes.length}`;
+      }
+      if (paceMaxLamps > 16) {
+        paceScaleOk = false;
+        paceScaleErr = `max lamps ${paceMaxLamps} > 16`;
+      }
+    } catch (e) { paceScaleOk = false; paceScaleErr = e.message; }
+    report(
+      'journey',
+      'pace short/normal/long scale mainline rooms, load via loadSheetRoom, and stay within 16 lamps',
+      paceScaleOk,
+      paceScaleErr || `${paceGens.short?.mainlineNodes.length}/${paceGens.normal?.mainlineNodes.length}/${paceGens.long?.mainlineNodes.length} rooms, max lamps ${paceMaxLamps}/16`,
+    );
 
     let allJoin = true, maxLamps = 0, err = '';
     for (const g of gens) {

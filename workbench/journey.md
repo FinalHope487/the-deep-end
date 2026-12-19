@@ -6,8 +6,9 @@
 
 啟動工作臺伺服器 `node workbench/serve.mjs` 後：
 
-- 從選房頁 `http://127.0.0.1:8080/rooms.html` 頂部入口進入，或直開 `http://127.0.0.1:8080/?journey=28`。
-- 有效種子為整數 `1..2147483647`（例：`1`、`2`、`34`、`28`、`29`、`48`）；無效種子明確報錯。
+- 從選房頁 `http://127.0.0.1:8080/rooms.html` 頂部入口進入，或直開 `http://127.0.0.1:8080/?journey=28`（可選 `&pace=short|normal|long`，預設 `normal`）。
+- 有效種子為整數 `1..2147483647`（例：`1`、`2`、`34`、`28`、`29`、`48`）；無效種子或無效 `pace` 明確報錯。
+- 主線房數隨 `pace` 縮放：`short` 11 間、`normal` 15 間、`long` 23 間（Seed 28 實走距離分別為 `238.9 m`、`345.1 m` 含支線、`464 m`）。
 - 旅程僅支援預設 `reach=1`（視窗不超出 16 盞燈上限）；若傳入非 `1` 或格式錯誤的 `reach` 參數，啟動前明確報錯。
 - 既有的 `?world=<seed>`（保留 `reach=1..4`）與 `?sheet=<id>`（含所有 `trial-*` 試走）維持原行為。
 
@@ -22,15 +23,15 @@
 | 區 4 · 深水黑池 | B1（安全乾岸 `1.50 m`／深池 `0.00 m` 與深水井，水位 `1.35 m`） | 無天窗、深色飾面、護欄與高位暖琥珀引導燈（高於人眼 `>= 1.45 m`），含支線棧橋 |
 | 發光出口 | B1 聖殿（`1.50 m` 階梯升至 `2.25 m`） | `rooms/journey-exit.room.json`，天窗與暖金光牆 |
 
-- 串流：重用 `workbench/js/world-stream.js` 滑動視窗（`reach=1`）與 `workbench/js/join-rooms.js`，預設 `workbench/sheets/journey.json`（`method=m2`、`quality=low`）於 `bake-worker.js` 背景烘焙，並以保留視窗 BFS 房間順序的鍵值做 LRU 快取，供折返免重烘。
+- 串流：重用 `workbench/js/world-stream.js` 滑動視窗（`reach=1`）與 `workbench/js/join-rooms.js`，預設 `workbench/sheets/journey.json`（`method=m2`、`quality=low`）於 `bake-worker.js` 背景烘焙，房間編號為 `journey-s<seed>-p<pace>-r<i>`（相容舊版無 `-p<pace>` 格式），並以 `${pace}|${members.join(',')}|${swapKey}` 做 LRU 快取鍵，保留視窗 BFS 順序供折返免重烘。
 - 進度：由 `workbench/js/journey-state.js` 依真實座標與樓層高程判定四區抵達；未走過全部四區時進入出口不會通關，走完四區進出口後觸發通關回饋並維持可自由移動與折返。
 
 ## 新房間生成器風格接入（已接／尚未接）
 
-- **已接**：四區均以新版 Format 2 元件產房，並沿用 `workbench/js/trials/weave-v2.js` 的三類走法原型（雙迴路／蛇行折返／涉水踏石）。所有程序房建構函式集中在 `workbench/js/journey-gen.js` 的共用註冊表 `JOURNEY_ZONE_BUILDERS`（鍵值為 `z1:hall`、`z1:branch`、`z2:courtyard`、`z2:branch`、`z2:ascent`、`z3:pipe`、`z3:branch`、`z3:descent`、`z4:cistern`、`z4:branch`）。
-- **尚未接**：尚未直接植入既有 `workbench/js/trials/weave.js`（含 `weave-v2.js`）、`workbench/js/trials/shore.js`、`workbench/js/trials/court.js` 的原生成器。
-- **如何替換區域房型**：因 `workbench/js/join-rooms.js` 在主頁面與 `workbench/js/bake-worker.js` 中都只依房間 ID 內的 `seed` 呼叫預設 `createJourneyGen(seed)` 重建房間，**跨視窗與背景烘焙都會讀取共用註冊表 `JOURNEY_ZONE_BUILDERS`**。後續單換任一區風格時，直接修改 `workbench/js/journey-gen.js` 中 `JOURNEY_ZONE_BUILDERS` 的對應條目即可，不須重寫主線規劃或串流層。
-- **主線房距調整**：現為固定 MAINLINE_SEQUENCE，未來可在規劃前按各段增減過渡房，距離參數需與種子一起進房間 ID、快取與背景烘焙，非現有功能。
+- **已接**：四區均以新版 Format 2 元件產房，且區 1（`z1:hall`、`z1:branch`）已植入 `court`（池庭）風格（圓柱、圓形天窗、雙庭／三灣／列柱多池），區 2（`z2:courtyard`、`z2:branch`）已植入 `shore`（池岸）風格（四角登陸、遮景牆、高低雙池 `b`/`c`、K4 漏斗柱、圓形天窗、護欄與入水階梯）。所有程序房建構函式集中在 `workbench/js/journey-gen.js` 的共用註冊表 `JOURNEY_ZONE_BUILDERS`（鍵值為 `z1:hall`、`z1:branch`、`z2:courtyard`、`z2:branch`、`z2:ascent`、`z3:pipe`、`z3:branch`、`z3:descent`、`z4:cistern`、`z4:branch`）。
+- **尚未接**：尚未植入含執行期多層樓板 `room.decks` 的 `workbench/js/trials/weave-v2.js` 房型（待批次 A2）。
+- **如何替換區域房型**：因 `workbench/js/join-rooms.js` 在主頁面與 `workbench/js/bake-worker.js` 中都依房間 ID 內的 `seed` 與 `pace` 呼叫 `createJourneyGen(seed, { pace })` 重建房間，**跨視窗與背景烘焙都會讀取共用註冊表 `JOURNEY_ZONE_BUILDERS`**。後續單換任一區風格時，直接修改 `workbench/js/journey-gen.js` 中 `JOURNEY_ZONE_BUILDERS` 的對應條目即可，不須重寫主線規劃或串流層。
+- **主線房距調整**：已支援 `&pace=short|normal|long`（預設 `normal`）；`pace` 已與 `seed` 一併寫入房間 ID `journey-s<seed>-p<pace>-r<i>`、快取鍵與背景烘焙。
 - **植入既有 `trials` 房型須對齊的四項契約**：
   1. **地板高度**　`floorStep` 在立體試走（`weave.js`、`weave-v2.js`）是 0.25 m，在池岸（`shore.js`）與池庭（`court.js`）是 0.30 m，在四區世界是 0.75 m。`joinRooms` 要求同一視窗使用相同單位。接入時先換算地板高程，細階與淺池可用 `platform` 和 `stairs` 指定絕對高度。
   2. **共用屬性**：同視窗內房間須共享 `unit: 1`、`ceiling: 9.5`、`floorStep: 0.75`、`fog`（關閉）與 `sun: [0.32, -1, 0.28]`。

@@ -3,7 +3,10 @@
 // non-blocking completion banner so the player can keep exploring after finishing.
 import { JOURNEY_ZONES } from './journey-gen.js';
 
-export function createJourneyHUD(seed) {
+const PACE_LABELS = Object.freeze({ short: '短程', normal: '標準', long: '長程' });
+
+export function createJourneyHUD(seed, pace = 'normal') {
+  const paceLabel = PACE_LABELS[pace] ?? pace;
   const style = document.createElement('style');
   style.textContent = `
     .j-hud { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 9;
@@ -133,7 +136,7 @@ export function createJourneyHUD(seed) {
         const names = ev.missing.map((z) => stripFloorPrefix(z.floorLabel, z.name)).join('、');
         showToast(`尚未走過全部四區（缺：${names}）`, true, 4200);
       } else if (ev.type === 'completed') {
-        doneSub.textContent = `Seed ${seed} · 實走 ${snap.distanceWalked} m · 四區全數抵達，可自由折返繼續探索`;
+        doneSub.textContent = `Seed ${seed} · ${paceLabel} · 實走 ${snap.distanceWalked} m · 四區全數抵達，可自由折返繼續探索`;
         doneBanner.classList.add('show');
         showToast('已抵達發光出口，完成四區旅程', false, 3600);
       }

@@ -10,7 +10,7 @@
 
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
-| [四區整合世界](../workbench/README.md#四區整合世界) | 2026-12-19 | `36f93c4` | Chromium 走 Seed 28，從起點經 15 間主線房，331 m 抵達出口後能繼續探索。[旅程檢查](../workbench/journey.md#驗證指令)用 `--no-bake` 通過 76/76，涵蓋 1,024 個種子的門洞與支線、六個種子的去程與折返。試走時留意換房等待、黑池引路與各區距離。 |
+| [四區整合世界](../workbench/README.md#四區整合世界) | 2026-12-19 | `36f93c4`、`1ef27ba`、本 commit | Z1 已接 `court` 池庭風格、Z2 已接 `shore` 池岸風格，支援 `&pace=short|normal|long`（房間 ID `journey-s<seed>-p<pace>-r<i>`）。[旅程檢查](../workbench/journey.md#驗證指令)用 `--no-bake` 通過 81/81（`normal` 1,024/1,024、`short`/`long` 各 64/64；Seed 28 實走 `short` 238.9 m / 11 房、`normal` 345.1 m 含支線 / 15 房、`long` 464 m / 23 房）；`feel-check` 45/45。試走時留意換房等待、黑池引路與各區距離。 |
 | [封閉雙層路線對照](../workbench/README.md#三主題試走) | 2026-12-19 | 本 commit（`feat(workbench): 讓封閉房有不同走法`） | 依序走 28、48、29，跟 16 比較繞回入口、折返和涉水的差異。 |
 | [開放度與樓層試走](../workbench/README.md#三主題試走) | 2026-12-18 | 本 commit（`feat(workbench): separate enclosure from walkable levels`） | 256 個種子通行檢查，13–21 九間往返與 27 張實拍。先比較三層的 19、20、21，再對照 13、16、19 的封閉空間。哪些地方讓你想轉彎或回頭看？ |
 | [三主題試走](../workbench/README.md#三主題試走) | 2026-12-17 | `1b20097` | 12 間往返、Chromium 移動與縮圖通過。比較池岸、繞牆和換層後的觀景位置。 |
