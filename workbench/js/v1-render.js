@@ -11,7 +11,7 @@ import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
-import { CHUNK, FLOOR, WALL, SHALLOW, LEVEL_H, FORM_CYL } from '/v1js/tiles.js';
+import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, LEVEL_H, FORM_CYL } from '/v1js/tiles.js';
 import { buildChunkSteps, SURF_FLOOR, SURF_WALL, SURF_CEIL, SURF_POOL, SURF_METAL, SURF_TUBE } from '/v1js/chunkmesh.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
@@ -37,6 +37,7 @@ const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
 const SAVE_NS = 'v1render';
 const END_FADE = 2.0;
+const BLACK_POOL_TINT = [0.7, 0.85, 1.0];   // the night-blue lamp preset's colour
 // Ceiling height over the region floor (m), in long straight bands. stepFreq 0 to 100 sets how often the height steps;
 // 0 gives one flat height, halfway between min and max. Landmarks and special rooms keep their own ceilings.
 const CEIL_NORMAL = { min: 3, max: 8, stepFreq: 100 };
@@ -459,6 +460,7 @@ class V1RenderChunkManager {
     if (geo.water) { const m = new THREE.Mesh(geo.water, this.mats.wetOverlay); m.renderOrder = 2; group.add(m); }
     if (geo.sun) { const m = new THREE.Mesh(geo.sun, this.mats.sun); m.renderOrder = 6; group.add(m); }
     for (const m of group.children) m.matrixAutoUpdate = false;
+    if (L.zone === 3) this.addPilot(group, L);   // after the freeze: it has a position of its own
     const toys = geo.floaters.map((f) => {
       const tk = f.kind + f.color;
       this.toys[tk] ||= toyGeometry(f.kind, f.color);
@@ -499,6 +501,31 @@ class V1RenderChunkManager {
         const f = m.userData.f, a = t * 0.12 + f.phase;
         m.position.set(f.x + Math.cos(a) * 0.18, f.y + 0.02 + Math.sin(t * 1.4 + f.phase) * 0.025, f.z + Math.sin(a) * 0.18);
         m.rotation.set(Math.sin(t * 0.9 + f.phase) * 0.06, f.phase + t * 0.07, Math.cos(t * 1.1 + f.phase) * 0.06);
+      }
+    }
+  }
+
+  // One small positioning lamp per black-pool chunk, on a pier side that faces the middle of the pool.
+  addPilot(group, L) {
+    const pilot = this.pilot;
+    if (!pilot) return;
+    for (let i = 0; i < L.tiles.length; i++) {
+      const x = i % CHUNK, z = Math.floor(i / CHUNK);
+      if (L.tiles[i] !== WALL || L.form[i] & FORM_CYL || L.low[i] || !x || !z || x === CHUNK - 1 || z === CHUNK - 1) continue;
+      const sides = [CHUNK, -CHUNK, 1, -1];
+      if (sides.some((d) => L.tiles[i + d] === WALL)) continue;   // isolated square piers only
+      for (const d of sides) {
+        const j = i + d;
+        if (L.tiles[j] !== DEEP || L.low[j] || L.form[j]) continue;
+        const dx = Math.abs(d) === 1 ? d : 0, dz = dx ? 0 : Math.sign(d);
+        const wx = L.ox + x + 0.5 + dx * 0.5, wz = L.oz + z + 0.5 + dz * 0.5;
+        if (dz !== Math.sign(this.world.zones[3].z - wz)) continue;
+        const g = new THREE.SphereGeometry(pilot.size, 12, 8);
+        g.setAttribute('color', new THREE.Float32BufferAttribute(Array(g.attributes.position.count).fill(pilot.rgb).flat(), 3));
+        const m = new THREE.Mesh(g, this.mats.pilot);
+        m.position.set(wx, L.baseY + pilot.y, wz);
+        group.add(m);
+        return;
       }
     }
   }
@@ -705,6 +732,7 @@ export async function bootV1Render(q, wb, fail) {
     const mats = {
       static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, atmos),
       lamp: makeSignMaterial(signAtlas, fog, atmos),
+      pilot: makeSignMaterial(null, fog, { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } }),   // never dims
       sign: makeSignMaterial(signAtlas, fog, atmos),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       sun: new THREE.MeshBasicMaterial({ map: makeBeamTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, opacity: 0.55 }),
@@ -802,6 +830,10 @@ export async function bootV1Render(q, wb, fail) {
     };
 
     const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, () => finishes, () => look.light);
+    // the pilot light's size, height and colour come from the authored pool12 room
+    const pool12 = await getJSON('/rooms/pool12.room.json');
+    const lamp = pool12.objects.find((o) => o.type === 'lamp' && o.kind === 'point' && o.colour[0] > o.colour[1]);
+    if (lamp && look.light.lampGain > 0) chunks.pilot = { size: lamp.size[0], y: lamp.pos[1], rgb: lamp.colour.map((v) => v * lamp.strength * look.light.lampGain) };
     chunks.setWorld(world);
 
     const canStand = (x, z, h) => player.canStand(world, x, z, h);
@@ -1148,6 +1180,7 @@ export async function bootV1Render(q, wb, fail) {
       }
     }
 
+    const tint = new THREE.Vector3(), viewTint = new THREE.Vector3(1, 1, 1);
     const fogState = { fogK: 1, megaK: 0, zoneK: 1, grey: FOG_GREY };
 
 
@@ -1180,7 +1213,9 @@ export async function bootV1Render(q, wb, fail) {
 
       // The longer the run, the dimmer and cooler the whole view.
       const grade = look.light.skyTop.map((v) => 1 + (v - 1) * T);
-      const dim = (amount) => grade.map((v) => v * (1 - amount * T));
+      tint.fromArray(inZ4 ? BLACK_POOL_TINT : [1, 1, 1]).multiplyScalar(0.65).addScalar(0.35);
+      viewTint.lerp(tint, 1 - Math.exp(-2 * dt));
+      const dim = (amount) => viewTint.toArray().map((v, i) => v * grade[i] * (1 - amount * T));
       atmos.uAtmosMul.value.fromArray(dim(0.6));
       waterSys.setAtmosMul(...dim(0.65));
       for (const [key, m] of litMats) {
