@@ -26,7 +26,7 @@ const ZH = {
   'Saturation': '飽和度', 'Grade tint': '調色色調', 'Bloom strength': '泛光強度', 'Bloom threshold': '泛光門檻',
   'Bloom radius': '泛光半徑', 'Lift dark areas': '暗部提亮', 'Additional anti-aliasing': '額外反鋸齒',
   'Walk speed (m/s)': '走路速度 (m/s)', 'Speed up (m/s^2)': '加速度 (m/s^2)', 'Slow down (m/s^2)': '減速度 (m/s^2)',
-  'Body radius (m)': '身體半徑 (m)', 'Eye height (m)': '眼睛高度 (m)', 'Step height (m)': '可跨高度 (m)',
+  'Body radius (m)': '身體半徑 (m)', 'Eye height (m)': '眼睛高度 (m)', 'Step height (m)': '可跨高度 (m)', 'Walk-up height (m)': '可走上高度 (m)', 'Walk-down height (m)': '可走下高度 (m)',
   'Step smoothing (s)': '跨階平滑 (s)', 'Look sensitivity': '視角靈敏度', 'Bob height (m)': '走路晃動幅度 (m)',
   'Bob speed (Hz)': '走路晃動頻率 (Hz)', 'Stop at drops higher than step height (1 on, 0 off)': '高落差前停步（1 開，0 關）',
   'Frame time (mean, p99)': '影格時間（平均、p99）', 'Layer view': '圖層檢視',

@@ -71,6 +71,7 @@ export function createPanel(hooks) {
 
   const refreshRow = (kind, e) => {
     const r = rows[kind][e.key], v = look[kind][e.key];
+    if (!r) return; // a row this viewer does not show
     r.set(v); r.row.classList.toggle('changed', !same(v, loaded[kind][e.key])); // edited since loaded or saved
     r.row.classList.toggle('offdef', resettable(e) && !same(v, e.default)); // the ↺ shows where the value is not the table's default
   };
@@ -342,6 +343,7 @@ export function createPanel(hooks) {
     for (const [group, entries] of groupsOf(PARAMS[kind])) {
       d.append(el('h4', { textContent: group }));
       for (const e of entries) {
+        if (e.only && e.only !== (hooks.worldPanel ? 'v1' : 'bench')) continue;   // a row this viewer would ignore
         const r = entryRow(e, null, (v) => setValue(kind, e, v), () => setValue(kind, e, clone(e.default)));
         rows[kind][e.key] = { ...r, entry: e };
         d.append(r.row);

@@ -837,15 +837,15 @@ export class World {
   surfaceAt(x, z, curH) {
     const room = this.inRoom(x, z);
     if (room) {
-      const at = this.roomPack.surface(room.id, x - room.ix, z - room.iz, curH);
-      if (!at || !canStep(curH, at.h)) return null;
+      const at = this.roomPack.surface(room.id, x - room.ix, z - room.iz, curH, this.stepUp);
+      if (!at || !canStep(curH, at.h, this.stepUp, this.stepDown)) return null;
       const s = this._surf;
       s.h = at.h; s.wl = at.wl; s.up = false;
       return s;
     }
     const [L, i] = this.cellOf(Math.floor(x), Math.floor(z));
     const g = walkTop(L, i, x, z), u = upTop(L, i, x, z);
-    const okG = g !== null && canStep(curH, g), okU = u !== null && canStep(curH, u);
+    const okG = g !== null && canStep(curH, g, this.stepUp, this.stepDown), okU = u !== null && canStep(curH, u, this.stepUp, this.stepDown);
     if (!okG && !okU) return null;
     const useU = okU && (!okG || Math.abs(u - curH) < Math.abs(g - curH));
     const s = this._surf;
@@ -876,12 +876,13 @@ export class World {
   // (ledges you just stepped off stay passable; walls, deep water, slabs above and drops below do not)
   blockedAt(x, z, curH) {
     const room = this.inRoom(x, z);
-    if (room) return this.roomPack.blocked(room.id, x - room.ix, z - room.iz, curH);
+    if (room) return this.roomPack.blocked(room.id, x - room.ix, z - room.iz, curH, this.stepUp);
     const [L, i] = this.cellOf(Math.floor(x), Math.floor(z));
+    const reach = Math.max(1, this.stepUp ?? 0, this.stepDown ?? 0);   // a viewer may raise the step limits past 1 m
     const g = walkTop(L, i, x, z);
-    if (g !== null && Math.abs(g - curH) <= 1) return false;
+    if (g !== null && Math.abs(g - curH) <= reach) return false;
     const u = upTop(L, i, x, z);
-    return !(u !== null && Math.abs(u - curH) <= 1);
+    return !(u !== null && Math.abs(u - curH) <= reach);
   }
 
   // rails stop a body of radius r moving to (x, z) when it would come closer than r to a rail at its level;
@@ -1002,8 +1003,8 @@ export class World {
   }
 }
 
-export function canStep(fromH, toH) {
-  return toH - fromH <= STEP_UP && fromH - toH <= STEP_DOWN;
+export function canStep(fromH, toH, up = STEP_UP, down = STEP_DOWN) {
+  return toH - fromH <= up && fromH - toH <= down;
 }
 
 export function layoutHash(L) {

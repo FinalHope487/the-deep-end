@@ -990,6 +990,8 @@ export async function bootV1Render(q, wb, fail) {
     const makeWorld = () => {
       const w = new World(seed, halls ? { ...makeWorldOpts(), plan: halls.plan } : makeWorldOpts());
       if (halls) w.roomPack = halls.pack;
+      w.stepUp = look.feel.climbUp;
+      w.stepDown = look.feel.climbDown;
       return w;
     };
     let world = makeWorld();
@@ -1904,7 +1906,11 @@ export async function bootV1Render(q, wb, fail) {
     function apply(kinds) {
       const t0 = performance.now();
       setTone(look.light);
-      if (kinds.has('feel')) player.walkSpeedOverride = look.feel.walkSpeed;
+      if (kinds.has('feel')) {
+        player.walkSpeedOverride = look.feel.walkSpeed;
+        world.stepUp = look.feel.climbUp;
+        world.stepDown = look.feel.climbDown;
+      }
       hemi.intensity = 0;
       v1Sun.applyPreset(look.light);
       if (kinds.has('material') || kinds.has('light')) {

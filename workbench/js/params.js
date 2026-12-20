@@ -96,7 +96,10 @@ export const PARAMS = {
     r('decel', 'Slow down (m/s^2)', 'pace', 2, 120, 1, 100),
     r('radius', 'Body radius (m)', 'body', 0.15, 0.4, 0.01, 0.25, 'advanced'),
     r('eyeHeight', 'Eye height (m)', 'body', 1.2, 1.9, 0.01, 1.6),
-    r('stepHeight', 'Step height (m)', 'body', 0.05, 0.6, 0.01, 0.35, 'advanced'),
+    { ...r('stepHeight', 'Step height (m)', 'body', 0.05, 0.6, 0.01, 0.35, 'advanced'), only: 'bench' },
+    // ?v1render= walks the game's own world, which takes one limit each way; optional so older presets still load
+    { ...r('climbUp', 'Walk-up height (m)', 'body', 0.05, 2, 0.05, 0.45), only: 'v1', optional: true },
+    { ...r('climbDown', 'Walk-down height (m)', 'body', 0.05, 4, 0.05, 0.7), only: 'v1', optional: true },
     r('stepSmooth', 'Step smoothing (s)', 'body', 0, 0.4, 0.01, 0.1, 'advanced'),
     r('lookSensitivity', 'Look sensitivity', 'look', 0.3, 3, 0.05, 1),
     r('bobAmp', 'Bob height (m)', 'bob', 0, 0.06, 0.001, 0.02),
@@ -114,11 +117,10 @@ export const DIAGNOSTICS = [
 // Kinds that must name every key in the file (a missing key is an error, not a default). M2 architecture section 4.
 export const STRICT = new Set(['feel']);
 
-// A copy of the preset with the table default for every key that the file leaves out. Strict kinds are returned as they are.
+// A copy of the preset with the table default for every key that the file leaves out. Strict kinds only take their optional keys.
 export function fillDefaults(kind, preset) {
-  if (STRICT.has(kind)) return preset;
   const out = { ...preset };
-  for (const e of PARAMS[kind]) if (out[e.key] === undefined) out[e.key] = e.default;
+  for (const e of PARAMS[kind]) if (out[e.key] === undefined && (e.optional || !STRICT.has(kind))) out[e.key] = e.default;
   return out;
 }
 
@@ -128,7 +130,7 @@ export function checkPreset(kind, preset) {
   const out = [], known = new Set(PARAMS[kind].map((e) => e.key));
   for (const k of Object.keys(preset)) if (!known.has(k)) out.push(`${kind} preset: key "${k}" is not in the table`);
   for (const e of PARAMS[kind]) {
-    if (preset[e.key] === undefined) { if (STRICT.has(kind)) out.push(`${kind} preset: missing key "${e.key}"`); } else out.push(...checkValue(e, preset[e.key]));
+    if (preset[e.key] === undefined) { if (STRICT.has(kind) && !e.optional) out.push(`${kind} preset: missing key "${e.key}"`); } else out.push(...checkValue(e, preset[e.key]));
   }
   return out;
 }

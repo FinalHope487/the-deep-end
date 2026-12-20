@@ -129,15 +129,15 @@ export function createRoomPack() {
   return {
     rooms,
     add(id, prepared) { rooms.set(id, prepared); },
-    surface(id, x, z, curH) {
-      const P = rooms.get(id), g = P.rw.groundHeight(x, z, curH + P.T + STEP_UP);
+    surface(id, x, z, curH, up = STEP_UP) {
+      const P = rooms.get(id), g = P.rw.groundHeight(x, z, curH + P.T + up);
       if (!Number.isFinite(g)) return null;
       const level = waterLevelAt(P.room, x, z);
       return { h: g - P.T, wl: level > g ? level - P.T : NaN };
     },
-    blocked(id, x, z, curH) {
+    blocked(id, x, z, curH, up = STEP_UP) {
       const P = rooms.get(id);
-      return P.rw.blocked(inside(x, P.w), inside(z, P.d), curH + P.T, EDGE, STEP_UP, TALL);
+      return P.rw.blocked(inside(x, P.w), inside(z, P.d), curH + P.T, EDGE, up, TALL);
     },
   };
 }
