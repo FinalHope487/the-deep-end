@@ -309,6 +309,13 @@ export function* buildChunkSteps(world, L, opts) {
   const lit0 = world.lampsNear(L), upLit = world.lampsNear(L, true);   // the neighbours' lamps too, so chunk edges match
   const allLamps = extraLamps.length ? lit0.concat(extraLamps) : lit0;
   const floods = lampFloods(allLamps, (tx, tz) => { const [M, j] = cellAt(tx, tz); return M.tiles[j] !== WALL; });   // light stays in the connected space
+  // Only this chunk knows its door lamp, so its light fades out within 2 m of the chunk edge: no seam with the neighbour
+  const lampAt = (lx, lz) => {
+    const m = lightAt(allLamps, lx, lz, floods);
+    if (!extraLamps.length) return m;
+    const base = lightAt(lit0, lx, lz, floods);   // lit0 heads allLamps, so it shares the floods
+    return base + (m - base) * Math.max(0, Math.min(1, lx / 2, lz / 2, (16 - lx) / 2, (16 - lz) / 2));
+  };
 
   yield;
   // ---------- light ----------
@@ -334,7 +341,7 @@ export function* buildChunkSteps(world, L, opts) {
     for (let i = 0; i < 256; i++) if (M.dark[i]) out[i] = steps[i] < 0 ? DARK : Math.max(DARK_MIN, DARK - DARK_STEP * (steps[i] - 1));
     return out;
   };
-  const corridor = (x, z) => CORR_DIM + (1 - CORR_DIM) * lampGlow(allLamps, x + 0.5, z + 0.5);   // bright by its lamps, dim between
+  const corridor = (x, z) => CORR_DIM + (1 - CORR_DIM) * lampGlow(lit0, x + 0.5, z + 0.5);   // bright by its lamps, dim between
   const dims = new Map();
   const dimAt = (x, z) => {
     const [M, j] = cellAt(x, z);
@@ -388,14 +395,14 @@ export function* buildChunkSteps(world, L, opts) {
   const hasSun = !opts.sunExternal && L.suns.length > 0;
   const corner = (x, z) => { const lx = x - ox, lz = z - oz; return lx >= 0 && lz >= 0 && lx <= 16 && lz <= 16 && lx === (lx | 0) && lz === (lz | 0) ? lz * 17 + lx : -1; };
   const groundLight = (k) => {
-    if (LG[k] < 0) { const x = k % 17, z = (k / 17) | 0; LG[k] = lightAt(allLamps, x, z, floods) * darkF(x, z); SG[k] = hasSun ? sunAt(ox + x, oz + z) : 0; }
+    if (LG[k] < 0) { const x = k % 17, z = (k / 17) | 0; LG[k] = lampAt(x, z) * darkF(x, z); SG[k] = hasSun ? sunAt(ox + x, oz + z) : 0; }
     return LG[k];
   };
   const upLight = (k) => { if (UG[k] < 0) UG[k] = lightAt(upLit, k % 17, (k / 17) | 0); return UG[k]; };
   const shade = (c, x, z) => {
     const k = corner(x, z);
     let m, s;
-    if (k >= 0) { m = groundLight(k); s = SG[k]; } else { m = lightAt(allLamps, x - ox, z - oz, floods) * darkF(x - ox, z - oz); s = hasSun ? sunAt(x, z) : 0; }
+    if (k >= 0) { m = groundLight(k); s = SG[k]; } else { m = lampAt(x - ox, z - oz) * darkF(x - ox, z - oz); s = hasSun ? sunAt(x, z) : 0; }
     m *= aoF(x - ox, z - oz) * (L.cold ? B1_DIM : 1);
     const q = Math.min(1, m), cv = L.cold ? COLD_B1 : COLD;   // the less light, the colder
     return [c[0] * m * (cv[0] + (1 - cv[0]) * q) + SUN_COL[0] * s, c[1] * m * (cv[1] + (1 - cv[1]) * q) + SUN_COL[1] * s, c[2] * m * (cv[2] + (1 - cv[2]) * q) + SUN_COL[2] * s];
