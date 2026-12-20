@@ -37,7 +37,9 @@ const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
 const SAVE_NS = 'v1render';
 const END_FADE = 2.0;
-const BLACK_POOL_TINT = [0.7, 0.85, 1.0];   // the night-blue lamp preset's colour
+// The colour the whole view leans to in each landmark zone, taken from the cream-sun, sunset-glow,
+// teal-glow and night-blue-lamps light presets.
+const ZONE_VIEW_TINT = [[1.0, 0.97, 0.9], [1.0, 0.72, 0.6], [0.6, 0.95, 0.9], [0.7, 0.85, 1.0]];
 // Ceiling height over the region floor (m), in long straight bands. stepFreq 0 to 100 sets how often the height steps;
 // 0 gives one flat height, halfway between min and max. Landmarks and special rooms keep their own ceilings.
 const CEIL_NORMAL = { min: 3, max: 8, stepFreq: 100 };
@@ -1213,7 +1215,7 @@ export async function bootV1Render(q, wb, fail) {
 
       // The longer the run, the dimmer and cooler the whole view.
       const grade = look.light.skyTop.map((v) => 1 + (v - 1) * T);
-      tint.fromArray(inZ4 ? BLACK_POOL_TINT : [1, 1, 1]).multiplyScalar(0.65).addScalar(0.35);
+      tint.fromArray(ZONE_VIEW_TINT[curL.zone] ?? [1, 1, 1]).multiplyScalar(0.65).addScalar(0.35);
       viewTint.lerp(tint, 1 - Math.exp(-2 * dt));
       const dim = (amount) => viewTint.toArray().map((v, i) => v * grade[i] * (1 - amount * T));
       atmos.uAtmosMul.value.fromArray(dim(0.6));
