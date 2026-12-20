@@ -968,6 +968,7 @@ export async function bootV1Render(q, wb, fail) {
         noScatterPillars: true,
         noShortWalls: !genState.shortWalls,
         noWallStubs: !new URLSearchParams(location.search).has('stubs'),   // &stubs=1 keeps them, to compare
+        reuseWallSpace: new URLSearchParams(location.search).has('reuse') && !new URLSearchParams(location.search).has('stubs'),   // &reuse=1 trial
         poolFreq: clamp(genState.poolFreqPct / 100, 0, 1),
         poolShare: clamp(genState.poolSharePct / 100, 0, 1),
         ceilNormal: { min: rn.ceilMin, max: rn.ceilMax, stepFreq: rn.ceilStepFreq },

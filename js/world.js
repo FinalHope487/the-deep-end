@@ -304,7 +304,7 @@ function shiftLevel(L, b) {
 }
 
 export class World {
-  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, noWallStubs, poolFreq, poolShare, ceilNormal, ceilB1, ceilZones } forwarded to continuous regions (default off = original v1)
+  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, noWallStubs, reuseWallSpace, poolFreq, poolShare, ceilNormal, ceilB1, ceilZones } forwarded to continuous regions (default off = original v1)
   constructor(seed, opts = null) {
     this.seed = seed >>> 0;
     this.opts = opts ? {
@@ -312,12 +312,13 @@ export class World {
       noScatterPillars: Boolean(opts.noScatterPillars),
       noShortWalls: Boolean(opts.noShortWalls),
       noWallStubs: Boolean(opts.noWallStubs),
+      reuseWallSpace: Boolean(opts.reuseWallSpace),
       poolFreq: typeof opts.poolFreq === 'number' && Number.isFinite(opts.poolFreq) ? opts.poolFreq : undefined,
       poolShare: typeof opts.poolShare === 'number' && Number.isFinite(opts.poolShare) ? opts.poolShare : undefined,
       ceilNormal: opts.ceilNormal || undefined,
       ceilB1: opts.ceilB1 || undefined,
       ceilZones: opts.ceilZones || undefined,
-    } : { cleanTerrain: false, noScatterPillars: false, noShortWalls: false, noWallStubs: false, poolFreq: undefined, poolShare: undefined, ceilNormal: undefined, ceilB1: undefined, ceilZones: undefined };
+    } : { cleanTerrain: false, noScatterPillars: false, noShortWalls: false, noWallStubs: false, reuseWallSpace: false, poolFreq: undefined, poolShare: undefined, ceilNormal: undefined, ceilB1: undefined, ceilZones: undefined };
     this.cache = new Map();
     this.rooms = new Map();      // chunk → its room grid before the edges are cut, and its ceiling variation
     this.doors = new Map();      // doorway → where it sits along the edge and the passage cut on each side (null: the middle)

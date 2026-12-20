@@ -49,14 +49,14 @@ const windowBuffers = (N = W * W) => ({
   keep: new Uint8Array(N), fixedH: new Float32Array(N), shut: new Uint8Array(N), dW: new Int16Array(N), dU: new Int16Array(N),
   upSize: new Int32Array(N), tt: new Uint8Array(N), hh: new Float32Array(N), ff: new Uint8Array(N), wetA: new Uint8Array(N),
   pocket: new Uint8Array(N), stamp: new Int32Array(N), q: new Int32Array(N), seen: new Int32Array(N),
-  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N), boundCol: new Uint8Array(N),
+  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N), boundCol: new Uint8Array(N), freed: new Uint8Array(N),
   rrdir: new Int8Array(N).fill(-1), rrise: new Float32Array(N),
 });
 
 export class Regions {
   // clear(x, z): world tiles that must stay plain dry floor (see World.keepClear); a sealed room keeps 2 tiles off them
   // flavour 'b1': the basement's generator
-  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, noWallStubs, poolFreq, poolShare } (all default off so default v1 stays bit-identical)
+  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, noWallStubs, reuseWallSpace, poolFreq, poolShare } (all default off so default v1 stays bit-identical)
   constructor(seed, tension = () => 0, clear = () => false, flavour = '', opts = null) {
     this.seed = seed >>> 0;
     this.b1 = flavour === 'b1';
@@ -66,6 +66,8 @@ export class Regions {
     this.noScatterPillars = Boolean(opts?.noScatterPillars);
     this.noShortWalls = Boolean(opts?.noShortWalls);
     this.noWallStubs = Boolean(opts?.noWallStubs);
+    this.reuseWallSpace = Boolean(opts?.reuseWallSpace);
+    this.reused = new Set();   // "x,z" of the tiles a moved bank turned into water (diagnostics)
     this.poolFreq = typeof opts?.poolFreq === 'number' && Number.isFinite(opts.poolFreq)
       ? Math.max(0, Math.min(1, opts.poolFreq))
       : undefined;
@@ -471,10 +473,10 @@ export class Regions {
   *chunkSteps(cx, cz, B) {
     const clear = this.clear;
     const ox = cx * CHUNK - MARGIN, oz = cz * CHUNK - MARGIN, N = W * W;
-    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask', 'boundCol']) B[k].fill(0);
+    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask', 'boundCol', 'freed']) B[k].fill(0);
     B.hh.fill(0); B.fixedH.fill(NaN); B.upSize.fill(-1);
     B.rrdir.fill(-1); B.rrise.fill(0);
-    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol, rrdir, rrise } = B;
+    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol, freed, rrdir, rrise } = B;
     const regs = new Map();
     {   // region ids block by block
       const bx0 = Math.floor(ox / BLOCK), bz0 = Math.floor(oz / BLOCK), nb = Math.ceil((ox + W) / BLOCK) - bx0;
@@ -622,7 +624,10 @@ export class Regions {
       // and shoreline first; then place whole pillars and (unless noShortWalls) whole straight/L short walls with >= 2 m clearance.
       placeCleanStructures(this.seed, this.b1, this.noScatterPillars, this.noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
       // after the columns, so that clearing a stub does not free room for a new one
-      if (this.noWallStubs && !this.b1) removeWallStubs(tiles, baseWall, shut, stamp, B.q, at, inW);
+      if (this.noWallStubs && !this.b1) removeWallStubs(tiles, baseWall, shut, stamp, B.q, at, inW, freed);
+      if (this.reuseWallSpace && this.noWallStubs && !this.b1 && this.poolFreq !== 0 && this.poolShare !== 0) {
+        extendPools(regs, ids, tiles, water, up, keep, shut, freed, ox, oz, at, inW, this.reused);
+      }
       if (!this.b1) {
         // Post-structure cleanup: remove any isolated non-sealed puddles < 36 m² (< 16 m² for channels) clipped by walls/columns.
         vis.fill(0);
@@ -1001,12 +1006,48 @@ function sealedRing(S, x, z) {
 const segKey = (bx, bz, d) => (bx + 65536) * 524288 + (bz + 65536) * 4 + d;
 const tkey = (x, z) => (x + 1048576) * 2097152 + (z + 1048576);
 
+// reuseWallSpace (plan A): where a stub stood beside a plain pool, move that straight bank out by 1 m into the
+// freed floor. Banks are taken in world-aligned pieces of REUSE_SEG, so every chunk that shows part of a piece sees
+// the whole of it, and every choice reads the water as it was before any piece moved. REUSE_DRY rows of level dry
+// floor must remain behind a moved bank: no way gets narrower than that and no two pools meet.
+const REUSE_SEG = 5, REUSE_MIN = 4, REUSE_DRY = 3;
+function extendPools(regs, ids, tiles, water, up, keep, shut, freed, ox, oz, at, inW, log) {
+  const was = water.slice();
+  const dry = (x, z) => inW(x, z) && tiles[at(x, z)] === FLOOR && !was[at(x, z)] && !up[at(x, z)] && !shut[at(x, z)];
+  const moved = [];
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {   // from the pool towards the floor
+    const ax = dz ? 1 : 0, az = dx ? 1 : 0;                     // along the bank
+    const fits = (x, z) => {
+      if (!dry(x, z) || keep[at(x, z)] || !inW(x - dx, z - dz)) return false;
+      const i = at(x, z), j = at(x - dx, z - dz);
+      if (was[j] !== WATER || tiles[j] !== FLOOR || shut[j] || ids[j] !== ids[i] || regs.get(ids[i]).water !== 'pools') return false;
+      for (let k = 1; k <= REUSE_DRY; k++) if (!dry(x + dx * k, z + dz * k)) return false;
+      return true;
+    };
+    const clearEnd = (x, z) => { for (let k = 0; k <= REUSE_DRY; k++) if (!dry(x + dx * k, z + dz * k)) return false; return true; };
+    for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
+      const u = ax ? ox + x : oz + z;
+      // a run starts at a fitting tile that opens a piece or follows one that does not fit
+      if (!fits(x, z) || (mod(u, REUSE_SEG) && fits(x - ax, z - az))) continue;
+      let n = 1;
+      while (mod(u + n, REUSE_SEG) && fits(x + ax * n, z + az * n)) n++;
+      if (n < REUSE_MIN || !clearEnd(x - ax, z - az) || !clearEnd(x + ax * n, z + az * n)) continue;
+      const cells = Array.from({ length: n }, (_, k) => at(x + ax * k, z + az * k));
+      if (cells.some((i) => freed[i])) moved.push(...cells);
+    }
+  }
+  for (const i of moved) {
+    water[i] = WATER;
+    log?.add(`${ox + (i % W)},${oz + ((i / W) | 0)}`);
+  }
+}
+
 // Wall runs (8-connected) of STUB_TILES or fewer go: the leftovers of broken and opened boundaries. Sealed
 // rooms' rings stay, and so does what placeCleanStructures put down (it is not in baseWall). A run that
 // reaches the window's rim may go on outside it, so it stays; STUB_TILES is well under MARGIN, so every chunk
 // that shows part of a stub sees the whole of it and they all agree.
 const STUB_TILES = 8;
-function removeWallStubs(tiles, baseWall, shut, seen, q, at, inW) {
+function removeWallStubs(tiles, baseWall, shut, seen, q, at, inW, freed) {
   const stub = (i) => tiles[i] === WALL && baseWall[i] && !shut[i];
   seen.fill(0);
   for (let i0 = 0; i0 < W * W; i0++) {
@@ -1021,7 +1062,7 @@ function removeWallStubs(tiles, baseWall, shut, seen, q, at, inW) {
         if (!seen[j] && stub(j)) { seen[j] = 1; q[qn++] = j; }
       }
     }
-    if (!rim && qn <= STUB_TILES) for (let k = 0; k < qn; k++) tiles[q[k]] = FLOOR;
+    if (!rim && qn <= STUB_TILES) for (let k = 0; k < qn; k++) { tiles[q[k]] = FLOOR; freed[q[k]] = 1; }
   }
 }
 
