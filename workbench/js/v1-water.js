@@ -140,6 +140,9 @@ void main(){
   float T = exp(-absorb * path) * (1.0 - haze);
   float bodyA = (1.0 - F) * (1.0 - T);
   vec3 ambient = vLocalLight.rgb;
+  vec3 occSky = v1OuterSkyAmount(vW, vec3(0.0, 1.0, 0.0)) * vLocalLight.w * uSkyColor;
+  vec3 occBounce = v1SunBounceAmount(vW, vec3(0.0, 1.0, 0.0)) * uSunLightColor;
+  ambient += occSky + occBounce;
   vec3 bl = mix(vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), ambient, ambientTint);
   vec3 body = mix(bl, bl * vTint, tintWeight);
   if (deepStrength > 0.0) {
@@ -331,7 +334,6 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
     const skyBase = lin(curLight.skyHorizon).lerp(lin(curLight.skyTop), curWater.skyMix);
     const bounceMul = Math.max(0, Math.min(4, curLight.bounceGain ?? 1));
     const ambFloor = Math.max(0, curLight.ambientFloor ?? 0);
-    const skyMul = 0.34 * Math.max(0, curLight.skyStrength ?? 0);
 
     for (const [k, g] of grouped) {
       let p = planes.get(k);
@@ -362,20 +364,19 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
       for (let i = 0; i < n; i++) {
         const c = g.cells[i], x0 = c.x, z0 = c.z, x1 = x0 + 1, z1 = z0 + 1;
         const lampOn = Math.max(0, c.lampScale ?? 1) * bounceMul;
-        const effSky = c.cellSky !== null && c.cellSky !== undefined ? 0.34 * Math.max(0, c.cellSky) : skyMul;
+        const effSkyRaw = c.cellSky !== null && c.cellSky !== undefined ? Math.max(0, c.cellSky) : Math.max(0, curLight.skyStrength ?? 0);
         const effAmb = c.cellAmb !== null && c.cellAmb !== undefined ? Math.max(0, c.cellAmb) : ambFloor;
-        const outerMul = c.hasOuter ? effSky : 0;
-        const lightTerm = outerMul * 0.65 + lampOn * 0.34 + effAmb;
-        const abyssLit = Math.min(1, lampOn + (c.hasOuter ? effSky * 2 : 0) + effAmb * 10);
+        const lightTerm = lampOn * 0.34 + effAmb;
+        const abyssLit = Math.min(1, lampOn + effAmb * 10);
         const lr = c.abyss ? 0.02 * abyssLit : skyBase.x * lightTerm * c.luma;
         const lg = c.abyss ? 0.04 * abyssLit : skyBase.y * lightTerm * c.luma;
         const lb = c.abyss ? 0.07 * abyssLit : skyBase.z * lightTerm * c.luma;
         const ct = c.tint ? lin(c.tint) : baseTint;
         const cd = c.deepTint ? lin(c.deepTint) : baseDeep;
-        addVert(x0, z0, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
-        addVert(x0, z1, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
-        addVert(x1, z1, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
-        addVert(x1, z0, c.depth, lr, lg, lb, c.sun, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x0, z0, c.depth, lr, lg, lb, effSkyRaw, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x0, z1, c.depth, lr, lg, lb, effSkyRaw, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x1, z1, c.depth, lr, lg, lb, effSkyRaw, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
+        addVert(x1, z0, c.depth, lr, lg, lb, effSkyRaw, ct.x, ct.y, ct.z, cd.x, cd.y, cd.z);
       }
       for (let i = 0; i < n; i++) {
         const c = g.cells[i], x0 = c.x, z0 = c.z, x1 = x0 + 1, z1 = z0 + 1;
@@ -515,6 +516,7 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
         u.tint.value.copy(lin(waterP.tint));
         u.deepTint.value.copy(lin(waterP.deepTint));
         u.sunCol.value.copy(lin(lightP.sunColor)).multiplyScalar(lightP.sunStrength * 0.55);
+        if (v1Sun) u.sunToward.value.copy(v1Sun.dir).negate();
         u.rStyle.value = rStyleOf(waterP.rippleStyle);
         u.absorb.value = waterP.absorption;
         u.tintWeight.value = waterP.tintWeight;

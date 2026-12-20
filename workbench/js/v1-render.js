@@ -10,7 +10,7 @@ import { CAUSTIC_MEAN } from './kit/caustics.js';
 import { fillDefaults, checkPreset } from './params.js';
 import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
-import { createV1SunSystem } from './v1-sun.js';
+import { createV1SunSystem, validateClerestoryOpening } from './v1-sun.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
 import { CHUNK, FLOOR, SHALLOW, DEEP, RAMP, WALL, FORM_CYL, LEVEL_H } from '/v1js/tiles.js';
@@ -28,6 +28,7 @@ import { tensionTarget } from '/v1js/atmosphere.js';
 import { MEGA_FOG } from '/v1js/mega.js';
 import { PATCH, patchOf } from '/v1js/levelmap.js';
 import { resolveRegionLook, scopeOfChunk, sanitizeOverrides, validateCeilOverrides } from '/v1js/region-looks.js';
+import { buildDefaultSnapshotPayload, resolveStartupSnapshot } from '/v1js/default-snapshot.js';
 
 const DEFAULT_SEED = 28;
 const STREAM_RADIUS = 4;
@@ -58,7 +59,7 @@ function parseSeed(raw) {
   return n;
 }
 
-// Resolve workbench linear finishes for v1 surface classes (honoring per-region overrides).
+// Resolve workbench linear finishes for v1 surface classes (honoring per-region overrides & optional split wall/floor/pool finishes).
 function resolveV1Finishes(matP, regionLook = null) {
   const base = (rgb, tileSize = matP.tileSize, groutWidth = matP.groutWidth, groutColor = matP.groutColor, tileVar = 0.16) => ({
     colour: linRGB(rgb),
@@ -67,16 +68,36 @@ function resolveV1Finishes(matP, regionLook = null) {
     groutColour: linRGB(groutColor),
     tileVar,
   });
-  const floorRgb = regionLook ? regionLook.floorColor : matP.floor;
-  const wallRgb = regionLook ? regionLook.wallColor : matP.wall;
+  const fins = matP.finishes || {};
+  const splitWall = fins.v1Wall || null;
+  const splitFloor = fins.v1Floor || null;
+  const splitPool = fins.v1Pool || null;
+  const floorRgb = regionLook ? regionLook.floorColor : (splitFloor ? splitFloor.colour : matP.floor);
+  const wallRgb = regionLook ? regionLook.wallColor : (splitWall ? splitWall.colour : matP.wall);
   const ceilRgb = regionLook ? regionLook.ceilColor : matP.ceiling;
-  const floorFinish = base(floorRgb, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14);
+  const poolRgb = splitPool ? splitPool.colour : floorRgb;
+  const floorFinish = base(
+    floorRgb,
+    splitFloor?.tileSize ?? matP.tileSize,
+    splitFloor?.groutWidth ?? matP.groutWidth,
+    splitFloor?.groutColour ?? matP.groutColor,
+    splitFloor?.tileVariation ?? 0.14,
+  );
+  const wallFinish = base(
+    wallRgb,
+    splitWall?.tileSize ?? matP.tileSize,
+    splitWall?.groutWidth ?? matP.groutWidth,
+    splitWall?.groutColour ?? matP.groutColor,
+    splitWall?.tileVariation ?? 0.16,
+  );
+  const poolFinish = splitPool
+    ? base(poolRgb, splitPool.tileSize, splitPool.groutWidth, splitPool.groutColour, splitPool.tileVariation ?? 0.2)
+    : floorFinish;
   return {
     [SURF_FLOOR]: floorFinish,
-    [SURF_WALL]: base(wallRgb, matP.tileSize, matP.groutWidth, matP.groutColor, 0.16),
+    [SURF_WALL]: wallFinish,
     [SURF_CEIL]: base(ceilRgb, Math.max(0.45, matP.tileSize * 2), matP.groutWidth * 0.8, matP.groutColor, 0.08),
-    // Pool bottom & underwater pool walls keep floor tile finish and follow shared arch base color (never water tint).
-    [SURF_POOL]: floorFinish,
+    [SURF_POOL]: poolFinish,
   };
 }
 
@@ -344,18 +365,21 @@ attribute float wetDepth;
 varying vec3 vInd;
 varying float vSkyScale;
 varying float vWetD;
-varying vec3 vWpos;`)
+varying vec3 vWpos;
+varying vec3 vWNorm;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vInd = aInd;
 vSkyScale = aSkyScale;
 vWetD = wetDepth;
-vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vWNorm = normalize(mat3(modelMatrix) * objectNormal);`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vInd;
 varying float vSkyScale;
 varying float vWetD;
 varying vec3 vWpos;
+varying vec3 vWNorm;
 uniform float uV1CausTime, uV1CausAmt, uV1CausScale, uV1CausSpeed, uV1CausFade, uV1CausMean;
 vec2 v1cHash2(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
 float v1cLayer(vec2 x, float ph) {
@@ -367,9 +391,17 @@ float v1cLayer(vec2 x, float ph) {
   float v = 1.0 - smoothstep(0.0, 0.18, sqrt(d2) - sqrt(d1)); return v * v * v;
 }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
-vec3 indLit = diffuseColor.rgb * (vInd + outerSky);
-float litGate = clamp(max(vInd.r, max(vInd.g, vInd.b)) * 3.0 + ${v1Sun ? 'v1OuterSkyAmount(vWpos) * vSkyScale * 4.0 + v1SunMask(vWpos) * step(0.001, uSunStrength)' : '0.0'}, 0.0, 1.0);
+// Continuous damp waterline transition on wet vertical walls only (dry walls have vWetD <= -90).
+if (abs(vWNorm.y) < 0.45 && vWetD > -0.18 && vWetD < 0.08) {
+  float damp = smoothstep(-0.16, 0.01, vWetD) * (1.0 - smoothstep(0.02, 0.08, vWetD));
+  float sheen = exp(-pow((vWetD - 0.005) / 0.016, 2.0));
+  diffuseColor.rgb *= mix(1.0, 0.78, damp);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.15 + vec3(0.03, 0.05, 0.06), sheen * 0.45);
+}
+vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos, vWNorm) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
+vec3 sunBounce = ${v1Sun ? 'v1SunBounceAmount(vWpos, vWNorm) * uSunLightColor' : 'vec3(0.0)'};
+vec3 indLit = diffuseColor.rgb * (vInd + outerSky + sunBounce);
+float litGate = clamp(max(vInd.r, max(vInd.g, vInd.b)) * 3.0 + ${v1Sun ? 'v1OuterSkyAmount(vWpos, vWNorm) * vSkyScale * 4.0 + v1SunBounceAmount(vWpos, vWNorm) * 4.0 + v1SunMask(vWpos) * step(0.001, uSunStrength)' : '0.0'}, 0.0, 1.0);
 if (vWetD > -0.35 && uV1CausAmt > 0.001 && litGate > 0.001) {
   float tt = uV1CausTime * uV1CausSpeed;
   vec2 q = vWpos.xz / max(uV1CausScale, 0.15);
@@ -385,7 +417,7 @@ reflectedLight.indirectDiffuse += indLit;`);
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
     patchGrout(sh, matP.bump);
   };
-  tile.customProgramCacheKey = () => `v1r-tile|bump:${matP.bump.toFixed(2)}|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}`;
+  tile.customProgramCacheKey = () => `v1r-tile|bump:${matP.bump.toFixed(2)}|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}|wl:1`;
   return tile;
 }
 
@@ -398,23 +430,27 @@ attribute vec3 aInd;
 attribute float aSkyScale;
 varying vec3 vInd;
 varying float vSkyScale;
-varying vec3 vWpos;`)
+varying vec3 vWpos;
+varying vec3 vWNorm;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vInd = aInd;
 vSkyScale = aSkyScale;
-vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vWNorm = normalize(mat3(modelMatrix) * objectNormal);`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vInd;
 varying float vSkyScale;
-varying vec3 vWpos;`)
+varying vec3 vWpos;
+varying vec3 vWNorm;`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
-reflectedLight.indirectDiffuse += diffuseColor.rgb * (vInd + outerSky);`);
+vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos, vWNorm) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
+vec3 sunBounce = ${v1Sun ? 'v1SunBounceAmount(vWpos, vWNorm) * uSunLightColor' : 'vec3(0.0)'};
+reflectedLight.indirectDiffuse += diffuseColor.rgb * (vInd + outerSky + sunBounce);`);
     if (v1Sun) v1Sun.patchTileShader(sh, THREE.ShaderChunk.lights_fragment_begin);
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
   };
-  mat.customProgramCacheKey = () => `v1r-prop|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `v1r-prop|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}|occ:1`;
   return mat;
 }
 
@@ -464,6 +500,8 @@ class V1RenderChunkManager {
     this.playerLv = 0;
     this.toys = {};
     this.floodCache = new Map();
+    this.lampSkip = null;
+    this.pureGeoMode = false;
   }
 
   applyComponentVisibility() {
@@ -554,7 +592,13 @@ class V1RenderChunkManager {
 
   start(cx, cz, keepCeil, replace) {
     const L = this.world.layout(cx, cz);
-    const ctx = { ...this.ctxFn(cx, cz, L), rich: true, sunExternal: true, hideLampFaces: this.getRegionLook(L).lampGain === 0 };
+    const ctx = {
+      ...this.ctxFn(cx, cz, L),
+      rich: true,
+      sunExternal: true,
+      hideLampFaces: this.getRegionLook(L).lampGain === 0,
+      lampSkip: this.lampSkip || undefined,
+    };
     if (keepCeil !== undefined) ctx.ceil = keepCeil;
     this.job = { cx, cz, L, ctx, replace, steps: buildChunkSteps(this.world, L, ctx) };
   }
@@ -598,6 +642,17 @@ class V1RenderChunkManager {
       signMesh.visible = visState.signs !== false;
       group.add(signMesh);
     }
+    let guideSignMesh = null;
+    if (geo.guideSigns) {
+      // Guide signs are decoupled from ceiling lamp emissives & wall decal visibility toggle;
+      // they follow ambient/local lighting and fog, and stay dark when all light sources are off.
+      adaptSignGeometry(geo.guideSigns, L, curLight, regionLook);
+      guideSignMesh = new THREE.Mesh(geo.guideSigns, this.mats.sign);
+      guideSignMesh.visible = true;
+      group.add(guideSignMesh);
+    }
+    let lampFaces = 0;
+    if (geo.lamps && geo.lamps.index) lampFaces = geo.lamps.index.count / 6;
     if (geo.abyss) group.add(new THREE.Mesh(geo.abyss, this.mats.abyss));
     if (geo.water) {
       adaptWetOverlayGeometry(geo.water, L, curLight, regionLook);
@@ -649,7 +704,7 @@ class V1RenderChunkManager {
     }
 
     this.loaded.set(k, {
-      cx, cz, group, layout: L, ceil: ctx.ceil, toys, signMesh, lampAnchors,
+      cx, cz, group, layout: L, ceil: ctx.ceil, toys, signMesh, guideSignMesh, lampAnchors, lampFaces,
       guideZone: ctx.guide && geo.guide ? ctx.guide.zone : null, guideKey: guideKey(ctx.guide),
     });
   }
@@ -862,12 +917,12 @@ export async function bootV1Render(q, wb, fail) {
   try {
     const seed = parseSeed(q.get('v1render'));
     const SHOT = q.has('shot');
-    const ids = {
-      light: q.get('light') || 'light-test-sky',
-      water: q.get('water') || 'deep-demo',
-      material: q.get('material') || 'tilevar-demo',
-      finish: q.get('finish') || 'neutral',
-      feel: q.get('feel') || 'mid',
+    const fallbackIds = {
+      light: 'light-test-sky',
+      water: 'deep-demo',
+      material: 'tilevar-demo',
+      finish: 'neutral',
+      feel: 'mid',
     };
     const loadPreset = async (kind, id) => {
       const raw = await getJSON(`/looks/${kind}/${encodeURIComponent(id)}.json`);
@@ -875,8 +930,29 @@ export async function bootV1Render(q, wb, fail) {
       if (bad.length) throw new Error(`${kind} preset "${id}": ${bad.slice(0, 3).join('; ')}`);
       return fillDefaults(kind, raw);
     };
-    const look = {};
-    for (const kind of Object.keys(ids)) look[kind] = await loadPreset(kind, ids[kind]);
+    let savedSnapshot = null;
+    let snapshotWarning = null;
+    try {
+      const snapResp = await fetch('/looks-api/default-snapshot');
+      if (snapResp.ok) {
+        const snapData = await snapResp.json();
+        if (snapData && snapData.exists && snapData.snapshot) savedSnapshot = snapData.snapshot;
+      } else {
+        snapshotWarning = `Default snapshot load failed (HTTP ${snapResp.status}): ${await snapResp.text()}`;
+        console.warn(snapshotWarning);
+      }
+    } catch (err) {
+      snapshotWarning = `Default snapshot unreadable: ${err.message || err}`;
+      console.warn(snapshotWarning);
+    }
+    const startup = await resolveStartupSnapshot({
+      snapshot: savedSnapshot,
+      urlParams: q,
+      fallbackIds,
+      loadPreset,
+      fillPreset: fillDefaults,
+    });
+    const { ids, look } = startup;
 
     const size = SHOT ? { x: 1280, y: 720 } : { x: innerWidth, y: innerHeight };
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
@@ -898,9 +974,7 @@ export async function bootV1Render(q, wb, fail) {
     const fog = createRoomFog({ color: [0, 0, 0], near: 12, far: 54, strength: 1, mode: 'radial' });
     scene.background = new THREE.Color(0x000000);
 
-    // Default ambientFloor to 0 in v1render so turning lampGain to 0 inside sealed rooms goes pitch black
-    // (original light-test-sky.json stays untouched for other workbench scenes).
-    if (!q.has('ambientFloor')) look.light.ambientFloor = 0;
+    // Ambient floor is resolved cleanly via resolveStartupSnapshot (keeps saved values and explicit zeros).
 
     // Workbench lighting: unified shadowed sun + localized sky bounce (v1-sun.js) + dynamic pool of local indoor PointLights.
     // Global HemisphereLight stays at 0 so skylight never leaks through walls into sealed rooms.
@@ -918,11 +992,13 @@ export async function bootV1Render(q, wb, fail) {
     const causticTime = { value: 0 };
     const rippleTex = makeRippleTexture();
     const glowTex = makeGlowTexture();
-    let regionOverrides = {};
-    try {
-      const ovResp = await fetch('/looks-api/region-overrides');
-      if (ovResp.ok) regionOverrides = sanitizeOverrides(await ovResp.json());
-    } catch { regionOverrides = {}; }
+    let regionOverrides = startup.regionOverrides;
+    if (!startup.fromSnapshot) {
+      try {
+        const ovResp = await fetch('/looks-api/region-overrides');
+        if (ovResp.ok) regionOverrides = sanitizeOverrides(await ovResp.json());
+      } catch { regionOverrides = {}; }
+    }
     const landmarks = await loadLandmarks(getJSON, loadPreset, look.material);
     const regionBase = () => ({ ...look, landmarkColours: landmarks.colours });
     const getRegionLook = (L) => resolveRegionLook(regionOverrides, L, regionBase());
@@ -939,19 +1015,10 @@ export async function bootV1Render(q, wb, fail) {
     };
 
     // World generation options (applied on reload with same seed) and live component visibility toggles.
-    const genState = {
-      shortWalls: false,    // default off per DECISIONS.md 2026-12-20
-      poolFreqPct: 60,      // default trial 60% (original v1 was 45%)
-      poolSharePct: 65,     // target share of usable open ground inside pool regions
-    };
-    const visState = {
-      floaters: true,
-      signs: true,
-    };
-    const wetState = {
-      distort: true,
-      paused: false,
-    };
+    const genState = { ...startup.genState };
+    const appliedGenState = { ...startup.genState };
+    const visState = { ...startup.visState };
+    const wetState = { ...startup.wetState };
     const makeWorldOpts = () => {
       const ov = regionOverrides || {};
       const hasCeilKey = (sc) => ov[sc] && (ov[sc].ceilMin !== undefined || ov[sc].ceilMax !== undefined || ov[sc].ceilStepFreq !== undefined);
@@ -981,6 +1048,7 @@ export async function bootV1Render(q, wb, fail) {
     // and independent pool frequency/share (default v1 untouched).
     let world = new World(seed, makeWorldOpts());
     const player = new Player();
+    player.walkSpeedOverride = look.feel.walkSpeed;
     const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog, v1Sun);
     const finish = createFinish(renderer);
     const wet = new WetScreen();
@@ -1163,6 +1231,7 @@ export async function bootV1Render(q, wb, fail) {
       if (nextGen.shortWalls !== undefined) genState.shortWalls = Boolean(nextGen.shortWalls);
       if (nextGen.poolFreqPct !== undefined) genState.poolFreqPct = clamp(Number(nextGen.poolFreqPct), 0, 100);
       if (nextGen.poolSharePct !== undefined) genState.poolSharePct = clamp(Number(nextGen.poolSharePct), 0, 90);
+      Object.assign(appliedGenState, genState);
       world = new World(seed, makeWorldOpts());
       world.tension = state.T;
       guideCache.key = '';
@@ -1363,6 +1432,7 @@ export async function bootV1Render(q, wb, fail) {
 
     if (!SHOT) {
       hud = createV1HUD(seed, jumpEntries, jumpTo);
+      if (snapshotWarning) hud.toast(snapshotWarning);
       addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
         const match = jumpEntries.find((t) => t.key === e.key);
@@ -1499,6 +1569,7 @@ export async function bootV1Render(q, wb, fail) {
     function apply(kinds) {
       const t0 = performance.now();
       setTone(look.light);
+      if (kinds.has('feel')) player.walkSpeedOverride = look.feel.walkSpeed;
       hemi.intensity = 0;
       v1Sun.applyPreset(look.light);
       if (kinds.has('material') || kinds.has('light')) {
@@ -1534,6 +1605,9 @@ export async function bootV1Render(q, wb, fail) {
     }
 
     let simTime = 0;
+    let waterHidden = false;
+    let reflEnabled = true;
+    const pureGeoMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
     function frame(dt) {
       if (dt > 0 && !wetState.paused) {
         state.elapsed += dt;
@@ -1553,8 +1627,9 @@ export async function bootV1Render(q, wb, fail) {
       v1Sun.sync(chunks.loaded.values(), lv, player.x, player.y, player.z);
       causticTime.value = simTime;
       waterSys.setTime(simTime);
+      waterSys.group.visible = !waterHidden;
       guideGroup.visible = false;
-      waterSys.renderReflections(camera);
+      if (!waterHidden) waterSys.renderReflections(camera);
       guideGroup.visible = true;
       renderer.render(scene, camera);
       finish.render(look.finish, 'full');
@@ -1573,10 +1648,65 @@ export async function bootV1Render(q, wb, fail) {
       genState,
       visState,
       wetState,
+      appliedGenState,
+      fromSnapshot: startup.fromSnapshot,
+      snapshotWarning,
       jumpTo,
       applyReload,
       getLastReloadReport: () => lastReloadReport,
       measurePools: measureLoadedPoolStats,
+      saveDefaultSnapshot: async () => {
+        const payload = buildDefaultSnapshotPayload({
+          ids,
+          look,
+          regionOverrides,
+          genState: appliedGenState,
+          visState,
+          wetState,
+        });
+        const r = await fetch('/looks-api/default-snapshot', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
+        return r.json();
+      },
+      setBounceEnabled: (on) => { v1Sun.setBounceEnabled(on); frame(0); },
+      setSunDir: (dir) => { v1Sun.setSunDir(dir); frame(0); },
+      setExtraWindows: (list) => { v1Sun.setExtraWindows(list); frame(0); },
+      setExtraSkies: (list) => { v1Sun.setExtraSkies(list); frame(0); },
+      setDoorBlocked: (wx, wz, lv, blocked) => { v1Sun.setDoorBlocked(wx, wz, lv, blocked); frame(0); },
+      clearDoorOverrides: () => { v1Sun.clearDoorOverrides(); frame(0); },
+      sampleFieldAt: (wx, wz) => v1Sun.sampleFieldAt(wx, wz),
+      validateClerestory: (spec) => validateClerestoryOpening(world, { ...spec, sunDir: v1Sun.dir }),
+      setSunlitLampSkip: (fn) => { chunks.lampSkip = fn || null; chunks.rebuildAllStatic(); chunks.flush(player.x, player.z, STREAM_RADIUS); frame(0); },
+      setWaterHidden: (on) => { waterHidden = Boolean(on); frame(0); },
+      setReflectionEnabled: (on) => {
+        reflEnabled = Boolean(on);
+        waterSys.update({ ...look.water, reflection: reflEnabled ? look.water.reflection : 0 }, look.light);
+        frame(0);
+      },
+      setPureGeoMode: (on) => {
+        chunks.pureGeoMode = Boolean(on);
+        for (const c of chunks.loaded.values()) {
+          for (const m of c.group.children) {
+            if (m.userData.origMat) {
+              if (!on) { m.material = m.userData.origMat; delete m.userData.origMat; }
+            } else if (on && m.material === mats.static) {
+              m.userData.origMat = m.material;
+              m.material = pureGeoMat;
+            }
+          }
+        }
+        frame(0);
+      },
+      measureSceneStats: () => {
+        let lampFaces = 0;
+        for (const c of chunks.loaded.values()) if (c.group.visible) lampFaces += c.lampFaces || 0;
+        const activePointLights = pointLights.filter((pl) => pl.intensity > 0.001).length;
+        return { lampFaces, activePointLights, visibleChunks: [...chunks.loaded.values()].filter((c) => c.group.visible).length };
+      },
       setComponentVisible: (kind, on) => {
         if (kind === 'floaters' || kind === 'signs') {
           visState[kind] = Boolean(on);
@@ -1618,6 +1748,15 @@ export async function bootV1Render(q, wb, fail) {
       },
       status: () => ({
         seed,
+        fromSnapshot: startup.fromSnapshot,
+        snapshotWarning,
+        ids: { ...ids },
+        ambientFloor: look.light.ambientFloor,
+        walkSpeed: player.walkSpeedOverride,
+        genState: { ...appliedGenState },
+        visState: { ...visState },
+        wetDistort: wetState.distort,
+        regionOverrides: JSON.parse(JSON.stringify(regionOverrides)),
         pos: [Number(player.x.toFixed(2)), Number(player.y.toFixed(2)), Number(player.z.toFixed(2))],
         floorH: Number(player.floorH.toFixed(2)),
         inWater: player.inWater,
@@ -1710,6 +1849,7 @@ export async function bootV1Render(q, wb, fail) {
         if (wbp) {
           const { createWorldPanel } = await import('./region-panel.js');
           const panel = createWorldPanel(wbp);
+          panel.mountDefaultAction(() => api.saveDefaultSnapshot());
           panel.mountRegions({
             overrides: regionOverrides,
             getBaseLook: regionBase,

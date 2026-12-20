@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PARAMS, checkPreset } from './js/params.js';
 import { sanitizeOverrides } from '../js/region-looks.js';
+import { validateDefaultSnapshot } from '../js/default-snapshot.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -24,7 +25,10 @@ const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (url === '/presets.json') { // the preset ids of each kind, read from looks/<kind>/*.json (the panel switch lists them)
     const out = {};
-    for (const kind of fs.readdirSync(path.join(here, 'looks'))) out[kind] = fs.readdirSync(path.join(here, 'looks', kind)).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).sort();
+    for (const entry of fs.readdirSync(path.join(here, 'looks'), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      out[entry.name] = fs.readdirSync(path.join(here, 'looks', entry.name)).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).sort();
+    }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(out));
     return;
@@ -84,6 +88,39 @@ function looksApi(op, req, res) {
   const { host, origin } = req.headers;
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(host) || (origin !== undefined && origin !== `http://${host}`)) return reply(403, `the preset manager only answers the viewer opened at http://127.0.0.1:${port}`);
   const q = new URL(req.url, 'http://x').searchParams, kind = q.get('kind') || '', id = q.get('id') || '';
+  if (op === 'default-snapshot') {
+    const file = path.join(here, 'looks', 'default-snapshot.json');
+    if (req.method === 'GET') {
+      if (!fs.existsSync(file)) return reply(200, { exists: false, snapshot: null });
+      let raw;
+      try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); }
+      catch (err) { return reply(500, `default-snapshot.json is not valid JSON: ${err.message || err}`); }
+      const checked = validateDefaultSnapshot(raw, checkPreset);
+      if (!checked.ok) return reply(500, `default-snapshot.json invalid: ${checked.errors.slice(0, 5).join('; ')}`);
+      return reply(200, { exists: true, snapshot: checked.snapshot });
+    }
+    if (req.method !== 'POST') return reply(405, 'GET or POST only');
+    let body = '', size = 0;
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { size += chunk.length; if (size > 262144) { reply(413, 'too large'); req.destroy(); } else body += chunk; });
+    req.on('end', () => {
+      if (res.headersSent) return;
+      let raw;
+      try { raw = JSON.parse(body); } catch { return reply(400, 'body is not JSON'); }
+      const checked = validateDefaultSnapshot(raw, checkPreset);
+      if (!checked.ok) return reply(400, `invalid default snapshot: ${checked.errors.slice(0, 5).join('; ')}`);
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        fs.writeFileSync(tmp, JSON.stringify(checked.snapshot, null, 2) + '\n');
+        fs.renameSync(tmp, file);
+      } catch (err) {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+        return reply(500, String(err.message || err));
+      }
+      return reply(200, { exists: true, file: 'workbench/looks/default-snapshot.json', snapshot: checked.snapshot });
+    });
+    return;
+  }
   if (op === 'region-overrides') {
     const file = path.join(here, 'looks', 'region-overrides.json');
     if (req.method === 'GET') {

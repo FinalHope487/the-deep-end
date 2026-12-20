@@ -17,7 +17,7 @@ export const deepFrac = (d) => Math.min(1, Math.max(0, (d - 0.4) / 1.0));
 export const waterMul = (depth) => WATER_SHALLOW_MUL + (WATER_DEEP_MUL - WATER_SHALLOW_MUL) * deepFrac(depth);
 
 export class Player {
-  constructor() { this.reset(); }
+  constructor() { this.walkSpeedOverride = null; this.reset(); }
 
   reset(x = SPAWN.x, z = SPAWN.z, yaw = 0, h = 0) {
     this.x = x; this.z = z; this.yaw = yaw; this.pitch = 0;
@@ -70,7 +70,8 @@ export class Player {
     if (len > 1) { mx /= len; mz /= len; }
     this.moving = len > 0.05;
     this.running = this.moving && move.run;
-    const speed = (this.running ? RUN_SPEED : WALK_SPEED) * (this.inWater ? waterMul(this.waterDepth) : 1);   // chest-deep water is slow going
+    const baseWalk = typeof this.walkSpeedOverride === 'number' && Number.isFinite(this.walkSpeedOverride) ? this.walkSpeedOverride : WALK_SPEED;
+    const speed = (this.running ? RUN_SPEED : baseWalk) * (this.inWater ? waterMul(this.waterDepth) : 1);   // chest-deep water is slow going
     this.speed = speed;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     // forward = (-sin, -cos), right = (cos, -sin)

@@ -247,7 +247,7 @@ export function* buildChunkSteps(world, L, opts) {
   const WB = L.baseY || 0;   // B1 / 2F chunks stand on a floor lifted by this much
   const ceil = opts.ceil + WB;
   const rich = Boolean(opts.rich);
-  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), signs = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
+  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), signs = new GeoBuf(), guides = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
   const up = L.up;
   const lit = !!L.poolLit;   // a room lit only by its pool lamps: no ceiling lamps, a dark ceiling, bright white water
   const inside = (x, z) => x >= 0 && z >= 0 && x < 16 && z < 16;
@@ -1203,6 +1203,7 @@ export function* buildChunkSteps(world, L, opts) {
   const isRound = (l) => { const f = l.full || l; return (l.round ?? round) && (Math.max(f.w, f.d) <= 2 || L.kind === 'mega'); };
   const lampQuad = (l, y, col) => {
     if (opts.hideLampFaces) return; // Leave the ceiling visible. Window panes share this buffer.
+    if (opts.lampSkip && opts.lampSkip(l, L)) return;
     if (isRound(l)) {   // a disc is drawn whole by the chunk its centre is in, even when the lamp crosses a chunk edge
       const f = l.full || l, cx = f.x + f.w / 2, cz = f.z + f.d / 2;
       if (cx >= 0 && cz >= 0 && cx < 16 && cz < 16) lamps.disc(ox + cx, oz + cz, Math.min(f.w, f.d) / 2, y, WHITE_UV, col);
@@ -1263,10 +1264,10 @@ export function* buildChunkSteps(world, L, opts) {
     // Keep random signs and graffiti flush with the wall (2 mm + polygonOffset) in their own fog-matched mesh.
     signQuad(signs, s, odd ? s.weird : s.cell, false, 0.002);
   }
-  for (const g of guideSigns) signQuad(lamps, g, g.cell, g.mirror, 0.015);
+  for (const g of guideSigns) signQuad(guides, g, g.cell, g.mirror, 0.015);
 
   return {
-    static: st.geometry(), lamps: lamps.geometry(), signs: signs.geometry(), water: water.geometry(), sun: sun.geometry(), abyss: ab.geometry(),
+    static: st.geometry(), lamps: lamps.geometry(), signs: signs.geometry(), guideSigns: guides.geometry(), water: water.geometry(), sun: sun.geometry(), abyss: ab.geometry(),
     floaters: L.floaters, guide: guideSigns.length > 0, poolLamps,
   };
 }

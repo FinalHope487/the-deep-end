@@ -77,6 +77,28 @@ export function createWorldPanel(root) {
   return {
     mountRegions(options) { region = mountRegionPanel(regions, options); },
     mountWorld(options) { mountWorldGenPanel(world, options); },
+    mountDefaultAction(onSetDefault) {
+      const bar = el('div', { style: 'padding:8px 16px 0;display:flex;gap:8px;align-items:center' });
+      const btn = el('button', { type: 'button', className: 'save', textContent: 'Set as default', style: 'flex:1' });
+      const note = el('span', { className: 'msg', style: 'font-size:12px;color:#95e4df' });
+      btn.onclick = async () => {
+        if (!confirm('Save current effective presets, region overrides, applied layout settings, visibility, and lens refraction as the workbench startup default?\n\nExcluded: seed, position, progress, pause, and diagnostics.')) return;
+        btn.disabled = true;
+        try {
+          await onSetDefault();
+          note.style.color = '#95e4df';
+          note.textContent = 'Default saved.';
+        } catch (e) {
+          note.style.color = '#ff9c8a';
+          note.textContent = `Default failed: ${e.message || e}`;
+        } finally {
+          btn.disabled = false;
+        }
+      };
+      bar.append(btn);
+      const header = root.querySelector('header');
+      header?.after(bar, note);
+    },
   };
 }
 

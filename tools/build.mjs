@@ -15,6 +15,7 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, mkdtempSync, realpathSync, statSync, lstatSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve, relative, isAbsolute, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
@@ -24,7 +25,7 @@ function fail(msg) {
 }
 
 function usage(msg) {
-  console.error(`build: ${msg}\nusage: node tools/build.mjs [--root DIR] [--out DIR] [--entry js/<path>.js] [--html <path>.html]`);
+  console.error(`build: ${msg}\nusage: node tools/build.mjs [--root DIR] [--out DIR] [--entry js/<path>.js] [--html <path>.html] [--default-snapshot <path>.json]`);
   process.exit(2);
 }
 
@@ -32,7 +33,7 @@ function usage(msg) {
 const flags = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {
   const flag = process.argv[i], value = process.argv[i + 1];
-  if (!['--root', '--out', '--entry', '--html'].includes(flag)) usage(`unknown argument ${flag}`);
+  if (!['--root', '--out', '--entry', '--html', '--default-snapshot'].includes(flag)) usage(`unknown argument ${flag}`);
   if (flags.has(flag)) usage(`${flag} was given twice`);
   if (value === undefined || value.startsWith('--')) usage(`${flag} needs a value`);
   flags.set(flag, value);
@@ -43,6 +44,7 @@ const DIST = resolve(flags.get('--out') ?? join(ROOT, 'dist'));
 const V3_MODE = flags.has('--entry') || flags.has('--html');
 const ENTRY = flags.get('--entry') ?? 'js/main.js';
 const HTML_REL = flags.get('--html') ?? 'index.html';
+const SNAP_ARG = flags.get('--default-snapshot') ?? null;
 
 const inside = (a, b) => { const r = relative(b, a); return r === '' || (r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r)); };
 // a path flag is a POSIX path made of plain segments; it never leaves its base folder
@@ -172,7 +174,28 @@ try {
 } finally {
   rmSync(checkDir, { recursive: true, force: true });
 }
-const out = html.replace(TAG, () => '<script type="module">\n' + script + '\n</script>');
+let embeddedSnapshotTag = '';
+if (SNAP_ARG !== null) {
+  const snapFile = resolve(SNAP_ARG);
+  if (!existsSync(snapFile) || !statSync(snapFile).isFile()) fail(`--default-snapshot file not found: ${SNAP_ARG}`);
+  let rawSnap;
+  try { rawSnap = JSON.parse(readFileSync(snapFile, 'utf8')); }
+  catch (e) { fail(`--default-snapshot is not valid JSON: ${e.message || e}`); }
+  const validatorPath = join(ROOT, 'js', 'default-snapshot.js');
+  if (!existsSync(validatorPath)) fail('--default-snapshot requires js/default-snapshot.js');
+  const { validateDefaultSnapshot } = await import(pathToFileURL(validatorPath).href);
+  let checkPresetFn = null;
+  const paramsPath = join(ROOT, 'workbench', 'js', 'params.js');
+  if (existsSync(paramsPath)) {
+    const { checkPreset } = await import(pathToFileURL(paramsPath).href);
+    checkPresetFn = checkPreset;
+  }
+  const checked = validateDefaultSnapshot(rawSnap, checkPresetFn);
+  if (!checked.ok) fail(`--default-snapshot invalid: ${checked.errors.slice(0, 5).join('; ')}`);
+  const safeJson = JSON.stringify(checked.snapshot).replaceAll('</script', '<\\/script').replaceAll('<script', '<\\u0073cript');
+  embeddedSnapshotTag = `<script>window.__DEEPEND_DEFAULT_SNAPSHOT__ = ${safeJson};</script>\n`;
+}
+const out = html.replace(TAG, () => embeddedSnapshotTag + '<script type="module">\n' + script + '\n</script>');
 // The build owns these three entries of the output folder. Remove them first: removing a link, a hard link or a
 // folder holding links deletes the entry itself and never follows it, so no stale entry can redirect a write.
 mkdirSync(DIST, { recursive: true });

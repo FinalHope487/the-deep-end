@@ -21,6 +21,8 @@ import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS, GUIDE_REFRESH_SEC } 
 import { World2, primaryHall } from './gen2.js';
 import { CellManager2 } from './cells2.js';
 import { S2Planner, s2TileAt, s2TilesNear, s2ReadyDistance } from './gen2-s2-client.js';
+import { parseEmbeddedSnapshot, snapshotToWorldOpts, SNAPSHOT_KINDS } from './default-snapshot.js';
+import { resolveRegionLook } from './region-looks.js';
 
 const PARAMS = new URLSearchParams(location.search);
 const TEST_MODE = PARAMS.has('test');
@@ -52,6 +54,15 @@ function bootFail(msg) {
   b.textContent = msg;
   b.disabled = true;
 }
+
+const EMBEDDED_SNAP = parseEmbeddedSnapshot(window.__DEEPEND_DEFAULT_SNAPSHOT__);
+if (EMBEDDED_SNAP.present && !EMBEDDED_SNAP.ok) {
+  const snapErr = `預設快照格式錯誤：${EMBEDDED_SNAP.errors.slice(0, 4).join('; ')}`;
+  console.error(snapErr);
+  bootFail(snapErr);
+  throw new Error(snapErr);
+}
+const ACTIVE_SNAPSHOT = EMBEDDED_SNAP.ok ? EMBEDDED_SNAP.snapshot : null;
 
 let renderer;
 try {
@@ -124,9 +135,11 @@ const game = {
   runs: 0, redraw: 0, wayKey: '', fogK: 1, megaK: 0,
 };
 const player = new Player();
+if (ACTIVE_SNAPSHOT) player.walkSpeedOverride = ACTIVE_SNAPSHOT.presets.feel.values.walkSpeed;
 const atmos = new Atmosphere(scene, mats);
 const quality = new Quality(settings.quality, touchMode);
 const chunks = GEN === 2 ? new CellManager2(scene, mats) : new ChunkManager(scene, mats, chunkContext);
+if (ACTIVE_SNAPSHOT && GEN === 1) chunks.visState = { ...ACTIVE_SNAPSHOT.vis };
 const items = new ItemSet(scene, glowTex);
 const presence = new Presence(scene);
 const wet = new WetScreen();
@@ -208,7 +221,8 @@ function randomSeed(fromUrl = true) {
 
 function setWorld(seed) {
   if (game.world && game.world.seed === seed >>> 0) return;
-  game.world = GEN === 2 ? new World2(seed) : new World(seed);
+  const worldOpts = ACTIVE_SNAPSHOT ? snapshotToWorldOpts(ACTIVE_SNAPSHOT.gen) : undefined;
+  game.world = GEN === 2 ? new World2(seed) : new World(seed, worldOpts);
   if(GEN===2){
     s2Epoch++;s2Failure=null;s2Busy=true;s2SpawnPending=true;
     game.world.s2Tiles=new Set();game.world.cellReady=()=>false;
@@ -651,7 +665,7 @@ function frame(now) {
   items.update(simTime, player.x, player.z, player.floorH);
   chunks.animate(simTime);
   updateGuide();
-  wet.render(renderer, scene, camera, cfg.distort);
+  wet.render(renderer, scene, camera, ACTIVE_SNAPSHOT ? (ACTIVE_SNAPSHOT.wet.distort && cfg.distort) : cfg.distort);
 
   if (raw > 0 && raw <= 0.25) {
     frameStats.frames++; frameStats.sum += raw; frameStats.max = Math.max(frameStats.max, raw);
@@ -694,6 +708,23 @@ resetProgress();
 resize();
 applyQuality();
 ui.showTitle(!!loadGame(1, NS));
+if (ACTIVE_SNAPSHOT) {
+  const snapIds = {}, snapLook = {};
+  for (const k of SNAPSHOT_KINDS) { snapIds[k] = ACTIVE_SNAPSHOT.presets[k].id; snapLook[k] = ACTIVE_SNAPSHOT.presets[k].values; }
+  window.__deependDefaults = {
+    fromSnapshot: true,
+    ids: snapIds,
+    look: snapLook,
+    regionOverrides: ACTIVE_SNAPSHOT.regionOverrides,
+    genState: ACTIVE_SNAPSHOT.gen,
+    visState: ACTIVE_SNAPSHOT.vis,
+    wetState: { distort: ACTIVE_SNAPSHOT.wet.distort },
+    resolvedGlobal: resolveRegionLook(ACTIVE_SNAPSHOT.regionOverrides, 'global', snapLook),
+    resolvedB1: resolveRegionLook(ACTIVE_SNAPSHOT.regionOverrides, 'b1', snapLook),
+  };
+} else {
+  window.__deependDefaults = { fromSnapshot: false };
+}
 requestAnimationFrame(frame);
 
 if (TEST_MODE) {

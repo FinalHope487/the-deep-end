@@ -1,0 +1,73 @@
+{
+ "tileSize": 0.6,
+ "groutWidth": 0.008,
+ "groutColor": [
+  0.80,
+  0.79,
+  0.77
+ ],
+ "wall": [
+  0.89,
+  0.88,
+  0.86
+ ],
+ "ceiling": [
+  0.94,
+  0.93,
+  0.91
+ ],
+ "floor": [
+  0.82,
+  0.79,
+  0.75
+ ],
+ "roughness": 0.42,
+ "bump": 0.7,
+ "finishes": {
+  "v1Wall": {
+   "colour": [
+    0.89,
+    0.88,
+    0.86
+   ],
+   "tileSize": 0.6,
+   "groutWidth": 0.007,
+   "groutColour": [
+    0.81,
+    0.80,
+    0.78
+   ],
+   "tileVariation": 0.08
+  },
+  "v1Floor": {
+   "colour": [
+    0.82,
+    0.79,
+    0.75
+   ],
+   "tileSize": 0.3,
+   "groutWidth": 0.01,
+   "groutColour": [
+    0.72,
+    0.70,
+    0.66
+   ],
+   "tileVariation": 0.12
+  },
+  "v1Pool": {
+   "colour": [
+    0.62,
+    0.82,
+    0.86
+   ],
+   "tileSize": 0.15,
+   "groutWidth": 0.006,
+   "groutColour": [
+    0.82,
+    0.90,
+    0.92
+   ],
+   "tileVariation": 0.22
+  }
+ }
+}

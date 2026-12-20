@@ -47,6 +47,7 @@ export class ChunkManager {
     this.playerLv = 0;
     this.maxPerFrame = 0;   // most chunk builds seen in a single update() (budget check)
     this.toys = {};
+    this.visState = { floaters: true, signs: true };
     this.buildMs = [];   // recent chunk build times (budget check)
     this.geoMs = [];
   }
@@ -161,7 +162,12 @@ export class ChunkManager {
     const group = new THREE.Group();
     if (geo.static) group.add(new THREE.Mesh(geo.static, this.mats.static));
     if (geo.lamps) group.add(new THREE.Mesh(geo.lamps, this.mats.lamp));
-    if (geo.signs) group.add(new THREE.Mesh(geo.signs, this.mats.lamp));
+    if (geo.signs) {
+      const signMesh = new THREE.Mesh(geo.signs, this.mats.lamp);
+      signMesh.visible = this.visState.signs !== false;
+      group.add(signMesh);
+    }
+    if (geo.guideSigns) group.add(new THREE.Mesh(geo.guideSigns, this.mats.lamp));
     if (geo.abyss) group.add(new THREE.Mesh(geo.abyss, this.mats.abyss));
     if (geo.water) { const m = new THREE.Mesh(geo.water, this.mats.water); m.renderOrder = 1; group.add(m); }
     if (geo.sun) { const m = new THREE.Mesh(geo.sun, this.mats.sun); m.renderOrder = 2; group.add(m); }
@@ -172,6 +178,7 @@ export class ChunkManager {
       const m = new THREE.Mesh(this.toys[k], this.mats.prop);
       m.userData = { shared: true, f };
       m.position.set(f.x, f.y, f.z);
+      m.visible = this.visState.floaters !== false;
       group.add(m);
       return m;
     });
