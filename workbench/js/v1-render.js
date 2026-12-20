@@ -1139,7 +1139,7 @@ export async function bootV1Render(q, wb, fail) {
     function applyReload(nextGen = {}) {
       const issues = validateCeilOverrides(regionOverrides, look);
       if (issues.length) {
-        return { ok: false, issues, message: `天花板衝突：${issues.map((i) => `${i.label} ${i.reason}`).join('；')}` };
+        return { ok: false, issues, message: `Ceiling conflict: ${issues.map((i) => `${i.label} ${i.reason}`).join('; ')}` };
       }
       const prevGen = { ...genState };
       const px = player.x, pz = player.z, pyaw = player.yaw, ph = player.floorH;
@@ -1196,17 +1196,17 @@ export async function bootV1Render(q, wb, fail) {
       const localChanged = localTerrainChanged + localCeilChanged;
       const inFixedLandmark = curLBefore.kind !== 'region';
       let reason = 'changed';
-      let summary = `眼前 17×17 格：地形/水 ${localTerrainChanged} 格、天花板 ${localCeilChanged} 格變動`;
+      let summary = `Local changes (17 × 17) · Terrain/water ${localTerrainChanged} · Ceiling ${localCeilChanged}`;
       if (localChanged === 0) {
         if (inFixedLandmark) {
           reason = 'fixed-landmark';
-          summary = `眼前 17×17 格無變化（目前在固定地標／特殊房，一般區設定不改動此處；附近另有 ${totalWideChanged} 格變動）`;
+          summary = `Fixed room unchanged. ${totalWideChanged} cells changed nearby.`;
         } else if (sameSettings && totalWideChanged === 0) {
           reason = 'unchanged-settings';
-          summary = '眼前 17×17 格無變化（設定與上次相同，結果重現一致）';
+          summary = 'Same settings. No changes nearby.';
         } else {
           reason = 'same-sample';
-          summary = `眼前 17×17 格無變化（此處抽樣結果相同；附近另有 ${totalWideChanged} 格變動）`;
+          summary = `Local area unchanged. ${totalWideChanged} cells changed nearby.`;
         }
       }
       lastReloadReport = {
@@ -1690,6 +1690,7 @@ export async function bootV1Render(q, wb, fail) {
       if (q.has('panel')) {
         const { createPanel } = await import('./panel.js');
         await createPanel({
+          worldPanel: true,
           look,
           ids,
           apply,
@@ -1701,8 +1702,9 @@ export async function bootV1Render(q, wb, fail) {
         });
         const wbp = document.getElementById('wbp');
         if (wbp) {
-          const { mountRegionPanel, mountWorldGenPanel } = await import('./region-panel.js');
-          mountRegionPanel(wbp, {
+          const { createWorldPanel } = await import('./region-panel.js');
+          const panel = createWorldPanel(wbp);
+          panel.mountRegions({
             overrides: regionOverrides,
             getBaseLook: () => look,
             onChange: () => {
@@ -1715,7 +1717,7 @@ export async function bootV1Render(q, wb, fail) {
             },
             onSave: () => api.saveRegionOverrides(),
           });
-          mountWorldGenPanel(wbp, {
+          panel.mountWorld({
             genState,
             visState,
             wetState,

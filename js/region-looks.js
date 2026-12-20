@@ -2,13 +2,13 @@
 // Precedence: landmark zone (z0..z3) -> floor/area (b1 | normal) -> global preset.
 
 export const REGION_SCOPES = Object.freeze([
-  { id: 'global', label: '全域預設' },
-  { id: 'normal', label: '一般探索區' },
-  { id: 'b1', label: '地下層 (B1)' },
-  { id: 'z0', label: '主線 1・淺水大廳' },
-  { id: 'z1', label: '主線 2・階梯高低池' },
-  { id: 'z2', label: '主線 3・狹窄管道走廊' },
-  { id: 'z3', label: '主線 4・深水黑池' },
+  { id: 'global', label: 'All regions' },
+  { id: 'normal', label: 'Exploration areas' },
+  { id: 'b1', label: 'Basement (B1)' },
+  { id: 'z0', label: '1 · Shallow hall' },
+  { id: 'z1', label: '2 · Tiered pools' },
+  { id: 'z2', label: '3 · Pipe corridor' },
+  { id: 'z3', label: '4 · Deep pool' },
 ]);
 
 export const REGION_KEYS = Object.freeze([
@@ -133,12 +133,12 @@ export function validateCeilOverrides(overrides, baseLook) {
   for (const s of REGION_SCOPES) {
     const r = resolveRegionLook(overrides, s.id, baseLook);
     if (r.ceilMin > r.ceilMax + 1e-6) {
-      issues.push({ scope: s.id, label: s.label, reason: `最低高度 (${r.ceilMin} m) 高於最高高度 (${r.ceilMax} m)` });
+      issues.push({ scope: s.id, label: s.label, reason: `minimum height (${r.ceilMin} m) exceeds maximum height (${r.ceilMax} m)` });
       continue;
     }
     const minReq = MIN_CLEARANCE[s.id];
     if (minReq !== undefined && r.ceilMax + 1e-6 < minReq) {
-      issues.push({ scope: s.id, label: s.label, reason: `最高高度 (${r.ceilMax} m) 低於必要淨高 (${minReq} m)` });
+      issues.push({ scope: s.id, label: s.label, reason: `maximum height (${r.ceilMax} m) is below required clearance (${minReq} m)` });
     }
   }
   return issues;

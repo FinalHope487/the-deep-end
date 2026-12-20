@@ -152,6 +152,8 @@ export function createPanel(hooks) {
 
   function entryRow(entry, get, put, reset) {
     const w = widget(null, entry, get, put);
+    const control = w.node.matches('input,select') ? w.node : w.node.querySelector('input,select');
+    if (control) control.ariaLabel = entry.label;
     const rst = el('button', { className: 'rst', textContent: '↺', title: 'reset to the default' });
     rst.addEventListener('click', reset);
     const row = el('div', { className: 'row' + (entry.level === 'advanced' ? ' adv' : '') }, el('span', { className: 'lab', textContent: entry.label }), w.node, rst);
@@ -368,12 +370,26 @@ export function createPanel(hooks) {
     const auto = el('input', { type: 'checkbox', checked: autoOn() });
     auto.addEventListener('input', () => { try { localStorage.setItem(AUTO_KEY, auto.checked ? '1' : '0'); } catch { /* private mode: the switch lasts for this page only */ } if (auto.checked) autoSaveSoon(); else clearTimeout(autoTimer); });
     manager = el('details', { className: 'mgr' });
-    root.append(el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('label', { title: 'save all by itself 1.5 s after each change (off by default)' }, auto, ' auto save all'), el('span', { textContent: '(P: open / close)' })), el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
+    const top = el('div', { className: 'top' }, el('label', {}, adv, ' Advanced'), el('label', { title: 'Save presets 1.5 seconds after each change' }, auto, ' Auto-save'));
+    if (hooks.worldPanel) {
+      saveBtn.textContent = 'Save presets';
+      top.append(saveBtn);
+      root.append(top, status);
+    } else {
+      top.append(el('span', { textContent: '(P: open / close)' }));
+      root.append(top, el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
+    }
     for (const kind of Object.keys(PARAMS)) {
       loaded[kind] = clone(look[kind]);
-      root.append(kindBlock(kind, index[kind] || [ids[kind]]));
+      const block = kindBlock(kind, index[kind] || [ids[kind]]);
+      if (hooks.worldPanel) {
+        block.firstChild.textContent = { light: 'Lighting', water: 'Water', material: 'Materials', finish: 'Post-processing', feel: 'Movement' }[kind] || kind;
+        block.open = kind === 'light';
+      }
+      root.append(block);
       refreshKind(kind);
     }
+    if (hooks.worldPanel) root.append(manager, el('details', {}, el('summary', { textContent: 'Compare presets' }), abBar()));
     root.append(diagBlock());
     try { await reload(); } catch (err) { manager.replaceChildren(el('summary', { textContent: 'saved looks' }), el('div', { className: 'msg', textContent: err.message })); }
   }
@@ -381,6 +397,9 @@ export function createPanel(hooks) {
   function toggle(on) {
     const open = on ?? !root.classList.contains('open');
     root.classList.toggle('open', open);
+    openBtn.textContent = open ? '×' : '☰';
+    openBtn.title = open ? 'Close settings (P)' : 'Open settings (P)';
+    openBtn.setAttribute('aria-expanded', String(open));
     if (open) document.exitPointerLock?.();
     hooks.setActive(!open);
   }
