@@ -292,7 +292,7 @@ export class World {
   // opts: optional { cleanTerrain, noScatterPillars } forwarded to continuous regions (default off = original v1)
   constructor(seed, opts = null) {
     this.seed = seed >>> 0;
-    this.opts = opts ? { cleanTerrain: Boolean(opts.cleanTerrain), noScatterPillars: Boolean(opts.noScatterPillars), ceilNormal: opts.ceilNormal, ceilB1: opts.ceilB1 } : { cleanTerrain: false, noScatterPillars: false };
+    this.opts = opts ? { cleanTerrain: Boolean(opts.cleanTerrain), noScatterPillars: Boolean(opts.noScatterPillars), ceilNormal: opts.ceilNormal, ceilB1: opts.ceilB1, stairShare: opts.stairShare, levelShare: opts.levelShare, b1Share: opts.b1Share } : { cleanTerrain: false, noScatterPillars: false };
     this.cache = new Map();
     this.rooms = new Map();      // chunk → its room grid before the edges are cut, and its ceiling variation
     this.doors = new Map();      // doorway → where it sits along the edge and the passage cut on each side (null: the middle)
@@ -302,7 +302,7 @@ export class World {
     const { zones, exit } = placeZones(this.seed);
     this.zones = zones;
     this.exit = exit;
-    this.lm = new LevelMap(this.seed, zones, exit);
+    this.lm = new LevelMap(this.seed, zones, exit, this.opts);
     this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', { ...this.opts, ceilSpec: this.opts.ceilNormal });
     this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1', { ...this.opts, ceilSpec: this.opts.ceilB1 });
     this.regionChunks = new Map();
@@ -477,7 +477,7 @@ export class World {
   joinsRegion(ax, az, bx, bz) { return this.isRegion(ax, az) && this.isRegion(bx, bz) && this.lm.levelOf(ax, az) === this.lm.levelOf(bx, bz); }
 
   // the stair rooms that still stand among the regions as chunks of their own
-  stairRoomAt(cx, cz) { return this.lm.isPlain(cx, cz) && hash2(this.seed, cx, cz, 6030) / 4294967296 < STAIR_ROOM_SHARE; }
+  stairRoomAt(cx, cz) { return this.lm.isPlain(cx, cz) && hash2(this.seed, cx, cz, 6030) / 4294967296 < (this.opts.stairShare ?? STAIR_ROOM_SHARE); }
 
   // world tiles a region must leave as plain dry floor: anything outside region chunks, anything within two tiles of
   // another kind of chunk (its doorways and walls), and the start area's spine north of spawn

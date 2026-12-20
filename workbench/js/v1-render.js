@@ -46,6 +46,8 @@ const ZONE_VIEW_TINT = [[1.0, 0.97, 0.9], [1.0, 0.72, 0.6], [0.6, 0.95, 0.9], [0
 // 0 gives one flat height, halfway between min and max. Landmarks and special rooms keep their own ceilings.
 const CEIL_NORMAL = { min: 3, max: 8, stepFreq: 100 };
 const CEIL_B1 = { min: 2.2, max: 3, stepFreq: 100 };
+// more stair rooms (with their slides) and more basement than default v1; nothing inside a region changes
+const MORE_HEIGHT = { stairShare: 0.2, levelShare: 0.9, b1Share: 0.75 };
 const FOG_GREY = 0.22, FOG_DARK = 0;   // fog colour for lit halls / dark zones; it only darkens, and the finish pass lifts it on screen
 const TOY_COLORS = [0xe8463a, 0xf2c230, 0x3aa0e8, 0x46c06a];
 const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
@@ -766,7 +768,7 @@ export async function bootV1Render(q, wb, fail) {
     mats.litProp = litProp;
     mats.lightLevel = lightLevel;
 
-    const world = new World(seed, { cleanTerrain: true, noScatterPillars: true, ceilNormal: CEIL_NORMAL, ceilB1: CEIL_B1 });
+    const world = new World(seed, { cleanTerrain: true, noScatterPillars: true, ceilNormal: CEIL_NORMAL, ceilB1: CEIL_B1, ...MORE_HEIGHT });
     const player = new Player();
     const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog);
     const finish = createFinish(renderer);

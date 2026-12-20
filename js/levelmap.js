@@ -40,8 +40,11 @@ const MEGA_F2 = [4, 6];
 
 export class LevelMap {
   // zones: [{ cx0, cz0, level }]; exit: { cx, cz, level } | null
-  constructor(seed, zones, exit) {
+  // levelShare: of the even patches, those off 1F; b1Share: of those, the basement ones
+  constructor(seed, zones, exit, { levelShare = 0.55, b1Share = 0.55 } = {}) {
     this.seed = seed >>> 0;
+    this.levelShare = levelShare;
+    this.b1Share = b1Share;
     this.zones = zones;
     this.exit = exit;
     this.megaCache = new Map();
@@ -64,8 +67,8 @@ export class LevelMap {
     if (this.special.has(k)) return this.special.get(k);
     if (this.forced.has(k) || (i + j) % 2 !== 0) return 0;
     if (this.megaPatch(i, j + 1) || this.megaPatch(i + 1, j)) return 0;   // the north / west neighbour of a mega room stays 1F
-    if (h01(this.seed, i, j, 7001) >= 0.55) return 0;
-    return h01(this.seed, i, j, 7002) < 0.55 ? -1 : 1;
+    if (h01(this.seed, i, j, 7001) >= this.levelShare) return 0;
+    return h01(this.seed, i, j, 7002) < this.b1Share ? -1 : 1;
   }
 
   levelOf(cx, cz) { return this.patchLevel(patchOf(cx), patchOf(cz)); }
