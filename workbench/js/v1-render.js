@@ -303,7 +303,7 @@ function adaptWetOverlayGeometry(geo, L, lightP, regionLook) {
   col.needsUpdate = true;
 }
 
-function makeSignMaterial(atlas, fog) {
+function makeSignMaterial(atlas, fog, offset = -2) {
   const mat = new THREE.MeshBasicMaterial({
     map: atlas,
     vertexColors: true,
@@ -312,8 +312,8 @@ function makeSignMaterial(atlas, fog) {
     depthTest: true,
     depthWrite: true,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -4,
+    polygonOffsetFactor: offset,
+    polygonOffsetUnits: 2 * offset,
   });
   mat.onBeforeCompile = (sh) => {
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
@@ -553,7 +553,7 @@ class V1RenderChunkManager {
 
   start(cx, cz, keepCeil, replace) {
     const L = this.world.layout(cx, cz);
-    const ctx = { ...this.ctxFn(cx, cz, L), rich: true, sunExternal: true };
+    const ctx = { ...this.ctxFn(cx, cz, L), rich: true, sunExternal: true, hideLampFaces: this.getRegionLook(L).lampGain === 0 };
     if (keepCeil !== undefined) ctx.ceil = keepCeil;
     this.job = { cx, cz, L, ctx, replace, steps: buildChunkSteps(this.world, L, ctx) };
   }
@@ -893,8 +893,8 @@ export async function bootV1Render(q, wb, fail) {
     camera.rotation.order = 'YXZ';
 
     // Atmospheric fog using workbench kit/fog.js (integrated into both tiles and planar water).
-    const fog = createRoomFog({ color: [0.76, 0.84, 0.86], near: 12, far: 54, strength: 0.9, mode: 'radial' });
-    scene.background = new THREE.Color().setRGB(0.76, 0.84, 0.86, THREE.SRGBColorSpace);
+    const fog = createRoomFog({ color: [0, 0, 0], near: 12, far: 54, strength: 1, mode: 'radial' });
+    scene.background = new THREE.Color(0x000000);
 
     // Default ambientFloor to 0 in v1render so turning lampGain to 0 inside sealed rooms goes pitch black
     // (original light-test-sky.json stays untouched for other workbench scenes).
@@ -926,7 +926,7 @@ export async function bootV1Render(q, wb, fail) {
     const signAtlas = makeSignAtlas();
     const mats = {
       static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun),
-      lamp: new THREE.MeshBasicMaterial({ map: signAtlas, vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      lamp: makeSignMaterial(signAtlas, fog, -1),
       sign: makeSignMaterial(signAtlas, fog),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       prop: makeWorkbenchPropMaterial(v1Sun, fog),
@@ -1416,23 +1416,11 @@ export async function bootV1Render(q, wb, fail) {
       const inMega = curL.kind === 'mega';
       const inB1 = curL.lv < 0;
       const inZ4 = curL.zone === 3;
-      const inZ3 = curL.zone === 2;
-
-      const rlHere = getRegionLook(curL);
-      const lampOn = clamp(rlHere.lampGain * clamp(look.light.bounceGain, 0, 4.0), 0, 1);
-      const hasOuterHere = curL.suns.length > 0 || v1Sun.hasOpenings();
-      const outerOn = hasOuterHere ? clamp(Math.max(rlHere.skyStrength, look.light.sunStrength * 0.5), 0, 1) : 0;
-      const ambOn = clamp(Math.max(0, rlHere.ambientFloor) * 8, 0, 1);
-      const fogLit = Math.max(lampOn, outerOn, ambOn);
       const fogFar = inMega ? MEGA_FOG : inZ4 ? 36 : inB1 ? 30 : 54 - 18 * state.T;
-      const baseFogCol = inZ4 ? [0.16, 0.22, 0.3] : inB1 ? [0.22, 0.34, 0.38] : inZ3 ? [0.46, 0.62, 0.6] : [0.76 - 0.34 * state.T, 0.84 - 0.32 * state.T, 0.86 - 0.3 * state.T];
-      const fogCol = baseFogCol.map((v) => v * fogLit);
       if (fog) {
         fog.uniforms.uRoomFogFar.value = fogFar;
         fog.uniforms.uRoomFogNear.value = fogFar * 0.22;
-        fog.uniforms.uRoomFogColor.value = fogCol;
       }
-      scene.background.setRGB(fogCol[0], fogCol[1], fogCol[2], THREE.SRGBColorSpace);
 
       // Update zone arrival: big centered title ONLY on first entry when player floor matches zone level.
       // Queue exit-unlock notice after the 4th zone big title finishes so they never overwrite each other.

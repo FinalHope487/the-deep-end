@@ -54,6 +54,11 @@
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
+- [next] `?v1render=28` 與正式版共用調好的預設。工作臺 `workbench/js/panel.js` 的 `saveAll` 覆寫當前 preset，`v1-render.js` 的 `saveRegionOverrides` 另存區域值。啟動仍按固定 ID 載入，缺少同名查詢參數時又把 `ambientFloor` 歸零。`tools/build.mjs` 預設入口是 `js/main.js`。讓使用者明確指定一組啟動預設，打包時內嵌同一份經驗證的值和區域覆寫。以新瀏覽器無參數重開及單檔離線啟動比對，保留舊 preset。
+- [next] 減少室內燈，讓日照從窗邊延伸到牆面、天花板與水面。`workbench/js/v1-sun.js` 的 `v1OuterSkyAmount` 依天窗與側窗距離衰減，缺少沿途牆板遮蔽。保留直射陰影，從受光面沿同層可通行格傳遞衰減的反射光，遇實牆或樓板停止，挑空處另判。先用相鄰密室、開門轉角、上下層比對，再減少燈數。保留原路徑供效能對照。
+- [next] 圓柱旁偶發破圖待重現。`js/chunkmesh.js` 的 `cylFloorInfo` 對 region 讀原地坪與水位，其餘取鄰格最低地坪與首筆水位。固定 seed、座標與視角，查 `FORM_CYL` 補面、`shaft` 柱腳及跨區高差，分別關閉水面與反射辨別缺面或重疊。尚無證據能指定根因。
+- [next] 起點右牆導引牌在 `lampGain=0`、`ambientFloor=0.12` 時變黑。`js/chunkmesh.js` 的 `signQuad(lamps, …)` 與燈窗共用緩衝，受 `adaptLampGeometry` 調色。後續分離導引牌受光，驗證關燈可讀性與標牌顯示開關。
+
 ### [next] `/?journey=` 仿造 v1 的補修工作暫擱（2026-12-19）
 **具體細節**：2026-12-19 user 決策改為直接以根 `js/world.js` 最新連續區域 v1 生成器（opt-in 去除碎地形與 `scatter` 亂柱）套用工作臺現版渲染製作 `/?v1render=28`；原 `/?journey=` 仿造 v1 的補修不再推進，入口與程式暫保留對照。
 **怎麼做**：維持 `/?journey=` 現狀不修改，待 user 驗收 `/?v1render=28` 後決定是否清理或留存對照。
