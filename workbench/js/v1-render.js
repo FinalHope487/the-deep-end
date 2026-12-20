@@ -10,7 +10,9 @@ import { CAUSTIC_MEAN } from './kit/caustics.js';
 import { fillDefaults, checkPreset } from './params.js';
 import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
-import { createV1SunSystem, validateClerestoryOpening } from './v1-sun.js';
+import { createV1SunSystem, validateClerestoryOpening, WORKBENCH_SUN_DIR } from './v1-sun.js';
+import { referenceLight } from '/v1js/reference-room.js';
+import { mountV1UI } from './v1-ui.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
 import { CHUNK, FLOOR, SHALLOW, DEEP, RAMP, WALL, FORM_CYL, LEVEL_H } from '/v1js/tiles.js';
@@ -26,7 +28,7 @@ import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/texture
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
 import { AudioSys } from '/v1js/audio.js';
-import { loadSettings, saveSettings } from '/v1js/save.js';
+import { loadGame, saveGame, clearGame, loadSettings, saveSettings } from '/v1js/save.js';
 import { Quality, QUALITY_LEVELS } from '/v1js/quality.js';
 import { MEGA_FOG } from '/v1js/mega.js';
 import { PATCH, patchOf } from '/v1js/levelmap.js';
@@ -38,6 +40,8 @@ const STREAM_RADIUS = 4;
 const BUILD_BUDGET_MS = 3;
 const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
+const SAVE_NS = 'v1render';
+const END_FADE = 2.0;
 const TOY_COLORS = [0xe8463a, 0xf2c230, 0x3aa0e8, 0x46c06a];
 const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
 
@@ -794,177 +798,11 @@ function findRegionSpot(world, canStand, matchFn) {
   return null;
 }
 
-function createV1HUD(seed, targets, onJump) {
-  const style = document.createElement('style');
-  style.textContent = `
-    .v1r-hud { position:fixed; left:50%; top:10px; transform:translateX(-50%); z-index:9;
-      display:flex; align-items:center; gap:10px; padding:7px 14px; border-radius:20px;
-      background:rgba(15,19,22,0.82); color:#f2f6f6; backdrop-filter:blur(10px);
-      border:1px solid rgba(255,255,255,0.16); font:500 13px/1.3 system-ui,sans-serif;
-      max-width:calc(100vw - 140px); pointer-events:none; }
-    .v1r-tag { font:600 12px/1 ui-monospace,monospace; color:#95e4df; white-space:nowrap; }
-    .v1r-loc { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .v1r-dots { display:inline-flex; gap:5px; align-items:center; }
-    .v1r-dot { width:8px; height:8px; border-radius:50%; background:rgba(255,255,255,0.22); }
-    .v1r-dot.done { background:#95e4df; }
-    .v1r-dot.now { box-shadow:0 0 0 2px rgba(149,228,223,0.55); }
-    .v1r-jump { position:fixed; left:8px; top:48px; z-index:9; display:flex; flex-direction:column; gap:4px;
-      padding:8px; border-radius:10px; background:rgba(15,19,22,0.82); border:1px solid rgba(255,255,255,0.16);
-      backdrop-filter:blur(10px); font:500 12px/1.2 system-ui,sans-serif; color:#e6f0ef; max-height:calc(100vh - 110px); overflow-y:auto; }
-    .v1r-jump.collapsed .v1r-jlist { display:none; }
-    .v1r-jhead { display:flex; align-items:center; justify-content:space-between; gap:8px; background:none; border:0;
-      color:#95e4df; font:600 12px/1 system-ui,sans-serif; cursor:pointer; padding:2px 4px; text-align:left; }
-    .v1r-jlist { display:flex; flex-direction:column; gap:4px; margin-top:4px; }
-    .v1r-jbtn { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 8px; border-radius:6px;
-      border:1px solid rgba(255,255,255,0.14); background:rgba(255,255,255,0.06); color:#eef5f4; cursor:pointer; text-align:left; font:inherit; }
-    .v1r-jbtn:hover, .v1r-jbtn:focus-visible { background:rgba(149,228,223,0.2); border-color:#95e4df; outline:none; }
-    .v1r-jbtn kbd { font:11px ui-monospace,monospace; color:#95e4df; opacity:.85; }
-    .v1r-toast { position:fixed; left:50%; top:56px; transform:translateX(-50%); z-index:9;
-      padding:8px 16px; border-radius:14px; background:rgba(15,19,22,0.88); color:#fff;
-      border:1px solid rgba(149,228,223,0.4); font:600 14px/1.3 system-ui,sans-serif;
-      opacity:0; pointer-events:none; transition:opacity .25s ease; }
-    .v1r-toast.show { opacity:1; }
-    .v1r-zone-title { position:fixed; left:50%; top:18%; transform:translateX(-50%); z-index:9;
-      font:300 clamp(24px,6vw,40px)/1.2 system-ui,sans-serif; letter-spacing:0.4em; text-indent:0.4em;
-      color:#fff; text-shadow:0 2px 18px rgba(0,0,0,0.45); white-space:nowrap;
-      opacity:0; pointer-events:none; transition:opacity .5s ease; }
-    .v1r-zone-title.show { opacity:1; }
-    .v1r-help { position:fixed; left:8px; bottom:8px; z-index:8; color:#fff; background:#0009; padding:5px 10px;
-      border-radius:6px; font:12px/1.3 system-ui,sans-serif; pointer-events:none; }
-    #v1r-fps { position:fixed; left:8px; bottom:36px; z-index:8; font:12px/1.2 ui-monospace,monospace;
-      color:#e6f0ef; background:rgba(15,19,22,0.72); border:1px solid rgba(255,255,255,0.12);
-      padding:3px 8px; border-radius:6px; pointer-events:none; }
-    #v1r-grain { position:fixed; inset:0; pointer-events:none; z-index:7; opacity:0.06;
-      mix-blend-mode:multiply; background-size:128px 128px; }
-  `;
-  document.head.append(style);
-
-  const hud = document.createElement('div');
-  hud.className = 'v1r-hud';
-  const tagEl = document.createElement('span'); tagEl.className = 'v1r-tag'; tagEl.textContent = `v1render #${seed} · 1F`;
-  const locEl = document.createElement('span'); locEl.className = 'v1r-loc'; locEl.textContent = '起點';
-  const dotsEl = document.createElement('span'); dotsEl.className = 'v1r-dots';
-  const dots = ZONE_NAMES.map((name) => {
-    const d = document.createElement('span'); d.className = 'v1r-dot'; d.title = name; dotsEl.append(d); return d;
-  });
-  const itemEl = document.createElement('span'); itemEl.className = 'v1r-tag'; itemEl.textContent = '0/12';
-  const audioBtn = document.createElement('button');
-  audioBtn.type = 'button';
-  audioBtn.className = 'v1r-tag';
-  audioBtn.style.cssText = 'background:none;border:0;cursor:pointer;pointer-events:auto;padding:0 2px';
-  audioBtn.title = 'Toggle v1 audio';
-  audioBtn.textContent = '🔊';
-  hud.append(tagEl, locEl, dotsEl, itemEl, audioBtn);
-
-  const jumpBox = document.createElement('aside');
-  jumpBox.className = 'v1r-jump';
-  jumpBox.setAttribute('aria-label', '快速直達傳送');
-  const headBtn = document.createElement('button');
-  headBtn.type = 'button';
-  headBtn.className = 'v1r-jhead';
-  headBtn.textContent = '直達核對 ▾';
-  headBtn.addEventListener('click', () => {
-    const c = jumpBox.classList.toggle('collapsed');
-    headBtn.textContent = c ? '直達核對 ▸' : '直達核對 ▾';
-  });
-  const list = document.createElement('div');
-  list.className = 'v1r-jlist';
-  for (const t of targets) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'v1r-jbtn';
-    b.dataset.jump = t.id;
-    const span = document.createElement('span'); span.textContent = t.label;
-    b.append(span);
-    if (t.key) { const k = document.createElement('kbd'); k.textContent = t.key; b.append(k); }
-    b.addEventListener('click', () => onJump(t.id));
-    list.append(b);
-  }
-  jumpBox.append(headBtn, list);
-
-  const toast = document.createElement('div');
-  toast.className = 'v1r-toast';
-  let timer = null;
-  const showToast = (msg) => {
-    if (timer) clearTimeout(timer);
-    toast.textContent = msg;
-    toast.classList.add('show');
-    timer = setTimeout(() => { toast.classList.remove('show'); timer = null; }, 2800);
-  };
-
-  const zoneTitle = document.createElement('div');
-  zoneTitle.id = 'v1r-zone-title';
-  zoneTitle.className = 'v1r-zone-title';
-  zoneTitle.setAttribute('aria-live', 'polite');
-  let zoneTimer = null, zoneFollowTimer = null;
-  const showZoneTitle = (text, followUp = null) => {
-    if (zoneTimer) clearTimeout(zoneTimer);
-    if (zoneFollowTimer) clearTimeout(zoneFollowTimer);
-    zoneTitle.textContent = text;
-    zoneTitle.classList.remove('show');
-    void zoneTitle.offsetWidth;
-    zoneTitle.classList.add('show');
-    zoneTimer = setTimeout(() => {
-      zoneTitle.classList.remove('show');
-      zoneTimer = null;
-      if (followUp) zoneFollowTimer = setTimeout(() => showZoneTitle(followUp), 350);
-    }, 2400);
-  };
-
-  const help = document.createElement('div');
-  help.className = 'v1r-help';
-  help.textContent = ('ontouchstart' in window)
-    ? '觸控：左半拖曳移動、右半拖曳轉視角｜點物件拾取'
-    : 'WASD 移動 · Shift 跑 · 左鍵拖曳/點擊鎖定轉視角 · E 拾取 · 1–8 快速直達 · R 選房';
-
-  const fpsEl = document.createElement('div');
-  fpsEl.id = 'v1r-fps';
-  fpsEl.hidden = true;
-
-  const grainEl = document.createElement('div');
-  grainEl.id = 'v1r-grain';
-  grainEl.hidden = true;
-  {
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const x = c.getContext('2d'), im = x.createImageData(128, 128);
-    for (let i = 0; i < im.data.length; i += 4) { const v = 90 + Math.random() * 165; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
-    x.putImageData(im, 0, 0);
-    grainEl.style.backgroundImage = `url(${c.toDataURL()})`;
-  }
-
-  document.body.append(grainEl, hud, jumpBox, toast, zoneTitle, fpsEl, help);
-  return {
-    update(floorLabel, locText, visited, zoneNow, foundCount, totalItems) {
-      tagEl.textContent = `v1render #${seed} · ${floorLabel}`;
-      locEl.textContent = locText;
-      dots.forEach((d, i) => {
-        d.classList.toggle('done', visited[i]);
-        d.classList.toggle('now', zoneNow === i);
-      });
-      itemEl.textContent = `${foundCount}/${totalItems}`;
-    },
-    toast: showToast,
-    zoneTitle: showZoneTitle,
-    setFps(text) { fpsEl.textContent = text; },
-    setFpsVisible(on) { fpsEl.hidden = !on; },
-    setGrainVisible(on) { grainEl.hidden = !on; },
-    audioBtn,
-    fpsEl,
-    grainEl,
-    dispose() {
-      if (timer) clearTimeout(timer);
-      if (zoneTimer) clearTimeout(zoneTimer);
-      if (zoneFollowTimer) clearTimeout(zoneFollowTimer);
-      grainEl.remove(); fpsEl.remove(); hud.remove(); jumpBox.remove(); toast.remove(); zoneTitle.remove(); help.remove(); style.remove();
-    },
-  };
-}
-
 export async function bootV1Render(q, wb, fail) {
   try {
     const seed = parseSeed(q.get('v1render'));
     const SHOT = q.has('shot');
+    const DEV_MODE = q.has('panel');
     const fallbackIds = {
       light: 'light-test-sky',
       water: 'deep-demo',
@@ -1003,11 +841,17 @@ export async function bootV1Render(q, wb, fail) {
     const { ids, look } = startup;
 
     const settings = loadSettings();
-    const touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    let touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     const quality = new Quality(settings.quality, touchMode);
     let lastNonZeroVol = settings.volume > 0 ? settings.volume : 0.8;
     const qualityLabel = () => `${QUALITY_LEVELS[quality.level].name}・解析度 ×${quality.pixelRatio.toFixed(1)}`;
-    let generalPanel = null;
+    let ui = null;
+    let panelOpen = false;
+    let mode = SHOT ? 'playing' : 'title';
+    let endTimer = 0;
+    let runs = 0;
+    let saveTimer = 0;
+    let redraw = 2;
 
     const size = SHOT ? { x: 1280, y: 720 } : { x: innerWidth, y: innerHeight };
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
@@ -1071,7 +915,10 @@ export async function bootV1Render(q, wb, fail) {
         if (ovResp.ok) regionOverrides = sanitizeOverrides(await ovResp.json());
       } catch { regionOverrides = {}; }
     }
-    const landmarks = await loadLandmarks(getJSON, loadPreset, look.material);
+    const [landmarks, referenceRoom] = await Promise.all([
+      loadLandmarks(getJSON, loadPreset, look.material),
+      getJSON('/rooms/pool15.room.json'),
+    ]);
     const regionBase = () => ({ ...look, landmarkColours: landmarks.colours });
     const getRegionLook = (L) => resolveRegionLook(regionOverrides, L, regionBase());
 
@@ -1105,6 +952,7 @@ export async function bootV1Render(q, wb, fail) {
         }
       }
       return {
+        referenceRoom,
         cleanTerrain: true,
         noScatterPillars: true,
         noShortWalls: !genState.shortWalls,
@@ -1135,6 +983,7 @@ export async function bootV1Render(q, wb, fail) {
       exitUnlocked: false,
       exitReached: false,
       zoneNow: -1,
+      lastZone: -1,
       elapsed: 0,
       T: 0,
       wayKey: '',
@@ -1468,76 +1317,229 @@ export async function bootV1Render(q, wb, fail) {
       { id: 'b1', label: 'B1 地下層', key: '8', spot: (w, cs) => findRegionSpot(w, cs, (L) => L.lv === -1 && L.kind === 'region') },
     ];
 
-    let hud = null;
-    function jumpTo(id) {
+    const explorePct = () => state.visited.filter(Boolean).length * 15 + state.found.size * (40 / Math.max(1, world.items.length));
+    const statsData = () => ({
+      explore: explorePct(),
+      distance: player.distance,
+      elapsed: state.elapsed,
+      found: state.found.size,
+      zones: state.visited.map((v, i) => (v ? ZONE_NAMES[i] : null)).filter(Boolean),
+    });
+    function persist() {
+      saveTimer = 0;
+      if ((mode !== 'playing' && mode !== 'paused') || !world || player.riding) return;
+      saveGame({
+        seed: world.seed, x: player.x, z: player.z, h: player.floorH, yaw: player.yaw,
+        visited: state.visited, found: [...state.found], elapsed: state.elapsed,
+        distance: player.distance, last: state.lastZone, gen: 1,
+      }, SAVE_NS);
+    }
+
+    function jumpTo(id, resumeAfter = false) {
+      const site = world.reference;
+      if (site && id === site.room.id) {
+        const { pos, look: target } = site.camera;
+        const dx = target[0] - pos[0], dz = target[2] - pos[2];
+        player.teleport(world, site.x1 - pos[0], site.z1 - pos[2], Math.atan2(dx, dz), 0);
+        player.pitch = Math.atan2(target[1] - pos[1], Math.hypot(dx, dz));
+        chunks.setLevel(0);
+        chunks.flush(player.x, player.z, STREAM_RADIUS);
+        syncCamera();
+        if (resumeAfter && !SHOT) { ui?.hideMenu(); beginPlaying(); }
+        return true;
+      }
       const entry = jumpEntries.find((t) => t.id === id);
       if (!entry) return false;
       const spot = entry.spot(world, canStand);
-      if (!spot) { hud?.toast(`找不到 ${entry.label}`); return false; }
+      if (!spot) { ui?.toast('item', `找不到 ${entry.label}`); return false; }
       player.teleport(world, spot.x, spot.z, spot.yaw, spot.h);
       chunks.setLevel(Math.round(player.floorH / LEVEL_H));
       chunks.flush(player.x, player.z, STREAM_RADIUS);
       syncCamera();
-      hud?.toast(`已傳送至 ${entry.label}`);
+      if (resumeAfter && !SHOT) { ui?.hideMenu(); beginPlaying(); }
+      ui?.toast('item', entry.label);
       return true;
     }
 
     function pickup(m) {
       const it = m.userData.item;
-      if (state.found.has(it.id)) return;
+      if (state.found.has(it.id) || mode !== 'playing') return;
       state.found.add(it.id);
       m.visible = false;
+      ui?.toast('item', it.name);
       audio.pickup();
-      hud?.toast(`拾取：${it.name}（${state.found.size}/${world.items.length}）`);
+      persist();
+    }
+
+    function beginPlaying() {
+      mode = 'playing';
+      door.visible = state.exitUnlocked;
+      ui?.showPlaying();
+      if (!panelOpen) input.setEnabled(true);
+      audio.unlock();
+      audio.resume();
+      if (!touchMode && !SHOT && !panelOpen) input.requestLock();
+    }
+
+    function resetProgress() {
+      state.visited = [false, false, false, false];
+      state.found = new Set();
+      state.lastZone = -1;
+      state.elapsed = 0;
+      state.exitUnlocked = false;
+      state.exitReached = false;
+      state.zoneNow = -1;
+      state.T = 0;
+      state.lastInWater = false;
+      door.visible = false;
+      wet.wet = 0;
+      player.reset(SPAWN.x, SPAWN.z, 0, 0);
+      player.settle(world, 0);
+      items.setItems(world.items, state.found);
+      chunks.setLevel(0);
+      chunks.flush(player.x, player.z, STREAM_RADIUS);
+    }
+
+    function startNew() {
+      resetProgress();
+      beginPlaying();
+      runs++;
+      clearGame(SAVE_NS);
+      persist();
+    }
+
+    function continueGame() {
+      const s = loadGame(1, SAVE_NS);
+      if (!s) { ui?.showTitle(false); return; }
+      resetProgress();
+      state.visited = s.visited;
+      state.found = new Set(s.found);
+      state.lastZone = s.last;
+      state.elapsed = s.elapsed;
+      items.setItems(world.items, state.found);
+      const standing = () => canStand(player.x, player.z, player.floorH);
+      const p = s.pos;
+      if (p) player.teleport(world, p.x, p.z, p.yaw, p.h);
+      if (!p || !standing()) {
+        player.reset(SPAWN.x, SPAWN.z, 0, 0);
+        player.settle(world, 0);
+      }
+      player.distance = s.distance;
+      state.exitUnlocked = Boolean(world.exit) && state.visited.every(Boolean);
+      door.visible = state.exitUnlocked;
+      state.T = tensionTarget(state.visited.filter(Boolean).length, state.elapsed);
+      runs++;
+      chunks.setLevel(Math.round(player.floorH / LEVEL_H));
+      chunks.flush(player.x, player.z, STREAM_RADIUS);
+      beginPlaying();
+    }
+
+    function pause() {
+      if (mode !== 'playing') return;
+      mode = 'paused';
+      input.setEnabled(false);
+      input.exitLock();
+      audio.suspend();
+      persist();
+      ui?.showMenu(true, statsData());
+      redraw = 2;
+    }
+
+    function resume() {
+      if (mode === 'title') { ui?.hideMenu(); return; }
+      if (mode !== 'paused') return;
+      ui?.hideMenu();
+      beginPlaying();
+    }
+
+    function toTitle() {
+      persist();
+      mode = 'title';
+      input.setEnabled(false);
+      audio.suspend();
+      ui?.showTitle(Boolean(loadGame(1, SAVE_NS)));
+    }
+
+    function startEnding() {
+      mode = 'ending';
+      endTimer = 0;
+      input.setEnabled(false);
+      input.exitLock();
+      clearGame(SAVE_NS);
+      ui?.startEnding();
     }
 
     const input = new Input(renderer.domElement, {
-      onJoy: () => {},
+      onJoy: (j) => ui?.setJoy(j),
       onTap: (x, y) => {
+        if (mode !== 'playing') return;
         const m = items.pick(camera, x, y, player.x, player.z, player.floorH);
         if (m) pickup(m);
       },
       onInteract: () => {
+        if (mode !== 'playing') return;
         const m = items.nearest(player.x, player.z, player.floorH);
         if (m) pickup(m);
       },
-      onPauseKey: () => {},
-      onLockLost: () => {},
-      onClickCanvas: () => { if (!SHOT) input.requestLock(); },
+      onPauseKey: () => {
+        if (panelOpen) return;
+        if (mode === 'playing') pause();
+        else if (mode === 'paused' && ui?.menuInGame) resume();
+      },
+      onLockLost: () => { if (mode === 'playing' && !panelOpen) pause(); },
+      onClickCanvas: () => { if (mode === 'playing' && !touchMode && !SHOT && !panelOpen) input.requestLock(); },
     });
-    if (!SHOT) input.setEnabled(true);
+    input.setEnabled(SHOT);
 
     if (!SHOT) {
-      hud = createV1HUD(seed, jumpEntries, jumpTo);
-      if (snapshotWarning) hud.toast(snapshotWarning);
-      const unlockOnce = () => { audio.unlock(); audio.resume(); };
-      addEventListener('pointerdown', unlockOnce, { once: true, capture: true });
-      addEventListener('keydown', unlockOnce, { once: true, capture: true });
-      addEventListener('touchstart', unlockOnce, { once: true, capture: true });
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) audio.suspend();
-        else if (audio.ready) audio.resume();
+      const menuJumpEntries = world.reference
+        ? [...jumpEntries, { id: world.reference.room.id, label: `${world.reference.room.id} 參考房` }]
+        : jumpEntries;
+      ui = mountV1UI({
+        onStart: startNew,
+        onContinue: continueGame,
+        onPause: pause,
+        onResume: resume,
+        onToTitle: toTitle,
+        onAgain: startNew,
+        onSettings: (patch) => changeSettings(patch),
+      }, {
+        devMode: DEV_MODE,
+        jumpTargets: menuJumpEntries,
+        onJump: (id) => jumpTo(id, true),
       });
-      hud.audioBtn.addEventListener('click', () => {
-        audio.unlock();
-        toggleMute();
-      });
-      syncAudioUI();
-      hud.setFpsVisible(settings.showFps);
-      hud.setGrainVisible(quality.cfg.grain);
-      if (settings.showFps) hud.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
-      addEventListener('keydown', (e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
-        const match = jumpEntries.find((t) => t.key === e.key);
-        if (match) jumpTo(match.id);
-      });
-    }
+      ui.setHint(touchMode);
+      ui.applySettings(settings);
+      ui.setQualityLabel(qualityLabel());
+      ui.setGrainVisible(quality.cfg.grain);
+      ui.showTitle(Boolean(loadGame(1, SAVE_NS)));
+      ui.enableStart();
+      if (snapshotWarning) ui.toast('item', snapshotWarning);
+      if (settings.showFps) ui.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
 
-    function syncAudioUI() {
-      audioState.muted = settings.volume <= 0;
-      if (hud?.audioBtn) {
-        hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
-        hud.audioBtn.title = audioState.muted ? 'Unmute audio' : 'Mute audio';
+      const setTouchMode = (on) => {
+        if (on === touchMode) return;
+        touchMode = on;
+        ui.setHint(on);
+      };
+      addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY)) setTouchMode(false); }, true);
+      addEventListener('pointerdown', (e) => setTouchMode(e.pointerType === 'touch'), true);
+      addEventListener('keydown', () => setTouchMode(false), true);
+
+      const wakeAudio = () => { if (mode === 'playing') audio.resume(); };
+      addEventListener('pointerdown', wakeAudio, true);
+      addEventListener('keydown', wakeAudio, true);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) return;
+        if (mode === 'playing') pause();
+        else persist();
+      });
+      if (DEV_MODE) {
+        addEventListener('keydown', (e) => {
+          if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target?.tagName || '')) return;
+          const match = jumpEntries.find((t) => t.key === e.key);
+          if (match) jumpTo(match.id, mode === 'paused');
+        });
       }
     }
 
@@ -1558,19 +1560,18 @@ export async function bootV1Render(q, wb, fail) {
         renderer.setSize(size.x, size.y);
         waterSys.resize(size.x, size.y);
       }
-      hud?.setGrainVisible(quality.cfg.grain);
-      if (settings.showFps && hud && !hud.fpsEl.textContent) hud.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
-      generalPanel?.sync(settings, qualityLabel());
+      ui?.setGrainVisible(quality.cfg.grain);
+      ui?.setQualityLabel(qualityLabel());
     }
 
-    function changeSettings(patch, persist = true) {
+    function changeSettings(patch, persistSettings = true) {
       if (!patch || typeof patch !== 'object') return { ...settings };
       if ('volume' in patch) {
         const vol = clamp(Number(patch.volume) || 0, 0, 1);
         settings.volume = vol;
+        audioState.muted = vol <= 0;
         if (vol > 0) lastNonZeroVol = vol;
         audio.setVolume(vol);
-        syncAudioUI();
       }
       if ('bgm' in patch) {
         settings.bgm = Boolean(patch.bgm);
@@ -1584,11 +1585,12 @@ export async function bootV1Render(q, wb, fail) {
       }
       if ('showFps' in patch) {
         settings.showFps = Boolean(patch.showFps);
-        hud?.setFpsVisible(settings.showFps);
-        if (settings.showFps && hud) hud.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
+        if (settings.showFps && ui) ui.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
       }
-      if (persist) saveSettings(settings);
-      generalPanel?.sync(settings, qualityLabel());
+      if (persistSettings) saveSettings(settings);
+      ui?.applySettings(settings);
+      ui?.setQualityLabel(qualityLabel());
+      redraw = 2;
       return { ...settings };
     }
 
@@ -1701,7 +1703,20 @@ export async function bootV1Render(q, wb, fail) {
       }
     }
 
+    // The reference room keeps its authored low sun; colour and strength still follow the region.
+    let roomSun = null;
+    function updateRoomSun() {
+      const site = world.reference;
+      const next = site && Math.round(player.floorH / LEVEL_H) === 0 ? referenceLight(site, player.x, player.z) : null;
+      const key = next ? `${next.portal.wx},${next.portal.wz}` : null;
+      if (key === roomSun) return;
+      roomSun = key;
+      v1Sun.setSunDir(next ? next.dir : WORKBENCH_SUN_DIR.toArray());
+      v1Sun.setExtraSkies(next ? [next.portal] : []);
+    }
+
     function updateAtmosphere(dt) {
+      updateRoomSun();
       const vc = atmosState.manualVisited !== null ? atmosState.manualVisited : state.visited.filter(Boolean).length;
       const elap = atmosState.manualElapsed !== null ? atmosState.manualElapsed : state.elapsed;
       const targetT = tensionTarget(vc, elap);
@@ -1770,17 +1785,21 @@ export async function bootV1Render(q, wb, fail) {
       const zKey = z && pLv === z.level ? zi : -1;
       if (zKey !== state.zoneNow) {
         state.zoneNow = zKey;
-        if (zKey >= 0 && !state.visited[zKey]) {
-          state.visited[zKey] = true;
-          const unlocked = !state.exitUnlocked && state.visited.every(Boolean);
-          if (unlocked) state.exitUnlocked = true;
-          chunks.refreshGuides();
-          hud?.zoneTitle(ZONE_NAMES[zKey], unlocked ? '出口已解鎖' : null);
+        if (zKey >= 0) {
+          state.lastZone = zKey;
+          if (!state.visited[zKey]) {
+            state.visited[zKey] = true;
+            const unlocked = !state.exitUnlocked && state.visited.every(Boolean);
+            if (unlocked) { state.exitUnlocked = true; door.visible = true; }
+            chunks.refreshGuides();
+            ui?.toast('zone', ZONE_NAMES[zKey], unlocked ? '出口已解鎖' : null);
+            persist();
+          }
         }
       }
-      if (state.exitUnlocked && !state.exitReached && Math.hypot(player.x - world.exit.x, player.z - world.exit.z) < EXIT_RADIUS && Math.abs(player.floorH - world.exit.level * LEVEL_H) < 1.5) {
+      if (mode === 'playing' && state.exitUnlocked && !state.exitReached && Math.hypot(player.x - world.exit.x, player.z - world.exit.z) < EXIT_RADIUS && Math.abs(player.floorH - world.exit.level * LEVEL_H) < 1.5) {
         state.exitReached = true;
-        hud?.zoneTitle('已抵達發光出口');
+        startEnding();
       }
 
       // Sync doorway signs & overhead walkable path guide beads to shared currentTarget() (cross-floor stair routing).
@@ -1818,17 +1837,6 @@ export async function bootV1Render(q, wb, fail) {
         }
       } else {
         for (const sp of guideBeads) { sp.material.opacity = 0; sp.userData.baseOpacity = 0; }
-      }
-
-      if (hud) {
-        const fl = curL.lv < 0 ? 'B1' : `${curL.lv + 1}F`;
-        const loc = z ? `區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`
-          : curL.kind === 'mega' ? '巨大房間'
-            : curL.kind === 'stairs' ? '雙層樓梯房'
-              : curL.kind === 'exit' ? '2F 發光出口'
-                : curL.kind === 'start' ? '起點大廳'
-                  : '連續探索區';
-        hud.update(fl, loc, state.visited, state.zoneNow, state.found.size, world.items.length);
       }
     }
 
@@ -1876,13 +1884,28 @@ export async function bootV1Render(q, wb, fail) {
     const pureGeoMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
     function frame(dt) {
       if (dt > 0 && !wetState.paused) {
-        state.elapsed += dt;
-        const [lx, ly] = input.consumeLook();
-        if (lx || ly) player.look(lx, ly);
-        player.update(world, dt, input.move());
-        if (player.inWater && !state.lastInWater) audio.splash();
-        state.lastInWater = player.inWater;
-        wet.update(dt, player.waterDepth, player.moving, player.running);
+        if (mode === 'playing') {
+          state.elapsed += dt;
+          saveTimer += dt;
+          if (saveTimer > 8) persist();
+          const [lx, ly] = input.consumeLook();
+          if (lx || ly) player.look(lx, ly);
+          player.update(world, dt, input.move());
+          if (player.inWater && !state.lastInWater) audio.splash();
+          state.lastInWater = player.inWater;
+          wet.update(dt, player.waterDepth, player.moving, player.running);
+        } else if (mode === 'title') {
+          player.yaw += dt * 0.04;
+          wet.update(dt, 0, false, false);
+        } else if (mode === 'ending') {
+          endTimer += dt;
+          wet.update(dt, 0, false, false);
+          if (endTimer >= END_FADE) {
+            mode = 'ended';
+            audio.suspend();
+            ui?.showEnd(statsData());
+          }
+        }
       }
       const lv = Math.round(player.floorH / LEVEL_H);
       chunks.setLevel(lv);
@@ -2019,6 +2042,10 @@ export async function bootV1Render(q, wb, fail) {
       setBgmEnabled: (on) => { changeSettings({ bgm: on }); },
       setSettings: (patch) => changeSettings(patch),
       toggleMute: () => { toggleMute(); return settings.volume; },
+      start: startNew,
+      pause,
+      resume,
+      toTitle,
       pointLightInfo: () => pointSlots.map((s) => ({
         key: s.key, pos: [Number(s.x.toFixed(2)), Number(s.y.toFixed(2)), Number(s.z.toFixed(2))],
         intensity: Number(s.intensity.toFixed(3)), target: Number(s.target.toFixed(3)),
@@ -2043,6 +2070,8 @@ export async function bootV1Render(q, wb, fail) {
       },
       status: () => ({
         seed,
+        mode,
+        panelOpen,
         settings: { ...settings },
         quality: {
           setting: quality.setting,
@@ -2162,19 +2191,13 @@ export async function bootV1Render(q, wb, fail) {
           listPresets: () => getJSON('/presets.json'),
           diag: { stats: stats.visible },
           onDiag: (key, v) => { if (key === 'stats') stats.setVisible(v); },
-          setActive: (on) => input.setEnabled(on),
+          setActive: (on) => { panelOpen = !on; if (mode === 'playing') input.setEnabled(on); },
         });
         const wbp = document.getElementById('wbp');
         if (wbp) {
           const { createWorldPanel } = await import('./region-panel.js');
           const panel = createWorldPanel(wbp);
           panel.mountDefaultAction(() => api.saveDefaultSnapshot());
-          generalPanel = panel.mountSettings({
-            settings,
-            qualityLabel: qualityLabel(),
-            onChange: (patch) => changeSettings(patch),
-            onToggleMute: () => { audio.unlock(); toggleMute(); },
-          });
           panel.mountRegions({
             overrides: regionOverrides,
             getBaseLook: regionBase,
@@ -2214,12 +2237,17 @@ export async function bootV1Render(q, wb, fail) {
         const raw = (now - last) / 1000;
         const dt = Math.max(0, Math.min(0.1, raw));
         last = now;
-        if (!wetState.paused && quality.sample(raw)) applyQuality();
+        if ((mode === 'paused' || mode === 'ended') && !panelOpen && redraw <= 0) {
+          requestAnimationFrame(loop);
+          return;
+        }
+        if (redraw > 0) redraw--;
+        if (mode === 'playing' && !wetState.paused && quality.sample(raw)) applyQuality();
         simTime += dt;
         frame(dt);
         if (raw > 0 && raw < 10) { fpsTimer += raw; fpsFrames++; }
         if (fpsTimer >= 0.5) {
-          if (settings.showFps && hud) hud.setFps(`${Math.round(fpsFrames / fpsTimer)} fps · ${QUALITY_LEVELS[quality.level].name}`);
+          if (settings.showFps && ui) ui.setFps(`${Math.round(fpsFrames / fpsTimer)} fps · ${QUALITY_LEVELS[quality.level].name}`);
           fpsTimer = 0; fpsFrames = 0;
         }
         requestAnimationFrame(loop);
