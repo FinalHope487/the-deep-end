@@ -4,6 +4,33 @@ import { World } from '../../js/world.js';
 import { loadChunkManager, loadMesher, quadsOf } from './mesh-helper.mjs';
 import { ABYSS_WATER, DIRS } from '../../js/tiles.js';
 
+test('clean abyss boards have open ends, supported decks and intact perimeter rails', async () => {
+  const { buildChunkGeometry, SURF_BOARD } = await loadMesher();
+  for (const cleanTerrain of [false, true]) {
+    const world = new World(28, { cleanTerrain });
+    const variants = new Set();
+    for (const m of world.megasNear(8, 8, 12)) {
+      const key = [m.round, m.water].join('/');
+      if (m.type !== 'abyss' || variants.has(key)) continue;
+      variants.add(key);
+      const grid = world.megaGrid(m);
+      assert.ok(grid.rails.length > 4);
+      for (const board of grid.mega.boards) for (const [u, v, d] of board.end) {
+        const x = m.cx0 * 16 + u + 0.5, z = m.cz0 * 16 + v + 0.5;
+        const [dx, dz] = DIRS[d];
+        assert.equal(world.railHit(x + dx / 2, z + dz / 2, 0.2, board.h, x, z), !cleanTerrain);
+        assert.ok(world.surfaceAt(x, z, board.h));
+        assert.equal(world.surfaceAt(x + dx, z + dz, board.h), null);
+        if (!cleanTerrain) continue;
+        const [L] = world.cellOf(Math.floor(x), Math.floor(z));
+        const geo = buildChunkGeometry(world, L, { ceil: L.ceilFixed, T: 0, rich: true });
+        assert.ok(geo.static.attributes.surfaceClass.array.includes(SURF_BOARD));
+      }
+    }
+    assert.equal(variants.size, 4);
+  }
+});
+
 test('diving boards leave the entire abyss bottom, rim and optional water intact', async () => {
   const { buildChunkGeometry } = await loadMesher();
   const world = new World(28);

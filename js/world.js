@@ -335,7 +335,7 @@ export class World {
   megaGrid(m) {
     const key = m.i + ',' + m.j;
     let g = this.megaGrids.get(key);
-    if (!g) { g = megaRoom(m, this.lm.megaPorts(m)); this.megaGrids.set(key, g); }
+    if (!g) { g = megaRoom(m, this.lm.megaPorts(m), this.opts.cleanTerrain); this.megaGrids.set(key, g); }
     return g;
   }
 

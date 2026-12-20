@@ -2,7 +2,7 @@
 //
 // Interior tiles are 1..31 (column and row 0 belong to the doorways). Two kinds:
 //  - abyss: a pool of nothing (VOID) in the middle, half of them filled with water that fades to black, half dry and
-//    black; a walkway ring round it; diving boards at several heights that run out over it and stop at a rail; a big
+//    black; a walkway ring round it; diving boards at several heights with optional end rails; a big
 //    skylight over the middle
 //  - solemn: a bare hall lit only by a skylight or by a field of ceiling lamps
 // Either may be round (a disc instead of a square). Entrances sit at the middle of chunk edges (rows / columns 7-8 and
@@ -40,7 +40,7 @@ const railEdge = (g, x, z, d, y) => {
 };
 
 // m: the level map's room ({ type, round, water, sky, f2 }), ports: floor height of its 8 edge segments (null: walled)
-export function megaRoom(m, ports) {
+export function megaRoom(m, ports, openBoards = false) {
   const g = newGrid(N);
   g.ox = 0; g.oz = 0;
   const round = m.round;
@@ -63,13 +63,13 @@ export function megaRoom(m, ports) {
   ramp(g, ...rectOf(F, 10, 2, 15, 3), F.dn, 0, LEVEL_H / 6);
   g.kind = 'mega';
   g.mega = { type: m.type, round, water: m.type === 'abyss' && m.water, sky: m.sky };
-  if (m.type === 'abyss') abyss(g, m, inRoom, f2);
+  if (m.type === 'abyss') abyss(g, m, inRoom, f2, openBoards);
   else solemn(g, m, inRoom);
   autoRails(g);
   return g;
 }
 
-function abyss(g, m, inRoom, f2) {
+function abyss(g, m, inRoom, f2, openBoards) {
   const round = m.round, wet = m.water ? 1 : 0;
   const inPool = round ? (x, z) => Math.hypot(x + 0.5 - C, z + 0.5 - C) <= POOL_R : (x, z) => x >= 6 && x <= 26 && z >= 6 && z <= 26;
   for (let z = 1; z <= 31; z++) for (let x = 1; x <= 31; x++) {
@@ -108,7 +108,8 @@ function abyss(g, m, inRoom, f2) {
       g.rails.push({ x0, z0, x1, z1, y0: floorTop(g, i, x0 - dx * 0.02, z0 - dz * 0.02), y1: floorTop(g, i, x1 - dx * 0.02, z1 - dz * 0.02), ax: x, az: z });
     });
   }
-  for (const [S, v, H, u] of boards) for (const du of [0, 1]) {
+  // VOID remains unwalkable, just as on both long sides of the board.
+  if (!openBoards) for (const [S, v, H, u] of boards) for (const du of [0, 1]) {
     const [x, z] = S.at(u + du, v);
     railEdge(g, x, z, S.in, H);
   }
