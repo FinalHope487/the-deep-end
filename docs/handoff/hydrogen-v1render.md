@@ -1,19 +1,10 @@
 # 給 Gemini Hydrogen 的工作臺任務
 
-先讀 STATE.md、git status -sb 和 git diff。只做下列兩項。保留同檔已有的遊戲設定、預製房盤點及他人修改，禁止整檔回退。使用現有工具，不另開代理、不安裝套件、不推送。先按 docs/procedures/verification.md 對實檔跑聚焦 lint，再執行驗證。
+先讀 STATE.md、git status -sb 和 git diff。只做下列查證。保留同檔已有的遊戲設定、預製房盤點及他人修改，禁止整檔回退。使用現有工具，不另開代理、不安裝套件、不推送。先按 docs/procedures/verification.md 對實檔跑聚焦 lint，再執行驗證。
 
-## 1. 還原右側選單的文字與排列
+介面任務已撤回，改由 ROADMAP.md〈待辦項目〉記錄 v1 介面需求。不要改介面或設定。
 
-入口為 `/?v1render=28&panel=1`。只改 `workbench/js/region-panel.js`、`workbench/js/panel.js` 的工作臺世界模式。共用參數名稱用面板端對照表，沿用現有 key。不要改預設資料、儲存格式、範圍、事件或其他模式的顯示。
-
-1. 用 `git show 14abbdb~1:workbench/js/region-panel.js`、`git show 14abbdb~1:workbench/js/panel.js`、`git show 14abbdb~1:js/region-looks.js` 對照英文分頁前的標題、列序、區域選項、單位、繼承提示及按鈕文字。只取顯示內容。現版已恢復單欄折疊，勿重做分頁。
-2. 恢復「分區材質・水色・燈光」「生成設定・元件顯隱」「泳池生成頻率」「水面占比目標」「繼承」「整區重設」等繁中用語。區域選項按 scope id 對照繁中名稱。預設、燈光、水面、材質、後製、移動、遊戲設定、進階與診斷的可見標籤、成功與錯誤提示都用繁中，保留原始錯誤內容及預設 ID。清楚區分儲存預設、儲存分區、設為啟動預設。
-3. 保留單欄分組及青色、金色群組識別。名稱靠左、數值靠右，滑桿可伸縮，數值和單位不斷行。長標籤在窄螢幕獨占上行，控制項排下行。文字至少 14px，組標題 16px，行高至少 1.4。關閉鍵不壓住儲存鍵。保留 P 鍵、鍵盤焦點與捲動。
-4. 保留材質快選、比較、進階、自動儲存、同種子重建、元件顯隱及已存在的音量、BGM、畫質、FPS 控制。池壁跟隨牆面、池底跟隨地板，不提示使用者另調池底藍色。
-
-驗收時跑 `npm run lint -- workbench/js/panel.js workbench/js/region-panel.js`、`node --test tests/unit/region-looks.test.mjs`。用 `node workbench/serve.mjs` 和 Chrome 在 1280×800、390×844 實際展開各組，確認無水平溢出、遮字、重疊或失效，操作一次分區繼承、材質快選、同種子重建及開關面板。用暫時瀏覽器設定檔，勿寫入使用者的預設。附兩種寬度的截圖及原始測試結果。
-
-## 2. 定位遮擋與空池，交回可重現站位
+## 定位遮擋與空池，交回可重現站位
 
 此項只讀。允許本機暫存量測腳本與截圖。讀 js/regions.js 的 placeCleanStructures、js/facilities.js 的 addFacilities 和 js/world.js 的區域組裝。若已有 docs/v1render-prefab-inventory.md，沿用其元件清單。禁止改生成器、碰撞、渲染、預設或已暫擱的 journey。
 
