@@ -2,6 +2,7 @@
 // rendered with workbench tiles/grout, planar reflection water, lighting, fog, and finish pass.
 // Reuses original v1 chunkmesh geometry, streaming, Player/Input collision, items, facilities, slides, and landmarks.
 import * as THREE from 'three';
+import { loadLandmarks, addLandmarks } from './v1-landmarks.js';
 import { createTileMaterial, patchGrout } from './kit/tile.js';
 import { createFinish } from './kit/finish.js';
 import { createRoomFog, applyRoomFog } from './kit/fog.js';
@@ -605,6 +606,7 @@ class V1RenderChunkManager {
       group.add(m);
     }
     for (const m of group.children) m.matrixAutoUpdate = false;
+    addLandmarks(this, group, L, ctx.ceil, regionLook);
     const toys = geo.floaters.map((f) => {
       const tk = f.kind + f.color;
       this.toys[tk] ||= toyGeometry(f.kind, f.color);
@@ -921,12 +923,15 @@ export async function bootV1Render(q, wb, fail) {
       const ovResp = await fetch('/looks-api/region-overrides');
       if (ovResp.ok) regionOverrides = sanitizeOverrides(await ovResp.json());
     } catch { regionOverrides = {}; }
-    const getRegionLook = (L) => resolveRegionLook(regionOverrides, L, look);
+    const landmarks = await loadLandmarks(getJSON, loadPreset, look.material);
+    const regionBase = () => ({ ...look, landmarkColours: landmarks.colours });
+    const getRegionLook = (L) => resolveRegionLook(regionOverrides, L, regionBase());
 
     const signAtlas = makeSignAtlas();
     const mats = {
       static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun),
       lamp: makeSignMaterial(signAtlas, fog, -1),
+      pilot: makeSignMaterial(null, fog, 0),
       sign: makeSignMaterial(signAtlas, fog),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       prop: makeWorkbenchPropMaterial(v1Sun, fog),
@@ -1052,6 +1057,7 @@ export async function bootV1Render(q, wb, fail) {
     };
 
     const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, v1Sun, () => look.material, () => look.light, getRegionLook, () => visState);
+    chunks.landmarks = landmarks;
     chunks.setWorld(world);
 
     function measureLoadedPoolStats(r = 5) {
@@ -1706,7 +1712,7 @@ export async function bootV1Render(q, wb, fail) {
           const panel = createWorldPanel(wbp);
           panel.mountRegions({
             overrides: regionOverrides,
-            getBaseLook: () => look,
+            getBaseLook: regionBase,
             onChange: () => {
               const clean = sanitizeOverrides(regionOverrides);
               for (const k of Object.keys(regionOverrides)) delete regionOverrides[k];

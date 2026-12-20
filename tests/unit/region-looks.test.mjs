@@ -8,6 +8,20 @@ const BASE = {
   light: { lampGain: 1.0 },
 };
 
+test('landmark palette is shared by the panel and chunks and yields to explicit settings', () => {
+  const colour = [0.7, 0.85, 1];
+  const base = { ...BASE, landmarkColours: { z3: colour } };
+  for (const target of ['z3', { zone: 3, cold: true }]) {
+    const look = resolveRegionLook({}, target, base);
+    assert.deepEqual(look.lampColor, colour);
+    assert.equal(look.hasLampColor, true);
+    const custom = resolveRegionLook({ b1: { lampColor: [1, 1, 1], lampGain: 0 } }, target, base);
+    assert.deepEqual(custom.lampColor, [1, 1, 1]);
+    assert.equal(custom.lampGain, 0);
+  }
+  assert.equal(resolveRegionLook({}, 'b1', base).hasLampColor, false);
+});
+
 test('scopeOfChunk maps landmarks, B1, and normal regions accurately', () => {
   assert.equal(scopeOfChunk({ zone: 0, cold: false }), 'z0');
   assert.equal(scopeOfChunk({ zone: 3, cold: true }), 'z3');
