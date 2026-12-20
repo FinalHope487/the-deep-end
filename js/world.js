@@ -530,7 +530,7 @@ export class World {
             if (g.tiles[i] !== FLOOR || Math.abs(g.h[i]) > 0.01 || g.wet[i]) { free = false; break; }   // level dry floor all round
           }
           for (const t of g.towers) if (x >= t.x0 - 4 && x <= t.x1 + 4 && z >= t.z0 - 4 && z <= t.z1 + 4) free = false;   // clear of a tower and its way up
-          if (free) { decoSlide(g, x + 0.5, z + 0.5, r); break; }
+          if (free) { decoSlide(g, x + 0.5, z + 0.5, r, this.seed); break; }
         }
       }
       return g;

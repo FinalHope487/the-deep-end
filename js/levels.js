@@ -1,6 +1,7 @@
 // Multi-level pieces: stair-room templates (two stacked floors), the new zone 2, sealed rooms, slides,
 // auto rails and context signs. Pure data on grids (see tiles.js), so it runs in node for unit tests.
 import { inFillet, doorwayAxis } from './shapes.js';
+import { hash2, mulberry32 } from './rng.js';
 import {
   FLOOR, WALL, SHALLOW, DEEP, RAMP, SPIRAL, BARS, COLS, VOID, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, DEEP_WATER,
   UP_H, SLAB, DIRS, TAU, STEP_UP, STEP_DOWN, walkable, newGrid, addUpper, fill, fillUp, mark, ramp, rampFrac, spiralH,
@@ -594,13 +595,99 @@ const shuffled = (list, r) => {
   return a;
 };
 
+export const SLIDE_PROFILES = ['dropShort', 'straightDiag', 'steepThenFlat', 'cantilever', 'doubleStep', 'tripleWave'];
+const DECO_STRAIGHT_PROFILES = ['dropShort', 'straightDiag', 'steepThenFlat', 'cantilever', 'doubleStep'];
+
+const smooth01 = (t) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+
+// Monotone non-increasing height fraction in [0, 1] (1 = top entry, 0 = bottom outlet) with smooth horizontal exits.
+function evalProfileFrac(knots, t) {
+  const c = Math.max(0, Math.min(1, t));
+  for (let i = 0; i < knots.length - 1; i++) {
+    const [t0, f0] = knots[i], [t1, f1] = knots[i + 1];
+    if (c <= t1) {
+      const u = (c - t0) / Math.max(1e-6, t1 - t0);
+      return f0 + (f1 - f0) * smooth01(u);
+    }
+  }
+  return knots[knots.length - 1][1];
+}
+
+// Piece-wise monotone knots: [horizontalFrac, heightFrac], strictly non-increasing in heightFrac.
+const PROFILE_KNOTS = {
+  dropShort: [[0, 1], [0.18, 0.96], [0.55, 0.12], [0.85, 0.0], [1, 0.0]],
+  straightDiag: [[0, 1], [0.15, 0.92], [0.85, 0.08], [1, 0.0]],
+  steepThenFlat: [[0, 1], [0.35, 0.25], [0.65, 0.05], [1, 0.0]],
+  cantilever: [[0, 1], [0.38, 0.94], [0.78, 0.06], [1, 0.0]],
+  doubleStep: [[0, 1], [0.28, 0.56], [0.52, 0.48], [0.84, 0.04], [1, 0.0]],
+  tripleWave: [[0, 1], [0.2, 0.68], [0.36, 0.60], [0.56, 0.30], [0.72, 0.22], [0.92, 0.02], [1, 0.0]],
+};
+
+// Build a straight (constant-heading) slide centreline with a shaped side profile and level run-out.
+// Preserves a positive horizontal advance per sample so buildTube never hits a degenerate vertical tangent.
+export function straightSlidePath(x, y0, z, heading, runLen, yEnd, profile, outLen = SLIDE_OUT) {
+  const knots = PROFILE_KNOTS[profile] || PROFILE_KNOTS.straightDiag;
+  const hx = Math.cos(heading), hz = Math.sin(heading);
+  const steps = Math.max(24, Math.ceil((runLen + outLen) / 0.25));
+  const pts = [];
+  const totalDrop = Math.max(0.05, y0 - yEnd);
+  for (let k = 0; k <= steps; k++) {
+    const t = k / steps;
+    const s = runLen * t;
+    const f = evalProfileFrac(knots, t);
+    const py = yEnd + totalDrop * f;
+    // Clamp strictly non-increasing to guard floating-point rounding.
+    const y = pts.length ? Math.min(pts[pts.length - 1][1], py) : py;
+    pts.push([x + hx * s, y, z + hz * s]);
+  }
+  const ex = x + hx * runLen, ez = z + hz * runLen;
+  const outSteps = Math.max(2, Math.ceil(outLen / 0.35));
+  for (let k = 1; k <= outSteps; k++) {
+    const s = (outLen * k) / outSteps;
+    pts.push([ex + hx * s, yEnd, ez + hz * s]);
+  }
+  const last = pts[pts.length - 1];
+  return { pts, land: { x: last[0] + hx * 0.85, z: last[2] + hz * 0.85 }, length: runLen + outLen, centre: null, profile };
+}
+
+// A single-bend decorative path descending from ceiling to floor.
+function decoBendPath(cx, cz, heading, turnSign, yTop, yEnd, R = 1.6, lead = 0.8, out = 1.2) {
+  const pts = [];
+  let hx = Math.cos(heading), hz = Math.sin(heading);
+  const x0 = cx - hx * 1.4, z0 = cz - hz * 1.4;
+  const turn = turnSign * Math.PI * 0.5;
+  const arcLen = R * Math.abs(turn);
+  const total = lead + arcLen + out;
+  const step = 0.28;
+  const sampleAt = (s) => {
+    const f = evalProfileFrac(PROFILE_KNOTS.steepThenFlat, s / total);
+    return yEnd + (yTop - yEnd) * f;
+  };
+  pts.push([x0, yTop, z0]);
+  for (let s = step; s < lead - 1e-6; s += step) pts.push([x0 + hx * s, sampleAt(s), z0 + hz * s]);
+  const px = x0 + hx * lead, pz = z0 + hz * lead;
+  const cX = px - hz * R * turnSign, cZ = pz + hx * R * turnSign;
+  const a0 = Math.atan2(pz - cZ, px - cX);
+  for (let s = 0; s <= arcLen + 1e-6; s += step) {
+    const t = Math.min(s, arcLen), a = a0 + turnSign * (t / R);
+    pts.push([cX + Math.cos(a) * R, sampleAt(lead + t), cZ + Math.sin(a) * R]);
+  }
+  const ae = a0 + turn;
+  const ox = cX + Math.cos(ae) * R, oz = cZ + Math.sin(ae) * R;
+  hx = -Math.sin(ae) * turnSign; hz = Math.cos(ae) * turnSign;
+  for (let s = step; s <= out + 1e-6; s += step) pts.push([ox + hx * Math.min(s, out), yEnd, oz + hz * Math.min(s, out)]);
+  for (let k = 1; k < pts.length; k++) if (pts[k][1] > pts[k - 1][1]) pts[k][1] = pts[k - 1][1];
+  return pts;
+}
+
 // o.deck: the slide leaves a raised platform of ground tiles (a tower on region floor) instead of the upper floor, and is
 // straight or bent (a coil needs the column of a stair room's well)
 export function tryAddSlide(g, ux, uz, dx, dz, r, o = {}) {
-  // which shape is tried first is a weighted coin flip (the u-turn room only fits a straight tube, so the other rooms
-  // lean towards bends); the other shape is the fallback. A unit test keeps the mix near half and half.
-  // straight, bent and coiled tubes about a third each; the other families are the fallbacks, in a shuffled order
-  const roll = r(), order = roll < 1 / 3 ? [STRAIGHT, CURVED, SPIRAL_SLIDES] : roll < 2 / 3 ? [CURVED, SPIRAL_SLIDES, STRAIGHT] : [SPIRAL_SLIDES, CURVED, STRAIGHT];
+  // Independent local PRNG for profile/family selection so architecture randomness stays intact.
+  const styleRng = mulberry32(hash2(o.seed ?? 0, g.ox + ux * 17 + g.slides.length * 3, g.oz + uz * 19 + dx * 5 + dz * 7, 9103));
+  // Candidate weights: 75% straight (6 vertical profiles), 15% curved, 10% coil (no coils on tower decks).
+  const roll = styleRng();
+  const order = roll < 0.75 ? [STRAIGHT, CURVED, SPIRAL_SLIDES] : roll < 0.90 ? [CURVED, STRAIGHT, SPIRAL_SLIDES] : [SPIRAL_SLIDES, STRAIGHT, CURVED];
   const variants = order.filter((list) => !(o.deck && list === SPIRAL_SLIDES)).flatMap((list) => shuffled(list, r));
   const n = g.n, ui = uz * n + ux;
   const vx = ux + dx, vz = uz + dz;
@@ -610,13 +697,21 @@ export function tryAddSlide(g, ux, uz, dx, dz, r, o = {}) {
   else if (!g.up || g.up.tiles[ui] !== FLOOR || g.up.tiles[vi] !== VOID) return null;
   const ex = ux + 0.5 + dx * 0.5, ez = uz + 0.5 + dz * 0.5, eh = o.deck ? g.h[ui] : g.up.h[ui];
   const heading = Math.atan2(dz, dx);
+  const pickedProfiles = shuffled(SLIDE_PROFILES, styleRng);
   for (const [R, turn, len, coil] of variants) {
     const yEnd = DEEP_WATER + 0.42, y0 = eh + 0.55;
     const arcLen = R * Math.abs(turn);
-    const path = slidePath(ex, y0, ez, heading, R, turn, yEnd, len, coil ? 0.7 * (y0 - yEnd) / arcLen : undefined, coil ? R + 1 : undefined);
+    let path, style = coil ? 'coil' : 'bend';
+    if (!turn && !coil) {
+      const prof = pickedProfiles.find((p) => p !== 'tripleWave' || len >= 5.2) || 'straightDiag';
+      path = straightSlidePath(ex, y0, ez, heading, len, yEnd, prof, SLIDE_OUT);
+      style = prof;
+    } else {
+      path = slidePath(ex, y0, ez, heading, R, turn, yEnd, len, coil ? 0.7 * (y0 - yEnd) / arcLen : undefined, coil ? R + 1 : undefined);
+    }
     if (!slideFits(g, path, ex, ez)) continue;
     { const [mx, , mz] = path.pts[path.pts.length - 1], mt = g.tiles[Math.floor(mz) * n + Math.floor(mx)]; if (mt !== SHALLOW && mt !== DEEP) continue; }   // the mouth hangs over the water
-    if (g.slides.some((o) => o.pts.some(([qx, qy, qz]) => path.pts.some(([x, y, z]) => Math.hypot(x - (qx - g.ox), z - (qz - g.oz)) < 1.3 && Math.abs(y - qy) < 1.3)))) continue;   // clear of the tubes already there
+    if (g.slides.some((s0) => s0.pts.some(([qx, qy, qz]) => path.pts.some(([x, y, z]) => Math.hypot(x - (qx - g.ox), z - (qz - g.oz)) < 1.3 && Math.abs(y - qy) < 1.3)))) continue;   // clear of the tubes already there
     if (coil) { const ci = Math.floor(path.centre.z) * n + Math.floor(path.centre.x); if (g.tiles[ci] !== SHALLOW && g.tiles[ci] !== FLOOR) continue; if (g.block[ci]) continue; }
     const blocks = tubeBlocks(g, path.pts, -1, o.deck ? eh - 0.01 : Infinity);
     // land a little past the mouth, where the whole body fits in open shallow water
@@ -636,7 +731,7 @@ export function tryAddSlide(g, ux, uz, dx, dz, r, o = {}) {
     // the landing must open onto the rest of the room, not a pocket boxed in by the tube's own footprint
     if (coil) blocks.add(Math.floor(path.centre.z) * n + Math.floor(path.centre.x));   // the column's own tile
     const fresh = [...blocks].filter((i) => !g.block[i]);
-    const reachN = () => { const o = gridReach(g, [[lx, lz, 0]]); let c = 0; for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) if (o(x, z, 0)) c++; return c; };
+    const reachN = () => { const o2 = gridReach(g, [[lx, lz, 0]]); let c = 0; for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) if (o2(x, z, 0)) c++; return c; };
     for (const i of fresh) g.block[i] = 1;
     const open = reachN();
     let shut = open < 30;
@@ -650,7 +745,7 @@ export function tryAddSlide(g, ux, uz, dx, dz, r, o = {}) {
       pts: path.pts.map(([x, y, z]) => [x + g.ox, y, z + g.oz]),
       entry: { x: ex + g.ox, z: ez + g.oz, nx: dx, nz: dz, h: eh },
       land: { x: path.land.x + g.ox, z: path.land.z + g.oz },
-      color: (r() * SLIDE_COLORS.length) | 0, length: path.length, straight: !turn, coil: !!coil,
+      color: (r() * SLIDE_COLORS.length) | 0, length: path.length, straight: !turn, coil: !!coil, style,
       core: coil ? { x: path.centre.x + g.ox, z: path.centre.z + g.oz, top: y0 } : null,
     };
     g.slides.push(s);
@@ -693,17 +788,104 @@ function slideFits(g, path, ex, ez) {
   return true;
 }
 
-// decorative tube that comes down out of the ceiling and coils onto the floor; it has no entrance
-export function decoSlide(g, cx, cz, r) {
-  const R = 1.25, turns = 1.6, yTop = 9, yEnd = 0.5;
-  const pts = [], a0 = r() * TAU, dir = r() < 0.5 ? 1 : -1;
-  const steps = 40;
-  for (let k = 0; k <= steps; k++) {
-    const s = k / steps, a = a0 + dir * s * turns * TAU;
-    pts.push([cx + Math.cos(a) * R, yTop + (yEnd - yTop) * Math.min(1, s * 1.08), cz + Math.sin(a) * R]);
+// Decorative tube coming down from the solid ceiling with no entrance.
+// Uses an independent PRNG seeded by world coordinates so building RNG stays unchanged.
+export function decoSlide(g, cx, cz, r, worldSeed = 0) {
+  const n = g.n;
+  const color = (r() * SLIDE_COLORS.length) | 0;
+  const a0 = r() * TAU, dir = r() < 0.5 ? 1 : -1;   // consume exact original RNG draws
+  const styleRng = mulberry32(hash2(worldSeed, Math.floor(g.ox + cx), Math.floor(g.oz + cz), 9101 + g.slides.length));
+  const ci = Math.min(n - 1, Math.max(0, Math.floor(cz))) * n + Math.min(n - 1, Math.max(0, Math.floor(cx)));
+  const ceilHere = g.ceilT ? g.ceilT[ci] : 6;
+  const yTop = Math.min(9, Math.max(3.6, ceilHere + 0.15)), yEnd = 0.5;
+
+  const hitsSkylight = (x, z) => g.suns.some((s) => s.sky && Math.abs(x - s.wx) < s.w / 2 + TUBE_R + 0.2 && Math.abs(z - s.wz) < s.d / 2 + TUBE_R + 0.2);
+  const pathOk = (pts) => {
+    const [tx0, , tz0] = pts[0];
+    if (hitsSkylight(tx0, tz0)) return false;
+    for (const [x, y, z] of pts) {
+      for (const [ox, oz] of [[0, 0], [0.45, 0], [-0.45, 0], [0, 0.45], [0, -0.45]]) {
+        const tx = Math.floor(x + ox), tz = Math.floor(z + oz);
+        if (tx < 1 || tz < 1 || tx >= n - 1 || tz >= n - 1) return false;
+        const i = tz * n + tx, t = g.tiles[i];
+        if (t === WALL || t === BARS || t === COLS || t === SPIRAL || t === VOID) return false;
+        if (g.up && g.up.tiles[i] !== VOID && y + TUBE_R > UP_H - SLAB - 0.05 && y - TUBE_R < UP_H + 2.2) return false;
+        const f = floorTop(g, i, tx + 0.5, tz + 0.5);
+        if (f !== null && y - TUBE_R < f - 0.02) return false;
+      }
+      for (const tw of g.towers) if (x >= tw.x0 - 1.2 && x <= tw.x1 + 1.2 && z >= tw.z0 - 1.2 && z <= tw.z1 + 1.2) return false;
+    }
+    if (g.slides.some((s0) => s0.pts.some(([qx, qy, qz]) => pts.some(([x, y, z]) => Math.hypot(x - (qx - g.ox), z - (qz - g.oz)) < 1.25 && Math.abs(y - qy) < 1.25)))) return false;
+    return true;
+  };
+  const blocksKeepConnected = (pts) => {
+    const rawBlocks = tubeBlocks(g, pts, -1);
+    const fresh = [...rawBlocks].filter((i) => !g.block[i]);
+    if (!fresh.length) return { ok: true, fresh };
+    let sx = -1, sz = -1;
+    for (let rad = 1; rad <= 4 && sx < 0; rad++) {
+      for (let dz = -rad; dz <= rad && sx < 0; dz++) for (let dx = -rad; dx <= rad; dx++) {
+        const tx = Math.floor(cx) + dx, tz = Math.floor(cz) + dz;
+        if (tx < 1 || tz < 1 || tx >= n - 1 || tz >= n - 1) continue;
+        const i = tz * n + tx;
+        if (g.tiles[i] === FLOOR && !g.block[i] && !rawBlocks.has(i)) { sx = tx; sz = tz; break; }
+      }
+    }
+    if (sx < 0) return { ok: false, fresh: [] };
+    const before = gridReach(g, [[sx, sz, 0]]);
+    let bCount = 0;
+    for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) if (before(x, z, 0)) bCount++;
+    for (const i of fresh) g.block[i] = 1;
+    const after = gridReach(g, [[sx, sz, 0]]);
+    let aCount = 0;
+    for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) if (after(x, z, 0)) aCount++;
+    for (const i of fresh) g.block[i] = 0;
+    return { ok: aCount >= bCount - fresh.length, fresh };
+  };
+
+  const commit = (pts, style, straight, fresh) => {
+    for (const i of fresh) g.block[i] = 1;
+    g.slides.push({ pts: pts.map(([x, y, z]) => [x + g.ox, y, z + g.oz]), entry: null, land: null, color, style, straight });
+  };
+
+  // Weighted candidate family draw: 85% straight (5 profiles), 10% single bend, 5% coil fallback.
+  const roll = styleRng();
+  const families = roll < 0.85 ? ['straight', 'bend', 'coil'] : roll < 0.95 ? ['bend', 'straight', 'coil'] : ['coil', 'straight', 'bend'];
+  const headings = shuffled([0, 1, 2, 3, 4, 5, 6, 7].map((k) => (k * Math.PI) / 4), styleRng);
+  const profiles = shuffled(DECO_STRAIGHT_PROFILES, styleRng);
+
+  for (const fam of families) {
+    if (fam === 'straight') {
+      for (const prof of profiles) {
+        const span = prof === 'dropShort' ? 1.9 : prof === 'straightDiag' ? 3.2 : prof === 'doubleStep' ? 3.0 : 2.8;
+        const out = prof === 'dropShort' ? 0.9 : 1.0;
+        for (const h of headings) {
+          const sx = cx - Math.cos(h) * (span * 0.5), sz = cz - Math.sin(h) * (span * 0.5);
+          const pts = straightSlidePath(sx, yTop, sz, h, span, yEnd, prof, out).pts;
+          if (!pathOk(pts)) continue;
+          const chk = blocksKeepConnected(pts);
+          if (chk.ok) { commit(pts, prof, true, chk.fresh); return; }
+        }
+      }
+    } else if (fam === 'bend') {
+      for (const h of headings) {
+        const pts = decoBendPath(cx, cz, h, dir, yTop, yEnd);
+        if (!pathOk(pts)) continue;
+        const chk = blocksKeepConnected(pts);
+        if (chk.ok) { commit(pts, 'bend', false, chk.fresh); return; }
+      }
+    } else {
+      const R = 1.25, turns = 1.6, steps = 40;
+      const pts = [];
+      for (let k = 0; k <= steps; k++) {
+        const s = k / steps, a = a0 + dir * s * turns * TAU;
+        pts.push([cx + Math.cos(a) * R, yTop + (yEnd - yTop) * Math.min(1, s * 1.08), cz + Math.sin(a) * R]);
+      }
+      for (const i of tubeBlocks(g, pts, -1)) g.block[i] = 1;
+      g.slides.push({ pts: pts.map(([x, y, z]) => [x + g.ox, y, z + g.oz]), entry: null, land: null, color, style: 'coil', straight: false });
+      return;
+    }
   }
-  for (const i of tubeBlocks(g, pts.map(([x, y, z]) => [x, y, z]), -1)) g.block[i] = 1;
-  g.slides.push({ pts: pts.map(([x, y, z]) => [x + g.ox, y, z + g.oz]), entry: null, land: null, color: (r() * SLIDE_COLORS.length) | 0 });
 }
 
 // ---------- sealed room: visible through bars / dense pillars, never enterable ----------
