@@ -10,8 +10,7 @@ import { CAUSTIC_MEAN } from './kit/caustics.js';
 import { fillDefaults, checkPreset } from './params.js';
 import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
-import { createV1SunSystem, validateClerestoryOpening, WORKBENCH_SUN_DIR } from './v1-sun.js';
-import { referenceLight } from '/v1js/reference-room.js';
+import { createV1SunSystem, validateClerestoryOpening } from './v1-sun.js';
 import { mountV1UI } from './v1-ui.js';
 import { loadHalls, createRoomLayer, cutRooms } from './v1-halls.js';
 
@@ -114,7 +113,7 @@ function sampleLocalLightRGB(world, fallbackL, wx, wz, lightP, getRegionLook, fl
   const ck = `${cx},${cz}`;
   let entry = floodCache.get(ck);
   if (!entry) {
-    const lamps = vL.glow || vL.lamps || [];
+    const lamps = world ? world.lampsNear(vL) : vL.glow || vL.lamps || [];
     const floods = lamps.length ? lampFloods(lamps, (tx, tz) => {
       if (tx >= 0 && tz >= 0 && tx < CHUNK && tz < CHUNK) return vL.tiles[tz * CHUNK + tx] !== WALL;
       if (!world) return true;
@@ -1761,20 +1760,7 @@ export async function bootV1Render(q, wb, fail) {
       }
     }
 
-    // The reference room keeps its authored low sun; colour and strength still follow the region.
-    let roomSun = null;
-    function updateRoomSun() {
-      const site = world.reference;
-      const next = site && Math.round(player.floorH / LEVEL_H) === 0 ? referenceLight(site, player.x, player.z) : null;
-      const key = next ? `${next.portal.wx},${next.portal.wz}` : null;
-      if (key === roomSun) return;
-      roomSun = key;
-      v1Sun.setSunDir(next ? next.dir : WORKBENCH_SUN_DIR.toArray());
-      v1Sun.setExtraSkies(next ? [next.portal] : []);
-    }
-
     function updateAtmosphere(dt) {
-      updateRoomSun();
       const vc = atmosState.manualVisited !== null ? atmosState.manualVisited : state.visited.filter(Boolean).length;
       const elap = atmosState.manualElapsed !== null ? atmosState.manualElapsed : state.elapsed;
       const targetT = tensionTarget(vc, elap);

@@ -819,6 +819,22 @@ export class World {
     return L;
   }
 
+  // Every lamp that can light this chunk's floor, whichever chunk holds it, chunk-local: two chunks then light their
+  // shared edge alike. `up` asks for the upper floor's lamps.
+  lampsNear(L, up = false) {
+    const out = new Map();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const M = dx || dz ? this.layout(L.cx + dx, L.cz + dz) : L;
+      if (M.baseY !== L.baseY) continue;
+      for (const l of up ? M.upLamps : M.glow || M.lamps) {
+        const f = l.full || l, x = f.x + dx * CHUNK, z = f.z + dz * CHUNK;   // full: a lamp clipped to its chunk, unclipped
+        if (x >= CHUNK + 8 || z >= CHUNK + 8 || x + f.w <= -8 || z + f.d <= -8) continue;   // 8 m: past the longest reach
+        out.set(`${x},${z},${f.w},${f.d},${l.k}`, { x, z, w: f.w, d: f.d, k: l.k });
+      }
+    }
+    return [...out.values()];
+  }
+
   cellOf(tx, tz) {
     const cx = Math.floor(tx / CHUNK), cz = Math.floor(tz / CHUNK);
     return [this.layout(cx, cz), (tz - cz * CHUNK) * CHUNK + (tx - cx * CHUNK)];

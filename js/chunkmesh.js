@@ -306,7 +306,7 @@ export function* buildChunkSteps(world, L, opts) {
   const extraLamps = [];
   const guideSigns = [];
   if (opts.guide) placeGuide(world, L, opts.guide, extraLamps, guideSigns);
-  const lit0 = L.glow || L.lamps;   // region floor lists every lamp near enough to light it, from neighbouring chunks too
+  const lit0 = world.lampsNear(L), upLit = world.lampsNear(L, true);   // the neighbours' lamps too, so chunk edges match
   const allLamps = extraLamps.length ? lit0.concat(extraLamps) : lit0;
   const floods = lampFloods(allLamps, (tx, tz) => { const [M, j] = cellAt(tx, tz); return M.tiles[j] !== WALL; });   // light stays in the connected space
 
@@ -314,26 +314,35 @@ export function* buildChunkSteps(world, L, opts) {
   // ---------- light ----------
   // Darkness is a smooth field: every tile has a level (1 lit, DARK in a dark corridor, darker the deeper in), and a
   // tent filter over ±2 m round each tile corner turns the steps between tiles into a gradient about 2 m wide
-  const dim = new Float32Array(256).fill(1);
-  let anyDark = false;
-  {
+  // how dark each tile of a chunk is, by its steps from a lit tile; a neighbour's tiles are measured the same way as our
+  // own, so the two chunks agree on their shared edge
+  const dimOf = (M) => {
+    const out = new Float32Array(256).fill(1);
+    if (!M.dark.some((v) => v)) return out;
     const steps = new Int16Array(256).fill(-1), queue = [];
-    for (let i = 0; i < 256; i++) { if (L.dark[i]) anyDark = true; else { steps[i] = 0; queue.push(i); } }
-    for (let h = 0; h < queue.length && anyDark; h++) {
+    for (let i = 0; i < 256; i++) if (!M.dark[i]) { steps[i] = 0; queue.push(i); }
+    for (let h = 0; h < queue.length; h++) {
       const i = queue[h], x = i & 15, z = i >> 4;
       for (const [dx, dz] of DIRS) {
         const nx = x + dx, nz = z + dz;
         if (nx < 0 || nz < 0 || nx > 15 || nz > 15) continue;
         const j = nz * 16 + nx;
-        if (steps[j] >= 0 || L.tiles[j] === WALL) continue;
+        if (steps[j] >= 0 || M.tiles[j] === WALL) continue;
         steps[j] = steps[i] + 1; queue.push(j);
       }
     }
-    if (anyDark) for (let i = 0; i < 256; i++) {
-      if (L.dark[i] === 2) dim[i] = CORR_DIM + (1 - CORR_DIM) * lampGlow(allLamps, (i & 15) + 0.5, (i >> 4) + 0.5);   // a corridor: bright by its lamps, dim between
-      else if (L.dark[i]) dim[i] = steps[i] < 0 ? DARK : Math.max(DARK_MIN, DARK - DARK_STEP * (steps[i] - 1));
-    }
-  }
+    for (let i = 0; i < 256; i++) if (M.dark[i]) out[i] = steps[i] < 0 ? DARK : Math.max(DARK_MIN, DARK - DARK_STEP * (steps[i] - 1));
+    return out;
+  };
+  const corridor = (x, z) => CORR_DIM + (1 - CORR_DIM) * lampGlow(allLamps, x + 0.5, z + 0.5);   // bright by its lamps, dim between
+  const dims = new Map();
+  const dimAt = (x, z) => {
+    const [M, j] = cellAt(x, z);
+    if (M.dark[j] === 2) return corridor(x, z);
+    if (!dims.has(M)) dims.set(M, dimOf(M));
+    return dims.get(M)[j];
+  };
+  const anyDark = L.dark.some((v) => v);
   const TAP = [[-1.5, 0.25], [-0.5, 0.75], [0.5, 0.75], [1.5, 0.25]];
   const DG = new Float32Array(289).fill(-1), AG = new Float32Array(289).fill(-1);
   const darkCorner = (cx, cz) => {
@@ -342,7 +351,7 @@ export function* buildChunkSteps(world, L, opts) {
       const a = cx + Math.floor(ox2), b = cz + Math.floor(oz2);   // the tile whose centre is that far from the corner
       const [M, j] = cellAt(a, b);
       if (M.tiles[j] === WALL) continue;
-      sum += (inside(a, b) ? dim[b * 16 + a] : M.dark[j] === 2 ? CORR_DIM : M.dark[j] ? DARK : 1) * wx * wz; wsum += wx * wz;
+      sum += dimAt(a, b) * wx * wz; wsum += wx * wz;
     }
     return wsum > 0 ? sum / wsum : 1;
   };
@@ -382,7 +391,7 @@ export function* buildChunkSteps(world, L, opts) {
     if (LG[k] < 0) { const x = k % 17, z = (k / 17) | 0; LG[k] = lightAt(allLamps, x, z, floods) * darkF(x, z); SG[k] = hasSun ? sunAt(ox + x, oz + z) : 0; }
     return LG[k];
   };
-  const upLight = (k) => { if (UG[k] < 0) UG[k] = lightAt(L.upLamps, k % 17, (k / 17) | 0); return UG[k]; };
+  const upLight = (k) => { if (UG[k] < 0) UG[k] = lightAt(upLit, k % 17, (k / 17) | 0); return UG[k]; };
   const shade = (c, x, z) => {
     const k = corner(x, z);
     let m, s;
@@ -391,7 +400,7 @@ export function* buildChunkSteps(world, L, opts) {
     const q = Math.min(1, m), cv = L.cold ? COLD_B1 : COLD;   // the less light, the colder
     return [c[0] * m * (cv[0] + (1 - cv[0]) * q) + SUN_COL[0] * s, c[1] * m * (cv[1] + (1 - cv[1]) * q) + SUN_COL[1] * s, c[2] * m * (cv[2] + (1 - cv[2]) * q) + SUN_COL[2] * s];
   };
-  const shadeUp = (c, x, z) => { const k = corner(x, z); return mul(c, k >= 0 ? upLight(k) : lightAt(L.upLamps, x - ox, z - oz)); };
+  const shadeUp = (c, x, z) => { const k = corner(x, z); return mul(c, k >= 0 ? upLight(k) : lightAt(upLit, x - ox, z - oz)); };
   const wallShade = (c, x, z) => mul(c, darkF(x - ox, z - oz) * (L.cold ? B1_DIM : 1));
 
   yield;
