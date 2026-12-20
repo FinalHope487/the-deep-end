@@ -9,6 +9,7 @@ import { CAUSTIC_MEAN } from './kit/caustics.js';
 import { fillDefaults, checkPreset } from './params.js';
 import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
+import { loadPipes, addPipes } from './v1-landmarks.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
 import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, LEVEL_H, FORM_CYL } from '/v1js/tiles.js';
@@ -463,6 +464,7 @@ class V1RenderChunkManager {
     if (geo.sun) { const m = new THREE.Mesh(geo.sun, this.mats.sun); m.renderOrder = 6; group.add(m); }
     for (const m of group.children) m.matrixAutoUpdate = false;
     if (L.zone === 3) this.addPilot(group, L);   // after the freeze: it has a position of its own
+    addPipes(this, group, L, ctx.ceil);
     const toys = geo.floaters.map((f) => {
       const tk = f.kind + f.color;
       this.toys[tk] ||= toyGeometry(f.kind, f.color);
@@ -734,6 +736,7 @@ export async function bootV1Render(q, wb, fail) {
     const mats = {
       static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, atmos),
       lamp: makeSignMaterial(signAtlas, fog, atmos),
+      pipe: makeSignMaterial(null, fog, atmos),
       pilot: makeSignMaterial(null, fog, { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } }),   // never dims
       sign: makeSignMaterial(signAtlas, fog, atmos),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
@@ -832,6 +835,7 @@ export async function bootV1Render(q, wb, fail) {
     };
 
     const chunks = new V1RenderChunkManager(scene, mats, chunkContext, waterSys, () => finishes, () => look.light);
+    chunks.pipes = await loadPipes(getJSON, look.material);
     // the pilot light's size, height and colour come from the authored pool12 room
     const pool12 = await getJSON('/rooms/pool12.room.json');
     const lamp = pool12.objects.find((o) => o.type === 'lamp' && o.kind === 'point' && o.colour[0] > o.colour[1]);
