@@ -56,7 +56,7 @@ const windowBuffers = (N = W * W) => ({
 export class Regions {
   // clear(x, z): world tiles that must stay plain dry floor (see World.keepClear); a sealed room keeps 2 tiles off them
   // flavour 'b1': the basement's generator
-  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, poolFreq, poolShare } (all default off so default v1 stays bit-identical)
+  // opts: optional { cleanTerrain, noScatterPillars, noShortWalls, noWallStubs, poolFreq, poolShare } (all default off so default v1 stays bit-identical)
   constructor(seed, tension = () => 0, clear = () => false, flavour = '', opts = null) {
     this.seed = seed >>> 0;
     this.b1 = flavour === 'b1';
@@ -65,6 +65,7 @@ export class Regions {
     this.cleanTerrain = Boolean(opts?.cleanTerrain);
     this.noScatterPillars = Boolean(opts?.noScatterPillars);
     this.noShortWalls = Boolean(opts?.noShortWalls);
+    this.noWallStubs = Boolean(opts?.noWallStubs);
     this.poolFreq = typeof opts?.poolFreq === 'number' && Number.isFinite(opts.poolFreq)
       ? Math.max(0, Math.min(1, opts.poolFreq))
       : undefined;
@@ -620,6 +621,8 @@ export class Regions {
       // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
       // and shoreline first; then place whole pillars and (unless noShortWalls) whole straight/L short walls with >= 2 m clearance.
       placeCleanStructures(this.seed, this.b1, this.noScatterPillars, this.noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
+      // after the columns, so that clearing a stub does not free room for a new one
+      if (this.noWallStubs && !this.b1) removeWallStubs(tiles, baseWall, shut, stamp, B.q, at, inW);
       if (!this.b1) {
         // Post-structure cleanup: remove any isolated non-sealed puddles < 36 m² (< 16 m² for channels) clipped by walls/columns.
         vis.fill(0);
@@ -997,6 +1000,30 @@ function sealedRing(S, x, z) {
 
 const segKey = (bx, bz, d) => (bx + 65536) * 524288 + (bz + 65536) * 4 + d;
 const tkey = (x, z) => (x + 1048576) * 2097152 + (z + 1048576);
+
+// Wall runs (8-connected) of STUB_TILES or fewer go: the leftovers of broken and opened boundaries. Sealed
+// rooms' rings stay, and so does what placeCleanStructures put down (it is not in baseWall). A run that
+// reaches the window's rim may go on outside it, so it stays; STUB_TILES is well under MARGIN, so every chunk
+// that shows part of a stub sees the whole of it and they all agree.
+const STUB_TILES = 8;
+function removeWallStubs(tiles, baseWall, shut, seen, q, at, inW) {
+  const stub = (i) => tiles[i] === WALL && baseWall[i] && !shut[i];
+  seen.fill(0);
+  for (let i0 = 0; i0 < W * W; i0++) {
+    if (seen[i0] || !stub(i0)) continue;
+    let qn = 1, rim = false;
+    q[0] = i0; seen[i0] = 1;
+    for (let k = 0; k < qn; k++) {
+      const x = q[k] % W, z = (q[k] / W) | 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if (!inW(x + dx, z + dz)) { rim = true; continue; }
+        const j = at(x + dx, z + dz);
+        if (!seen[j] && stub(j)) { seen[j] = 1; q[qn++] = j; }
+      }
+    }
+    if (!rim && qn <= STUB_TILES) for (let k = 0; k < qn; k++) tiles[q[k]] = FLOOR;
+  }
+}
 
 // 0 open, 1 a broken wall, 2 a wall with openings, 3 a row of columns
 function boundaryStyle(seed, a, b, clean = false) {

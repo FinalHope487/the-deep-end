@@ -956,6 +956,7 @@ export async function bootV1Render(q, wb, fail) {
         cleanTerrain: true,
         noScatterPillars: true,
         noShortWalls: !genState.shortWalls,
+        noWallStubs: !new URLSearchParams(location.search).has('stubs'),   // &stubs=1 keeps them, to compare
         poolFreq: clamp(genState.poolFreqPct / 100, 0, 1),
         poolShare: clamp(genState.poolSharePct / 100, 0, 1),
         ceilNormal: { min: rn.ceilMin, max: rn.ceilMax, stepFreq: rn.ceilStepFreq },
