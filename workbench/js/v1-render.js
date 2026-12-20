@@ -25,6 +25,10 @@ import { AudioSys } from '/v1js/audio.js';
 import { loadGame, saveGame, clearGame, loadSettings, saveSettings } from '/v1js/save.js';
 import { Quality, QUALITY_LEVELS } from '/v1js/quality.js';
 import { mountV1UI } from './v1-ui.js';
+import { WetScreen } from '/v1js/wet.js';
+import { lightAt, lampFloods } from '/v1js/lighting.js';
+import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS, GUIDE_REFRESH_SEC } from '/v1js/path-guide.js';
+import { patchOf, PATCH } from '/v1js/levelmap.js';
 
 const DEFAULT_SEED = 28;
 const STREAM_RADIUS = 4;
@@ -33,6 +37,7 @@ const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
 const SAVE_NS = 'v1render';
 const END_FADE = 2.0;
+const FOG_GREY = 0.22, FOG_DARK = 0;   // fog colour for lit halls / dark zones; it only darkens, and the finish pass lifts it on screen
 const TOY_COLORS = [0xe8463a, 0xf2c230, 0x3aa0e8, 0x46c06a];
 const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
 
@@ -203,7 +208,7 @@ function adaptSignGeometry(geo, L, lightP) {
   col.needsUpdate = true;
 }
 
-function makeSignMaterial(atlas, fog) {
+function makeSignMaterial(atlas, fog, atmos) {
   const mat = new THREE.MeshBasicMaterial({
     map: atlas,
     vertexColors: true,
@@ -216,13 +221,17 @@ function makeSignMaterial(atlas, fog) {
     polygonOffsetUnits: -4,
   });
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, atmos);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uAtmosMul;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= uAtmosMul;');
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
   };
   mat.customProgramCacheKey = () => `v1r-sign|fog:${fog ? fog.mode : 'none'}`;
   return mat;
 }
 
-function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime) {
+function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime, atmos) {
   const tile = createTileMaterial(matP, true);
   tile.defines.TILE_VAR = '';
   const causticUniforms = {
@@ -255,6 +264,7 @@ varying float vWetD;
 varying vec3 vWpos;
 varying vec3 vWNorm;
 uniform float uV1CausTime, uV1CausAmt, uV1CausScale, uV1CausSpeed, uV1CausFade, uV1CausMean;
+uniform vec3 uAtmosMul;
 vec2 v1cHash2(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
 float v1cLayer(vec2 x, float ph) {
   vec2 n = floor(x), f = fract(x); float d1 = 8.0, d2 = 8.0;
@@ -274,8 +284,10 @@ if (vWetD > 0.0 && abs(vWNorm.y) >= 0.45 && uV1CausAmt > 0.001) {
   float fade = smoothstep(0.0, 0.08, vWetD) * exp(-vWetD / max(uV1CausFade, 0.2));
   indLit += diffuseColor.rgb * vec3(0.45, 0.85, 0.95) * (c / uV1CausMean) * 0.18 * uV1CausAmt * fade;
 }
-reflectedLight.indirectDiffuse += indLit;`);
-    Object.assign(sh.uniforms, causticUniforms);
+reflectedLight.indirectDiffuse += indLit;
+reflectedLight.directDiffuse *= uAtmosMul;
+reflectedLight.indirectDiffuse *= uAtmosMul;`);
+    Object.assign(sh.uniforms, causticUniforms, atmos);
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
     patchGrout(sh, matP.bump);
   };
@@ -446,7 +458,7 @@ class V1RenderChunkManager {
     const toys = geo.floaters.map((f) => {
       const tk = f.kind + f.color;
       this.toys[tk] ||= toyGeometry(f.kind, f.color);
-      const m = new THREE.Mesh(this.toys[tk], this.mats.prop);
+      const m = new THREE.Mesh(this.toys[tk], this.mats.litProp(this.mats.prop, this.mats.lightLevel(f.x, f.z)));
       m.userData = { shared: true, f };
       m.position.set(f.x, f.y, f.z);
       group.add(m);
@@ -663,8 +675,8 @@ export async function bootV1Render(q, wb, fail) {
     camera.rotation.order = 'YXZ';
 
     // Atmospheric fog using workbench kit/fog.js (integrated into both tiles and planar water).
-    const fog = createRoomFog({ color: [0.76, 0.84, 0.86], near: 12, far: 54, strength: 0.9, mode: 'radial' });
-    scene.background = new THREE.Color().setRGB(0.76, 0.84, 0.86, THREE.SRGBColorSpace);
+    const fog = createRoomFog({ color: [FOG_GREY, FOG_GREY, FOG_GREY], near: 12, far: 54, strength: 1, mode: 'radial', darkenOnly: true });
+    scene.background = new THREE.Color(0x000000);
 
     // Workbench lighting: Hemisphere + soft directional sun + dynamic pool of local PointLights.
     const hemi = new THREE.HemisphereLight(0xeef6ff, 0x5c727d, 0.2 * look.light.skyStrength);
@@ -680,15 +692,16 @@ export async function bootV1Render(q, wb, fail) {
     }
 
     const causticTime = { value: 0 };
+    const atmos = { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } };
     const rippleTex = makeRippleTexture();
     const glowTex = makeGlowTexture();
     let finishes = resolveV1Finishes(look.material);
 
     const signAtlas = makeSignAtlas();
     const mats = {
-      static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime),
-      lamp: new THREE.MeshBasicMaterial({ map: signAtlas, vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
-      sign: makeSignMaterial(signAtlas, fog),
+      static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, atmos),
+      lamp: makeSignMaterial(signAtlas, fog, atmos),
+      sign: makeSignMaterial(signAtlas, fog, atmos),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       sun: new THREE.MeshBasicMaterial({ map: makeBeamTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, opacity: 0.55 }),
       prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }),
@@ -696,6 +709,24 @@ export async function bootV1Render(q, wb, fail) {
     };
 
     // Instantiate latest v1 World with opt-in clean terrain & regular pillars (default v1 untouched).
+    // Unlit and pale objects follow the light where they sit: one cached material per base and brightness step.
+    const litMats = new Map(), tmpColor = new THREE.Color();
+    function litProp(base, level) {
+      const key = `${base.uuid}:${Math.round(level * 8)}`;
+      let m = litMats.get(key);
+      if (!m) { m = base.clone(); m.userData.base = base.color.clone(); litMats.set(key, m); }
+      return m;
+    }
+    function lightLevel(x, z) {
+      const L = world.layout(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
+      const lamps = world.lampsNear(L);
+      const floods = lamps.length ? lampFloods(lamps, (tx, tz) => { const [M, j] = world.cellOf(L.ox + tx, L.oz + tz); return M.tiles[j] !== WALL; }) : [];
+      const m = lamps.length ? lightAt(lamps, x - L.ox, z - L.oz, floods) : 0;
+      return clamp((0.35 + 1.15 * m) * (L.zone === 3 ? 0.6 : 1), 0.25, 1);
+    }
+    mats.litProp = litProp;
+    mats.lightLevel = lightLevel;
+
     const world = new World(seed, { cleanTerrain: true, noScatterPillars: true });
     const player = new Player();
     const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog);
@@ -735,19 +766,32 @@ export async function bootV1Render(q, wb, fail) {
       scene.add(door);
     }
 
-    const guide = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTex, transparent: true, depthTest: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0,
-    }));
-    guide.renderOrder = 10;
-    scene.add(guide);
+    // Overhead guide beads: a trail of small depth-tested points along the walkable way ahead.
+    const guideBeads = Array.from({ length: GUIDE_MAX_BEADS }, () => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+      sp.renderOrder = 10;
+      scene.add(sp);
+      return sp;
+    });
+    const guideCache = { key: '', pts: [], nextAt: -Infinity };
+    const stairSpots = (pi, pj) => [[-1, 1], [3, 1], [1, -1], [1, 3]].map(([a, b]) => ({ x: (pi * PATCH + a) * CHUNK + 8, z: (pj * PATCH + b) * CHUNK + 8 }));
+    const nearestSpot = (spots) => spots.reduce((a, b) => (Math.hypot(b.x - player.x, b.z - player.z) < Math.hypot(a.x - player.x, a.z - player.z) ? b : a));
 
-    const nextTarget = () => {
-      for (let i = 0; i < 4; i++) if (!state.visited[i]) return { ...world.zones[i], color: ZONE_COLORS[i], zone: i };
-      return { ...world.exit, color: EXIT_COLOR, zone: -1 };
+    // The next unvisited landmark (then the exit); on another floor, the nearest way up or down comes first.
+    const currentTarget = () => {
+      const k = state.visited.indexOf(false);
+      const g = k >= 0 ? { ...world.zones[k], zone: k, color: ZONE_COLORS[k] } : { ...world.exit, zone: -1, color: EXIT_COLOR };
+      const pi = patchOf(Math.floor(player.x / CHUNK)), pj = patchOf(Math.floor(player.z / CHUNK));
+      const plv = world.lm.patchLevel(pi, pj);
+      let way = null;
+      if (plv !== 0 && !(pi === g.pi && pj === g.pj)) way = nearestSpot(stairSpots(pi, pj));
+      else if (g.level !== 0 && plv === 0) way = nearestSpot(stairSpots(g.pi, g.pj));
+      if (way) return { x: way.x, z: way.z, y: 0, zone: g.zone, color: g.color };
+      return { x: g.x, z: g.z, y: g.level * LEVEL_H, zone: g.zone, color: g.color };
     };
     const chunkContext = (cx, cz, L) => {
       const ceil = Math.max(L.ceilFixed || (6 - 2.0 * state.T + L.ceilVar), L.minCeil);
-      const tgt = nextTarget();
+      const tgt = currentTarget();
       const c = new THREE.Color(tgt.color);
       const near = Math.hypot((cx + 0.5) * CHUNK - tgt.x, (cz + 0.5) * CHUNK - tgt.z) < 95;
       return { ceil, T: state.T, guide: near ? { x: tgt.x, z: tgt.z, zone: tgt.zone, color: [c.r, c.g, c.b] } : null };
@@ -842,6 +886,7 @@ export async function bootV1Render(q, wb, fail) {
     let mode = PLAY ? 'title' : 'playing';
     let endTimer = 0, saveTimer = 0;
     const audio = new AudioSys();
+    const wet = new WetScreen();
     const settings = loadSettings();
     let touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     const quality = new Quality(settings.quality, touchMode);
@@ -885,6 +930,7 @@ export async function bootV1Render(q, wb, fail) {
       state.exitUnlocked = false;
       state.exitReached = false;
       state.lastInWater = false;
+      wet.wet = 0;
       door.visible = false;
       player.reset(SPAWN.x, SPAWN.z, 0, 0);
       player.settle(world, 0);
@@ -1098,6 +1144,12 @@ export async function bootV1Render(q, wb, fail) {
       }
     }
 
+    const fogState = { fogK: 1, megaK: 0, zoneK: 1, grey: FOG_GREY };
+
+
+    function lightItems() {
+      for (const m of items.meshes) if (m.material === items.mat) m.material = litProp(items.mat, lightLevel(m.position.x, m.position.z));
+    }
     function updateAtmosphere(dt) {
       const vc = state.visited.filter(Boolean).length;
       const targetT = tensionTarget(vc, state.elapsed);
@@ -1106,19 +1158,32 @@ export async function bootV1Render(q, wb, fail) {
 
       const pcx = Math.floor(player.x / CHUNK), pcz = Math.floor(player.z / CHUNK);
       const curL = world.layout(pcx, pcz);
-      const inMega = curL.kind === 'mega';
-      const inB1 = curL.lv < 0;
-      const inZ4 = curL.zone === 3;
-      const inZ3 = curL.zone === 2;
+      // Regional fog distance eases in; the grey only darkens, so dark zones stay dark.
+      const inB1 = curL.lv < 0, inZ4 = curL.zone === 3;
+      const blend = dt > 0 ? Math.min(1, dt * 1.5) : 1;
+      fogState.fogK += ((inB1 ? 0.6 : 1) - fogState.fogK) * blend;
+      fogState.megaK += ((curL.kind === 'mega' ? 1 : 0) - fogState.megaK) * blend;
+      fogState.zoneK += ((inZ4 ? 0.667 : 1) - fogState.zoneK) * blend;
+      const T = state.T;
+      fogState.grey += ((inB1 || inZ4 ? FOG_DARK : FOG_GREY * (1 - T)) - fogState.grey) * blend;
+      const baseFar = (54 - 18 * T) * fogState.fogK * fogState.zoneK * quality.cfg.fogMul;
+      const fogFar = baseFar + (Math.min(baseFar, MEGA_FOG) - baseFar) * fogState.megaK;
+      fog.uniforms.uRoomFogFar.value = fogFar;
+      fog.uniforms.uRoomFogNear.value = fogFar * 0.22;
+      fog.uniforms.uRoomFogColor.value.fill(fogState.grey);
+      // where nothing is drawn the clear colour shows through
+      scene.background.setRGB(fogState.grey, fogState.grey, fogState.grey, THREE.SRGBColorSpace);
 
-      const fogFar = inMega ? MEGA_FOG : inZ4 ? 36 : inB1 ? 30 : 54 - 18 * state.T;
-      const fogCol = inZ4 ? [0.16, 0.22, 0.3] : inB1 ? [0.22, 0.34, 0.38] : inZ3 ? [0.46, 0.62, 0.6] : [0.76 - 0.34 * state.T, 0.84 - 0.32 * state.T, 0.86 - 0.3 * state.T];
-      if (fog) {
-        fog.uniforms.uRoomFogFar.value = fogFar;
-        fog.uniforms.uRoomFogNear.value = fogFar * 0.22;
-        fog.uniforms.uRoomFogColor.value = fogCol;
+      // The longer the run, the dimmer and cooler the whole view.
+      const grade = look.light.skyTop.map((v) => 1 + (v - 1) * T);
+      const dim = (amount) => grade.map((v) => v * (1 - amount * T));
+      atmos.uAtmosMul.value.fromArray(dim(0.6));
+      waterSys.setAtmosMul(...dim(0.65));
+      for (const [key, m] of litMats) {
+        const level = Number(key.split(':')[1]) / 8;
+        m.color.copy(m.userData.base).multiply(tmpColor.setRGB(...dim(0.6))).multiplyScalar(level);
       }
-      scene.background.setRGB(fogCol[0], fogCol[1], fogCol[2], THREE.SRGBColorSpace);
+      if (mats.static.userData.causticUniforms) mats.static.userData.causticUniforms.uV1CausAmt.value = Math.max(0.28, look.water.caustics || 0) * (1 - 0.7 * T);
 
       // Update zone arrival & HUD.
       const z = world.zoneAtChunk(pcx, pcz);
@@ -1141,17 +1206,31 @@ export async function bootV1Render(q, wb, fail) {
         else if (mode === 'playing' && !state.exitReached) { state.exitReached = true; startEnding(); }
       }
 
-      // Guide glow sprite toward next unvisited zone or exit.
-      const tgt = nextTarget();
-      const gdx = tgt.x - player.x, gdz = tgt.z - player.z, gd = Math.hypot(gdx, gdz);
-      if (gd > 8) {
-        const reach = Math.min(20, gd);
-        guide.position.set(player.x + (gdx / gd) * reach, player.y + 0.1, player.z + (gdz / gd) * reach);
-        guide.material.color.setHex(tgt.color);
-        guide.material.opacity = clamp((90 - gd) / 90, 0.12, 0.55);
-        guide.scale.set(2.4, 2.4, 1);
+      // Door signs and the bead trail share one target; the trail is rebuilt every 3 s and on a new target or floor.
+      const tgt = currentTarget();
+      const wayKey = `${tgt.x},${tgt.z}`;
+      if (wayKey !== state.wayKey) { state.wayKey = wayKey; chunks.refreshGuides(); }
+      const gKey = `${wayKey},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
+      if (mode === 'title' || state.exitReached) {
+        guideCache.key = '';
+        for (const sp of guideBeads) { sp.material.opacity = 0; sp.userData.base = 0; }
       } else {
-        guide.material.opacity = 0;
+        if (guideCache.key !== gKey || simTime >= guideCache.nextAt) {
+          guideCache.key = gKey;
+          guideCache.nextAt = simTime + GUIDE_REFRESH_SEC;
+          guideCache.pts = buildGuidePath(world, player.x, player.z, tgt);
+          const beads = sampleGuideBeads(world, guideCache.pts, player.x, player.z, player.y, tgt, GUIDE_MAX_BEADS);
+          guideBeads.forEach((sp, i) => {
+            const bead = beads[i];
+            sp.userData.base = bead ? bead.opacity : 0;
+            if (!bead) return;
+            sp.position.set(bead.x, bead.y, bead.z);
+            sp.scale.set(bead.scale, bead.scale, 1);
+            sp.material.color.setHex(tgt.color);
+          });
+        }
+        // a bead disappears only once the player walks through it
+        for (const sp of guideBeads) sp.material.opacity = Math.hypot(sp.position.x - player.x, sp.position.z - player.z) < 1.2 ? 0 : sp.userData.base || 0;
       }
 
       if (hud) {
@@ -1174,14 +1253,14 @@ export async function bootV1Render(q, wb, fail) {
       dirLight.color.setRGB(...look.light.sunColor, THREE.SRGBColorSpace);
       if (kinds.has('material') || kinds.has('light')) {
         finishes = resolveV1Finishes(look.material);
-        const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime);
+        const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, atmos);
         for (const c of chunks.loaded.values()) {
           for (const m of c.group.children) if (m.material === mats.static) m.material = nextStatic;
         }
         mats.static.dispose();
         mats.static = nextStatic;
         if (mats.sign) {
-          const nextSign = makeSignMaterial(signAtlas, fog);
+          const nextSign = makeSignMaterial(signAtlas, fog, atmos);
           for (const c of chunks.loaded.values()) {
             for (const m of c.group.children) if (m.material === mats.sign) m.material = nextSign;
           }
@@ -1216,15 +1295,18 @@ export async function bootV1Render(q, wb, fail) {
           player.update(world, dt, input.move());
           if (player.inWater && !state.lastInWater) audio.splash();
           state.lastInWater = player.inWater;
-          const tgt = nextTarget();
+          wet.update(dt, player.waterDepth, player.moving, player.running);
+          const tgt = currentTarget();
           if (!settings.bgm) audio.setGuide('', 1);
           else if (tgt.zone >= 2) audio.setGuide('sad', 0.85);
           else audio.setGuide('music', tgt.zone < 0 ? 0.75 : 1);
           audio.update(dt, player, state.T, tgt);
         } else if (mode === 'title') {
           player.yaw += dt * 0.04;
+          wet.update(dt, 0, false, false);
         } else if (mode === 'ending') {
           endTimer += dt;
+          wet.update(dt, 0, false, false);
           if (endTimer >= END_FADE) { mode = 'ended'; audio.suspend(); ui.showEnd(statsData()); }
         }
       }
@@ -1232,6 +1314,7 @@ export async function bootV1Render(q, wb, fail) {
       chunks.setLevel(lv);
       chunks.update(player.x, player.z, STREAM_RADIUS, BUILD_BUDGET_MS);
       chunks.animate(simTime);
+      lightItems();
       items.update(simTime, player.x, player.z, player.floorH);
       syncCamera();
       updateAtmosphere(dt);
@@ -1241,6 +1324,7 @@ export async function bootV1Render(q, wb, fail) {
       waterSys.renderReflections(camera);
       renderer.render(scene, camera);
       finish.render(look.finish, 'full');
+      wet.renderOverlay(renderer, quality.cfg.distort);
     }
 
     frame(0);
@@ -1275,6 +1359,8 @@ export async function bootV1Render(q, wb, fail) {
       status: () => ({
         seed,
         mode,
+        guideBeads: guideBeads.filter((sp) => sp.material.opacity > 0.01).length,
+        wet: Number(wet.wet.toFixed(3)),
         audio: { ready: audio.ready, loaded: Object.keys(audio.buf).length, failed: audio.failed, state: audio.ctx?.state ?? 'none' },
         pos: [Number(player.x.toFixed(2)), Number(player.y.toFixed(2)), Number(player.z.toFixed(2))],
         floorH: Number(player.floorH.toFixed(2)),

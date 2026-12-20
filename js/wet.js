@@ -86,21 +86,20 @@ export class WetScreen {
     return this.fb;
   }
 
-  render(renderer, scene, camera, distort) {
-    if (this.wet <= 0.001) { renderer.render(scene, camera); return; }
+  // Apply droplet pass onto the already-rendered default framebuffer (reused by workbench after finish pass).
+  renderOverlay(renderer, distort) {
+    if (this.wet <= 0.001) return;
     const u = this.mat.uniforms;
     renderer.getDrawingBufferSize(this.size);
     u.uTime.value = this.time;
     u.uWet.value = this.wet;
     u.uAspect.value = this.size.x / Math.max(1, this.size.y);
     if (distort) {
-      renderer.render(scene, camera);
       u.tScene.value = this.copyScreen(renderer);
       u.uDistort.value = 1;
       this.mat.blending = THREE.NoBlending;
       renderer.render(this.scene, this.cam);
     } else {
-      renderer.render(scene, camera);
       u.uDistort.value = 0;
       this.mat.blending = THREE.NormalBlending;
       const ac = renderer.autoClear;
@@ -108,5 +107,10 @@ export class WetScreen {
       renderer.render(this.scene, this.cam);
       renderer.autoClear = ac;
     }
+  }
+
+  render(renderer, scene, camera, distort) {
+    renderer.render(scene, camera);
+    this.renderOverlay(renderer, distort);
   }
 }

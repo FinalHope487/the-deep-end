@@ -35,6 +35,7 @@ uniform int rStyle;
 uniform float lowCost, absorb, reflStrength, f0, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
 uniform float rAngle, rStretch, reflBlur;
 uniform float deepStrength, deepDepth, sunScatter, floorPathCap;
+uniform vec3 uAtmosWaterMul;
 varying vec3 vW;
 varying float vDepth;
 varying vec4 vLocalLight;
@@ -137,6 +138,7 @@ void main(){
     float deepK = deepStrength * smoothstep(0.0, deepDepth, dVert);
     body = mix(body, bl * deepTint, deepK);
   }
+  body *= uAtmosWaterMul;
   if (sunScatter > 0.0) body += tint * sunCol * sunScatter * clamp(vLocalLight.a, 0.0, 1.0);
   vec3 R = reflect(-sunToward, N);
   float sp = pow(max(dot(R, V), 0.0), glintSize) * glint * (0.35 + 0.65 * clamp(vLocalLight.a, 0.0, 1.0));
@@ -215,6 +217,8 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog) {
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), rot = new THREE.Matrix4();
 
+  const atmosWaterMul = new THREE.Vector3(1, 1, 1);   // shared by every water plane
+
   function makePlane(levelKey, level) {
     const rt = new THREE.WebGLRenderTarget(...mirrorSize(...viewSize), { type: THREE.HalfFloatType, samples: 0 });
     rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
@@ -234,6 +238,7 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog) {
       blendSrcAlpha: THREE.OneFactor,
       blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       uniforms: {
+        uAtmosWaterMul: { value: atmosWaterMul },
         tRefl: { value: rt.texture },
         texMat: { value: texMat },
         tWet: { value: wetTex },
@@ -445,6 +450,7 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog) {
       planes.clear();
       dirty = false;
     },
+    setAtmosMul(r, g, b) { atmosWaterMul.set(r, g, b); },
     setTime(t) {
       simTime = t;
       for (const p of planes.values()) p.mat.uniforms.time.value = t;

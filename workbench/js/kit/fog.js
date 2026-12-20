@@ -19,11 +19,13 @@ export function parseFog(value) {
   return { color: [...color], near, far, strength, mode };
 }
 
-// null means the material must keep its original shader.
+// null means the material must keep its original shader. darkenOnly (not a room-file field): the fog may
+// only take light away, so a grey fog never makes a dark place glow at a distance.
 export function createRoomFog(config) {
   if (config === null || config.strength === 0) return null;
   return {
     mode: config.mode,
+    darkenOnly: Boolean(config.darkenOnly),
     uniforms: {
       uRoomFogColor: { value: [...config.color] },
       uRoomFogNear: { value: config.near },
@@ -49,7 +51,9 @@ export function applyRoomFog(shader, fog, vertexAnchor, viewExpression) {
   const vertexAssign = radial ? `vRoomFogView = ${viewExpression};` : `vRoomFogDepth = -(${viewExpression}).z;`;
   const distance = radial ? 'length(vRoomFogView)' : 'max(vRoomFogDepth, 0.0)';
   const fragmentDecl = `\n${varying}\nuniform vec3 uRoomFogColor;\nuniform float uRoomFogNear;\nuniform float uRoomFogFar;\nuniform float uRoomFogStrength;\n`;
-  const fragmentApply = `\nif (uRoomFogStrength > 0.0) {\n  float roomFogDistance = ${distance};\n  float roomFogAmount = uRoomFogStrength * clamp((roomFogDistance - uRoomFogNear) / (uRoomFogFar - uRoomFogNear), 0.0, 1.0);\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, uRoomFogColor * gl_FragColor.a, roomFogAmount);\n}\n`;
+  const fogged = 'mix(gl_FragColor.rgb, uRoomFogColor * gl_FragColor.a, roomFogAmount)';
+  const result = fog.darkenOnly ? `min(gl_FragColor.rgb, ${fogged})` : fogged;
+  const fragmentApply = `\nif (uRoomFogStrength > 0.0) {\n  float roomFogDistance = ${distance};\n  float roomFogAmount = uRoomFogStrength * clamp((roomFogDistance - uRoomFogNear) / (uRoomFogFar - uRoomFogNear), 0.0, 1.0);\n  gl_FragColor.rgb = ${result};\n}\n`;
   // both anchors are checked before the shader is touched
   const vertexShader = varying + '\n' + insertAfter(shader.vertexShader, vertexAnchor, vertexAssign);
   const fragmentShader = fragmentDecl + '\n' + insertAfter(shader.fragmentShader, '#include <colorspace_fragment>', fragmentApply);
