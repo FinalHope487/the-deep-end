@@ -2,6 +2,7 @@
 // The panel edits the live preset objects (`look[kind]`) and asks the viewer to apply them through ONE path: hooks.apply(Set of kinds).
 // Plain HTML inputs, no library. A drawer: one button opens and closes it; while it is open, walking and looking are off (hooks.setActive).
 import { PARAMS, DIAGNOSTICS } from './params.js';
+import { mountPanelLang, tr } from './panel-lang.js';
 
 const hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 const unhex = (h) => [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) / 255 * 1000) / 1000);
@@ -170,10 +171,27 @@ export function createPanel(hooks) {
   const edited = (kind) => !same(look[kind], loaded[kind]);
   let index = null, manager = null;
   const openKinds = new Set();
+  const MATERIAL_QUICK = [
+    ['tilevar-demo', 'Original'],
+    ['aqua-mosaic', 'Aqua Mosaic'],
+    ['pool20-cream', 'Cream'],
+  ];
+  const MATERIAL_LABELS = new Map(MATERIAL_QUICK);
+  const materialLabel = (id) => (MATERIAL_LABELS.has(id) ? `${MATERIAL_LABELS.get(id)} (${id})` : id);
+  const quickMaterialBtns = new Map();
+  const refreshQuickMaterials = () => {
+    for (const [id, btn] of quickMaterialBtns) {
+      const active = ids.material === id;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.style.borderColor = active ? '#9be3d7' : '';
+      btn.style.color = active ? '#a4ede2' : '';
+    }
+  };
   function setOptions(kind) { // the preset <select> of a kind follows the files
     const sel = selects[kind];
-    sel.replaceChildren(...index[kind].map((p) => el('option', { value: p.id, textContent: p.id })));
+    sel.replaceChildren(...index[kind].map((p) => el('option', { value: p.id, textContent: kind === 'material' ? materialLabel(p.id) : p.id })));
     sel.value = ids[kind];
+    if (kind === 'material') refreshQuickMaterials();
   }
   async function reload() {
     index = await api('index', {});
@@ -188,7 +206,7 @@ export function createPanel(hooks) {
     try { index = await api('index', {}); } catch (err) { say(`not saved: ${err.message}`); return; }
     if (auto && previewing) return;
     const lines = kinds.map((k) => { const n = (index[k].find((p) => p.id === ids[k])?.sheets || []).length; return `${k}: ${ids[k]}  (used by ${n} sheet${n === 1 ? '' : 's'})`; });
-    if (!auto && !confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
+    if (!auto && !confirm(`${tr('Overwrite these presets with the current values?')}\n\n${lines.join('\n')}`)) return;
     try {
       for (const [k, id, values] of sent) { await api('save', { kind: k, id }, JSON.stringify(values)); if (ids[k] === id) loaded[k] = values; refreshKind(k); }
       say(`${auto ? 'auto-saved' : 'saved'}: ${sent.map(([k, id]) => `${k} ${id}`).join(', ')}`, true);
@@ -214,7 +232,7 @@ export function createPanel(hooks) {
     try { const m = await api('rename', { kind, id, to: to.trim() }); if (ids[kind] === id) ids[kind] = to.trim(); await reload(); say(`${kind} ${id}: ${m}`, true); } catch (err) { say(err.message); }
   }
   async function remove(kind, id) {
-    if (!confirm(`Delete the ${kind} preset "${id}"? No sheet uses it.`)) return;
+    if (!confirm(`${tr('Delete this preset? No sheet uses it.')} ${kind}: ${id}`)) return;
     try { const m = await api('delete', { kind, id }); await reload(); say(m, true); } catch (err) { say(err.message); }
   }
   function drawManager() {
@@ -249,7 +267,7 @@ export function createPanel(hooks) {
   function kindBlock(kind, presetIds) {
     const d = el('details', {});
     d.append(el('summary', { textContent: kind }));
-    const sel = el('select', {}, ...presetIds.map((id) => el('option', { value: id, textContent: id })));
+    const sel = el('select', {}, ...presetIds.map((id) => el('option', { value: id, textContent: kind === 'material' ? materialLabel(id) : id })));
     sel.value = ids[kind];
     selects[kind] = sel;
     sel.addEventListener('change', async () => {
@@ -264,6 +282,7 @@ export function createPanel(hooks) {
         got = accepted[kind] = (accepted[kind] || 0) + 1; // only an accepted preset makes an earlier one's bake out of date; a refused one changes nothing
         changed = true;
         ids[kind] = want; loaded[kind] = clone(p); replaceIn(look[kind], p); sel.value = want; // a refused or rolled-back earlier choice may have set it back
+        if (kind === 'material') refreshQuickMaterials();
         refreshKind(kind); say(''); drawManager();
         if (hooks.applyLater && hooks.heavy?.(kind)) { // the light is computed beside the page; a preset that does not fit puts the old values back
           hooks.cancelLater?.();
@@ -277,7 +296,9 @@ export function createPanel(hooks) {
         if (mine !== seq[kind]) return;
         // a bad file or a preset that does not fit the room: nothing was changed, or the old values are put back
         if (changed) { ids[kind] = keep.id; loaded[kind] = keep.loaded; replaceIn(look[kind], keep.look); schedule(kind); }
-        sel.value = ids[kind]; refreshKind(kind); say(String(err.message || err));
+        sel.value = ids[kind];
+        if (kind === 'material') refreshQuickMaterials();
+        refreshKind(kind); say(String(err.message || err));
       }
     });
     const resetAll = el('button', { textContent: 'reset all', title: 'every value back to the default' });
@@ -287,6 +308,18 @@ export function createPanel(hooks) {
       replaceIn(look[kind], next); refreshKind(kind); schedule(kind); drawManager();
     });
     d.append(el('div', { className: 'bar' }, sel, resetAll));
+    if (kind === 'material') {
+      const quickBar = el('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 8px' });
+      for (const [mid, label] of MATERIAL_QUICK) {
+        if (!presetIds.includes(mid)) continue;
+        const b = el('button', { type: 'button', textContent: label, title: mid, style: 'font-size:12px;min-height:30px' });
+        b.addEventListener('click', () => { if (ids.material !== mid) pick('material', mid); });
+        quickMaterialBtns.set(mid, b);
+        quickBar.append(b);
+      }
+      refreshQuickMaterials();
+      if (quickBar.children.length) d.append(quickBar);
+    }
     for (const c of (hooks.choices || []).filter((x) => x.kind === kind)) { // a setting of the viewer, not a preset value
       const pick = el('select', {}, ...c.options.map(([value, text]) => el('option', { value, textContent: text })));
       pick.value = c.get();
@@ -368,13 +401,15 @@ export function createPanel(hooks) {
     const auto = el('input', { type: 'checkbox', checked: autoOn() });
     auto.addEventListener('input', () => { try { localStorage.setItem(AUTO_KEY, auto.checked ? '1' : '0'); } catch { /* private mode: the switch lasts for this page only */ } if (auto.checked) autoSaveSoon(); else clearTimeout(autoTimer); });
     manager = el('details', { className: 'mgr' });
-    root.append(el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('label', { title: 'save all by itself 1.5 s after each change (off by default)' }, auto, ' auto save all'), el('span', { textContent: '(P: open / close)' })), el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
+    const top = el('div', { className: 'top' }, el('label', {}, adv, ' advanced'), el('label', { title: 'save all by itself 1.5 s after each change (off by default)' }, auto, ' auto save all'), el('span', { textContent: '(P: open / close)' }));
+    root.append(top, el('div', { className: 'bar' }, saveBtn), abBar(), status, manager);
     for (const kind of Object.keys(PARAMS)) {
       loaded[kind] = clone(look[kind]);
       root.append(kindBlock(kind, index[kind] || [ids[kind]]));
       refreshKind(kind);
     }
     root.append(diagBlock());
+    mountPanelLang(root, top, [openBtn]);
     try { await reload(); } catch (err) { manager.replaceChildren(el('summary', { textContent: 'saved looks' }), el('div', { className: 'msg', textContent: err.message })); }
   }
 
