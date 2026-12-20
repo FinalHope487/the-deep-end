@@ -417,21 +417,17 @@ if (vSurface == ${SURF_BOARD}.0 && vWNorm.y > 0.9) {
 // Continuous damp waterline transition on wet vertical walls only (dry walls have vWetD <= -90).
 if (abs(vWNorm.y) < 0.45 && vWetD > -0.18 && vWetD < 0.08) {
   float damp = smoothstep(-0.16, 0.01, vWetD) * (1.0 - smoothstep(0.02, 0.08, vWetD));
-  float sheen = exp(-pow((vWetD - 0.005) / 0.016, 2.0));
-  diffuseColor.rgb *= mix(1.0, 0.78, damp);
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.15 + vec3(0.03, 0.05, 0.06), sheen * 0.45);
+  diffuseColor.rgb *= mix(1.0, 0.84, damp);
 }
 vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos, vWNorm) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
 vec3 sunBounce = ${v1Sun ? 'v1SunBounceAmount(vWpos, vWNorm) * uSunLightColor' : 'vec3(0.0)'};
 vec3 indLit = diffuseColor.rgb * (vInd + outerSky + sunBounce);
 float litGate = clamp(max(vInd.r, max(vInd.g, vInd.b)) * 3.0 + ${v1Sun ? 'v1OuterSkyAmount(vWpos, vWNorm) * vSkyScale * 4.0 + v1SunBounceAmount(vWpos, vWNorm) * 4.0 + v1SunMask(vWpos) * step(0.001, uSunStrength)' : '0.0'}, 0.0, 1.0);
-if (vWetD > -0.35 && uV1CausAmt > 0.001 && litGate > 0.001) {
+if (vWetD > 0.0 && abs(vWNorm.y) >= 0.45 && uV1CausAmt > 0.001 && litGate > 0.001) {
   float tt = uV1CausTime * uV1CausSpeed;
   vec2 q = vWpos.xz / max(uV1CausScale, 0.15);
   float c = 0.5 * (v1cLayer(q + vec2(0.31, 0.17) * tt, tt * 1.7) + v1cLayer(q / 0.73 + vec2(-0.23, 0.29) * tt, tt * 1.3 + 2.0));
-  float fade = vWetD > 0.0
-    ? smoothstep(0.0, 0.08, vWetD) * exp(-vWetD / max(uV1CausFade, 0.2))
-    : 0.35 * (1.0 - smoothstep(0.0, 0.35, -vWetD));
+  float fade = smoothstep(0.0, 0.08, vWetD) * exp(-vWetD / max(uV1CausFade, 0.2));
   indLit += diffuseColor.rgb * vec3(0.45, 0.85, 0.95) * (c / uV1CausMean) * 0.18 * uV1CausAmt * fade * litGate;
 }
 reflectedLight.indirectDiffuse += indLit;

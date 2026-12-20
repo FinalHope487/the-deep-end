@@ -759,7 +759,7 @@ export function* buildChunkSteps(world, L, opts) {
         lo = [b0, b1];
         const top = up && up.tiles[i] !== VOID ? wallSplit(i, M, j) : L.ceilT ? ceilOf(M, j, ceil) : ceil;   // region floor: up to the ceiling of the floor in front
         hi = [top, top];
-        cb = b0 < -0.05 ? poolC : wallLow; ct = wallC;
+        cb = (rich && !(nt === SHALLOW || nt === DEEP)) ? wallLow : (b0 < -0.05 ? poolC : wallLow); ct = wallC;
         isPoolFace = b0 < -0.05 && (nt === SHALLOW || nt === DEEP);
       } else {
         const a0 = floorTop(L, i, ex0 - dx * 0.01, ez0 - dz * 0.01), a1 = floorTop(L, i, ex1 - dx * 0.01, ez1 - dz * 0.01);
