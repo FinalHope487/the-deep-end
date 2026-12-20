@@ -16,8 +16,8 @@ const lan = args.includes('--lan');
 const host = (args.find((a) => a.startsWith('--host=')) || '').slice(7);
 const remote = lan || host !== ''; // other devices can reach the server
 const port = Number((args.find((a) => a.startsWith('--port=')) || '').slice(7)) || 8080;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.png': 'image/png' };
-const roots = [['/vendor/', path.join(repo, 'tools', 'vendor')], ['/pictures/', path.join(repo, 'pictures')], ['/v1js/', path.join(repo, 'js')], ['/', here]];
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp3': 'audio/mpeg' };
+const roots = [['/vendor/', path.join(repo, 'tools', 'vendor')], ['/pictures/', path.join(repo, 'pictures')], ['/v1js/', path.join(repo, 'js')], ['/audio/', path.join(repo, 'audio')], ['/', here]];
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);

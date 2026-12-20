@@ -125,14 +125,17 @@ export class UI {
 
   setQualityLabel(text) { this.el['quality-now'].textContent = text; }
 
-  toast(which, text) {
+  toast(which, text, followUp = null) {
     const el = this.el[which === 'zone' ? 'toast-zone' : 'toast-item'];
     el.textContent = text;
     el.classList.remove('show');
     void el.offsetWidth;
     el.classList.add('show');
     clearTimeout(this.toastTimers[which]);
-    this.toastTimers[which] = setTimeout(() => el.classList.remove('show'), 2000);
+    this.toastTimers[which] = setTimeout(() => {
+      el.classList.remove('show');
+      if (followUp) this.toastTimers[which] = setTimeout(() => this.toast(which, followUp), 350);
+    }, 2000);
   }
 
   setJoy(j) {

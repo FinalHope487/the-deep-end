@@ -5,6 +5,7 @@
 
 | 日期 | 決定 | user 原話 | 反悔代價 |
 |---|---|---|---|
+| 2026-12-21 | 交件版加回 V1 音效、主選單與暫停／設定流程；左側直達測試列只留在開發模式（`?panel=1`）。改地圖的後續改動仍不帶。 | user：「移植這三項」 | 低：單一 commit 可還原 |
 | 2026-12-19 | 改採「根 `js/world.js` 最新連續區域 v1 生成器（以 opt-in 參數去除碎地形與 `scatter` 亂柱，保留 `grid`、`rows`、規律柱池、四個 32 m 地標、特殊房、設施、滑梯與無限探索，不改預設 v1）＋套用工作臺現版磁磚、水面反射與光影渲染」製作 `/?v1render=<seed>`；暫擱 `/?journey=` 仿造 v1 的補修工作，保留舊入口。 | 「現在把v1生成器最新版找回來 且不要再使用地板的破碎地形跟密度過高的亂插柱子 有規律的不算 然後直接使用v1生成器套用現版渲染 使用agy協作」 | 移除 `workbench/js/v1-render.js`、`workbench/js/v1-water.js`、`tests/unit/v1-clean-regions.test.mjs`，還原 `js/regions.js`、`js/world.js`、`js/chunkmesh.js` 的 opt-in 參數與 `workbench/serve.mjs`、`index.html`、`rooms.html`、`main.js` 入口；`?journey=` 與既有入口不受影響。 |
 | 2026-12-19 | 重寫 STATE.md 對齊最終目標：以新版渲染美學與新房間生成器建立像 v1 那樣完整可探索的四主線單檔 HTML 世界，依序推進「植入新生成器風格 → 主線區間距離可調 → 光聲引導與探索體驗 → 串流效能與單檔打包」，21 張參考圖轉作美術參照。 | 「目前還要多久才能往最終目標『建立出一個v1那樣完整可探索有4個主線的世界』」「先重寫state 然後告訴我你接著將怎麼做」 | 從 git 還原 STATE.md；不影響任何程式碼。 |
 | 2026-12-19 | 解除工作臺世界整合暫停，以新版房間、渲染與真實移動整合四區主線探索世界（`/?journey=<seed>`），禁用舊生成器，保留 `?world=` 與既有試走。 | 「直接解除暫停，照你建議的方向開始整合世界，先做到四個主線區域都能從起點一路探索到出口，授權 agy 製作跟驗證」 | 移除 `workbench/js/journey-*.js`、`workbench/rooms/journey-*.room.json`、`workbench/sheets/journey.json`、`workbench/journey-check.mjs`、`workbench/checks/journey.cases.mjs`，並還原 `index.html`、`rooms.html`、`main.js`、`join-rooms.js` 整合段落；`?world=` 與既有試走不受影響。 |

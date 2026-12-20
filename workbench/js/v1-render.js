@@ -21,12 +21,18 @@ import { makeRippleTexture, makeBeamTexture, makeGlowTexture, makeSignAtlas } fr
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
 import { MEGA_FOG } from '/v1js/mega.js';
+import { AudioSys } from '/v1js/audio.js';
+import { loadGame, saveGame, clearGame, loadSettings, saveSettings } from '/v1js/save.js';
+import { Quality, QUALITY_LEVELS } from '/v1js/quality.js';
+import { mountV1UI } from './v1-ui.js';
 
 const DEFAULT_SEED = 28;
 const STREAM_RADIUS = 4;
 const BUILD_BUDGET_MS = 3;
 const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
+const SAVE_NS = 'v1render';
+const END_FADE = 2.0;
 const TOY_COLORS = [0xe8463a, 0xf2c230, 0x3aa0e8, 0x46c06a];
 const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
 
@@ -622,6 +628,8 @@ export async function bootV1Render(q, wb, fail) {
   try {
     const seed = parseSeed(q.get('v1render'));
     const SHOT = q.has('shot');
+    // The player-facing flow (title, pause, settings, ending). ?panel=1 and screenshots keep the workbench behaviour.
+    const PLAY = !SHOT && !q.has('panel');
     const ids = {
       light: q.get('light') || 'light-test-sky',
       water: q.get('water') || 'deep-demo',
@@ -699,6 +707,8 @@ export async function bootV1Render(q, wb, fail) {
       found: new Set(),
       exitUnlocked: false,
       zoneNow: -1,
+      lastZone: -1,
+      lastInWater: false,
       elapsed: 0,
       T: 0,
       wayKey: '',
@@ -828,7 +838,119 @@ export async function bootV1Render(q, wb, fail) {
       { id: 'b1', label: 'B1 地下層', key: '8', spot: (w, cs) => findRegionSpot(w, cs, (L) => L.lv === -1 && L.kind === 'region') },
     ];
 
-    let hud = null;
+    let hud = null, ui = null;
+    let mode = PLAY ? 'title' : 'playing';
+    let endTimer = 0, saveTimer = 0;
+    const audio = new AudioSys();
+    const settings = loadSettings();
+    let touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const quality = new Quality(settings.quality, touchMode);
+    audio.volume = settings.volume;
+    const notify = (kind, text, followUp = null) => { if (ui) ui.toast(kind, text, followUp); else hud?.toast(text); };
+
+    const statsData = () => ({
+      explore: state.visited.filter(Boolean).length * 15 + state.found.size * (40 / Math.max(1, world.items.length)),
+      distance: player.distance,
+      elapsed: state.elapsed,
+      found: state.found.size,
+      zones: state.visited.map((v, i) => (v ? ZONE_NAMES[i] : null)).filter(Boolean),
+    });
+    function persist() {
+      saveTimer = 0;
+      if (!ui || (mode !== 'playing' && mode !== 'paused') || player.riding) return;
+      saveGame({
+        seed: world.seed, x: player.x, z: player.z, h: player.floorH, yaw: player.yaw,
+        visited: state.visited, found: [...state.found], elapsed: state.elapsed,
+        distance: player.distance, last: state.lastZone, gen: 1,
+      }, SAVE_NS);
+    }
+    // a save only means something on the map it was made on
+    const savedRun = () => { const g = loadGame(1, SAVE_NS); return g && g.seed === world.seed ? g : null; };
+
+    function beginPlaying() {
+      mode = 'playing';
+      ui.showPlaying();
+      input.setEnabled(true);
+      audio.unlock();
+      audio.resume();
+      if (!touchMode) input.requestLock();
+    }
+    function resetProgress() {
+      state.visited = [false, false, false, false];
+      state.found = new Set();
+      state.zoneNow = -1;
+      state.lastZone = -1;
+      state.elapsed = 0;
+      state.T = 0;
+      state.exitUnlocked = false;
+      state.exitReached = false;
+      state.lastInWater = false;
+      door.visible = false;
+      player.reset(SPAWN.x, SPAWN.z, 0, 0);
+      player.settle(world, 0);
+      items.setItems(world.items, state.found);
+      chunks.setLevel(0);
+      chunks.refreshGuides();
+      chunks.flush(player.x, player.z, STREAM_RADIUS);
+    }
+    function startNew() {
+      resetProgress();
+      clearGame(SAVE_NS);
+      beginPlaying();
+      persist();
+    }
+    function continueGame() {
+      const s = savedRun();
+      if (!s) { ui.showTitle(false); return; }
+      resetProgress();
+      state.visited = s.visited;
+      state.found = new Set(s.found);
+      state.lastZone = s.last;
+      state.elapsed = s.elapsed;
+      items.setItems(world.items, state.found);
+      if (s.pos) player.teleport(world, s.pos.x, s.pos.z, s.pos.yaw, s.pos.h);
+      if (!s.pos || !player.canStand(world, player.x, player.z, player.floorH)) {
+        player.reset(SPAWN.x, SPAWN.z, 0, 0);
+        player.settle(world, 0);
+      }
+      player.distance = s.distance;
+      state.exitUnlocked = state.visited.every(Boolean);
+      door.visible = state.exitUnlocked;
+      state.T = tensionTarget(state.visited.filter(Boolean).length, state.elapsed);
+      chunks.setLevel(Math.round(player.floorH / LEVEL_H));
+      chunks.refreshGuides();
+      chunks.flush(player.x, player.z, STREAM_RADIUS);
+      beginPlaying();
+    }
+    function pause() {
+      if (mode !== 'playing') return;
+      mode = 'paused';
+      input.setEnabled(false);
+      input.exitLock();
+      audio.suspend();
+      persist();
+      ui.showMenu(true, statsData());
+    }
+    function resume() {
+      if (mode === 'title') { ui.hideMenu(); return; }
+      if (mode === 'paused') beginPlaying();
+    }
+    function toTitle() {
+      persist();
+      mode = 'title';
+      input.setEnabled(false);
+      audio.suspend();
+      ui.showTitle(Boolean(savedRun()));
+    }
+    function startEnding() {
+      mode = 'ending';
+      endTimer = 0;
+      input.setEnabled(false);
+      input.exitLock();
+      clearGame(SAVE_NS);
+      ui.startEnding();
+    }
+
     function jumpTo(id) {
       const entry = jumpEntries.find((t) => t.id === id);
       if (!entry) return false;
@@ -844,35 +966,62 @@ export async function bootV1Render(q, wb, fail) {
 
     function pickup(m) {
       const it = m.userData.item;
-      if (state.found.has(it.id)) return;
+      if (state.found.has(it.id) || mode !== 'playing') return;
       state.found.add(it.id);
       m.visible = false;
-      hud?.toast(`拾取：${it.name}（${state.found.size}/${world.items.length}）`);
+      audio.pickup();
+      notify('item', `拾取：${it.name}（${state.found.size}/${world.items.length}）`);
+      persist();
     }
 
     const input = new Input(renderer.domElement, {
-      onJoy: () => {},
+      onJoy: (j) => ui?.setJoy(j),
       onTap: (x, y) => {
+        if (mode !== 'playing') return;
         const m = items.pick(camera, x, y, player.x, player.z, player.floorH);
         if (m) pickup(m);
       },
       onInteract: () => {
+        if (mode !== 'playing') return;
         const m = items.nearest(player.x, player.z, player.floorH);
         if (m) pickup(m);
       },
-      onPauseKey: () => {},
-      onLockLost: () => {},
-      onClickCanvas: () => { if (!SHOT) input.requestLock(); },
+      onPauseKey: () => {
+        if (!ui) return;
+        if (mode === 'playing') pause();
+        else if (mode === 'paused' && ui.menuInGame) resume();
+      },
+      onLockLost: () => { if (ui && mode === 'playing') pause(); },
+      onClickCanvas: () => { if (!SHOT && mode === 'playing' && !(ui && touchMode)) input.requestLock(); },
     });
-    if (!SHOT) input.setEnabled(true);
+    if (!SHOT && !PLAY) input.setEnabled(true);
 
-    if (!SHOT) {
+    if (!SHOT && !PLAY) {
       hud = createV1HUD(seed, jumpEntries, jumpTo);
+      const wake = () => { audio.unlock(); audio.resume(); };
+      addEventListener('pointerdown', wake, true);
+      addEventListener('keydown', wake, true);
       addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
         const match = jumpEntries.find((t) => t.key === e.key);
         if (match) jumpTo(match.id);
       });
+    }
+
+    function applyQuality() {
+      renderer.setPixelRatio(quality.pixelRatio);
+      renderer.setSize(size.x, size.y);
+      waterSys.resize(size.x, size.y);
+      ui?.setGrainVisible(quality.cfg.grain);
+      ui?.setQualityLabel(`${QUALITY_LEVELS[quality.level].name}・解析度 ×${quality.pixelRatio.toFixed(1)}`);
+    }
+    function changeSettings(patch) {
+      Object.assign(settings, patch);
+      if ('volume' in patch) audio.setVolume(settings.volume);
+      if ('quality' in patch) quality.set(settings.quality);
+      saveSettings(settings);
+      ui.applySettings(settings);
+      if ('quality' in patch) { quality.consume(); applyQuality(); }
     }
 
     function syncCamera() {
@@ -975,19 +1124,21 @@ export async function bootV1Render(q, wb, fail) {
       const z = world.zoneAtChunk(pcx, pcz);
       const prevZ = state.zoneNow;
       state.zoneNow = z ? z.index : -1;
+      if (z) state.lastZone = z.index;
       if (z && !state.visited[z.index]) {
         state.visited[z.index] = true;
+        const unlocked = !state.exitUnlocked && state.visited.every(Boolean);
+        if (unlocked) { state.exitUnlocked = true; door.visible = true; }
         chunks.refreshGuides();
-        hud?.toast(`抵達區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
+        if (ui) notify('zone', ZONE_NAMES[z.index], unlocked ? '出口已解鎖' : null);
+        else notify('zone', unlocked ? '四個地標已全數探索，2F 發光出口已解鎖' : `抵達區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
+        persist();
       } else if (z && prevZ !== z.index) {
         hud?.toast(`區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
       }
-      if (!state.exitUnlocked && state.visited.every(Boolean)) {
-        state.exitUnlocked = true;
-        hud?.toast('四個地標已全數探索，2F 發光出口已解鎖');
-      }
       if (state.exitUnlocked && Math.hypot(player.x - world.exit.x, player.z - world.exit.z) < EXIT_RADIUS && Math.abs(player.floorH - world.exit.level * LEVEL_H) < 1.5) {
-        hud?.toast('已抵達發光出口，可繼續自由探索');
+        if (!ui) hud?.toast('已抵達發光出口，可繼續自由探索');
+        else if (mode === 'playing' && !state.exitReached) { state.exitReached = true; startEnding(); }
       }
 
       // Guide glow sprite toward next unvisited zone or exit.
@@ -1056,10 +1207,26 @@ export async function bootV1Render(q, wb, fail) {
     let simTime = 0;
     function frame(dt) {
       if (dt > 0) {
-        state.elapsed += dt;
-        const [lx, ly] = input.consumeLook();
-        if (lx || ly) player.look(lx, ly);
-        player.update(world, dt, input.move());
+        if (mode === 'playing') {
+          state.elapsed += dt;
+          saveTimer += dt;
+          if (saveTimer > 8) persist();
+          const [lx, ly] = input.consumeLook();
+          if (lx || ly) player.look(lx, ly);
+          player.update(world, dt, input.move());
+          if (player.inWater && !state.lastInWater) audio.splash();
+          state.lastInWater = player.inWater;
+          const tgt = nextTarget();
+          if (!settings.bgm) audio.setGuide('', 1);
+          else if (tgt.zone >= 2) audio.setGuide('sad', 0.85);
+          else audio.setGuide('music', tgt.zone < 0 ? 0.75 : 1);
+          audio.update(dt, player, state.T, tgt);
+        } else if (mode === 'title') {
+          player.yaw += dt * 0.04;
+        } else if (mode === 'ending') {
+          endTimer += dt;
+          if (endTimer >= END_FADE) { mode = 'ended'; audio.suspend(); ui.showEnd(statsData()); }
+        }
       }
       const lv = Math.round(player.floorH / LEVEL_H);
       chunks.setLevel(lv);
@@ -1107,6 +1274,8 @@ export async function bootV1Render(q, wb, fail) {
       },
       status: () => ({
         seed,
+        mode,
+        audio: { ready: audio.ready, loaded: Object.keys(audio.buf).length, failed: audio.failed, state: audio.ctx?.state ?? 'none' },
         pos: [Number(player.x.toFixed(2)), Number(player.y.toFixed(2)), Number(player.z.toFixed(2))],
         floorH: Number(player.floorH.toFixed(2)),
         inWater: player.inWater,
@@ -1142,6 +1311,22 @@ export async function bootV1Render(q, wb, fail) {
       addEventListener('resize', fit);
       fit();
 
+      if (PLAY) {
+        ui = mountV1UI({
+          onStart: startNew, onContinue: continueGame, onPause: pause, onResume: resume, onToTitle: toTitle,
+          onAgain: startNew, onSettings: changeSettings,
+        });
+        door.visible = false;
+        ui.setHint(touchMode);
+        ui.applySettings(settings);
+        applyQuality();
+        ui.showTitle(Boolean(savedRun()));
+        ui.enableStart();
+        addEventListener('pointerdown', (e) => { touchMode = e.pointerType === 'touch'; ui.setHint(touchMode); }, true);
+        document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+        addEventListener('pagehide', persist);
+      }
+
       const stats = createStats();
       if (q.has('panel')) {
         const { createPanel } = await import('./panel.js');
@@ -1157,13 +1342,20 @@ export async function bootV1Render(q, wb, fail) {
         });
       }
 
-      let last = performance.now();
+      let last = performance.now(), fpsTime = 0, fpsFrames = 0;
       const loop = (now) => {
         stats.tick(now);
-        const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+        const raw = (now - last) / 1000;
+        const dt = Math.max(0, Math.min(0.1, raw));
         last = now;
         simTime += dt;
+        if (ui && mode === 'playing' && quality.sample(raw)) applyQuality();
         frame(dt);
+        if (raw > 0 && raw < 1) { fpsTime += raw; fpsFrames++; }
+        if (fpsTime >= 0.5) {
+          if (ui && settings.showFps) ui.setFps(`${Math.round(fpsFrames / fpsTime)} fps`);
+          fpsTime = 0; fpsFrames = 0;
+        }
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
