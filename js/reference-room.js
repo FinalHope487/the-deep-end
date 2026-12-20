@@ -2,7 +2,16 @@
 import { CHUNK, WALL, SHALLOW, DEEP_WATER, FORM_DEEPER, STEP_UP, newGrid } from './tiles.js';
 import { hash2 } from './rng.js';
 
-export function siteReferenceRoom(world, room) {
+// whether a 2x1-chunk plan can stand at chunk (cx, cz): it and a ring of chunks round it are ordinary ground floor
+export function roomFits(world, cx, cz) {
+  for (let z = cz - 1; z <= cz + 1; z++) for (let x = cx - 1; x <= cx + 2; x++) {
+    if (!world.isRegion(x, z) || world.lm.levelOf(x, z) !== 0) return false;
+  }
+  return true;
+}
+
+// `taken`: sites already given to other rooms; a new plan stands clear of their rings
+export function siteReferenceRoom(world, room, taken = []) {
   const plan = room.grids?.plan;
   const opening = room.objects?.find(o => o.type === 'opening' && o.wall === 'W');
   const camera = room.objects?.find(o => o.type === 'camera' && o.name === 'main');
@@ -17,11 +26,7 @@ export function siteReferenceRoom(world, room) {
   let best = null;
   for (let radius = 1; radius <= 6 && !best; radius++) {
     for (let cz = -radius; cz <= radius; cz++) for (let cx = -radius; cx < radius; cx++) {
-      let fits = true;
-      for (let z = cz - 1; z <= cz + 1 && fits; z++) for (let x = cx - 1; x <= cx + 2; x++) {
-        if (!world.isRegion(x, z) || world.lm.levelOf(x, z) !== 0) { fits = false; break; }
-      }
-      if (!fits) continue;
+      if (taken.some(t => Math.abs(cx - t.cx) < 3 && Math.abs(cz - t.cz) < 2) || !roomFits(world, cx, cz)) continue;
       const score = hash2(world.seed, cx, cz, 9135);
       if (!best || score > best.score) best = { cx, cz, score };
     }

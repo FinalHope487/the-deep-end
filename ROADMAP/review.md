@@ -13,6 +13,7 @@
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
 | 拆短牆後把直池岸外推 1 m（`?v1render=28&reuse=1` 試驗入口；實作單第 1–3 階段） | 2026-12-20 | `fb01ef4` | `node --test tests/unit/v1-wall-reuse.test.mjs` 2/2 |
+| 門口保留乾路、整段牆開門洞、獨立池室、去斜角接頭（`?v1render=28&reuse=1`；實作單 5B、5C） | 2026-12-20 | 本列所在提交 | `node --test tests/unit/v1-*.test.mjs` 23/23；瀏覽器實走 42、28 號種子 |
 | `?v1render=&panel=1` 右側選單：回房間面板、灰霧／黑霧切換、中文／English | 2026-12-20 | `7421a50` | `node --test tests/unit/v1-panel-lang.test.mjs` 2/2 |
 | `?v1render=` 遠處霧改灰（只壓暗；黑池與 B1 仍黑） | 2026-12-20 | `0ffa6df` | `node --test tests/unit/v1-fog.test.mjs` 1/1 |
 | 清掉 8 格以內的區域邊界短牆（`?v1render=` 預設；`&stubs=1` 保留原狀比較） | 2026-12-20 | `b9ff9e6` | `node --test tests/unit/v1-wall-stubs.test.mjs` 2/2 |

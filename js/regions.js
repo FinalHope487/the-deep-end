@@ -12,6 +12,7 @@
 import { hash2, mulberry32 } from './rng.js';
 import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, RAMP, BARS, COLS, SPIRAL, VOID, STEP_UP, STEP_DOWN, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, FORM_CYL, FORM_DEEPER, TAU, newGrid, walkable, rampFrac } from './tiles.js';
 import { POOL_STEP, edgeOf } from './levels.js';
+import { planDoors, planPoolRoom, poolRoomTile } from './region-layout.js';
 
 export const BLOCK = 4;            // region outlines follow a 4 m lattice
 export const COARSE = 36, FINE = 14;
@@ -49,7 +50,7 @@ const windowBuffers = (N = W * W) => ({
   keep: new Uint8Array(N), fixedH: new Float32Array(N), shut: new Uint8Array(N), dW: new Int16Array(N), dU: new Int16Array(N),
   upSize: new Int32Array(N), tt: new Uint8Array(N), hh: new Float32Array(N), ff: new Uint8Array(N), wetA: new Uint8Array(N),
   pocket: new Uint8Array(N), stamp: new Int32Array(N), q: new Int32Array(N), seen: new Int32Array(N),
-  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N), boundCol: new Uint8Array(N), freed: new Uint8Array(N),
+  baseWall: new Uint8Array(N), pillarMask: new Uint8Array(N), boundCol: new Uint8Array(N), freed: new Uint8Array(N), route: new Uint8Array(N),
   rrdir: new Int8Array(N).fill(-1), rrise: new Float32Array(N),
 });
 
@@ -67,6 +68,7 @@ export class Regions {
     this.noShortWalls = Boolean(opts?.noShortWalls);
     this.noWallStubs = Boolean(opts?.noWallStubs);
     this.reuseWallSpace = Boolean(opts?.reuseWallSpace);
+    this.doors = new Map();    // shared edge -> the metres planDoors opens along it
     this.reused = new Set();   // "x,z" of the tiles a moved bank turned into water (diagnostics)
     this.poolFreq = typeof opts?.poolFreq === 'number' && Number.isFinite(opts.poolFreq)
       ? Math.max(0, Math.min(1, opts.poolFreq))
@@ -327,6 +329,11 @@ export class Regions {
     L.round = r() < 0.8;
     if (P.water === 'sunk') P.paths = sunkPaths(this, P, r);
     P.sealed = !P.arche && blocks.length >= 10 && r() < SEALED_SHARE ? placeSealed(this, P, r) : null;
+    P.room = null;
+    if (this.reuseWallSpace && this.noWallStubs && this.cleanTerrain && !this.b1 && !P.arche && !P.sealed && (P.water === 'dry' || P.water === 'pools')) {
+      P.room = planPoolRoom(blocks, BLOCK, this.clear, rh01(this.seed, P.a, P.b, 8720));
+      if (P.room) { P.water = 'dry'; P.pool = null; P.pillars = null; }   // the room is this region's one pool
+    }
     // a small pool (4-40 tiles) is railed all round but for a gap, 7 times in 10. The gap is the rim tile (dry floor that
     // nothing will stand on) with the lowest hash, and the rim tiles round it; only the piece of the pool the gap opens
     // onto is railed (columns or walls may cut a pool in pieces)
@@ -375,6 +382,39 @@ export class Regions {
     if (this.params.size > 4000) this.params.clear();
     this.params.set(id, P);
     return P;
+  }
+
+  // reuseWallSpace: whether the metre of wall at (wx, wz), side d of region a towards region b, is opened by the plan
+  // for the whole shared edge. The plan is made from the edge's own walls in world coordinates and only removes them
+  opensDoor(a, b, d, wx, wz) {
+    const alongX = d >= 2, st = boundaryStyle(this.seed, a, b, true);
+    if (st !== 1 && st !== 2) return false;
+    const across = alongX ? wz : wx;
+    const cell = (t) => (alongX ? [t, across] : [across, t]);
+    const shared = (t) => { const [x, z] = cell(t); return this.tileId(x, z) === a && this.tileId(x + DX4[d], z + DZ4[d]) === b; };
+    let t0 = alongX ? wx : wz, t1 = t0;
+    const here = t0;
+    while (here - t0 < 96 && shared(t0 - 1)) t0--;
+    const key = `${a},${b},${d},${across},${t0}`;
+    let open = this.doors.get(key);
+    if (!open) {
+      while (t1 - t0 < 192 && shared(t1 + 1)) t1++;
+      const wall = [];
+      for (let t = t0; t <= t1; t++) {
+        const [x, z] = cell(t), bx = Math.floor(x / BLOCK), bz = Math.floor(z / BLOCK);
+        wall.push(this.region(a).forced.get(b) !== segKey(bx, bz, d) && this.edgeStands(st, d, x, z, true));
+      }
+      open = planDoors(wall, rh01(this.seed, t0, across, 8721));
+      if (this.doors.size > 20000) this.doors.clear();
+      this.doors.set(key, open);
+    }
+    return open[here - t0];
+  }
+
+  // whether an edge of style st has its metre at (x, z), side d, before doorways: shut segments, holes in a broken wall
+  edgeStands(st, d, x, z, clean) {
+    if (!(rh01(this.seed, Math.floor(x / BLOCK) * 4 + d, Math.floor(z / BLOCK), 8310) < (clean ? [0, 0.72, 0.94, 0.78] : [0, 0.55, 0.85, 0.7])[st])) return false;
+    return !(st === 1 && rh01(this.seed, x, z, 8311) < (clean ? 0.10 : 0.18));
   }
 
   // the deepest a region's pools go: 0.4, 0.9 or 1.4 m; deeper ones get commoner with tension (as L10 had per room)
@@ -473,10 +513,10 @@ export class Regions {
   *chunkSteps(cx, cz, B) {
     const clear = this.clear;
     const ox = cx * CHUNK - MARGIN, oz = cz * CHUNK - MARGIN, N = W * W;
-    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask', 'boundCol', 'freed']) B[k].fill(0);
+    for (const k of ['tiles', 'water', 'up', 'form', 'keep', 'shut', 'tt', 'ff', 'wetA', 'pocket', 'stamp', 'baseWall', 'pillarMask', 'boundCol', 'freed', 'route']) B[k].fill(0);
     B.hh.fill(0); B.fixedH.fill(NaN); B.upSize.fill(-1);
     B.rrdir.fill(-1); B.rrise.fill(0);
-    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol, freed, rrdir, rrise } = B;
+    const { ids, tiles, water, up, form, keep, fixedH, shut, upSize, tt, hh, ff, wetA, pocket, stamp, baseWall, pillarMask, boundCol, freed, route, rrdir, rrise } = B;
     const regs = new Map();
     {   // region ids block by block
       const bx0 = Math.floor(ox / BLOCK), bz0 = Math.floor(oz / BLOCK), nb = Math.ceil((ox + W) / BLOCK) - bx0;
@@ -525,10 +565,9 @@ export class Regions {
         const P = regs.get(id);
         if (P.forced.get(nb) === seg) continue;
         const st = boundaryStyle(this.seed, id, nb, this.cleanTerrain && !this.b1);
-        const closed = rh01(this.seed, bx * 4 + d, bz, 8310) < (this.cleanTerrain && !this.b1 ? [0, 0.72, 0.94, 0.78] : [0, 0.55, 0.85, 0.7])[st];
-        if (!closed) continue;
+        if (!this.edgeStands(st, d, wx, wz, this.cleanTerrain && !this.b1)) continue;
         const along = d < 2 ? wz : wx;
-        if (st === 1 && rh01(this.seed, wx, wz, 8311) < (this.cleanTerrain && !this.b1 ? 0.10 : 0.18)) continue;          // a broken wall: holes here and there
+        if (this.reuseWallSpace && this.noWallStubs && this.cleanTerrain && !this.b1 && this.opensDoor(id, nb, d, wx, wz)) continue;
         if (st === 3) {
           if (((along % 2) + 2) % 2 === 0) {
             if (this.cleanTerrain && !this.b1) boundCol[i] = 1;
@@ -551,6 +590,38 @@ export class Regions {
       if (rim) water[i] = WATER;
     }
     for (let i = 0; i < N; i++) if (keep[i]) { tiles[i] = FLOOR; water[i] = 0; up[i] = 0; form[i] = 0; }
+    if (this.reuseWallSpace && this.noWallStubs && this.cleanTerrain && !this.b1) {
+      // pool rooms, then the dry way: the floor 2 m round a doorway (a gap in a walled boundary) takes no pool water,
+      // so no door opens straight into a pool. A flooded hall gives way only where the other side is walked dry
+      for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
+        const i = at(x, z), P = regs.get(ids[i]);
+        const part = P.room && poolRoomTile(P.room, ox + x, oz + z);
+        if (part) {
+          tiles[i] = part === 'wall' ? WALL : FLOOR; form[i] = 0;
+          water[i] = part === 'pool' && this.poolFreq !== 0 && this.poolShare !== 0 ? WATER : 0;
+        }
+      }
+      for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
+        const i = at(x, z), P = regs.get(ids[i]);
+        if (tiles[i] === WALL) continue;
+        for (let d = 0; d < 4; d++) {
+          const nb = ids[at(x + DX4[d], z + DZ4[d])];
+          if (nb <= ids[i]) continue;
+          // a doorway: a gap in a walled edge, or the segment this edge always keeps open, whatever stands on it
+          const st = boundaryStyle(this.seed, ids[i], nb, true), wx = ox + x, wz = oz + z;
+          if (st !== 1 && st !== 2 && P.forced.get(nb) !== segKey(Math.floor(wx / BLOCK), Math.floor(wz / BLOCK), d)) continue;
+          const Q = regs.get(nb), dryside = P.water === 'dry' || P.water === 'pools' || Q.water === 'dry' || Q.water === 'pools';
+          if (!dryside) continue;
+          for (let dz = -REUSE_DOOR_DRY; dz <= REUSE_DOOR_DRY; dz++) for (let dx = -REUSE_DOOR_DRY; dx <= REUSE_DOOR_DRY; dx++) {
+            const a = x + dx, b = z + dz;
+            if (!inW(a, b)) continue;
+            const j = at(a, b), w = regs.get(ids[j]).water;
+            if ((w === 'pools' || w === 'flooded') && !(regs.get(ids[j]).room)) route[j] = 1;
+          }
+        }
+      }
+      for (let i = 0; i < N; i++) if (route[i]) water[i] = 0;
+    }
     // sealed rooms: a closed ring of wall and bars, nothing standing in the tile round it, their own floor inside
     const cleanF1 = this.cleanTerrain && !this.b1;
     const sealedHere = [];
@@ -618,15 +689,19 @@ export class Regions {
       vis.fill(0);
       if (!this.b1) {
         // Straighten clipped rectangular shorelines: remove single-tile tongues, 1-tile slits, and 2x2 diagonal pinches.
-        cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW);
+        cleanShoreline(regs, ids, tiles, water, keep, shut, route, at, inW);
       }
       // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
       // and shoreline first; then place whole pillars and (unless noShortWalls) whole straight/L short walls with >= 2 m clearance.
       placeCleanStructures(this.seed, this.b1, this.noScatterPillars, this.noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
       // after the columns, so that clearing a stub does not free room for a new one
+      if (this.reuseWallSpace && this.noWallStubs && !this.b1) {
+        const framed = (i) => { const r = regs.get(ids[i]).room; return r && poolRoomTile(r, ox + (i % W), oz + ((i / W) | 0)) === 'wall'; };
+        openDiagonals(tiles, baseWall, shut, framed, at);
+      }
       if (this.noWallStubs && !this.b1) removeWallStubs(tiles, baseWall, shut, stamp, B.q, at, inW, freed);
       if (this.reuseWallSpace && this.noWallStubs && !this.b1 && this.poolFreq !== 0 && this.poolShare !== 0) {
-        extendPools(regs, ids, tiles, water, up, keep, shut, freed, ox, oz, at, inW, this.reused);
+        extendPools(regs, ids, tiles, water, up, keep, shut, route, freed, ox, oz, at, inW, this.reused);
       }
       if (!this.b1) {
         // Post-structure cleanup: remove any isolated non-sealed puddles < 36 m² (< 16 m² for channels) clipped by walls/columns.
@@ -1010,15 +1085,16 @@ const tkey = (x, z) => (x + 1048576) * 2097152 + (z + 1048576);
 // freed floor. Banks are taken in world-aligned pieces of REUSE_SEG, so every chunk that shows part of a piece sees
 // the whole of it, and every choice reads the water as it was before any piece moved. REUSE_DRY rows of level dry
 // floor must remain behind a moved bank: no way gets narrower than that and no two pools meet.
+const REUSE_DOOR_DRY = 2;
 const REUSE_SEG = 5, REUSE_MIN = 4, REUSE_DRY = 3;
-function extendPools(regs, ids, tiles, water, up, keep, shut, freed, ox, oz, at, inW, log) {
+function extendPools(regs, ids, tiles, water, up, keep, shut, route, freed, ox, oz, at, inW, log) {
   const was = water.slice();
   const dry = (x, z) => inW(x, z) && tiles[at(x, z)] === FLOOR && !was[at(x, z)] && !up[at(x, z)] && !shut[at(x, z)];
   const moved = [];
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {   // from the pool towards the floor
     const ax = dz ? 1 : 0, az = dx ? 1 : 0;                     // along the bank
     const fits = (x, z) => {
-      if (!dry(x, z) || keep[at(x, z)] || !inW(x - dx, z - dz)) return false;
+      if (!dry(x, z) || keep[at(x, z)] || route[at(x, z)] || !inW(x - dx, z - dz)) return false;
       const i = at(x, z), j = at(x - dx, z - dz);
       if (was[j] !== WATER || tiles[j] !== FLOOR || shut[j] || ids[j] !== ids[i] || regs.get(ids[i]).water !== 'pools') return false;
       for (let k = 1; k <= REUSE_DRY; k++) if (!dry(x + dx * k, z + dz * k)) return false;
@@ -1039,6 +1115,21 @@ function extendPools(regs, ids, tiles, water, up, keep, shut, freed, ox, oz, at,
   for (const i of moved) {
     water[i] = WATER;
     log?.add(`${ox + (i % W)},${oz + ((i / W) | 0)}`);
+  }
+}
+
+// Two walls that meet only at a corner leave a pinch no body passes: one of the pair goes (never a sealed ring,
+// a pool room's frame or a placed column), decided on the walls as they were so that every window agrees.
+function openDiagonals(tiles, baseWall, shut, framed, at) {
+  const was = tiles.slice();
+  const loose = (i) => baseWall[i] && !shut[i] && !framed(i);
+  for (let z = 0; z < W - 1; z++) for (let x = 0; x < W - 1; x++) {
+    const a = at(x, z), b = at(x + 1, z), c = at(x, z + 1), d = at(x + 1, z + 1);
+    for (const [p, q, r, s] of [[a, d, b, c], [b, c, a, d]]) {
+      if (was[p] !== WALL || was[q] !== WALL || was[r] === WALL || was[s] === WALL) continue;
+      const out = loose(p) ? p : loose(q) ? q : -1;
+      if (out >= 0) tiles[out] = FLOOR;
+    }
   }
 }
 
@@ -1067,7 +1158,7 @@ function removeWallStubs(tiles, baseWall, shut, seen, q, at, inW, freed) {
 }
 
 // 0 open, 1 a broken wall, 2 a wall with openings, 3 a row of columns
-function boundaryStyle(seed, a, b, clean = false) {
+export function boundaryStyle(seed, a, b, clean = false) {
   const v = hash2(seed, a | 0, b | 0, 8200) / 4294967296;
   if (clean) return v < 0.08 ? 0 : v < 0.20 ? 1 : v < 0.85 ? 2 : 3;
   return v < 0.35 ? 0 : v < 0.65 ? 1 : v < 0.8 ? 2 : 3;
@@ -1461,9 +1552,9 @@ function buildCleanPoolRects(self, P, poolShare, kind = 'shore') {
 // Iteratively remove single-tile water tongues, 1-tile dry/water slits, short protruding bumps/notches (< 4 m),
 // and 2x2 diagonal checkerboard pinches after region boundaries, keep-clear paths, and sealed rooms are carved out.
 // Synchronous per pass for determinism.
-function cleanShoreline(regs, ids, tiles, water, keep, shut, at, inW) {
+function cleanShoreline(regs, ids, tiles, water, keep, shut, route, at, inW) {
   const isW = (x, z) => inW(x, z) && (water[at(x, z)] === WATER || water[at(x, z)] === DEEPW);
-  const canEditDry = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && water[i] === 0 && regs.get(ids[i]).water !== 'sunk';
+  const canEditDry = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && !route[i] && water[i] === 0 && regs.get(ids[i]).water !== 'sunk';
   const canEditWet = (i) => tiles[i] !== WALL && tiles[i] !== BARS && !keep[i] && !shut[i] && water[i] === WATER && regs.get(ids[i]).water !== 'sunk';
 
   for (let pass = 0; pass < 8; pass++) {
