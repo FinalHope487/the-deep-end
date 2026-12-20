@@ -68,6 +68,11 @@ export class Regions {
     this.params = new Map();
     this.depths = new Map();   // region → pool depth: fixed the first time, so chunks generated later still match
     this.ceils = new Map();    // region → ceiling height, fixed the same way
+    this.ceilSpec = opts?.ceilSpec && typeof opts.ceilSpec === 'object' ? {
+      min: Number(opts.ceilSpec.min),
+      max: Number(opts.ceilSpec.max),
+      stepFreq: Math.max(0, Math.min(100, Number(opts.ceilSpec.stepFreq ?? 100))),
+    } : null;
     this.ready = new Map();    // chunks worked out ahead by step(), waiting for chunk()
     this.job = null;
   }
@@ -358,6 +363,31 @@ export class Regions {
       this.ceils.set(P.id, c);
     }
     return c;
+  }
+
+  // World-aligned straight-edged ceiling bands (stride >= 16 m) used when cleanTerrain + ceilSpec are active.
+  // Eliminates 4 m Voronoi stair-stepping; stepFreq=0 gives a single flat height, higher values turn straight edges into steps.
+  ceilAtTile(wx, wz, P) {
+    if (!this.ceilSpec) return this.ceilOf(P);
+    const lo = Math.max(this.b1 ? 2.2 : 2.4, Math.min(this.ceilSpec.min, this.ceilSpec.max));
+    const hi = Math.max(lo, this.ceilSpec.max);
+    const safeLo = P && P.up ? Math.min(hi, Math.max(lo, P.up.H + 2.4)) : lo;
+    const base = Math.round(((safeLo + hi) * 0.5) * 20) / 20;
+    const freq = this.ceilSpec.stepFreq / 100;
+    if (freq <= 0 || hi - safeLo < 0.05) return base;
+    // Pick one world-aligned dominant grid axis per large 48 m sector so steps stay long & straight (>= 16 m runs).
+    const BAND = 16;
+    const bi = Math.floor(wx / BAND), bj = Math.floor(wz / BAND);
+    const si = Math.floor(bi / 3), sj = Math.floor(bj / 3);
+    const alongX = (hash2(this.seed, si, sj, 8911) & 1) === 0;
+    const idx = alongX ? bj : bi;
+    // Base tier (0) vs raised/stepped tier (1): each band rolls independently against stepFreq.
+    // A single roll per band means adjacent bands transition monotonically with freq from 0% (flat) to 100%.
+    const u = rh01(this.seed, idx, alongX ? sj : si, 8912);
+    if (u >= freq) return Math.round(safeLo * 20) / 20;
+    const highPick = rh01(this.seed, idx, alongX ? sj : si, 8913);
+    const h = safeLo + (hi - safeLo) * (0.45 + 0.55 * highPick);
+    return Math.round(h * 20) / 20;
   }
 
   // work out one region of chunk (cx, cz)'s window that is not cached yet; false when there is none
@@ -652,7 +682,7 @@ export class Regions {
     for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
       const i = at(x + MARGIN, z + MARGIN), li = z * CHUNK + x, P = regs.get(ids[i]);
       g.regions.add(ids[i]);
-      g.ceilT[li] = this.ceilOf(P);
+      g.ceilT[li] = this.ceilSpec ? this.ceilAtTile(cx * CHUNK + x, cz * CHUNK + z, P) : this.ceilOf(P);
       g.tiles[li] = tt[i]; g.h[li] = hh[i]; g.form[li] = ff[i]; g.wet[li] = wetA[i];
       // the rail round a small pool: on every edge between its dry floor and its water, but for the gap
       if (!P.rail || tt[i] !== FLOOR || shut[i]) continue;

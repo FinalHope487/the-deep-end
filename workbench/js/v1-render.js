@@ -37,6 +37,10 @@ const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
 const SAVE_NS = 'v1render';
 const END_FADE = 2.0;
+// Ceiling height over the region floor (m), in long straight bands. stepFreq 0 to 100 sets how often the height steps;
+// 0 gives one flat height, halfway between min and max. Landmarks and special rooms keep their own ceilings.
+const CEIL_NORMAL = { min: 3, max: 8, stepFreq: 100 };
+const CEIL_B1 = { min: 2.2, max: 3, stepFreq: 100 };
 const FOG_GREY = 0.22, FOG_DARK = 0;   // fog colour for lit halls / dark zones; it only darkens, and the finish pass lifts it on screen
 const TOY_COLORS = [0xe8463a, 0xf2c230, 0x3aa0e8, 0x46c06a];
 const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
@@ -727,7 +731,7 @@ export async function bootV1Render(q, wb, fail) {
     mats.litProp = litProp;
     mats.lightLevel = lightLevel;
 
-    const world = new World(seed, { cleanTerrain: true, noScatterPillars: true });
+    const world = new World(seed, { cleanTerrain: true, noScatterPillars: true, ceilNormal: CEIL_NORMAL, ceilB1: CEIL_B1 });
     const player = new Player();
     const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog);
     const finish = createFinish(renderer);
