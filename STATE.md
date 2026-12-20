@@ -26,6 +26,7 @@
 ## 下一步
 
 - **待驗收**：[v1 連續世界 × 新版渲染](workbench/README.md#v1-連續世界--新版渲染)（`/?v1render=28` 已補齊啟動預設、單檔繼承、導引受光、遮蔽日照反射、高側窗、分層材質與快速切換、14 個 v1 音效、池核生成 1–5 首版、動態燈去重防跳變、v1 時間／區域氛圍及淺水大廳水面齊平修復；黑池走查、殘餘小池 27 座與圓柱破圖仍留 `ROADMAP.md`）。
+- **待驗收**：`/?v1render=28&plan=1`（整池水域、21 間參考房）；`&room=pool20`、`&hall=long|lane|flooded|twin` 直達。檢查：`node workbench/room-acceptance.mjs`。
 - **暫擱**：`/?journey=28` 仿造 v1 還原補修（依 2026-12-19 決策暫擱，原入口與測試保留不刪）。
 - **後續推進（待 user 驗收 `/?v1render=28` 後決定）**：光影／水色細調、音效與氛圍整合、手機實機效能、存檔接入與單檔 `dist/index.html` 打包。
 - **其他清單**：元件順序見 `docs/components-plan.md`；零星待辦見 `ROADMAP.md`。

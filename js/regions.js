@@ -13,6 +13,7 @@ import { hash2, mulberry32 } from './rng.js';
 import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, RAMP, BARS, COLS, SPIRAL, VOID, STEP_UP, STEP_DOWN, SHALLOW_FLOOR, SHALLOW_DEPTH, DEEP_FLOOR, FORM_CYL, FORM_DEEPER, TAU, newGrid, walkable, rampFrac } from './tiles.js';
 import { POOL_STEP, edgeOf } from './levels.js';
 import { planDoors, planPoolRoom, poolRoomTile } from './region-layout.js';
+import { planRegionPool, compositionTile, COMPOSITIONS } from './pool-plan.js';
 
 export const BLOCK = 4;            // region outlines follow a 4 m lattice
 export const COARSE = 36, FINE = 14;
@@ -26,6 +27,7 @@ export const SMALL_POOL = 40, RAIL_SHARE = 0.7;   // pools of up to SMALL_POOL t
 export const CEIL_MIN = 3, CEIL_MAX = 8, B1_CEIL = [2.2, 3];   // a region's ceiling over its floor at 0 (m)
 export const SEALED_SHARE = 0.4;   // of other regions of 10 blocks or more: a sealed room, seen through barred openings, never entered
 const W = CHUNK + 2 * MARGIN;
+const HALL_ANKLE = 0.3;   // plan=1: the flooded hall's water stands this far above its floor line
 const WATER = 1, DEEPW = 2, ANKLE = 3;   // water kinds per tile
 
 const canStepH = (from, to) => to - from <= STEP_UP + 1e-6 && from - to <= STEP_DOWN + 1e-6;
@@ -67,7 +69,9 @@ export class Regions {
     this.noScatterPillars = Boolean(opts?.noScatterPillars);
     this.noShortWalls = Boolean(opts?.noShortWalls);
     this.noWallStubs = Boolean(opts?.noWallStubs);
-    this.reuseWallSpace = Boolean(opts?.reuseWallSpace);
+    this.plan = Boolean(opts?.plan);          // whole-room water, compositions and author rooms (pool-plan.js)
+    this.halls = opts?.halls ?? (() => []);   // the halls overlapping a rectangle of world tiles
+    this.reuseWallSpace = Boolean(opts?.reuseWallSpace) && !this.plan;
     this.doors = new Map();    // shared edge -> the metres planDoors opens along it
     this.reused = new Set();   // "x,z" of the tiles a moved bank turned into water (diagnostics)
     this.poolFreq = typeof opts?.poolFreq === 'number' && Number.isFinite(opts.poolFreq)
@@ -334,6 +338,12 @@ export class Regions {
       P.room = planPoolRoom(blocks, BLOCK, this.clear, rh01(this.seed, P.a, P.b, 8720));
       if (P.room) { P.water = 'dry'; P.pool = null; P.pillars = null; }   // the room is this region's one pool
     }
+    if (this.plan && !this.b1 && this.cleanTerrain) {
+      // one rectangle of water or none: every other kind of region water is left dry
+      const freq = this.poolFreq ?? 0.6, share = this.poolShare ?? 0.65;
+      P.planned = P.sealed ? { rect: null, why: 'sealed room' } : planRegionPool(blocks, BLOCK, this.clear, { freq, share, roll: rh01(this.seed, P.a, P.b, 8730), shift: rh01(this.seed, P.a, P.b, 8731) });
+      P.water = 'dry'; P.pool = null; P.arche = '';
+    }
     // a small pool (4-40 tiles) is railed all round but for a gap, 7 times in 10. The gap is the rim tile (dry floor that
     // nothing will stand on) with the lowest hash, and the rim tiles round it; only the piece of the pool the gap opens
     // onto is railed (columns or walls may cut a pool in pieces)
@@ -567,7 +577,7 @@ export class Regions {
         const st = boundaryStyle(this.seed, id, nb, this.cleanTerrain && !this.b1);
         if (!this.edgeStands(st, d, wx, wz, this.cleanTerrain && !this.b1)) continue;
         const along = d < 2 ? wz : wx;
-        if (this.reuseWallSpace && this.noWallStubs && this.cleanTerrain && !this.b1 && this.opensDoor(id, nb, d, wx, wz)) continue;
+        if ((this.reuseWallSpace || this.plan) && this.noWallStubs && this.cleanTerrain && !this.b1 && this.opensDoor(id, nb, d, wx, wz)) continue;
         if (st === 3) {
           if (((along % 2) + 2) % 2 === 0) {
             if (this.cleanTerrain && !this.b1) boundCol[i] = 1;
@@ -621,6 +631,12 @@ export class Regions {
         }
       }
       for (let i = 0; i < N; i++) if (route[i]) water[i] = 0;
+    }
+    if (this.plan && this.cleanTerrain && !this.b1) {
+      for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
+        const i = at(x, z), r = regs.get(ids[i]).planned?.rect, wx = ox + x, wz = oz + z;
+        if (r && !keep[i] && wx >= r[0] && wz >= r[1] && wx < r[2] && wz < r[3]) water[i] = WATER;
+      }
     }
     // sealed rooms: a closed ring of wall and bars, nothing standing in the tile round it, their own floor inside
     const cleanF1 = this.cleanTerrain && !this.b1;
@@ -695,7 +711,7 @@ export class Regions {
       // and shoreline first; then place whole pillars and (unless noShortWalls) whole straight/L short walls with >= 2 m clearance.
       placeCleanStructures(this.seed, this.b1, this.noScatterPillars, this.noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
       // after the columns, so that clearing a stub does not free room for a new one
-      if (this.reuseWallSpace && this.noWallStubs && !this.b1) {
+      if ((this.reuseWallSpace || this.plan) && this.noWallStubs && !this.b1) {
         const framed = (i) => { const r = regs.get(ids[i]).room; return r && poolRoomTile(r, ox + (i % W), oz + ((i / W) | 0)) === 'wall'; };
         openDiagonals(tiles, baseWall, shut, framed, at);
       }
@@ -737,6 +753,29 @@ export class Regions {
       }
     }
     yield;
+    // halls go down last, over whatever the regions drew: a dry moat, a wall ring with its doors, and inside either a
+    // composition or (for an author room, which brings its own surfaces and collision) bare level floor
+    if (this.plan && !this.b1) {
+      // a planned pool is written back whole, whatever the columns and cleanups did: nothing stands in it or 2 m round it
+      for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
+        const i = at(x, z), r = regs.get(ids[i]).planned?.rect, wx = ox + x, wz = oz + z;
+        if (!r || wx < r[0] - 2 || wz < r[1] - 2 || wx >= r[2] + 2 || wz >= r[3] + 2) continue;
+        tiles[i] = FLOOR; form[i] = 0; up[i] = 0; fixedH[i] = NaN;
+        water[i] = wx >= r[0] && wz >= r[1] && wx < r[2] && wz < r[3] ? WATER : 0;
+      }
+      for (const h of this.halls(ox, oz, ox + W, oz + W)) {
+        const C = h.kind === 'comp' ? COMPOSITIONS[h.id] : null;
+        for (let wz = Math.max(oz, h.z); wz < Math.min(oz + W, h.z + h.D); wz++) for (let wx = Math.max(ox, h.x); wx < Math.min(ox + W, h.x + h.W); wx++) {
+          const i = at(wx - ox, wz - oz), u = wx - h.ix, v = wz - h.iz;
+          const ring = u >= -1 && v >= -1 && u <= Math.ceil(h.w) && v <= Math.ceil(h.d);
+          let part = 'floor';
+          if (ring && C) part = compositionTile(C, u, v);
+          else if (ring) part = (u < 0 || v < 0 || u >= Math.ceil(h.w) || v >= Math.ceil(h.d)) && !h.door?.has(`${u},${v}`) ? 'wall' : 'floor';
+          tiles[i] = part === 'wall' ? WALL : FLOOR; form[i] = 0; up[i] = 0; shut[i] = 0; fixedH[i] = part === 'ankle' ? -HALL_ANKLE : NaN;
+          water[i] = part === 'water' ? WATER : part === 'ankle' ? ANKLE : 0;
+        }
+      }
+    }
     // 3. heights: pools step down from their rim, raised floors climb from their edge; both count a region boundary as an
     // edge, so two regions' pools (or raised floors) of different depths meet at the rim height
     let dists = 0;
@@ -875,7 +914,7 @@ export class Regions {
         continue;
       }
       tt[i] = FLOOR;
-      if (fixedH[i] === fixedH[i]) { hh[i] = fixedH[i]; continue; }
+      if (fixedH[i] === fixedH[i]) { hh[i] = fixedH[i]; if (this.plan && water[i] === ANKLE) wetA[i] = 1; continue; }
       if (water[i] === ANKLE) { hh[i] = -P.ankle; wetA[i] = 1; continue; }
       if (!up[i]) continue;
       // a ledge: 0.55 m all over, too high to climb but a step down, with a half step every few tiles along its edge

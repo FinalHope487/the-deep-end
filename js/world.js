@@ -9,6 +9,7 @@ import { LevelMap, PATCH, patchOf } from './levelmap.js';
 import { megaRoom, MEGA_CEIL } from './mega.js';
 import { Regions } from './regions.js';
 import { siteReferenceRoom, referenceGrid, referenceCourt } from './reference-room.js';
+import { hallOfCell, rectFree, PLAN_CELL } from './pool-plan.js';
 import { roundPoolCorners } from './shapes.js';
 import { addFacilities } from './facilities.js';
 import {
@@ -329,10 +330,15 @@ export class World {
     this.zones = zones;
     this.exit = exit;
     this.lm = new LevelMap(this.seed, zones, exit);
-    this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', this.opts.ceilNormal ? { ...this.opts, ceilSpec: this.opts.ceilNormal } : this.opts);
+    this.halls = new Map();      // plan=1: lattice cell -> its hall, or null
+    this.plan = opts?.plan ? { rooms: opts.plan.rooms ?? [], door: opts.plan.door, forced: null } : null;
+    const halls = (x0, z0, x1, z1) => this.hallsIn(x0, z0, x1, z1);
+    const regionOpts = { ...this.opts, plan: Boolean(this.plan), halls };
+    this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', this.opts.ceilNormal ? { ...regionOpts, ceilSpec: this.opts.ceilNormal } : regionOpts);
     this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1', this.opts.ceilB1 ? { ...this.opts, ceilSpec: this.opts.ceilB1 } : this.opts);
     this.regionChunks = new Map();
     this.reference = opts?.referenceRoom ? siteReferenceRoom(this, opts.referenceRoom) : null;
+    if (this.plan && opts.plan.room) this.siteForced(opts.plan.room);
     this.items = [];
     for (const z of zones) this.items.push(...this.zoneItems(z));
     this._surf = { h: 0, wl: NaN, up: false };
@@ -509,6 +515,12 @@ export class World {
   // world tiles a region must leave as plain dry floor: anything outside region chunks, anything within two tiles of
   // another kind of chunk (its doorways and walls), and the start area's spine north of spawn
   keepClear(x, z) {
+    if (this.plan && this.hallAt(x, z)) return true;   // the generator keeps everything of its own out of a hall
+    return this.reserved(x, z);
+  }
+
+  // ground that no hall may take: the mainline, the joins between areas and the reference room
+  reserved(x, z) {
     const site = this.reference;
     if (site && x >= site.x1 - 2 * CHUNK - 2 && x < site.x1 + 4 && z >= site.z1 - CHUNK - 2 && z < site.z1 + 2) return true;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), lx = x - cx * CHUNK, lz = z - cz * CHUNK;
@@ -520,6 +532,55 @@ export class World {
   }
 
   hasLayout(cx, cz) { return this.cache.has((cx + 32768) * 65536 + (cz + 32768)); }
+
+  // the authored room whose own footprint holds (x, z): its collision world answers there instead of the tiles
+  inRoom(x, z) {
+    if (!this.roomPack) return null;
+    const h = this.hallAt(x, z);
+    return h && h.kind === 'room' && x >= h.ix && z >= h.iz && x < h.ix + h.w && z < h.iz + h.d ? h : null;
+  }
+
+  // ---------- halls (plan=1) ----------
+
+  hallCell(i, j) {
+    const key = `${i},${j}`;
+    let h = this.halls.get(key);
+    if (h === undefined) {
+      const free = (x0, z0, x1, z1) => rectFree(x0, z0, x1, z1, (cx, cz) => this.isRegion(cx, cz) && this.lm.levelOf(cx, cz) === 0, (x, z) => this.reserved(x, z));
+      h = hallOfCell(this.seed, i, j, this.plan.rooms, free, this.plan.forced);
+      if (h?.kind === 'room') h.door = this.plan.door?.(h) ?? null;   // the ring tiles (u,v) the room's entrance opens
+      this.halls.set(key, h);
+    }
+    return h;
+  }
+
+  hallsIn(x0, z0, x1, z1) {
+    const out = [];
+    for (let j = Math.floor(z0 / PLAN_CELL); j <= Math.floor((z1 - 1) / PLAN_CELL); j++) for (let i = Math.floor(x0 / PLAN_CELL); i <= Math.floor((x1 - 1) / PLAN_CELL); i++) {
+      const h = this.hallCell(i, j);
+      if (h && h.x < x1 && h.x + h.W > x0 && h.z < z1 && h.z + h.D > z0) out.push(h);
+    }
+    return out;
+  }
+
+  hallAt(x, z) {
+    const h = this.hallCell(Math.floor(x / PLAN_CELL), Math.floor(z / PLAN_CELL));
+    return h && x >= h.x && z >= h.z && x < h.x + h.W && z < h.z + h.D ? h : null;
+  }
+
+  // the asked-for room goes in the lattice cell nearest the spawn where it fits
+  siteForced(room) {
+    const cells = [];
+    for (let j = -5; j < 5; j++) for (let i = -5; i < 5; i++) cells.push([i, j]);
+    cells.sort((a, b) => Math.hypot(a[0] + 0.5, a[1] + 0.5) - Math.hypot(b[0] + 0.5, b[1] + 0.5) || a[1] - b[1] || a[0] - b[0]);
+    for (const [i, j] of cells) {
+      this.plan.forced = { i, j, room };
+      this.halls.clear();
+      if (this.hallCell(i, j)) return;
+    }
+    this.plan.forced = null;
+    this.halls.clear();
+  }
 
   layout(cx, cz) {
     const key = (cx + 32768) * 65536 + (cz + 32768);
@@ -542,6 +603,14 @@ export class World {
       if (site && cz === site.cz && (cx === site.cx || cx === site.cx + 1)) return referenceGrid(site, cx, cz);
       const R = this.regionsOf(lv);
       g = R.chunk(cx, cz);
+      // a room brings its own ceiling: give its tiles a height of their own, so no ceiling rectangle runs across its edge
+      if (this.roomPack && g.ceilT) for (const h of this.hallsIn(cx * CHUNK, cz * CHUNK, (cx + 1) * CHUNK, (cz + 1) * CHUNK)) {
+        if (h.kind !== 'room') continue;
+        for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
+          const u = cx * CHUNK + x - h.ix, v = cz * CHUNK + z - h.iz;
+          if (u >= 0 && v >= 0 && u < Math.ceil(h.w) && v < Math.ceil(h.d)) g.ceilT[z * CHUNK + x] += 0.001;
+        }
+      }
       if (site && cz === site.cz && cx === site.cx + 2) referenceCourt(g, site);
       // towers with ladders, spiral stairs and slides: where the land asks for them, then scattered by the tension; then a rail
       // on every drop of 0.7 m and more
@@ -758,6 +827,14 @@ export class World {
   // the surface a body at height curH ends up on at (x, z): ground or upper floor, whichever it can step to
   // (closest wins). Returns a shared object: copy what you need before the next call.
   surfaceAt(x, z, curH) {
+    const room = this.inRoom(x, z);
+    if (room) {
+      const at = this.roomPack.surface(room.id, x - room.ix, z - room.iz, curH);
+      if (!at || !canStep(curH, at.h)) return null;
+      const s = this._surf;
+      s.h = at.h; s.wl = at.wl; s.up = false;
+      return s;
+    }
     const [L, i] = this.cellOf(Math.floor(x), Math.floor(z));
     const g = walkTop(L, i, x, z), u = upTop(L, i, x, z);
     const okG = g !== null && canStep(curH, g), okU = u !== null && canStep(curH, u);
@@ -770,6 +847,14 @@ export class World {
 
   // nearest surface regardless of step limits (teleports, loading a save)
   surfaceNear(x, z, curH) {
+    const room = this.inRoom(x, z);
+    if (room) {
+      const at = this.roomPack.surface(room.id, x - room.ix, z - room.iz, curH);
+      if (!at) return null;
+      const s = this._surf;
+      s.h = at.h; s.wl = at.wl; s.up = false;
+      return s;
+    }
     const [L, i] = this.cellOf(Math.floor(x), Math.floor(z));
     const g = walkTop(L, i, x, z), u = upTop(L, i, x, z);
     if (g === null && u === null) return null;
@@ -782,6 +867,8 @@ export class World {
   // body corners: blocked unless some surface sits within a metre of the body's level
   // (ledges you just stepped off stay passable; walls, deep water, slabs above and drops below do not)
   blockedAt(x, z, curH) {
+    const room = this.inRoom(x, z);
+    if (room) return this.roomPack.blocked(room.id, x - room.ix, z - room.iz, curH);
     const [L, i] = this.cellOf(Math.floor(x), Math.floor(z));
     const g = walkTop(L, i, x, z);
     if (g !== null && Math.abs(g - curH) <= 1) return false;

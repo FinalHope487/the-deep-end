@@ -481,6 +481,13 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
     removeChunk(key) {
       if (chunkBuckets.delete(key)) dirty = true;
     },
+    has: (key) => chunkBuckets.has(key),
+    // water that is not a tile chunk (an authored room): one level per call, cells are 1 m squares
+    setCells(key, level, cells) {
+      const k = Math.round(level * 100);
+      chunkBuckets.set(key, new Map([[k, { key: k, level, cells: cells.map((c) => ({ luma: 0.6, sun: 0, abyss: false, tint: null, deepTint: null, lampScale: 1, cellAmb: null, cellSky: null, hasOuter: false, ...c })) }]]));
+      dirty = true;
+    },
     clear() {
       chunkBuckets.clear();
       for (const p of planes.values()) disposePlane(p);

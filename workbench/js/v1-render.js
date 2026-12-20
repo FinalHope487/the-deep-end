@@ -13,6 +13,7 @@ import { createV1WaterSystem } from './v1-water.js';
 import { createV1SunSystem, validateClerestoryOpening, WORKBENCH_SUN_DIR } from './v1-sun.js';
 import { referenceLight } from '/v1js/reference-room.js';
 import { mountV1UI } from './v1-ui.js';
+import { loadHalls, createRoomLayer, cutRooms } from './v1-halls.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
 import { CHUNK, FLOOR, SHALLOW, DEEP, RAMP, WALL, FORM_CYL, LEVEL_H } from '/v1js/tiles.js';
@@ -642,6 +643,10 @@ class V1RenderChunkManager {
     const group = new THREE.Group();
     const curLight = this.getLight();
     const regionLook = this.getRegionLook(L);
+    if (this.world.roomPack) {
+      const rooms = this.world.hallsIn(L.ox, L.oz, L.ox + CHUNK, L.oz + CHUNK).filter((h) => h.kind === 'room');
+      for (const g of [geo.static, geo.lamps, geo.signs, geo.guideSigns, geo.water]) cutRooms(g, rooms);
+    }
     const visState = this.getVisState ? this.getVisState() : { floaters: true, signs: true };
     if (geo.static) {
       adaptStaticGeometry(geo.static, L, resolveV1Finishes(this.getMat(), regionLook), curLight, regionLook, this.world, this.getRegionLook);
@@ -979,7 +984,15 @@ export async function bootV1Render(q, wb, fail) {
 
     // Instantiate latest v1 World with opt-in clean terrain, no scatter pillars, default no short walls,
     // and independent pool frequency/share (default v1 untouched).
-    let world = new World(seed, makeWorldOpts());
+    // plan=1: whole-room water and compositions, plus the authored rooms (room=<file key> puts one by the spawn)
+    const PLAN = q.has('plan') || q.has('room') || q.has('hall');
+    const halls = PLAN ? await loadHalls(getJSON, async (u) => (await fetch(u)).text(), q.get('room'), q.get('hall')) : null;
+    const makeWorld = () => {
+      const w = new World(seed, halls ? { ...makeWorldOpts(), plan: halls.plan } : makeWorldOpts());
+      if (halls) w.roomPack = halls.pack;
+      return w;
+    };
+    let world = makeWorld();
     const player = new Player();
     player.walkSpeedOverride = look.feel.walkSpeed;
     const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog, v1Sun);
@@ -1170,7 +1183,8 @@ export async function bootV1Render(q, wb, fail) {
       if (nextGen.poolFreqPct !== undefined) genState.poolFreqPct = clamp(Number(nextGen.poolFreqPct), 0, 100);
       if (nextGen.poolSharePct !== undefined) genState.poolSharePct = clamp(Number(nextGen.poolSharePct), 0, 90);
       Object.assign(appliedGenState, genState);
-      world = new World(seed, makeWorldOpts());
+      roomLayer?.clear();
+      world = makeWorld();
       world.tension = state.T;
       guideCache.key = '';
       chunks.setWorld(world);
@@ -1622,7 +1636,36 @@ export async function bootV1Render(q, wb, fail) {
     player.settle(world, 0);
     chunks.setLevel(0);
     chunks.flush(player.x, player.z, STREAM_RADIUS);
+    const roomLayer = halls ? createRoomLayer(scene, () => mats.static, waterSys, halls.pack, (geo, cls, FACE, w, h) => {
+      const tagOf = (f) => (f === FACE.floor || f === FACE.ramp || f === FACE.riser ? SURF_FLOOR : f === FACE.ceiling || f === FACE.soffit ? SURF_CEIL : f === FACE.railing || f === FACE.ladder || f === FACE.spiralStair ? SURF_METAL : SURF_WALL);
+      const tags = Float32Array.from(cls, tagOf), col = new Float32Array(cls.length * 3);
+      tags.forEach((t, i) => col.set(V1_REF[t] || V1_REF[SURF_WALL], i * 3));
+      geo.setAttribute('surfaceClass', new THREE.BufferAttribute(tags, 1));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.setAttribute('wetDepth', new THREE.BufferAttribute(new Float32Array(cls.length), 1));
+      const L = w.layout(Math.floor((h.x - 1) / CHUNK), Math.floor((h.z - 1) / CHUNK)), regionLook = getRegionLook(L);
+      adaptStaticGeometry(geo, L, resolveV1Finishes(look.material, regionLook), look.light, regionLook, w, getRegionLook);
+    }) : null;
+    // stand just outside the asked-for room's or composition's entrance, facing in
+    const goToHall = () => {
+      const forced = world.plan?.forced, h = forced && world.hallCell(forced.i, forced.j);
+      if (!h) return false;
+      let ax, az, nx, nz;
+      if (h.kind === 'comp') {
+        const [side, a, b] = halls.compositions[h.id].doors[0], mid = (a + b) / 2;
+        [ax, az, nx, nz] = side === 'N' ? [mid, -2.5, 0, -1] : side === 'S' ? [mid, h.d + 2.5, 0, 1] : side === 'W' ? [-2.5, mid, -1, 0] : [h.w + 2.5, mid, 1, 0];
+      } else {
+        const P = halls.pack.rooms.get(h.id), [du, dv] = [...P.door][0].split(',').map(Number), mid = (P.door.size - 1) / 2;
+        [ax, az, nx, nz] = P.side === 'N' ? [du + mid + 0.5, -2.5, 0, -1] : P.side === 'S' ? [du + mid + 0.5, Math.ceil(P.d) + 2.5, 0, 1]
+          : P.side === 'W' ? [-2.5, dv + mid + 0.5, -1, 0] : [Math.ceil(P.w) + 2.5, dv + mid + 0.5, 1, 0];
+      }
+      player.teleport(world, h.ix + ax, h.iz + az, Math.atan2(nx, nz), 0);
+      chunks.setLevel(0);
+      chunks.flush(player.x, player.z, STREAM_RADIUS);
+      return true;
+    };
     if (q.has('jump')) jumpTo(q.get('jump'));
+    if (q.get('room') || q.get('hall')) goToHall();
     syncCamera();
 
     // Deduplicated, wall-occluded, hysteresis-stabilized dynamic PointLights (keeps POINT_POOL=4 budget, no hard swaps).
@@ -1928,6 +1971,7 @@ export async function bootV1Render(q, wb, fail) {
       const lv = Math.round(player.floorH / LEVEL_H);
       chunks.setLevel(lv);
       chunks.update(player.x, player.z, STREAM_RADIUS, BUILD_BUDGET_MS);
+      roomLayer?.update(world, player.x, player.z, look.material);
       chunks.animate(simTime);
       items.update(simTime, player.x, player.z, player.floorH);
       syncCamera();
