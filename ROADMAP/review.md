@@ -12,6 +12,7 @@
 
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
+| `?v1render=&panel=1` 右側選單：回房間面板、灰霧／黑霧切換、中文／English | 2026-12-20 | `7421a50` | `node --test tests/unit/v1-panel-lang.test.mjs` 2/2 |
 | `?v1render=` 遠處霧改灰（只壓暗；黑池與 B1 仍黑） | 2026-12-20 | `0ffa6df` | `node --test tests/unit/v1-fog.test.mjs` 1/1 |
 | 清掉 8 格以內的區域邊界短牆（`?v1render=` 預設；`&stubs=1` 保留原狀比較） | 2026-12-20 | `b9ff9e6` | `node --test tests/unit/v1-wall-stubs.test.mjs` 2/2 |
 | pool15 原房接進 `?v1render=`（原房低角度陽光與光斑、開口不加拱；`?v1render=28&jump=pool15`） | 2026-12-20 | `1b60f5d`；畫面接線在 `e851807` | `npm run test:unit` 11/11、`node --test tests/unit/v1*.test.mjs` 10/10、三種子 28/42/71 走查與截圖 `workbench/out/pool15-*-after.jpg` |
