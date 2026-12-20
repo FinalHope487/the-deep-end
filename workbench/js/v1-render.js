@@ -27,6 +27,7 @@ import { loadGame, saveGame, clearGame, loadSettings, saveSettings } from '/v1js
 import { Quality, QUALITY_LEVELS } from '/v1js/quality.js';
 import { mountV1UI } from './v1-ui.js';
 import { WetScreen } from '/v1js/wet.js';
+import { Presence } from '/v1js/presence.js';
 import { lightAt, lampFloods } from '/v1js/lighting.js';
 import { buildGuidePath, sampleGuideBeads, GUIDE_MAX_BEADS, GUIDE_REFRESH_SEC } from '/v1js/path-guide.js';
 import { patchOf, PATCH } from '/v1js/levelmap.js';
@@ -707,6 +708,7 @@ export async function bootV1Render(q, wb, fail) {
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(72, size.x / size.y, 0.05, 160);
+    const presence = new Presence(scene);   // the distant figure of the original game
     camera.rotation.order = 'YXZ';
 
     // Atmospheric fog using workbench kit/fog.js (integrated into both tiles and planar water).
@@ -973,6 +975,7 @@ export async function bootV1Render(q, wb, fail) {
       state.exitReached = false;
       state.lastInWater = false;
       wet.wet = 0;
+      presence.reset();
       door.visible = false;
       player.reset(SPAWN.x, SPAWN.z, 0, 0);
       player.settle(world, 0);
@@ -1363,6 +1366,10 @@ export async function bootV1Render(q, wb, fail) {
       items.update(simTime, player.x, player.z, player.floorH);
       syncCamera();
       updateAtmosphere(dt);
+      if (mode === 'playing' && dt > 0) {   // only once the run has turned tense; twice as often after the third landmark
+        const hFovHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+        presence.update(dt, world, player, state.T >= 0.5, state.visited.filter(Boolean).length >= 3 ? 2 : 1, hFovHalf);
+      }
       updatePointLights(dt);
       causticTime.value = simTime;
       waterSys.setTime(simTime);
@@ -1381,6 +1388,7 @@ export async function bootV1Render(q, wb, fail) {
       chunks,
       waterSys,
       jumpTo,
+      forcePresence: () => { presence.cooldown = 0; },   // test hook: show up at the next chance (still needs tension)
       jumpIds: () => jumpEntries.map((t) => t.id),
       teleport: (x, z, yaw = player.yaw, h = player.floorH) => {
         player.teleport(world, x, z, yaw, h);
@@ -1414,6 +1422,7 @@ export async function bootV1Render(q, wb, fail) {
         water: waterSys.stats(),
         visited: [...state.visited],
         found: state.found.size,
+        presence: { count: presence.appearances, active: presence.active, pos: presence.mesh.position.toArray().map((v) => Number(v.toFixed(1))), opacity: Number(presence.mesh.material.opacity.toFixed(2)) },
         zones: world.zones.map((z) => ({ index: z.index, name: ZONE_NAMES[z.index], x: z.x, z: z.z, level: z.level })),
       }),
     };
