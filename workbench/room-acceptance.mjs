@@ -32,9 +32,9 @@ export function planWorld(pack, seed, { room = null, share, freq } = {}) {
 
 // walk from outside the entrance into the room and back out again with the real body
 export function walkRoom(pack, seed, key) {
-  const P = pack.rooms.get(key), w = planWorld(pack, seed, { room: key }), f = w.plan.forced;
-  if (!f) return { error: 'no site' };
-  const h = w.hallCell(f.i, f.j), [du, dv] = [...P.door][0].split(',').map(Number), mid = (P.door.size - 1) / 2, [nx, nz] = DIR[P.side];
+  const P = pack.rooms.get(key), w = planWorld(pack, seed, { room: key }), h = w.forcedHall();
+  if (!h) return { error: 'no site' };
+  const [du, dv] = [...P.door][0].split(',').map(Number), mid = (P.door.size - 1) / 2, [nx, nz] = DIR[P.side];
   const x = h.ix + (P.side === 'N' || P.side === 'S' ? du + mid + 0.5 : P.side === 'W' ? -0.5 : Math.ceil(P.w) + 0.5);
   const z = h.iz + (P.side === 'W' || P.side === 'E' ? dv + mid + 0.5 : P.side === 'N' ? -0.5 : Math.ceil(P.d) + 0.5);
   const p = new Player();
@@ -76,7 +76,7 @@ export function waterStats(w, R = 80) {
   const ordinary = bodies.filter((b) => !b.sealed && !b.hall);
   return {
     bodies: ordinary.length, tiles: ordinary.reduce((n, b) => n + b.n, 0), allWater: tiles, biggest: Math.max(0, ...ordinary.map((b) => b.n)),
-    bad: ordinary.filter((b) => b.n < 44 || Math.min(b.w, b.d) < 6 || b.n < b.w * b.d - 4),
+    bad: ordinary.filter((b) => b.n < 44 || Math.min(b.w, b.d) < 4 || b.n < b.w * b.d - 4),
     crossChunk: ordinary.filter((b) => b.crossChunk && b.n >= 48).length,
   };
 }
@@ -104,7 +104,7 @@ async function shots(pack) {
     await page.waitForFunction(() => window.__v1render, null, { timeout: 60000 });
     await page.waitForTimeout(2500);
     const at = await page.evaluate(() => {
-      const v = window.__v1render, f = v.world.plan.forced, h = v.world.hallCell(f.i, f.j);
+      const v = window.__v1render, h = v.world.forcedHall();
       return { x: v.player.x, z: v.player.z, yaw: v.player.yaw, h };
     });
     const nx = Math.sin(at.yaw), nz = Math.cos(at.yaw);   // outward

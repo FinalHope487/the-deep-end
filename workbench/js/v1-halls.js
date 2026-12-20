@@ -8,7 +8,7 @@ import { prepareRoom, createRoomPack, MAIN_ROOMS } from './v1-room-adapter.js';
 import { PLAN_CELL, COMPOSITIONS } from '/v1js/pool-plan.js';
 import { CHUNK } from '/v1js/tiles.js';
 
-const NEAR = 56, FAR = 80;   // a room is built within NEAR metres of its footprint and dropped beyond FAR
+const CLOSE = 12, NEAR = 56, FAR = 80;   // a room is built within NEAR metres of its footprint and dropped beyond FAR
 
 // `asked`: a room's file key; `askedHall`: a composition's name
 export async function loadHalls(getJSON, getText, asked, askedHall) {
@@ -113,7 +113,10 @@ export function createRoomLayer(scene, material, waterSys, pack, shade) {
   return {
     update(world, x, z, mat) {
       const near = world.hallsIn(x - NEAR, z - NEAR, x + NEAR, z + NEAR).filter((h) => h.kind === 'room' && pack.rooms.has(h.id));
-      for (const h of near) { const id = h.cell.join(); if (!built.has(id)) build(world, h, id, mat); }
+      // what is close is built at once; the rest nearest first, one a frame, so dense ground does not stall a step
+      const gap = (h) => Math.hypot(Math.max(h.x - x, 0, x - h.x - h.W), Math.max(h.z - z, 0, z - h.z - h.D));
+      const missing = near.filter((h) => !built.has(h.cell.join())).sort((a, b) => gap(a) - gap(b));
+      for (const [n, h] of missing.entries()) if (n === 0 || gap(h) < CLOSE) build(world, h, h.cell.join(), mat);
       for (const b of built.values()) {
         b.mesh.material = material();   // the look panel swaps the chunk material
         for (const w of b.water) if (!waterSys.has(w.key)) waterSys.setCells(w.key, w.level, w.cells);   // a chunk reset cleared all water

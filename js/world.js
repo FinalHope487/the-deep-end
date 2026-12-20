@@ -9,7 +9,7 @@ import { LevelMap, PATCH, patchOf } from './levelmap.js';
 import { megaRoom, MEGA_CEIL } from './mega.js';
 import { Regions } from './regions.js';
 import { siteReferenceRoom, referenceGrid, referenceCourt } from './reference-room.js';
-import { hallOfCell, rectFree, PLAN_CELL } from './pool-plan.js';
+import { hallsOfCell, PLAN_CELL } from './pool-plan.js';
 import { roundPoolCorners } from './shapes.js';
 import { addFacilities } from './facilities.js';
 import {
@@ -330,7 +330,7 @@ export class World {
     this.zones = zones;
     this.exit = exit;
     this.lm = new LevelMap(this.seed, zones, exit);
-    this.halls = new Map();      // plan=1: lattice cell -> its hall, or null
+    this.halls = new Map();      // plan=1: lattice cell -> its halls
     this.plan = opts?.plan ? { rooms: opts.plan.rooms ?? [], door: opts.plan.door, forced: null } : null;
     const halls = (x0, z0, x1, z1) => this.hallsIn(x0, z0, x1, z1);
     const regionOpts = { ...this.opts, plan: Boolean(this.plan), halls };
@@ -544,28 +544,36 @@ export class World {
 
   hallCell(i, j) {
     const key = `${i},${j}`;
-    let h = this.halls.get(key);
-    if (h === undefined) {
-      const free = (x0, z0, x1, z1) => rectFree(x0, z0, x1, z1, (cx, cz) => this.isRegion(cx, cz) && this.lm.levelOf(cx, cz) === 0, (x, z) => this.reserved(x, z));
-      h = hallOfCell(this.seed, i, j, this.plan.rooms, free, this.plan.forced);
-      if (h?.kind === 'room') h.door = this.plan.door?.(h) ?? null;   // the ring tiles (u,v) the room's entrance opens
-      this.halls.set(key, h);
+    let list = this.halls.get(key);
+    if (list === undefined) {
+      const taken = (x, z) => {
+        const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+        return !this.isRegion(cx, cz) || this.lm.levelOf(cx, cz) !== 0 || this.reserved(x, z);
+      };
+      list = hallsOfCell(this.seed, i, j, this.plan.rooms, taken, this.plan.forced);
+      for (const h of list) if (h.kind === 'room') h.door = this.plan.door?.(h) ?? null;   // the ring tiles (u,v) the room's entrance opens
+      this.halls.set(key, list);
     }
-    return h;
+    return list;
   }
 
   hallsIn(x0, z0, x1, z1) {
     const out = [];
     for (let j = Math.floor(z0 / PLAN_CELL); j <= Math.floor((z1 - 1) / PLAN_CELL); j++) for (let i = Math.floor(x0 / PLAN_CELL); i <= Math.floor((x1 - 1) / PLAN_CELL); i++) {
-      const h = this.hallCell(i, j);
-      if (h && h.x < x1 && h.x + h.W > x0 && h.z < z1 && h.z + h.D > z0) out.push(h);
+      for (const h of this.hallCell(i, j)) if (h.x < x1 && h.x + h.W > x0 && h.z < z1 && h.z + h.D > z0) out.push(h);
     }
     return out;
   }
 
   hallAt(x, z) {
-    const h = this.hallCell(Math.floor(x / PLAN_CELL), Math.floor(z / PLAN_CELL));
-    return h && x >= h.x && z >= h.z && x < h.x + h.W && z < h.z + h.D ? h : null;
+    for (const h of this.hallCell(Math.floor(x / PLAN_CELL), Math.floor(z / PLAN_CELL))) if (x >= h.x && z >= h.z && x < h.x + h.W && z < h.z + h.D) return h;
+    return null;
+  }
+
+  // the hall asked for by name, once siteForced has found it a place
+  forcedHall() {
+    const f = this.plan?.forced;
+    return f ? this.hallCell(f.i, f.j).find((h) => h.cell[2] === 0) ?? null : null;
   }
 
   // the asked-for room goes in the lattice cell nearest the spawn where it fits
@@ -576,7 +584,7 @@ export class World {
     for (const [i, j] of cells) {
       this.plan.forced = { i, j, room };
       this.halls.clear();
-      if (this.hallCell(i, j)) return;
+      if (this.forcedHall()) return;
     }
     this.plan.forced = null;
     this.halls.clear();

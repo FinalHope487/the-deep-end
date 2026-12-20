@@ -1648,7 +1648,7 @@ export async function bootV1Render(q, wb, fail) {
     }) : null;
     // stand just outside the asked-for room's or composition's entrance, facing in
     const goToHall = () => {
-      const forced = world.plan?.forced, h = forced && world.hallCell(forced.i, forced.j);
+      const h = world.forcedHall();
       if (!h) return false;
       let ax, az, nx, nz;
       if (h.kind === 'comp') {

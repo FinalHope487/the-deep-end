@@ -1,15 +1,14 @@
 // Pure planning for plan=1: which water a region holds (one whole rectangle or none), the four hand-set
 // compositions, and where halls (a composition or an author room) stand. World tiles are 1 m; no three.js.
 import { hash2 } from './rng.js';
-import { CHUNK } from './tiles.js';
 
-export const PLAN_CELL = 72;              // one hall at most in each cell of this lattice (m); the longest room needs 66
+export const PLAN_CELL = 72;              // halls never cross the edge of a cell of this lattice (m); the longest room needs 66
 export const PLAN_MOAT = 2;               // dry floor kept all round a hall (m)
 const EDGE = PLAN_MOAT + 1;               // moat plus the hall's own wall ring
 const COMP_SHARE = 0.45;                  // of the cells that hold a hall, how many are compositions
-const HALL_SHARE = 0.8;                   // of all cells, how many try to hold a hall
-const POOL_INSET = 3;                     // water keeps this far inside the block rectangle: wall 1 m + 2 m of floor
-const POOL_MIN_SIDE = 6, POOL_MIN_AREA = 48;
+const HALL_TRIES = 24;                    // halls drawn for each cell; every one that still fits is placed
+const POOL_INSET = 2;                     // water keeps this far inside the block rectangle: wall 1 m + 1 m of floor
+const POOL_MIN_SIDE = 4, POOL_MIN_AREA = 48;
 
 const span = (v, a, b) => v >= a && v < b;
 const inRect = (x, z, [x0, z0, x1, z1]) => span(x, x0, x1) && span(z, z0, z1);
@@ -35,36 +34,39 @@ export function compositionTile(C, u, v) {
 
 // ---------- halls ----------
 
-// The hall of lattice cell (i, j), or null. `rooms`: [{ id, w, d }] that may stand here naturally (metres).
-// `free(x0, z0, x1, z1)`: whether that rectangle is ordinary ground with nothing reserved. `forced`: { i, j, room }, where a room of kind 'comp' is a composition.
-export function hallOfCell(seed, i, j, rooms, free, forced = null) {
-  const roll = hash2(seed, i, j, 9401) / 4294967296;
-  let kind, id, w, d;
-  if (forced && forced.i === i && forced.j === j) { kind = forced.room.kind ?? 'room'; ({ id, w, d } = forced.room); } else {
-    if (roll >= HALL_SHARE) return null;
-    const h = hash2(seed, i, j, 9402);
-    if (!rooms.length || roll < HALL_SHARE * COMP_SHARE) {
-      kind = 'comp';
-      // neighbouring cells along x take successive compositions, so all four turn up close together
-      id = Object.keys(COMPOSITIONS)[((i + 3 * j) % 4 + 4) % 4];
-      ({ w, d } = COMPOSITIONS[id]);
-    } else { kind = 'room'; ({ id, w, d } = rooms[h % rooms.length]); }
+// The halls of lattice cell (i, j), packed one after another into whatever ground is still free.
+// `rooms`: [{ id, w, d }] that may stand here naturally (metres). `taken(x, z)`: tiles no hall may cover.
+// `forced`: { i, j, room }, placed first; a room of kind 'comp' is a composition.
+export function hallsOfCell(seed, i, j, rooms, taken, forced = null) {
+  const N = PLAN_CELL, ox = i * N, oz = j * N;
+  // sum[z][x]: taken tiles above and left of (x, z), so a rectangle is tested in one step
+  const sum = new Int32Array((N + 1) * (N + 1)), at = (x, z) => z * (N + 1) + x;
+  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) sum[at(x + 1, z + 1)] = sum[at(x, z + 1)] + sum[at(x + 1, z)] - sum[at(x, z)] + (taken(ox + x, oz + z) ? 1 : 0);
+  const out = [];
+  const free = (x, z, W, D) => sum[at(x + W, z + D)] - sum[at(x, z + D)] - sum[at(x + W, z)] + sum[at(x, z)] === 0
+    && !out.some((h) => ox + x < h.x + h.W && ox + x + W > h.x && oz + z < h.z + h.D && oz + z + D > h.z);
+  const place = (k, kind, { id, w, d }) => {
+    const W = Math.ceil(w) + 2 * EDGE, D = Math.ceil(d) + 2 * EDGE;
+    if (W > N || D > N) return;
+    const nx = Math.floor((N - W) / 4) + 1, nz = Math.floor((N - D) / 4) + 1, start = hash2(seed, i + 977 * k, j, 9403);
+    for (let t = 0; t < nx * nz; t++) {
+      const n = (start + t) % (nx * nz), x = 4 * (n % nx), z = 4 * Math.floor(n / nx);
+      if (!free(x, z, W, D)) continue;
+      out.push({ kind, id, x: ox + x, z: oz + z, W, D, ix: ox + x + EDGE, iz: oz + z + EDGE, w, d, cell: [i, j, k] });
+      return;
+    }
+  };
+  if (forced && forced.i === i && forced.j === j) place(0, forced.room.kind ?? 'room', forced.room);
+  const comps = Object.keys(COMPOSITIONS);
+  for (let k = 1; k <= HALL_TRIES; k++) {
+    const h = hash2(seed, i + 977 * k, j, 9402);
+    const left = rooms.filter((r) => !out.some((o) => o.id === r.id));
+    if (!left.length || hash2(seed, i + 977 * k, j, 9401) / 4294967296 < COMP_SHARE) {
+      const id = comps[(((i + 3 * j + k) % comps.length) + comps.length) % comps.length];
+      place(k, 'comp', { id, ...COMPOSITIONS[id] });
+    } else place(k, 'room', left[h % left.length]);
   }
-  const W = Math.ceil(w) + 2 * EDGE, D = Math.ceil(d) + 2 * EDGE;
-  if (W > PLAN_CELL || D > PLAN_CELL) return null;
-  const nx = Math.floor((PLAN_CELL - W) / 4) + 1, nz = Math.floor((PLAN_CELL - D) / 4) + 1, start = hash2(seed, i, j, 9403);
-  for (let k = 0; k < nx * nz; k++) {
-    const n = (start + k) % (nx * nz), x = i * PLAN_CELL + 4 * (n % nx), z = j * PLAN_CELL + 4 * Math.floor(n / nx);
-    if (free(x, z, x + W, z + D)) return { kind, id, x, z, W, D, ix: x + EDGE, iz: z + EDGE, w, d, cell: [i, j] };
-  }
-  return null;
-}
-
-// whether the rectangle is plain region ground (chunk by chunk, then tile by tile against `clear`)
-export function rectFree(x0, z0, x1, z1, chunkOk, clear) {
-  for (let cz = Math.floor(z0 / CHUNK); cz <= Math.floor((z1 - 1) / CHUNK); cz++) for (let cx = Math.floor(x0 / CHUNK); cx <= Math.floor((x1 - 1) / CHUNK); cx++) if (!chunkOk(cx, cz)) return false;
-  for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) if (clear(x, z)) return false;
-  return true;
+  return out;
 }
 
 // ---------- the pool of an ordinary region ----------
@@ -94,6 +96,6 @@ export function planRegionPool(blocks, block, clear, { freq, share, roll, shift 
   const W = Math.max(POOL_MIN_SIDE, Math.round(best.W * k)), D = Math.max(POOL_MIN_SIDE, Math.round(best.D * k));
   if (W * D < POOL_MIN_AREA) return { rect: null, why: 'budget under the smallest pool' };
   const x = best.x + Math.round((best.W - W) * shift), z = best.z + Math.round((best.D - D) / 2);
-  for (let tz = z - 2; tz < z + D + 2; tz++) for (let tx = x - 2; tx < x + W + 2; tx++) if (clear(tx, tz)) return { rect: null, why: 'reserved ground' };
+  for (let tz = z - 1; tz < z + D + 1; tz++) for (let tx = x - 1; tx < x + W + 1; tx++) if (clear(tx, tz)) return { rect: null, why: 'reserved ground' };
   return { rect: [x, z, x + W, z + D], why: 'placed' };
 }

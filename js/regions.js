@@ -341,7 +341,12 @@ export class Regions {
     if (this.plan && !this.b1 && this.cleanTerrain) {
       // one rectangle of water or none: every other kind of region water is left dry
       const freq = this.poolFreq ?? 0.6, share = this.poolShare ?? 0.65;
-      P.planned = P.sealed ? { rect: null, why: 'sealed room' } : planRegionPool(blocks, BLOCK, this.clear, { freq, share, roll: rh01(this.seed, P.a, P.b, 8730), shift: rh01(this.seed, P.a, P.b, 8731) });
+      // only the blocks no hall or reserved ground reaches into: a hall in one corner must not cost the room its pool
+      const open = P.sealed ? [] : blocks.filter(([bx, bz]) => {
+        for (let z = 0; z < BLOCK; z++) for (let x = 0; x < BLOCK; x++) if (this.clear(bx * BLOCK + x, bz * BLOCK + z)) return false;
+        return true;
+      });
+      P.planned = P.sealed ? { rect: null, why: 'sealed room' } : planRegionPool(open, BLOCK, this.clear, { freq, share, roll: rh01(this.seed, P.a, P.b, 8730), shift: rh01(this.seed, P.a, P.b, 8731) });
       P.water = 'dry'; P.pool = null; P.arche = '';
     }
     // a small pool (4-40 tiles) is railed all round but for a gap, 7 times in 10. The gap is the rim tile (dry floor that
@@ -585,6 +590,7 @@ export class Regions {
           }
           continue;
         }   // a row of columns
+        if (this.plan && this.cleanTerrain && !this.b1) continue;   // plan=1: no free-standing wall runs
         tiles[i] = WALL; form[i] = 0;
       }
     }
@@ -756,10 +762,10 @@ export class Regions {
     // halls go down last, over whatever the regions drew: a dry moat, a wall ring with its doors, and inside either a
     // composition or (for an author room, which brings its own surfaces and collision) bare level floor
     if (this.plan && !this.b1) {
-      // a planned pool is written back whole, whatever the columns and cleanups did: nothing stands in it or 2 m round it
+      // a planned pool is written back whole, whatever the columns and cleanups did: nothing stands in it or 1 m round it
       for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
         const i = at(x, z), r = regs.get(ids[i]).planned?.rect, wx = ox + x, wz = oz + z;
-        if (!r || wx < r[0] - 2 || wz < r[1] - 2 || wx >= r[2] + 2 || wz >= r[3] + 2) continue;
+        if (!r || wx < r[0] - 1 || wz < r[1] - 1 || wx >= r[2] + 1 || wz >= r[3] + 1) continue;
         tiles[i] = FLOOR; form[i] = 0; up[i] = 0; fixedH[i] = NaN;
         water[i] = wx >= r[0] && wz >= r[1] && wx < r[2] && wz < r[3] ? WATER : 0;
       }
