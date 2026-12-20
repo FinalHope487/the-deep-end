@@ -10,7 +10,7 @@ export const ARCH_SEGS = 6;       // facets in the half circle
 // tiles at the chunk edge is where chunks meet: those doors stay square) with a wall on both sides, open ahead and
 // behind, and not a gap between two columns. cellAt(x, z) → [layout, index] reaches over the chunk edge.
 export function doorwayAxis(L, cellAt, x, z) {
-  if (x < 1 || z < 1 || x > 14 || z > 14) return -1;
+  if (L.squareDoors || x < 1 || z < 1 || x > 14 || z > 14) return -1;   // authored plans keep square openings
   const i = z * 16 + x, t = L.tiles[i];
   if (t !== FLOOR && t !== SHALLOW) return -1;
   const wall = (dx, dz) => { const [M, j] = cellAt(x + dx, z + dz); return M.tiles[j] === WALL && !(M.form[j] & FORM_CYL); };

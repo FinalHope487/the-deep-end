@@ -8,6 +8,7 @@ import {
 import { LevelMap, PATCH, patchOf } from './levelmap.js';
 import { megaRoom, MEGA_CEIL } from './mega.js';
 import { Regions } from './regions.js';
+import { siteReferenceRoom, referenceGrid, referenceCourt } from './reference-room.js';
 import { roundPoolCorners } from './shapes.js';
 import { addFacilities } from './facilities.js';
 import {
@@ -329,6 +330,7 @@ export class World {
     this.regions = new Regions(this.seed, () => this.tension, (x, z) => this.keepClear(x, z), '', this.opts.ceilNormal ? { ...this.opts, ceilSpec: this.opts.ceilNormal } : this.opts);
     this.basement = new Regions((this.seed ^ 0x5b15b1) >>> 0, () => this.tension, (x, z) => this.keepClear(x, z), 'b1', this.opts.ceilB1 ? { ...this.opts, ceilSpec: this.opts.ceilB1 } : this.opts);
     this.regionChunks = new Map();
+    this.reference = opts?.referenceRoom ? siteReferenceRoom(this, opts.referenceRoom) : null;
     this.items = [];
     for (const z of zones) this.items.push(...this.zoneItems(z));
     this._surf = { h: 0, wl: NaN, up: false };
@@ -505,6 +507,8 @@ export class World {
   // world tiles a region must leave as plain dry floor: anything outside region chunks, anything within two tiles of
   // another kind of chunk (its doorways and walls), and the start area's spine north of spawn
   keepClear(x, z) {
+    const site = this.reference;
+    if (site && x >= site.x1 - 2 * CHUNK - 2 && x < site.x1 + 4 && z >= site.z1 - CHUNK - 2 && z < site.z1 + 2) return true;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), lx = x - cx * CHUNK, lz = z - cz * CHUNK;
     if (!this.isRegion(cx, cz)) return true;
     const ex = lx < 2 ? -1 : lx > 13 ? 1 : 0, ez = lz < 2 ? -1 : lz > 13 ? 1 : 0;   // the neighbours within 2 tiles, corners too
@@ -532,8 +536,11 @@ export class World {
     let g = localGrid(), kind;
     if (stair) { g = roomStairwell(stair.dir, stair.level * LEVEL_H); g.kind = 'stairwell'; return g; }
     if (this.isRegion(cx, cz)) {
+      const site = this.reference;
+      if (site && cz === site.cz && (cx === site.cx || cx === site.cx + 1)) return referenceGrid(site, cx, cz);
       const R = this.regionsOf(lv);
       g = R.chunk(cx, cz);
+      if (site && cz === site.cz && cx === site.cx + 2) referenceCourt(g, site);
       // towers with ladders, spiral stairs and slides: where the land asks for them, then scattered by the tension; then a rail
       // on every drop of 0.7 m and more
       addFacilities(g, r, this.tension, (x, z) => R.region(R.tileId(cx * CHUNK + x, cz * CHUNK + z)).arche, (x, z) => this.keepClear(cx * CHUNK + x, cz * CHUNK + z), this.opts.cleanTerrain ? { cleanTerrain: true, cx, cz } : null);
@@ -617,6 +624,7 @@ export class World {
       src = room.g;
       L.kind = src.kind;
       L.variant = src.variant || '';
+      if (src.squareDoors) L.squareDoors = true;
       if (src.up) L.ceilFixed = STAIR_CEIL;
       if (src.ceilT) {   // region floor: a ceiling per tile, the chunk's own is the highest of them
         L.ceilT = src.ceilT.slice();

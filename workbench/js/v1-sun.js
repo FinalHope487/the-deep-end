@@ -326,6 +326,13 @@ uniform vec3 uWinCutMax[${MAX_SUN_WIN}];`)
       cutMin.value[i].set(s.wx - halfX, s.wy - WIN_HH - 0.08, s.wz - halfZ);
       cutMax.value[i].set(s.wx + halfX, s.wy + WIN_HH + WIN_HW + 0.12, s.wz + halfZ);
     }
+    // A portal may name the space outside its opening; geometry there casts no sun shadow.
+    for (const { s } of skies.slice(0, ns)) {
+      if (!s.outside || cutCount.value >= MAX_SUN_WIN) continue;
+      cutMin.value[cutCount.value].set(...s.outside.min);
+      cutMax.value[cutCount.value].set(...s.outside.max);
+      cutCount.value++;
+    }
     const key = `${ns}:${nw}:` + skies.slice(0, ns).map((x) => `${x.s.wx.toFixed(1)},${x.s.wz.toFixed(1)}`).join('|') + ':' + wins.slice(0, nw).map((x) => `${x.s.wx.toFixed(1)},${x.s.wz.toFixed(1)},${x.s.nx},${x.s.nz}`).join('|');
     if (key !== lastOpenKey) {
       lastOpenKey = key;
@@ -396,6 +403,7 @@ uniform vec3 uWinCutMax[${MAX_SUN_WIN}];`)
     const lxDir = -sunDir.x, lyDir = -sunDir.y, lzDir = -sunDir.z;
     for (const sk of skies) {
       const s = sk.s;
+      if (s.directOnly) continue; // lets direct sun through only; adds no sky fill or bounce
       const x0 = Math.floor(s.wx - s.w / 2), x1 = Math.ceil(s.wx + s.w / 2) - 1;
       const z0 = Math.floor(s.wz - s.d / 2), z1 = Math.ceil(s.wz + s.d / 2) - 1;
       for (let wz = z0; wz <= z1; wz++) for (let wx = x0; wx <= x1; wx++) {
