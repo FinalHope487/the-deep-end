@@ -41,6 +41,7 @@ uniform int rStyle;
 uniform float lowCost, absorb, reflStrength, f0, time, rScale, rSpeed, rAmp, distort, distortFalloff, glint, glintSize, tintWeight, haze, ambientTint;
 uniform float rAngle, rStretch, reflBlur;
 uniform float deepStrength, deepDepth, sunScatter, floorPathCap;
+uniform vec3 uAtmosWaterMul;
 ${SUN_MASK_GLSL}
 varying vec3 vW;
 varying float vDepth;
@@ -144,10 +145,10 @@ void main(){
   vec3 occBounce = v1SunBounceAmount(vW, vec3(0.0, 1.0, 0.0)) * uSunLightColor;
   ambient += occSky + occBounce;
   vec3 bl = mix(vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), ambient, ambientTint);
-  vec3 body = mix(bl, bl * vTint, tintWeight);
+  vec3 body = mix(bl, bl * vTint, tintWeight) * uAtmosWaterMul;
   if (deepStrength > 0.0) {
     float deepK = deepStrength * smoothstep(0.0, deepDepth, dVert);
-    body = mix(body, bl * vDeepTint, deepK);
+    body = mix(body, bl * vDeepTint * uAtmosWaterMul, deepK);
   }
   if (sunScatter > 0.0) body += vTint * sunCol * sunScatter * sunM;
   vec3 R = reflect(-sunToward, N);
@@ -286,6 +287,7 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
         deepDepth: { value: curWater.deepDepth },
         sunScatter: { value: curWater.sunScatter ?? 0.35 },
         floorPathCap: { value: curWater.floorPathCap ?? 16 },
+        uAtmosWaterMul: { value: new THREE.Vector3(1, 1, 1) },
       },
     });
     applyRoomFog(mat, fog, 'gl_Position = projectionMatrix * viewMatrix * w;', '(viewMatrix * w).xyz');
@@ -488,6 +490,9 @@ export function createV1WaterSystem(renderer, scene, preset, light, size, fog, v
     setTime(t) {
       simTime = t;
       for (const p of planes.values()) p.mat.uniforms.time.value = t;
+    },
+    setAtmosMul(r, g, b) {
+      for (const p of planes.values()) p.mat.uniforms.uAtmosWaterMul.value.set(r, g, b);
     },
     renderReflections(camera) {
       if (dirty) rebuild();

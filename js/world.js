@@ -3,7 +3,7 @@
 import { hash2, mulberry32, rngFor } from './rng.js';
 import {
   CHUNK, FLOOR, WALL, SHALLOW, DEEP, RAMP, BARS, COLS, VOID, SHALLOW_FLOOR, DEEP_FLOOR, UP_H, LEVEL_H, STEP_UP, STEP_DOWN, DIRS,
-  walkable, newGrid, fill, mark, ramp, groundWater, transformGrid, xfVec, FORM_ARCH, FORM_ARCH_Z,
+  walkable, newGrid, fill, mark, ramp, groundWater, transformGrid, xfVec, FORM_ARCH, FORM_ARCH_Z, FORM_DEEPER,
 } from './tiles.js';
 import { LevelMap, PATCH, patchOf } from './levelmap.js';
 import { megaRoom, MEGA_CEIL } from './mega.js';
@@ -93,6 +93,7 @@ function zoneShallowHall(r, clean = false) {
     // smooth 2 m ramp (x=11..12), deep flat bottom (x=13..26).
     fill(g, 5, 5, 10, 26, SHALLOW, -0.4);
     fill(g, 13, 5, 26, 26, SHALLOW, -1.0);
+    mark(g, 'form', 13, 5, 26, 26, FORM_DEEPER);
     ramp(g, 11, 5, 12, 26, 1, -1.0, 0.3);
     for (let z = 5; z <= 26; z++) for (let x = 11; x <= 12; x++) g.wet[z * 32 + x] = 1;
     // One dry viewing platform flush to the east bank.

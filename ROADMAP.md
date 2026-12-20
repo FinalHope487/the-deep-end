@@ -52,12 +52,7 @@
 
 <!-- 條目照本檔開頭的格式。做完的移到 `ROADMAP/review.md`。 -->
 
-- [next] **最高優先／消除站位引起的光影跳變**。以工作區 2026-12-20 的 `?v1render=28&shot=1`，`__v1render.jumpTo('zone1')`、`__wb.still(2)`，依序 `teleport(x,-91.5,0,0)`，x 取 7.5、7.6、7.5。Chromium 實測四盞亮燈之一的水平座標從 (4,-99.5) 換成 (11,-99.5) 再換回。已證實換燈，對畫面亮差的貢獻待隔離。查 `workbench/js/v1-render.js` 的 `updatePointLights` 距離排序硬取四盞、跨牆選燈和跨塊重複燈。以世界座標去重，先判遮蔽，再按貢獻平滑交接，保留手機燈數預算。勿讓移動使整面牆突然換色。
-  - 固定時間、曝光、朝向和同一塊牆面取樣，依次隔離即時燈、日照、反射、霧。另查 `workbench/js/v1-sun.js` 的 8 m 陰影重定位、光場原點取整、天窗與側窗候選截斷，及 16 m 區塊載入、換層。記錄燈座標、強度、遮蔽、霧距與同一世界點亮度。慢走、快速折返、停留、反向載入都要測，排除水面視角反光。交付前後亮度曲線和同鏡位對照，換燈或重定位幀不應出現孤立亮度尖峰，折返穩定後恢復原值。
-- [next] **接回 v1 的區域及時間氛圍**。先追 `js/main.js` 的 fogK、megaK、caustics.amount 和 `js/atmosphere.js` 的 Atmosphere.update。舊版以 min(1,max(已訪地標數/4,遊玩秒數/1500)) 驅動漸暗、冷色、燈光、水、陽光與焦散，B1 和巨大房平滑改霧距。核對 `js/chunkmesh.js` 的 ZONE_TINT、B1_DIM 與歷史版本，尚未證實每個地標另有全域調色，先找原接線再移植。
-  - 新版 updateAtmosphere 已算 T，但按當前區塊直接換霧距（普通 54−18T、巨大房 40、B1 30、黑池 36）。沿用單一 T 和原版緩動，按實際樓層與入口平滑混合，將全域倍率同步送進牆地、物件、燈、太陽、反射水與焦散。避免重複套分區色、覆寫手調或重建整區。保留黑霧與顯式零值，舊閃燈獨立驗證。測 0、12.5、25 分鐘與 0–4 地標、暫停恢復、跨門折返，區分永久進度與可逆區域效果。
-- [next] **四主線房接縫複查**。seed 28 先修 `js/world.js` 的 zoneShallowHall。z=-80，x=12→13，實測 visibleWater 由 -0.02 降到 -0.62 m。深側 h=-1 的 SHALLOW 缺 FORM_DEEPER。核對 `js/tiles.js`、水面網格和角色涉水高度，坡兩端與跨塊水面須齊平，深側實深 0.98 m，保留柱腳、拱門與出水管。另三處為抽查線索，逐處走查後才判缺陷。階梯池 (106.5,-181.5) 查梯腳水面過亮及上下層遮光，管道廊 (52.5,-331.5) 查鐵欄與實牆兩側漏光、轉角通路，黑池 (195.5,-284.5) 查平台接岸、暗門與 B1 霧距切換。驗四房可進出折返。
-- [next] **英文設定內快速套用材質候選**。實測 /presets.json 已列四款。沿用 `workbench/js/panel.js` 的 setOptions、pick 和現有材質選單，在 Presets → Material 標出 Split Pool & Wall（split-pool-wall）、Original（tilevar-demo）、Aqua Mosaic（aqua-mosaic）、Cream（pool20-cream）。保留其他選項。只切材質，即時預覽且顯示目前選擇。確認分區覆寫提示、重設、Set as default 後重開與網址 material 覆寫。預覽不得自動存檔或改光線。
+- [next] **黑池 (Zone 4) 接縫補走查**。2026-12-20 已修復 `zoneShallowHall` 淺水大廳斷層（補 `FORM_DEEPER`，`z=-80, x=5..26` 全區水面齊平 `-0.02 m`、深側實深 `0.98 m`），並確認 `zone2` 階梯池 `(106.5,-181.5)` 與 `zone3` 管道廊 `(52.5,-331.5)` 截圖無漏光與爆亮；黑池 `(195.5,-284.5)` 本次鏡位正對牆面，留待下輪選開闊站位補查平台接岸、暗門與 B1 霧距切換。
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 

@@ -326,7 +326,7 @@ function adaptWetOverlayGeometry(geo, L, lightP, regionLook) {
   col.needsUpdate = true;
 }
 
-function makeSignMaterial(atlas, fog, offset = -2) {
+function makeSignMaterial(atlas, fog, offset = -2, atmosUniforms = null) {
   const mat = new THREE.MeshBasicMaterial({
     map: atlas,
     vertexColors: true,
@@ -339,13 +339,19 @@ function makeSignMaterial(atlas, fog, offset = -2) {
     polygonOffsetUnits: 2 * offset,
   });
   mat.onBeforeCompile = (sh) => {
+    if (atmosUniforms) {
+      Object.assign(sh.uniforms, atmosUniforms);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uAtmosMul;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= uAtmosMul;');
+    }
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
   };
-  mat.customProgramCacheKey = () => `v1r-sign|fog:${fog ? fog.mode : 'none'}`;
+  mat.customProgramCacheKey = () => `v1r-sign|fog:${fog ? fog.mode : 'none'}|at:${atmosUniforms ? 1 : 0}`;
   return mat;
 }
 
-function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime, v1Sun) {
+function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime, v1Sun, atmosUniforms = null) {
   const tile = createTileMaterial(matP, true);
   tile.defines.TILE_VAR = '';
   const causticUniforms = {
@@ -386,6 +392,7 @@ flat varying float vSurface;
 varying vec3 vWpos;
 varying vec3 vWNorm;
 uniform float uV1CausTime, uV1CausAmt, uV1CausScale, uV1CausSpeed, uV1CausFade, uV1CausMean;
+uniform vec3 uAtmosMul;
 vec2 v1cHash2(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
 float v1cLayer(vec2 x, float ph) {
   vec2 n = floor(x), f = fract(x); float d1 = 8.0, d2 = 8.0;
@@ -427,17 +434,19 @@ if (vWetD > -0.35 && uV1CausAmt > 0.001 && litGate > 0.001) {
     : 0.35 * (1.0 - smoothstep(0.0, 0.35, -vWetD));
   indLit += diffuseColor.rgb * vec3(0.45, 0.85, 0.95) * (c / uV1CausMean) * 0.18 * uV1CausAmt * fade * litGate;
 }
-reflectedLight.indirectDiffuse += indLit;`);
-    Object.assign(sh.uniforms, causticUniforms);
+reflectedLight.indirectDiffuse += indLit;
+reflectedLight.directDiffuse *= uAtmosMul;
+reflectedLight.indirectDiffuse *= uAtmosMul;`);
+    Object.assign(sh.uniforms, causticUniforms, atmosUniforms || { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } });
     if (v1Sun) v1Sun.patchTileShader(sh, THREE.ShaderChunk.lights_fragment_begin);
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
     patchGrout(sh, matP.bump);
   };
-  tile.customProgramCacheKey = () => `v1r-tile|bump:${matP.bump.toFixed(2)}|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}|wl:1`;
+  tile.customProgramCacheKey = () => `v1r-tile|bump:${matP.bump.toFixed(2)}|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}|wl:1|at:1`;
   return tile;
 }
 
-function makeWorkbenchPropMaterial(v1Sun, fog) {
+function makeWorkbenchPropMaterial(v1Sun, fog, atmosUniforms = null) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 });
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
@@ -458,15 +467,19 @@ vWNorm = normalize(mat3(modelMatrix) * objectNormal);`);
 varying vec3 vInd;
 varying float vSkyScale;
 varying vec3 vWpos;
-varying vec3 vWNorm;`)
+varying vec3 vWNorm;
+uniform vec3 uAtmosMul;`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 vec3 outerSky = ${v1Sun ? 'v1OuterSkyAmount(vWpos, vWNorm) * vSkyScale * uSkyColor' : 'vec3(0.0)'};
 vec3 sunBounce = ${v1Sun ? 'v1SunBounceAmount(vWpos, vWNorm) * uSunLightColor' : 'vec3(0.0)'};
-reflectedLight.indirectDiffuse += diffuseColor.rgb * (vInd + outerSky + sunBounce);`);
+reflectedLight.indirectDiffuse += diffuseColor.rgb * (vInd + outerSky + sunBounce);
+reflectedLight.directDiffuse *= uAtmosMul;
+reflectedLight.indirectDiffuse *= uAtmosMul;`);
+    Object.assign(sh.uniforms, atmosUniforms || { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } });
     if (v1Sun) v1Sun.patchTileShader(sh, THREE.ShaderChunk.lights_fragment_begin);
     if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
   };
-  mat.customProgramCacheKey = () => `v1r-prop|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}|occ:1`;
+  mat.customProgramCacheKey = () => `v1r-prop|fog:${fog ? fog.mode : 'none'}|sun:${v1Sun ? 1 : 0}|occ:1|at:1`;
   return mat;
 }
 
@@ -1006,11 +1019,26 @@ export async function bootV1Render(q, wb, fail) {
     const v1Sun = createV1SunSystem(renderer, scene, look.light);
 
     const pointLights = [];
+    const pointSlots = [];
     for (let i = 0; i < POINT_POOL; i++) {
       const pl = new THREE.PointLight(0xfff4e0, 0, 14, 2);
       scene.add(pl);
       pointLights.push(pl);
+      pointSlots.push({ key: null, x: 0, y: 0, z: 0, r: 1, g: 1, b: 1, intensity: 0, target: 0 });
     }
+    const atmosUniforms = { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } };
+    const atmosState = {
+      fogK: 1,
+      megaK: 0,
+      zoneK: 1,
+      lampMul: [1, 1, 1],
+      waterMul: [1, 1, 1],
+      sunMul: [1, 1, 1],
+      causticsMul: 1,
+      fogFar: 54,
+      manualVisited: null,
+      manualElapsed: null,
+    };
 
     const causticTime = { value: 0 };
     const rippleTex = makeRippleTexture();
@@ -1028,12 +1056,12 @@ export async function bootV1Render(q, wb, fail) {
 
     const signAtlas = makeSignAtlas();
     const mats = {
-      static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun),
-      lamp: makeSignMaterial(signAtlas, fog, -1),
+      static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun, atmosUniforms),
+      lamp: makeSignMaterial(signAtlas, fog, -1, atmosUniforms),
       pilot: makeSignMaterial(null, fog, 0),
-      sign: makeSignMaterial(signAtlas, fog),
+      sign: makeSignMaterial(signAtlas, fog, -2, atmosUniforms),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
-      prop: makeWorkbenchPropMaterial(v1Sun, fog),
+      prop: makeWorkbenchPropMaterial(v1Sun, fog, atmosUniforms),
       abyss: new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }),
     };
 
@@ -1495,46 +1523,150 @@ export async function bootV1Render(q, wb, fail) {
     if (q.has('jump')) jumpTo(q.get('jump'));
     syncCamera();
 
-    // Update nearby dynamic PointLights from loaded chunks' lamp anchors.
-    function updatePointLights() {
-      const anchors = [];
+    // Deduplicated, wall-occluded, hysteresis-stabilized dynamic PointLights (keeps POINT_POOL=4 budget, no hard swaps).
+    function hasLampLOS(px, pz, ax, az, lv) {
+      const dist = Math.hypot(ax - px, az - pz);
+      if (dist <= 1.2) return true;
+      const steps = Math.min(28, Math.ceil(dist / 0.5));
+      for (let s = 1; s < steps; s++) {
+        const f = s / steps;
+        const wx = Math.floor(px + (ax - px) * f), wz = Math.floor(pz + (az - pz) * f);
+        const [M, idx] = world.cellOf(wx, wz);
+        if (M.lv !== lv) return false;
+        if (M.tiles[idx] === WALL && !(M.form[idx] & FORM_CYL)) return false;
+      }
+      return true;
+    }
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / (e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    function updatePointLights(dt = 0) {
+      const pLv = Math.round(player.floorH / LEVEL_H);
+      const activeKeySet = new Set(pointSlots.map((s) => s.key).filter(Boolean));
+      const dedup = new Map();
       for (const c of chunks.loaded.values()) {
-        if (!c.group.visible) continue;
+        if (!c.group.visible || c.layout.lv !== pLv) continue;
         for (const a of c.lampAnchors) {
           const d2 = (a.x - player.x) ** 2 + (a.y - player.y) ** 2 + (a.z - player.z) ** 2;
-          if (d2 < 360) anchors.push({ d2, a });
+          if (d2 >= 196) continue; // 14 m hard range matches PointLight distance
+          const key = `${Math.round(a.x * 2)},${Math.round(a.y * 2)},${Math.round(a.z * 2)}`;
+          if (dedup.has(key)) continue;
+          const dist = Math.sqrt(d2);
+          if (!hasLampLOS(player.x, player.z, a.x, a.z, pLv)) continue;
+          const rl = getRegionLook(a.L);
+          const baseInt = (a.k === 1 ? 1.15 : 0.75) * rl.lampGain;
+          if (baseInt <= 0.001) continue;
+          const fade = 1 - smoothstep(9.0, 14.0, dist);
+          const rawScore = (baseInt * fade) / (1 + d2 * 0.08);
+          // 1.35x hysteresis prevents micro-movement jitter from swapping equal-distance lamps.
+          const score = activeKeySet.has(key) ? rawScore * 1.35 : rawScore;
+          let r = 0.98, g = 0.98, b = 1.0;
+          if (a.k === 2) { r = 0.55; g = 0.92; b = 0.96; }
+          else if (a.k === 1) { r = 1.0; g = 0.97; b = 0.9; }
+          if (rl.hasLampColor) {
+            const lt = linRGB(rl.lampColor);
+            r *= lt[0]; g *= lt[1]; b *= lt[2];
+          }
+          dedup.set(key, {
+            key, x: a.x, y: a.y - 0.15, z: a.z,
+            r: r * atmosState.lampMul[0], g: g * atmosState.lampMul[1], b: b * atmosState.lampMul[2],
+            target: baseInt * fade, score,
+          });
         }
       }
-      anchors.sort((p, q2) => p.d2 - q2.d2);
-      for (let i = 0; i < POINT_POOL; i++) {
-        const pl = pointLights[i];
-        const hit = anchors[i];
-        if (!hit) { pl.intensity = 0; continue; }
-        const rl = getRegionLook(hit.a.L);
-        pl.position.set(hit.a.x, hit.a.y - 0.15, hit.a.z);
-        if (hit.a.k === 2) pl.color.setRGB(0.55, 0.92, 0.96);
-        else if (hit.a.k === 1) pl.color.setRGB(1.0, 0.97, 0.9);
-        else pl.color.setRGB(0.98, 0.98, 1.0);
-        if (rl.hasLampColor) {
-          const lt = linRGB(rl.lampColor);
-          pl.color.setRGB(pl.color.r * lt[0], pl.color.g * lt[1], pl.color.b * lt[2]);
+      const best = [...dedup.values()].sort((p, q2) => q2.score - p.score || p.key.localeCompare(q2.key)).slice(0, POINT_POOL);
+      const bestMap = new Map(best.map((b) => [b.key, b]));
+      const assigned = new Set();
+      const blend = dt > 0 ? Math.min(1, dt * 6) : 1;
+
+      // Pass 1: retain existing slot assignments smoothly.
+      for (const s of pointSlots) {
+        if (s.key && bestMap.has(s.key)) {
+          const item = bestMap.get(s.key);
+          assigned.add(s.key);
+          s.x = item.x; s.y = item.y; s.z = item.z;
+          s.r = item.r; s.g = item.g; s.b = item.b;
+          s.target = item.target;
+          s.intensity += (s.target - s.intensity) * blend;
+        } else {
+          s.target = 0;
+          s.intensity += (0 - s.intensity) * blend;
+          if (s.intensity < 0.015 || dt <= 0) { s.intensity = 0; s.key = null; }
         }
-        pl.intensity = (hit.a.k === 1 ? 1.15 : 0.75) * rl.lampGain;
+      }
+      // Pass 2: assign incoming lamps into free slots (fade up cleanly from 0).
+      for (const item of best) {
+        if (assigned.has(item.key)) continue;
+        const free = pointSlots.find((s) => s.key === null);
+        if (!free) break;
+        free.key = item.key;
+        free.x = item.x; free.y = item.y; free.z = item.z;
+        free.r = item.r; free.g = item.g; free.b = item.b;
+        free.target = item.target;
+        free.intensity = dt > 0 ? item.target * blend : item.target;
+      }
+      for (let i = 0; i < POINT_POOL; i++) {
+        const pl = pointLights[i], s = pointSlots[i];
+        pl.position.set(s.x, s.y, s.z);
+        pl.color.setRGB(s.r, s.g, s.b);
+        pl.intensity = s.intensity;
       }
     }
 
     function updateAtmosphere(dt) {
-      const vc = state.visited.filter(Boolean).length;
-      const targetT = tensionTarget(vc, state.elapsed);
-      state.T += (targetT - state.T) * Math.min(1, dt * 0.5);
-      world.tension = state.T;
+      const vc = atmosState.manualVisited !== null ? atmosState.manualVisited : state.visited.filter(Boolean).length;
+      const elap = atmosState.manualElapsed !== null ? atmosState.manualElapsed : state.elapsed;
+      const targetT = tensionTarget(vc, elap);
+      if (dt > 0) {
+        state.T += (targetT - state.T) * Math.min(1, dt * 0.5);
+        if (Math.abs(targetT - state.T) < 1e-4) state.T = targetT;
+      } else if (atmosState.manualVisited !== null || atmosState.manualElapsed !== null) {
+        state.T = targetT;
+      }
+      const T = state.T;
+      world.tension = T;
 
+      // Normalized v1 Atmosphere multipliers (1.0 at T=0 so default workbench look stays identical without double-tinting).
+      const lerpC = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      const norm = (v, a) => v.map((c, i) => (a[i] > 1e-4 ? c / a[i] : c));
+      const statMul = norm(lerpC([0.82, 0.80, 0.77], [0.20, 0.27, 0.28], T), [0.82, 0.80, 0.77]);
+      const lampMul = lerpC([1.0, 1.0, 1.0], [0.45, 0.62, 0.66], T);
+      const waterMul = norm(lerpC([0.95, 0.98, 1.0], [0.14, 0.30, 0.36], T), [0.95, 0.98, 1.0]);
+      const sunMul = norm(lerpC([1.0, 0.90, 0.70], [0.45, 0.60, 0.70], T), [1.0, 0.90, 0.70]);
+      atmosUniforms.uAtmosMul.value.set(statMul[0], statMul[1], statMul[2]);
+      atmosState.lampMul = lampMul;
+      atmosState.waterMul = waterMul;
+      atmosState.sunMul = sunMul;
+      atmosState.causticsMul = 1 - 0.7 * T;
+      waterSys.setAtmosMul(waterMul[0], waterMul[1], waterMul[2]);
+      if (mats.static.userData.causticUniforms) {
+        mats.static.userData.causticUniforms.uV1CausAmt.value = (look.water.caustics || 0) * atmosState.causticsMul;
+      }
+      // Keep explicit zeros intact while cooling/dimming sun when sunStrength > 0.
+      if (look.light.sunStrength > 0.001) {
+        v1Sun.light.intensity = look.light.sunStrength * (1 - 0.65 * T);
+        v1Sun.light.color.setRGB(
+          look.light.sunColor[0] * sunMul[0],
+          look.light.sunColor[1] * sunMul[1],
+          look.light.sunColor[2] * sunMul[2],
+          THREE.SRGBColorSpace,
+        );
+      }
+
+      // Smooth regional fog transitions matching v1 fogK (B1=0.6) and megaK (mega=40m) plus black pool (z3=36m).
       const pcx = Math.floor(player.x / CHUNK), pcz = Math.floor(player.z / CHUNK);
       const curL = world.layout(pcx, pcz);
       const inMega = curL.kind === 'mega';
       const inB1 = curL.lv < 0;
       const inZ4 = curL.zone === 3;
-      const fogFar = inMega ? MEGA_FOG : inZ4 ? 36 : inB1 ? 30 : 54 - 18 * state.T;
+      const fogBlend = dt > 0 ? Math.min(1, dt * 1.5) : 1;
+      atmosState.fogK += ((inB1 ? 0.6 : 1.0) - atmosState.fogK) * fogBlend;
+      atmosState.megaK += ((inMega ? 1.0 : 0.0) - atmosState.megaK) * fogBlend;
+      atmosState.zoneK += ((inZ4 ? 0.667 : 1.0) - atmosState.zoneK) * fogBlend;
+      const baseFar = (54 - 18 * T) * atmosState.fogK * atmosState.zoneK;
+      const fogFar = baseFar + (Math.min(baseFar, MEGA_FOG) - baseFar) * atmosState.megaK;
+      atmosState.fogFar = fogFar;
       if (fog) {
         fog.uniforms.uRoomFogFar.value = fogFar;
         fog.uniforms.uRoomFogNear.value = fogFar * 0.22;
@@ -1624,14 +1756,14 @@ export async function bootV1Render(q, wb, fail) {
       hemi.intensity = 0;
       v1Sun.applyPreset(look.light);
       if (kinds.has('material') || kinds.has('light')) {
-        const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun);
+        const nextStatic = makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime, v1Sun, atmosUniforms);
         for (const c of chunks.loaded.values()) {
           for (const m of c.group.children) if (m.material === mats.static) m.material = nextStatic;
         }
         mats.static.dispose();
         mats.static = nextStatic;
         if (mats.sign) {
-          const nextSign = makeSignMaterial(signAtlas, fog);
+          const nextSign = makeSignMaterial(signAtlas, fog, -2, atmosUniforms);
           for (const c of chunks.loaded.values()) {
             for (const m of c.group.children) if (m.material === mats.sign) m.material = nextSign;
           }
@@ -1676,7 +1808,7 @@ export async function bootV1Render(q, wb, fail) {
       items.update(simTime, player.x, player.z, player.floorH);
       syncCamera();
       updateAtmosphere(dt);
-      updatePointLights();
+      updatePointLights(dt);
       v1Sun.sync(chunks.loaded.values(), lv, player.x, player.y, player.z);
       causticTime.value = simTime;
       waterSys.setTime(simTime);
@@ -1807,6 +1939,27 @@ export async function bootV1Render(q, wb, fail) {
         if (hud?.audioBtn) hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
       },
       setBgmEnabled: (on) => { audioState.bgm = Boolean(on); },
+      pointLightInfo: () => pointSlots.map((s) => ({
+        key: s.key, pos: [Number(s.x.toFixed(2)), Number(s.y.toFixed(2)), Number(s.z.toFixed(2))],
+        intensity: Number(s.intensity.toFixed(3)), target: Number(s.target.toFixed(3)),
+      })),
+      atmosphereInfo: () => ({
+        T: Number(state.T.toFixed(4)),
+        fogFar: Number(atmosState.fogFar.toFixed(2)),
+        fogK: Number(atmosState.fogK.toFixed(3)),
+        megaK: Number(atmosState.megaK.toFixed(3)),
+        zoneK: Number(atmosState.zoneK.toFixed(3)),
+        causticsMul: Number(atmosState.causticsMul.toFixed(3)),
+        statMul: atmosUniforms.uAtmosMul.value.toArray().map((n) => Number(n.toFixed(3))),
+        lampMul: atmosState.lampMul.map((n) => Number(n.toFixed(3))),
+        waterMul: atmosState.waterMul.map((n) => Number(n.toFixed(3))),
+        sunMul: atmosState.sunMul.map((n) => Number(n.toFixed(3))),
+      }),
+      setTensionState: ({ visitedCount = null, elapsedSec = null } = {}) => {
+        atmosState.manualVisited = visitedCount;
+        atmosState.manualElapsed = elapsedSec;
+        frame(0);
+      },
       status: () => ({
         seed,
         audio: {
