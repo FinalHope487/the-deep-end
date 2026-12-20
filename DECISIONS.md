@@ -86,6 +86,7 @@
 | 2026-11-11 | 房間檔是單一 JSON 檔，取代文字網格檔，不走雙軌。 | 「單一json檔」 | `git revert`；原型階段無歷史資料 |
 | 2026-11-11 | 參數側邊欄：一張參數表產生整個面板，不用 GUI 函式庫。 | 「a new parameter needs only a very small change」（當時紀錄為英文） | `git revert` |
 | 2026-11-11 | 非現行文件全部搬進 `archive/`。 | 見 `archive/README.md` | `git mv archive/<路徑> <路徑>` |
+| 2026-12-21 | 交件版以 `18b8753` 為基底（分支 `delivery/v1-fixes`），只移植破圖修補；預製房與改地圖行為的後續改動不帶。 | user：「取那個版本結合直到目前版本的指定優點作為交件成果」「破圖的修補全部移植修好」 | 回到 `main` |
 | 2026-11-09 | 取消所有 fps 限制與課堂作業限制。唯一硬約束：遊戲必須能打包成單一 HTML。 | 見 `archive/docs/decisions/2026-11-09-drop-fps-and-assignment-limits.md` | 從 git 歷史還原 `ROADMAP.md` 的四行 |
 | 2026-10-31 | 遊戲本體只留 9 條 Node 與 1 條 Chromium 常駐防護測試。 | 見 `docs/decisions/2026-10-31-resident-guard-tests.md` | 見該檔 |
 | 2026-10-24 | Codex 的審查與 rescue 獲長期同意使用額度。 | 見 `docs/codex-collaboration.md`〈額度〉 | 改該檔 |

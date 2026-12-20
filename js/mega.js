@@ -7,7 +7,7 @@
 //  - solemn: a bare hall lit only by a skylight or by a field of ceiling lamps
 // Either may be round (a disc instead of a square). Entrances sit at the middle of chunk edges (rows / columns 7-8 and
 // 23-24 of the 32): two on the ground and one at 3 m from the room's own stair chunk, which opens onto a diving board.
-import { newGrid, fill, ramp, FLOOR, WALL, VOID, RAMP, DIRS, LEVEL_H } from './tiles.js';
+import { newGrid, fill, ramp, FLOOR, WALL, VOID, FORM_OVER_PIT, RAMP, DIRS, LEVEL_H } from './tiles.js';
 import { edgeOf, autoRails, floorTop } from './levels.js';
 import { MEGA_SEGS } from './levelmap.js';
 
@@ -83,7 +83,10 @@ function abyss(g, m, inRoom, f2) {
   const board = (S, u0, v0, u1, v1, H) => {
     const [x0, z0, x1, z1] = rectOf(S, u0, v0, u1, v1);
     fill(g, x0, z0, x1, z1, FLOOR, H);
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) boardTiles.add(z * N + x);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      boardTiles.add(z * N + x);
+      if (inPool(x, z)) g.form[z * N + x] |= FORM_OVER_PIT;
+    }
     boards.push([S, v1, H, u0]);
   };
   board(SIDES[f2], 7, 4, 8, 13, LEVEL_H);

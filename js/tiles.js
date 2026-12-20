@@ -19,6 +19,7 @@ export const FORM_CYL = 1, FORM_ARCH = 2, FORM_RIMWET = 4, FORM_LOW = 8, FORM_DE
 // VAULT_R. FORM_ARCH marks a vaulted tile (FORM_ARCH_Z: the corridor runs along z), FORM_CROWN a crossing under a flat ceiling at the crown
 export const VAULT_R = 1, VAULT_SPRING = 2, VAULT_CROWN = VAULT_SPRING + VAULT_R;
 export const LOW_DROP = 0.6;        // a lowered deep pool's water sits this much under the common surface
+export const FORM_OVER_PIT = 128;  // walkable diving board above the original abyss footprint
 export const ABYSS_WATER = -2.5;    // a mega abyss pool's water sits this far under its walkway
 // ramp rise directions 0..3
 export const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -84,6 +85,13 @@ export function spiralH(s, x, z) {
   if (a < 0) a += TAU;
   if (a > s.sweep) a = a > s.sweep + (TAU - s.sweep) / 2 ? 0 : s.sweep;
   return s.h0 + (s.h1 - s.h0) * (a / s.sweep);
+}
+
+// Keep the lower layer separate from the walkable deck used by player physics.
+export const overPit = (g, i) => g.tiles[i] === VOID || (g.form[i] & FORM_OVER_PIT) !== 0;
+export function visibleWater(g, i) {
+  if (g.form[i] & FORM_OVER_PIT) return g.mega.water ? (g.baseY || 0) + ABYSS_WATER : NaN;
+  return groundWater(g, i);
 }
 
 // water surface over a ground tile (NaN = dry)

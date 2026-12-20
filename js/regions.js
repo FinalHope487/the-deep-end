@@ -578,7 +578,21 @@ export class Regions {
     ff.set(form);
     for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
       const i = at(x, z), P = regs.get(ids[i]);
-      if (tiles[i] === WALL || tiles[i] === BARS) { tt[i] = tiles[i]; continue; }
+      if (tiles[i] === WALL || tiles[i] === BARS) {
+        tt[i] = tiles[i];
+        // Record the shoreline water state under round columns so chunkmesh and v1-water agree (A4).
+        if (this.cleanTerrain && tiles[i] === WALL && (form[i] & FORM_CYL)) {
+          if (water[i] === WATER) {
+            wetA[i] = 1;
+            const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P), dd = dW[i] < 0 ? 6 : dW[i];
+            const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);
+            hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
+            if (h < SHALLOW_FLOOR - 0.01) ff[i] |= FORM_DEEPER;
+          } else if (water[i] === DEEPW) { wetA[i] = 1; hh[i] = DEEP_FLOOR; }
+          else if (water[i] === ANKLE) { wetA[i] = 1; hh[i] = -P.ankle; }
+        }
+        continue;
+      }
       if (water[i] === DEEPW) { tt[i] = DEEP; hh[i] = DEEP_FLOOR; continue; }
       if (wet(i)) {
         tt[i] = SHALLOW;

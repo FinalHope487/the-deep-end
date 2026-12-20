@@ -11,7 +11,7 @@ import { createStats } from './stats.js';
 import { createV1WaterSystem } from './v1-water.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
-import { CHUNK, FLOOR, SHALLOW, LEVEL_H } from '/v1js/tiles.js';
+import { CHUNK, FLOOR, WALL, SHALLOW, LEVEL_H, FORM_CYL } from '/v1js/tiles.js';
 import { buildChunkSteps, SURF_FLOOR, SURF_WALL, SURF_CEIL, SURF_POOL, SURF_METAL, SURF_TUBE } from '/v1js/chunkmesh.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
@@ -60,14 +60,13 @@ function resolveV1Finishes(matP) {
     groutColour: linRGB(groutColor),
     tileVar,
   });
-  const pf = matP.finishes?.pool;
+  const floorFinish = base(matP.floor, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14);
   return {
-    [SURF_FLOOR]: base(matP.floor, matP.tileSize, matP.groutWidth, matP.groutColor, 0.14),
+    [SURF_FLOOR]: floorFinish,
     [SURF_WALL]: base(matP.wall, matP.tileSize, matP.groutWidth, matP.groutColor, 0.16),
     [SURF_CEIL]: base(matP.ceiling, Math.max(0.45, matP.tileSize * 2), matP.groutWidth * 0.8, matP.groutColor, 0.08),
-    [SURF_POOL]: pf
-      ? base(pf.colour, pf.tileSize, pf.groutWidth, pf.groutColour, pf.tileVariation ?? 0.35)
-      : base([0.55, 0.78, 0.82], 0.15, 0.008, [0.88, 0.94, 0.95], 0.32),
+    // Keep SURF_POOL classification for water shading/caustics, using the floor tile finish.
+    [SURF_POOL]: floorFinish,
   };
 }
 
@@ -180,6 +179,43 @@ function adaptStaticGeometry(geo, L, finishes, lightP) {
   return geo;
 }
 
+// Match random wall signs/graffiti brightness to adaptStaticGeometry so distant decals never glow through fog.
+function adaptSignGeometry(geo, L, lightP) {
+  const col = geo.attributes.color;
+  const zoneAtmosphere = L.zone === 3 ? [0.68, 0.78, 0.94] : L.zone === 2 ? [0.76, 0.94, 0.9] : L.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
+  const coldTint = L.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
+  const gain = 0.44 * clamp(lightP.bounceGain, 0.25, 3.0);
+  const floorMin = L.zone === 3 ? 0.28 : L.cold ? 0.28 : 0.16;
+  const amb = Math.max(0.04, lightP.ambientFloor);
+  const lift = (v) => clamp(floorMin + (1 - floorMin) * Math.pow(clamp(v, 0, 2.0), 1.15), floorMin, 1.8);
+  for (let i = 0; i < col.count; i++) {
+    const r = lift(col.getX(i)) * gain * zoneAtmosphere[0] * coldTint[0] + amb;
+    const g = lift(col.getY(i)) * gain * zoneAtmosphere[1] * coldTint[1] + amb;
+    const b = lift(col.getZ(i)) * gain * zoneAtmosphere[2] * coldTint[2] + amb;
+    col.setXYZ(i, r * 0.94, g * 0.94, b * 0.94);
+  }
+  col.needsUpdate = true;
+}
+
+function makeSignMaterial(atlas, fog) {
+  const mat = new THREE.MeshBasicMaterial({
+    map: atlas,
+    vertexColors: true,
+    alphaTest: 0.5,
+    side: THREE.FrontSide,
+    depthTest: true,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
+  });
+  mat.onBeforeCompile = (sh) => {
+    if (fog !== null) applyRoomFog(sh, fog, '#include <project_vertex>', 'mvPosition.xyz');
+  };
+  mat.customProgramCacheKey = () => `v1r-sign|fog:${fog ? fog.mode : 'none'}`;
+  return mat;
+}
+
 function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime) {
   const tile = createTileMaterial(matP, true);
   tile.defines.TILE_VAR = '';
@@ -199,9 +235,11 @@ attribute vec3 aInd;
 attribute float wetDepth;
 varying vec3 vInd;
 varying float vWetD;
-varying vec3 vWpos;`)
+varying vec3 vWpos;
+varying vec3 vWNorm;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vInd = aInd;
+vWNorm = normalize(mat3(modelMatrix) * objectNormal);
 vWetD = wetDepth;
 vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
@@ -209,6 +247,7 @@ vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
 varying vec3 vInd;
 varying float vWetD;
 varying vec3 vWpos;
+varying vec3 vWNorm;
 uniform float uV1CausTime, uV1CausAmt, uV1CausScale, uV1CausSpeed, uV1CausFade, uV1CausMean;
 vec2 v1cHash2(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
 float v1cLayer(vec2 x, float ph) {
@@ -221,13 +260,12 @@ float v1cLayer(vec2 x, float ph) {
 }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 vec3 indLit = diffuseColor.rgb * vInd;
-if (vWetD > -0.35 && uV1CausAmt > 0.001) {
+// Caustics belong on submerged, level surfaces only; on walls they smear into a stretched cyan band (A11).
+if (vWetD > 0.0 && abs(vWNorm.y) >= 0.45 && uV1CausAmt > 0.001) {
   float tt = uV1CausTime * uV1CausSpeed;
   vec2 q = vWpos.xz / max(uV1CausScale, 0.15);
   float c = 0.5 * (v1cLayer(q + vec2(0.31, 0.17) * tt, tt * 1.7) + v1cLayer(q / 0.73 + vec2(-0.23, 0.29) * tt, tt * 1.3 + 2.0));
-  float fade = vWetD > 0.0
-    ? smoothstep(0.0, 0.08, vWetD) * exp(-vWetD / max(uV1CausFade, 0.2))
-    : 0.35 * (1.0 - smoothstep(0.0, 0.35, -vWetD));
+  float fade = smoothstep(0.0, 0.08, vWetD) * exp(-vWetD / max(uV1CausFade, 0.2));
   indLit += diffuseColor.rgb * vec3(0.45, 0.85, 0.95) * (c / uV1CausMean) * 0.18 * uV1CausAmt * fade;
 }
 reflectedLight.indirectDiffuse += indLit;`);
@@ -390,6 +428,11 @@ class V1RenderChunkManager {
       group.add(m);
     }
     if (geo.lamps) group.add(new THREE.Mesh(geo.lamps, this.mats.lamp));
+    if (geo.signs) {
+      adaptSignGeometry(geo.signs, L, this.getLight());
+      const sm = new THREE.Mesh(geo.signs, this.mats.sign);
+      group.add(sm);
+    }
     if (geo.abyss) group.add(new THREE.Mesh(geo.abyss, this.mats.abyss));
     if (geo.water) { const m = new THREE.Mesh(geo.water, this.mats.wetOverlay); m.renderOrder = 2; group.add(m); }
     if (geo.sun) { const m = new THREE.Mesh(geo.sun, this.mats.sun); m.renderOrder = 6; group.add(m); }
@@ -633,9 +676,11 @@ export async function bootV1Render(q, wb, fail) {
     const glowTex = makeGlowTexture();
     let finishes = resolveV1Finishes(look.material);
 
+    const signAtlas = makeSignAtlas();
     const mats = {
       static: makeWorkbenchStaticMaterial(look.material, look.water, fog, causticTime),
-      lamp: new THREE.MeshBasicMaterial({ map: makeSignAtlas(), vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      lamp: new THREE.MeshBasicMaterial({ map: signAtlas, vertexColors: true, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      sign: makeSignMaterial(signAtlas, fog),
       wetOverlay: new THREE.MeshBasicMaterial({ map: rippleTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
       sun: new THREE.MeshBasicMaterial({ map: makeBeamTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, opacity: 0.55 }),
       prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 }),
@@ -844,26 +889,63 @@ export async function bootV1Render(q, wb, fail) {
     syncCamera();
 
     // Update nearby dynamic PointLights from loaded chunks' lamp anchors.
-    function updatePointLights() {
-      const anchors = [];
+    // Deduplicated, wall-occluded, hysteresis-stabilised lamps: no hard swaps while walking (A8).
+    const lampSlots = pointLights.map(() => ({ key: null, x: 0, y: 0, z: 0, k: 0, intensity: 0, target: 0 }));
+    function hasLampLOS(ax, az, lv) {
+      const dist = Math.hypot(ax - player.x, az - player.z);
+      if (dist <= 1.2) return true;
+      const steps = Math.min(28, Math.ceil(dist / 0.5));
+      for (let s = 1; s < steps; s++) {
+        const f = s / steps;
+        const [M, i] = world.cellOf(Math.floor(player.x + (ax - player.x) * f), Math.floor(player.z + (az - player.z) * f));
+        if (M.lv !== lv) return false;
+        if (M.tiles[i] === WALL && !(M.form[i] & FORM_CYL)) return false;
+      }
+      return true;
+    }
+    function updatePointLights(dt = 0) {
+      const lv = Math.round(player.floorH / LEVEL_H), gain = look.light.lampGain;
+      const active = new Set(lampSlots.map((s) => s.key).filter(Boolean));
+      const found = new Map();
       for (const c of chunks.loaded.values()) {
-        if (!c.group.visible) continue;
+        if (!c.group.visible || c.layout.lv !== lv) continue;
         for (const a of c.lampAnchors) {
           const d2 = (a.x - player.x) ** 2 + (a.y - player.y) ** 2 + (a.z - player.z) ** 2;
-          if (d2 < 360) anchors.push({ d2, a });
+          if (d2 >= 196) continue;   // 14 m, the PointLight range
+          const key = `${Math.round(a.x * 2)},${Math.round(a.y * 2)},${Math.round(a.z * 2)}`;
+          if (found.has(key) || !hasLampLOS(a.x, a.z, lv)) continue;
+          const t = clamp((Math.sqrt(d2) - 9) / 5, 0, 1);
+          const target = (a.k === 1 ? 1.15 : 0.75) * gain * (1 - t * t * (3 - 2 * t));
+          const score = target / (1 + d2 * 0.08) * (active.has(key) ? 1.35 : 1);
+          found.set(key, { key, x: a.x, y: a.y - 0.15, z: a.z, k: a.k, target, score });
         }
       }
-      anchors.sort((p, q2) => p.d2 - q2.d2);
-      const gain = look.light.lampGain;
+      const best = [...found.values()].sort((p, q2) => q2.score - p.score || p.key.localeCompare(q2.key)).slice(0, POINT_POOL);
+      const byKey = new Map(best.map((b) => [b.key, b]));
+      const blend = dt > 0 ? Math.min(1, dt * 6) : 1;
+      for (const s of lampSlots) {
+        const item = s.key && byKey.get(s.key);
+        if (item) {
+          s.target = item.target;
+          s.intensity += (s.target - s.intensity) * blend;
+          byKey.delete(s.key);
+        } else {
+          s.intensity -= s.intensity * blend;
+          if (s.intensity < 0.015 || dt <= 0) { s.intensity = 0; s.key = null; }
+        }
+      }
+      for (const item of byKey.values()) {
+        const free = lampSlots.find((s) => s.key === null);
+        if (!free) break;
+        Object.assign(free, item, { intensity: item.target * blend });
+      }
       for (let i = 0; i < POINT_POOL; i++) {
-        const pl = pointLights[i];
-        const hit = anchors[i];
-        if (!hit) { pl.intensity = 0; continue; }
-        pl.position.set(hit.a.x, hit.a.y - 0.15, hit.a.z);
-        if (hit.a.k === 2) pl.color.setRGB(0.55, 0.92, 0.96);
-        else if (hit.a.k === 1) pl.color.setRGB(1.0, 0.97, 0.9);
+        const pl = pointLights[i], s = lampSlots[i];
+        pl.position.set(s.x, s.y, s.z);
+        if (s.k === 2) pl.color.setRGB(0.55, 0.92, 0.96);
+        else if (s.k === 1) pl.color.setRGB(1.0, 0.97, 0.9);
         else pl.color.setRGB(0.98, 0.98, 1.0);
-        pl.intensity = (hit.a.k === 1 ? 1.15 : 0.75) * gain;
+        pl.intensity = s.intensity;
       }
     }
 
@@ -947,6 +1029,14 @@ export async function bootV1Render(q, wb, fail) {
         }
         mats.static.dispose();
         mats.static = nextStatic;
+        if (mats.sign) {
+          const nextSign = makeSignMaterial(signAtlas, fog);
+          for (const c of chunks.loaded.values()) {
+            for (const m of c.group.children) if (m.material === mats.sign) m.material = nextSign;
+          }
+          mats.sign.dispose();
+          mats.sign = nextSign;
+        }
         chunks.rebuildAllStatic();
         chunks.flush(player.x, player.z, STREAM_RADIUS);
       }
@@ -978,7 +1068,7 @@ export async function bootV1Render(q, wb, fail) {
       items.update(simTime, player.x, player.z, player.floorH);
       syncCamera();
       updateAtmosphere(dt);
-      updatePointLights();
+      updatePointLights(dt);
       causticTime.value = simTime;
       waterSys.setTime(simTime);
       waterSys.renderReflections(camera);

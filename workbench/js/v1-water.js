@@ -3,7 +3,7 @@
 // light presets, and kit/fog.js, while supporting arbitrary negative/positive world coordinates.
 import * as THREE from 'three';
 import { applyRoomFog, withoutRoomFog } from './kit/fog.js';
-import { CHUNK, WALL, SHALLOW, DEEP, VOID, SHALLOW_DEPTH, DIRS, FORM_CYL, groundWater } from '/v1js/tiles.js';
+import { CHUNK, SHALLOW, DEEP, VOID, SHALLOW_DEPTH, groundWater, visibleWater, overPit } from '/v1js/tiles.js';
 import { lightAt, lampFloods } from '/v1js/lighting.js';
 
 const CLIP_SKIRT = 0.03;
@@ -181,37 +181,15 @@ export function extractChunkWater(world, L) {
   const zoneMult = L.zone === 3 ? 0.55 : L.zone === 2 ? 0.85 : L.cold ? 0.58 : 1.0;
   for (let z = 0; z < CHUNK; z++) for (let x = 0; x < CHUNK; x++) {
     const i = z * CHUNK + x;
-    const lv = groundWater(L, i);
+    const lv = visibleWater(L, i);
     if (lv === lv) {
       const wx = ox + x, wz = oz + z;
-      const isAbyss = L.tiles[i] === VOID;
+      const isAbyss = overPit(L, i);
       const depth = isAbyss ? 6.0 : Math.max(0.15, lv - L.h[i]);
       const m = lightAt(allLamps, x + 0.5, z + 0.5, floods);
       const s = L.suns.length ? sunAt(wx + 0.5, wz + 0.5) : 0;
       const luma = isAbyss ? 0.06 + 0.1 * m : (0.36 + 0.45 * m) * zoneMult;
       pushCell(lv, wx, wz, depth, luma, s, isAbyss);
-    } else if (L.tiles[i] === WALL && (L.form[i] & FORM_CYL)) {
-      // Round columns are narrower than a tile; cover their footprint when adjacent to water
-      // so no 1x1 dry cutout appears around submerged column bases.
-      let nLv = NaN, depthSum = 0, cnt = 0, abyssCnt = 0;
-      for (let d = 0; d < 4; d++) {
-        const nx = x + DIRS[d][0], nz = z + DIRS[d][1];
-        const [M, j] = nx >= 0 && nz >= 0 && nx < CHUNK && nz < CHUNK ? [L, nz * CHUNK + nx] : world.cellOf(ox + nx, oz + nz);
-        const w = groundWater(M, j);
-        if (w !== w) continue;
-        if (nLv !== nLv || w < nLv) nLv = w;
-        if (M.tiles[j] === VOID) { depthSum += 6.0; abyssCnt++; }
-        else depthSum += Math.max(0.15, w - M.h[j]);
-        cnt++;
-      }
-      if (cnt > 0) {
-        const wx = ox + x, wz = oz + z;
-        const isAbyss = abyssCnt === cnt;
-        const m = lightAt(allLamps, x + 0.5, z + 0.5, floods);
-        const s = L.suns.length ? sunAt(wx + 0.5, wz + 0.5) : 0;
-        const luma = isAbyss ? 0.06 + 0.1 * m : (0.36 + 0.45 * m) * zoneMult;
-        pushCell(nLv, wx, wz, depthSum / cnt, luma, s, isAbyss);
-      }
     }
     if (L.up && L.up.tiles[i] === SHALLOW) {
       const lvUp = L.up.h[i] + SHALLOW_DEPTH;

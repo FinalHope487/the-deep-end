@@ -671,6 +671,22 @@ export class World {
       for (let x = 0; x < 16; x++) edge(x, e.open && !(d && d.closed) && isOpening(k, x));
     }
     if (!(big && qx === 1 && qz === 1) && !region) { L.tiles[0] = WALL; L.h[0] = 0; }
+    // A wide seam can remove the jambs of a two-cell vault. End its roof one
+    // cell earlier without narrowing the passage or changing collision.
+    if (this.opts.cleanTerrain && zone?.index === 0) {
+      const trimVault = (i, stride) => {
+        if (!(L.form[i] & FORM_ARCH) || !(L.form[i + stride] & FORM_ARCH)) return;
+        if (L.tiles[i - stride] === WALL && L.tiles[i + 2 * stride] === WALL) return;
+        for (const j of [i, i + stride]) {
+          L.form[j] &= ~(FORM_ARCH | FORM_ARCH_Z);
+          L.low[j] = 0;
+        }
+      };
+      for (let t = 1; t < CHUNK - 2; t++) {
+        trimVault(t * CHUNK + (qx ? CHUNK - 1 : 0), CHUNK);
+        trimVault((qz ? CHUNK - 1 : 0) * CHUNK + t, 1);
+      }
+    }
     // everything above was drawn on a floor at 0: lift it onto B1 / 2F
     const base = zone ? zone.level * LEVEL_H : L.baseY;
     L.baseY = base;
@@ -681,6 +697,22 @@ export class World {
     for (let i = 0; i < 256; i++) if (walkable(L.tiles[i])) top = Math.max(top, L.h[i] + (L.tiles[i] === RAMP ? L.rise[i] : 0));
     L.minCeil = top - base + 2.4;
     return L;
+  }
+
+  // Every lamp that can light this chunk's floor, whichever chunk holds it, chunk-local: two chunks then light their
+  // shared edge alike. `up` asks for the upper floor's lamps.
+  lampsNear(L, up = false) {
+    const out = new Map();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const M = dx || dz ? this.layout(L.cx + dx, L.cz + dz) : L;
+      if (M.baseY !== L.baseY) continue;
+      for (const l of up ? M.upLamps : M.glow || M.lamps) {
+        const f = l.full || l, x = f.x + dx * CHUNK, z = f.z + dz * CHUNK;   // full: a lamp clipped to its chunk, unclipped
+        if (x >= CHUNK + 8 || z >= CHUNK + 8 || x + f.w <= -8 || z + f.d <= -8) continue;   // 8 m: past the longest reach
+        out.set(`${x},${z},${f.w},${f.d},${l.k}`, { x, z, w: f.w, d: f.d, k: l.k });
+      }
+    }
+    return [...out.values()];
   }
 
   cellOf(tx, tz) {

@@ -3,10 +3,10 @@
 import * as THREE from 'three';
 import { lightAt, lampFloods, lampGlow } from './lighting.js';
 import {
-  FLOOR, WALL, SHALLOW, DEEP, RAMP, SPIRAL, BARS, COLS, VOID, SHALLOW_DEPTH, UP_H, SLAB, HEADROOM, RAIL_H,
-  DIRS, groundWater, DEEP_WATER, FORM_CYL, FORM_RIMWET, FORM_LOW, LOW_DROP, FORM_ARCH, FORM_ARCH_Z, FORM_CROWN, VAULT_R, VAULT_SPRING, VAULT_CROWN,
+  FLOOR, WALL, SHALLOW, DEEP, RAMP, SPIRAL, BARS, COLS, VOID, SHALLOW_DEPTH, DEEP_FLOOR, UP_H, SLAB, HEADROOM, RAIL_H,
+  DIRS, groundWater, visibleWater, overPit, ABYSS_WATER, DEEP_WATER, FORM_CYL, FORM_RIMWET, FORM_LOW, LOW_DROP, FORM_ARCH, FORM_ARCH_Z, FORM_CROWN, VAULT_R, VAULT_SPRING, VAULT_CROWN,
 } from './tiles.js';
-import { floorTop, SIGN, SLIDE_COLORS, TUBE_R, ATLAS_W, ATLAS_H, cellRect } from './levels.js';
+import { floorTop, SIGN, SLIDE_COLORS, TUBE_R, ATLAS_W, ATLAS_H, cellRect, WALL_R, cornerBit } from './levels.js';
 import { doorwayAxis, archSpring, archPoints, ARCH_R, cornerDir } from './shapes.js';
 
 const DARK = 0.24;          // light left at the mouth of a dark corridor
@@ -29,7 +29,7 @@ const WATER_SHALLOW = [0.5, 0.88, 0.93], WATER_DEEP = [0.05, 0.3, 0.56];   // te
 const WET_SHEEN = [0.9, 0.96, 1];
 const ABYSS_BLACK = [0, 0.004, 0.012];   // what the water of an abyss pool fades to
 const ABYSS_WATER_COL = [0.008, 0.02, 0.045];   // the water of an abyss pool: ink blue, nearly black
-const PIT_DEPTH = 8, PIT_LIT = 2.5, PIT_FADE = 1;   // an abyss pit: its floor is this far below the walkway; its walls stay lit down to the water line (PIT_LIT) and are black one PIT_FADE m under it
+const PIT_DEPTH = 8, PIT_LIT = -ABYSS_WATER, PIT_FADE = 1;   // an abyss pit: its floor is this far below the walkway; its walls stay lit down to the water line (PIT_LIT) and are black one PIT_FADE m under it
 const POOL_LAMP_MIN_TILES = 36;   // a deep pool at least 6 × 6 gets underwater lamps; small and shallow ones do not
 const FRAME_COL = [0.2, 0.22, 0.24], FRAME_W = 0.12;   // dark frame round skylights and windows
 const TILE_UV = 0.06;                     // a spot inside one tile of the tile texture: flat colour for props
@@ -236,8 +236,7 @@ export function buildChunkGeometry(world, L, opts) {
 }
 
 // the same build as a generator: it yields between its sections so a caller can spread one chunk over several frames
-const WALL_R = 0.45, ARC_N = 4;   // rounded wall corners on region floor: radius, segments in the quarter circle
-const cornerBit = (sx, sz) => 1 << ((sx > 0 ? 1 : 0) + (sz > 0 ? 2 : 0));
+const ARC_N = 4;   // segments in a rounded wall corner
 const BOARD_T = 0.3;   // a diving board's thickness: its fascia and the underside below it
 export const COL_R = 0.4;   // round columns are 0.8 m across (batch 6)
 
@@ -248,7 +247,7 @@ export function* buildChunkSteps(world, L, opts) {
   const WB = L.baseY || 0;   // B1 / 2F chunks stand on a floor lifted by this much
   const ceil = opts.ceil + WB;
   const rich = Boolean(opts.rich);
-  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
+  const st = new GeoBuf({ wet: true, rich }), lamps = new GeoBuf(), signs = new GeoBuf(), water = new GeoBuf({ alpha: true }), sun = new GeoBuf(), ab = new GeoBuf();
   const up = L.up;
   const lit = !!L.poolLit;   // a room lit only by its pool lamps: no ceiling lamps, a dark ceiling, bright white water
   const inside = (x, z) => x >= 0 && z >= 0 && x < 16 && z < 16;
@@ -280,6 +279,16 @@ export function* buildChunkSteps(world, L, opts) {
   const squareWall = (M, j) => M.tiles[j] === WALL && !(M.form[j] & FORM_CYL);
   const cylFloorInfo = (M, j) => {
     const lx = j % 16, lz = j >> 4, wx = M.ox + lx, wz = M.oz + lz;
+    // Prefer the pre-column wet/height recorded by regions.js so shoreline columns never pull water onto dry land
+    // and submerged columns never turn into cutouts regardless of neighbour count (0..4 wet sides).
+    if (M.kind === 'region') {
+      const wet = groundWater(M, j);
+      if (wet === wet) {
+        const base = M.h[j];
+        return { base, tile: base <= DEEP_FLOOR + 0.05 ? DEEP : SHALLOW, form: M.form[j], wet, exact: true };
+      }
+      return { base: M.h[j], tile: FLOOR, form: M.form[j], wet: NaN, exact: true };
+    }
     let base = Infinity, tile = -1, form = 0, wet = NaN;
     for (let d = 0; d < 4; d++) {
       const [N, k] = world.cellOf(wx + DIRS[d][0], wz + DIRS[d][1]);
@@ -289,41 +298,57 @@ export function* buildChunkSteps(world, L, opts) {
       const w = groundWater(N, k);
       if (w === w && wet !== wet) wet = w;
     }
-    return base === Infinity ? null : { base, tile, form, wet };
+    return base === Infinity ? null : { base, tile, form, wet, exact: false };
   };
 
   // ---------- guide sign + tinted door lamp (decided before lighting so the lamp lights the floor) ----------
   const extraLamps = [];
   const guideSigns = [];
   if (opts.guide) placeGuide(world, L, opts.guide, extraLamps, guideSigns);
-  const lit0 = L.glow || L.lamps;   // region floor lists every lamp near enough to light it, from neighbouring chunks too
+  const lit0 = world.lampsNear(L), upLit = world.lampsNear(L, true);   // the neighbours' lamps too, so chunk edges match
   const allLamps = extraLamps.length ? lit0.concat(extraLamps) : lit0;
   const floods = lampFloods(allLamps, (tx, tz) => { const [M, j] = cellAt(tx, tz); return M.tiles[j] !== WALL; });   // light stays in the connected space
+  // Only this chunk knows its door lamp, so its light fades out within 2 m of the chunk edge: no seam with the neighbour
+  const lampAt = (lx, lz) => {
+    const m = lightAt(allLamps, lx, lz, floods);
+    if (!extraLamps.length) return m;
+    const base = lightAt(lit0, lx, lz, floods);   // lit0 heads allLamps, so it shares the floods
+    return base + (m - base) * Math.max(0, Math.min(1, lx / 2, lz / 2, (16 - lx) / 2, (16 - lz) / 2));
+  };
 
   yield;
   // ---------- light ----------
   // Darkness is a smooth field: every tile has a level (1 lit, DARK in a dark corridor, darker the deeper in), and a
   // tent filter over ±2 m round each tile corner turns the steps between tiles into a gradient about 2 m wide
-  const dim = new Float32Array(256).fill(1);
-  let anyDark = false;
-  {
+  // how dark each tile of a chunk is, by its steps from a lit tile; a neighbour's tiles are measured the same way as our
+  // own, so the two chunks agree on their shared edge
+  const dimOf = (M) => {
+    const out = new Float32Array(256).fill(1);
+    if (!M.dark.some((v) => v)) return out;
     const steps = new Int16Array(256).fill(-1), queue = [];
-    for (let i = 0; i < 256; i++) { if (L.dark[i]) anyDark = true; else { steps[i] = 0; queue.push(i); } }
-    for (let h = 0; h < queue.length && anyDark; h++) {
+    for (let i = 0; i < 256; i++) if (!M.dark[i]) { steps[i] = 0; queue.push(i); }
+    for (let h = 0; h < queue.length; h++) {
       const i = queue[h], x = i & 15, z = i >> 4;
       for (const [dx, dz] of DIRS) {
         const nx = x + dx, nz = z + dz;
         if (nx < 0 || nz < 0 || nx > 15 || nz > 15) continue;
         const j = nz * 16 + nx;
-        if (steps[j] >= 0 || L.tiles[j] === WALL) continue;
+        if (steps[j] >= 0 || M.tiles[j] === WALL) continue;
         steps[j] = steps[i] + 1; queue.push(j);
       }
     }
-    if (anyDark) for (let i = 0; i < 256; i++) {
-      if (L.dark[i] === 2) dim[i] = CORR_DIM + (1 - CORR_DIM) * lampGlow(allLamps, (i & 15) + 0.5, (i >> 4) + 0.5);   // a corridor: bright by its lamps, dim between
-      else if (L.dark[i]) dim[i] = steps[i] < 0 ? DARK : Math.max(DARK_MIN, DARK - DARK_STEP * (steps[i] - 1));
-    }
-  }
+    for (let i = 0; i < 256; i++) if (M.dark[i]) out[i] = steps[i] < 0 ? DARK : Math.max(DARK_MIN, DARK - DARK_STEP * (steps[i] - 1));
+    return out;
+  };
+  const corridor = (x, z) => CORR_DIM + (1 - CORR_DIM) * lampGlow(lit0, x + 0.5, z + 0.5);   // bright by its lamps, dim between
+  const dims = new Map();
+  const dimAt = (x, z) => {
+    const [M, j] = cellAt(x, z);
+    if (M.dark[j] === 2) return corridor(x, z);
+    if (!dims.has(M)) dims.set(M, dimOf(M));
+    return dims.get(M)[j];
+  };
+  const anyDark = L.dark.some((v) => v);
   const TAP = [[-1.5, 0.25], [-0.5, 0.75], [0.5, 0.75], [1.5, 0.25]];
   const DG = new Float32Array(289).fill(-1), AG = new Float32Array(289).fill(-1);
   const darkCorner = (cx, cz) => {
@@ -332,7 +357,7 @@ export function* buildChunkSteps(world, L, opts) {
       const a = cx + Math.floor(ox2), b = cz + Math.floor(oz2);   // the tile whose centre is that far from the corner
       const [M, j] = cellAt(a, b);
       if (M.tiles[j] === WALL) continue;
-      sum += (inside(a, b) ? dim[b * 16 + a] : M.dark[j] === 2 ? CORR_DIM : M.dark[j] ? DARK : 1) * wx * wz; wsum += wx * wz;
+      sum += dimAt(a, b) * wx * wz; wsum += wx * wz;
     }
     return wsum > 0 ? sum / wsum : 1;
   };
@@ -369,19 +394,19 @@ export function* buildChunkSteps(world, L, opts) {
   const hasSun = L.suns.length > 0;
   const corner = (x, z) => { const lx = x - ox, lz = z - oz; return lx >= 0 && lz >= 0 && lx <= 16 && lz <= 16 && lx === (lx | 0) && lz === (lz | 0) ? lz * 17 + lx : -1; };
   const groundLight = (k) => {
-    if (LG[k] < 0) { const x = k % 17, z = (k / 17) | 0; LG[k] = lightAt(allLamps, x, z, floods) * darkF(x, z); SG[k] = hasSun ? sunAt(ox + x, oz + z) : 0; }
+    if (LG[k] < 0) { const x = k % 17, z = (k / 17) | 0; LG[k] = lampAt(x, z) * darkF(x, z); SG[k] = hasSun ? sunAt(ox + x, oz + z) : 0; }
     return LG[k];
   };
-  const upLight = (k) => { if (UG[k] < 0) UG[k] = lightAt(L.upLamps, k % 17, (k / 17) | 0); return UG[k]; };
+  const upLight = (k) => { if (UG[k] < 0) UG[k] = lightAt(upLit, k % 17, (k / 17) | 0); return UG[k]; };
   const shade = (c, x, z) => {
     const k = corner(x, z);
     let m, s;
-    if (k >= 0) { m = groundLight(k); s = SG[k]; } else { m = lightAt(allLamps, x - ox, z - oz, floods) * darkF(x - ox, z - oz); s = hasSun ? sunAt(x, z) : 0; }
+    if (k >= 0) { m = groundLight(k); s = SG[k]; } else { m = lampAt(x - ox, z - oz) * darkF(x - ox, z - oz); s = hasSun ? sunAt(x, z) : 0; }
     m *= aoF(x - ox, z - oz) * (L.cold ? B1_DIM : 1);
     const q = Math.min(1, m), cv = L.cold ? COLD_B1 : COLD;   // the less light, the colder
     return [c[0] * m * (cv[0] + (1 - cv[0]) * q) + SUN_COL[0] * s, c[1] * m * (cv[1] + (1 - cv[1]) * q) + SUN_COL[1] * s, c[2] * m * (cv[2] + (1 - cv[2]) * q) + SUN_COL[2] * s];
   };
-  const shadeUp = (c, x, z) => { const k = corner(x, z); return mul(c, k >= 0 ? upLight(k) : lightAt(L.upLamps, x - ox, z - oz)); };
+  const shadeUp = (c, x, z) => { const k = corner(x, z); return mul(c, k >= 0 ? upLight(k) : lightAt(upLit, x - ox, z - oz)); };
   const wallShade = (c, x, z) => mul(c, darkF(x - ox, z - oz) * (L.cold ? B1_DIM : 1));
 
   yield;
@@ -538,7 +563,7 @@ export function* buildChunkSteps(world, L, opts) {
   const wkeys = new Int16Array(256).fill(-1);
   const levels = [];
   for (let i = 0; i < 256; i++) {
-    const lv = groundWater(L, i);
+    const lv = visibleWater(L, i);
     if (lv !== lv) continue;
     let k = levels.indexOf(lv);
     if (k < 0) { k = levels.length; levels.push(lv); }
@@ -612,8 +637,17 @@ export function* buildChunkSteps(world, L, opts) {
   // light at a wall face's ends is read half a metre out on the open side, so the wall fades with the floor
   const ADJ = DIRS.map(([ddx, ddz]) => (px, pz) => darkF(px - ox + ddx * 0.45, pz - oz + ddz * 0.45));
   const hang = new Uint8Array(256);   // tiles held up over an abyss (a diving board): their underside is drawn below
-  // rounded wall corners on region floor: an outside corner of a wall whose two open sides and the tile across the corner
-  // are dry floor at one height is cut back to a quarter circle (collision keeps the whole tile)
+  // Rounded wall corners on region floor: an outside corner of a wall whose two open sides and diagonal corner
+  // are dry floor at one height is cut back to a quarter circle (collision keeps the whole tile).
+  // Never cut back a wall corner that serves as a doorway jamb (keeps arch faces flush and jambs solid).
+  const isDoorCell = (lx, lz) => {
+    const [M, j] = cellAt(lx, lz);
+    const localX = inside(lx, lz) ? lx : (ox + lx - M.ox);
+    const localZ = inside(lx, lz) ? lz : (oz + lz - M.oz);
+    if (localX < 1 || localZ < 1 || localX > 14 || localZ > 14 || M.low[j] || M.up) return false;
+    const cellM = (tx, tz) => world.cellOf(M.ox + tx, M.oz + tz);
+    return doorwayAxis(M, cellM, localX, localZ) >= 0;
+  };
   const roundC = new Uint8Array(256);
   if (L.kind === 'region' && !up) for (let i = 0; i < 256; i++) {
     if (L.tiles[i] !== WALL || (L.form[i] & FORM_CYL)) continue;
@@ -624,6 +658,7 @@ export function* buildChunkSteps(world, L, opts) {
       if (Math.abs(A.h[a] - B.h[b]) > 1e-3 || Math.abs(A.h[a] - C.h[c]) > 1e-3) continue;
       const ca = ceilOf(A, a, ceil), cb = ceilOf(B, b, ceil), cc = ceilOf(C, c, ceil);
       if (Math.abs(ca - cb) > 0.01 || Math.abs(ca - cc) > 0.01) continue;
+      if (isDoorCell(x + sx, z) || isDoorCell(x, z + sz)) continue;
       roundC[i] |= cornerBit(sx, sz);
     }
   }
@@ -637,21 +672,64 @@ export function* buildChunkSteps(world, L, opts) {
       let nt = M.tiles[j];
       const ntIsCyl = nt === WALL && (M.form[j] & FORM_CYL) !== 0;
       if (nt === WALL && !ntIsCyl) continue;
-      if (t === WALL && (L.form[i] & FORM_CYL)) continue;   // a column: drawn whole below
+      if (t === WALL && (L.form[i] & FORM_CYL)) {
+        // A dry column resting on a raised shore edge still needs pool rim faces toward lower water neighbours.
+        const info = cylFloorInfo(L, i);
+        if (!info || info.wet === info.wet || nt === VOID) continue;
+        const ex0 = ox + x + (dx > 0 ? 1 : 0), ez0 = oz + z + (dz > 0 ? 1 : 0);
+        const ex1 = dx ? ex0 : ex0 + 1, ez1 = dx ? ez0 + 1 : ez0;
+        const b0 = floorTop(M, j, ex0 + dx * 0.01, ez0 + dz * 0.01);
+        const b1 = floorTop(M, j, ex1 + dx * 0.01, ez1 + dz * 0.01);
+        if (b0 === null || !(b0 < info.base - 0.001 || b1 < info.base - 0.001)) continue;
+        const pool = nt === SHALLOW || nt === DEEP;
+        const wl = groundWater(M, j);
+        st.lvl = wl;
+        const lo = [Math.min(info.base, b0), Math.min(info.base, b1)], hi = [info.base, info.base];
+        if (rich && pool && wl === wl) {
+          const mid0 = Math.min(hi[0], Math.max(lo[0], wl)), mid1 = Math.min(hi[1], Math.max(lo[1], wl));
+          if (mid0 > lo[0] + 0.001 || mid1 > lo[1] + 0.001) {
+            st.tag = SURF_POOL;
+            if (dx) st.wallX(ex0, ez0, ez1, lo, [mid0, mid1], dx, poolC, poolC, ADJ[d], poolGlow);
+            else st.wallZ(ez0, ex0, ex1, lo, [mid0, mid1], dz, poolC, poolC, ADJ[d], poolGlow);
+          }
+          if (hi[0] > mid0 + 0.001 || hi[1] > mid1 + 0.001) {
+            st.tag = SURF_WALL;
+            if (dx) st.wallX(ex0, ez0, ez1, [mid0, mid1], hi, dx, wallLow, wallC, ADJ[d], poolGlow);
+            else st.wallZ(ez0, ex0, ex1, [mid0, mid1], hi, dz, wallLow, wallC, ADJ[d], poolGlow);
+          }
+        } else {
+          st.tag = pool ? SURF_POOL : SURF_WALL;
+          const cb = pool ? poolC : wallLow, ct = pool ? poolC : wallC;
+          if (dx) st.wallX(ex0, ez0, ez1, lo, hi, dx, cb, ct, ADJ[d], wl === wl || lit ? poolGlow : null);
+          else st.wallZ(ez0, ex0, ex1, lo, hi, dz, cb, ct, ADJ[d], wl === wl || lit ? poolGlow : null);
+        }
+        st.lvl = NaN;
+        continue;
+      }   // a column: drawn whole below
       if (ntIsCyl && t !== WALL) continue;   // only a square wall draws the face closing its side against a column
       // shared edge end points (world) and points nudged into each side
       const ex0 = ox + x + (dx > 0 ? 1 : 0), ez0 = oz + z + (dz > 0 ? 1 : 0);
       const ex1 = dx ? ex0 : ex0 + 1, ez1 = dx ? ez0 + 1 : ez0;
-      if (nt === VOID) {   // the edge of an abyss: a curtain dropping into the dark off the walkway, a thin fascia under a board
+      // The pit continues under the diving boards. Close its rim at walkway height,
+      // independently of the board fascia above, including across chunk boundaries.
+      const pitRim = overPit(M, j) && !overPit(L, i);
+      if (pitRim) {
+        const c = shade(poolC, (ex0 + ex1) / 2, (ez0 + ez1) / 2);
+        const wl = WB - PIT_LIT, mid = wl - PIT_FADE;
+        const glow = visibleWater(M, j) === wl ? poolGlow : null;
+        const band = (lo, hi, cb, ct, light) => {
+          if (dx) ab.wallX(ex0, ez0, ez1, lo, hi, dx, cb, ct, ADJ[d], light);
+          else ab.wallZ(ez0, ex0, ex1, lo, hi, dz, cb, ct, ADJ[d], light);
+        };
+        band(wl, WB, c, c, glow);
+        band(mid, wl, BLACK, c, glow);
+        band(WB - PIT_DEPTH, mid, BLACK, BLACK);
+      }
+      if (nt === VOID && !pitRim) {
         if (t === WALL) continue;
         const a0 = floorTop(L, i, ex0 - dx * 0.01, ez0 - dz * 0.01), a1 = floorTop(L, i, ex1 - dx * 0.01, ez1 - dz * 0.01);
-        if (a0 === null) continue;
-        const mx = (ex0 + ex1) / 2, mz = (ez0 + ez1) / 2, c = shade(poolC, mx, mz);
-        if (Math.max(a0, a1) - WB < 0.05) {
-          const wl = [a0 - PIT_LIT, a1 - PIT_LIT], mid = [a0 - PIT_LIT - PIT_FADE, a1 - PIT_LIT - PIT_FADE], bot = WB - PIT_DEPTH, glow = M.wet[j] === 1 ? poolGlow : null;
-          if (dx) { ab.wallX(ex0, ez0, ez1, wl, [a0, a1], dx, c, c, ADJ[d], glow); ab.wallX(ex0, ez0, ez1, mid, wl, dx, BLACK, c, ADJ[d], glow); ab.wallX(ex0, ez0, ez1, bot, mid, dx, BLACK, BLACK); }
-          else { ab.wallZ(ez0, ex0, ex1, wl, [a0, a1], dz, c, c, ADJ[d], glow); ab.wallZ(ez0, ex0, ex1, mid, wl, dz, BLACK, c, ADJ[d], glow); ab.wallZ(ez0, ex0, ex1, bot, mid, dz, BLACK, BLACK); }
-        } else {
+        if (a0 !== null && Math.max(a0, a1) - WB >= 0.05) {
+          const c = shade(poolC, (ex0 + ex1) / 2, (ez0 + ez1) / 2);
           st.tag = SURF_WALL;
           if (dx) st.wallX(ex0, ez0, ez1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dx, mul(c, 0.7), c);
           else st.wallZ(ez0, ex0, ex1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dz, mul(c, 0.7), c);
@@ -660,7 +738,10 @@ export function* buildChunkSteps(world, L, opts) {
         continue;
       }
       let b0, b1, cylWet = NaN;
-      if (ntIsCyl) {
+      if (pitRim) {
+        // Solid stairs and platforms on shore meet the pit wall at walkway height.
+        b0 = b1 = WB;
+      } else if (ntIsCyl) {
         const info = cylFloorInfo(M, j);
         if (!info) continue;
         b0 = b1 = info.base;
@@ -676,7 +757,7 @@ export function* buildChunkSteps(world, L, opts) {
         lo = [b0, b1];
         const top = up && up.tiles[i] !== VOID ? wallSplit(i, M, j) : L.ceilT ? ceilOf(M, j, ceil) : ceil;   // region floor: up to the ceiling of the floor in front
         hi = [top, top];
-        cb = b0 < -0.05 ? poolC : wallLow; ct = wallC;
+        cb = (rich && !(nt === SHALLOW || nt === DEEP)) ? wallLow : (b0 < -0.05 ? poolC : wallLow); ct = wallC;
         isPoolFace = b0 < -0.05 && (nt === SHALLOW || nt === DEEP);
       } else {
         const a0 = floorTop(L, i, ex0 - dx * 0.01, ez0 - dz * 0.01), a1 = floorTop(L, i, ex1 - dx * 0.01, ez1 - dz * 0.01);
@@ -760,7 +841,13 @@ export function* buildChunkSteps(world, L, opts) {
         st.facing([P[0], y0, P[1], Q[0], y0, Q[1], Q[0], top, Q[1], P[0], top, P[1]], [hx, 0, hz], [uP, y0, uQ, y0, uQ, top, uP, top],
           col(wallLow, P), col(wallLow, Q), col(wallC, Q), col(wallC, P));
         st.tag = SURF_FLOOR;
-        st.face([Kx, y0, Kz, P[0], y0, P[1], Q[0], y0, Q[1], Kx, y0, Kz], [0, 1, 0], [Kx, Kz], shade(floorC, Kx, Kz));
+        if (rich) {
+          st.facing([Kx, y0, Kz, P[0], y0, P[1], Q[0], y0, Q[1], Kx, y0, Kz], [0, 1, 0],
+            [Kx, Kz, P[0], P[1], Q[0], Q[1], Kx, Kz],
+            shade(floorC, Kx, Kz), shade(floorC, P[0], P[1]), shade(floorC, Q[0], Q[1]), shade(floorC, Kx, Kz));
+        } else {
+          st.face([Kx, y0, Kz, P[0], y0, P[1], Q[0], y0, Q[1], Kx, y0, Kz], [0, 1, 0], [Kx, Kz], shade(floorC, Kx, Kz));
+        }
       }
     }
   }
@@ -795,18 +882,11 @@ export function* buildChunkSteps(world, L, opts) {
   for (let i = 0; i < 256; i++) {
     if (L.tiles[i] !== WALL || !(L.form[i] & FORM_CYL)) continue;
     const x = i % 16, z = (i / 16) | 0;
-    let base = Infinity, wet = NaN;
-    for (let d = 0; d < 4; d++) {
-      const [M, j] = cellAt(x + DIRS[d][0], z + DIRS[d][1]);
-      const f = M.tiles[j] === WALL ? null : floorTop(M, j, ox + x + 0.5, oz + z + 0.5);
-      if (f !== null && f < base) base = f;
-      const w = groundWater(M, j);
-      if (w === w && wet !== wet) wet = w;
-    }
-    if (base === Infinity) continue;
+    const info = cylFloorInfo(L, i);
+    if (!info) continue;
     st.tag = SURF_WALL;
-    st.lvl = wet;
-    shaft(st, ox + x + 0.5, oz + z + 0.5, COL_R, base, ceilOf(L, i, ceil), wallLow, wallC, (px, pz) => darkF(px - ox, pz - oz));
+    st.lvl = info.wet;
+    shaft(st, ox + x + 0.5, oz + z + 0.5, COL_R, info.base, ceilOf(L, i, ceil), wallLow, wallC, (px, pz) => darkF(px - ox, pz - oz));
     st.lvl = NaN;
   }
 
@@ -814,7 +894,7 @@ export function* buildChunkSteps(world, L, opts) {
   // the bottom of an abyss: black, whatever the fog
   {
     const pk = new Int16Array(256).fill(-1);
-    for (let i = 0; i < 256; i++) if (L.tiles[i] === VOID) pk[i] = 0;
+    for (let i = 0; i < 256; i++) if (overPit(L, i)) pk[i] = 0;
     greedyRects(pk, (x, z, w, d) => ab.flat(ox + x, oz + z, ox + x + w, oz + z + d, WB - PIT_DEPTH, BLACK));
   }
 
@@ -850,7 +930,7 @@ export function* buildChunkSteps(world, L, opts) {
     const y = ceilOf(L, i, ceil);
     for (let d = 0; d < 4; d++) {
       const [dx, dz] = DIRS[d], [M, j] = cellAt(x + dx, z + dz);
-      if (!M.ceilT || squareWall(M, j)) continue;
+      if (!M.ceilT) continue;
       const yn = ceilOf(M, j, ceil);
       if (yn <= y + 0.01) continue;
       const ex = ox + x + (dx > 0 ? 1 : 0), ez = oz + z + (dz > 0 ? 1 : 0), c = mul(stepBandC, darkF(ex - ox, ez - oz));
@@ -872,7 +952,7 @@ export function* buildChunkSteps(world, L, opts) {
     if (world.joinsRegion(L.cx, L.cz, L.cx + ddx, L.cz + ddz)) continue;
     const top = bandTop(ddx, ddz);
     for (let t = 0; t < 16; t++) {
-      const x = ddx ? (ddx > 0 ? 15 : 0) : t, z = ddz ? (ddz > 0 ? 15 : 0) : t, i = z * 16 + x, y0 = squareWall(L, i) ? ceil : ceilOf(L, i, ceil);
+      const x = ddx ? (ddx > 0 ? 15 : 0) : t, z = ddz ? (ddz > 0 ? 15 : 0) : t, i = z * 16 + x, y0 = ceilOf(L, i, ceil);
       if (ddx) st.wallX(ox + x + (ddx > 0 ? 1 : 0), oz + z, oz + z + 1, y0, top, ddx, outBandC, outBandC);
       else st.wallZ(oz + z + (ddz > 0 ? 1 : 0), ox + x, ox + x + 1, y0, top, ddz, outBandC, outBandC);
     }
@@ -966,7 +1046,10 @@ export function* buildChunkSteps(world, L, opts) {
       // the wall over the opening, on each end of a run of doorways (between two of them it would be inside the stone)
       for (const sgn of [-1, 1]) {
         const nx = x + (axis === 0 ? sgn : 0), nz = z + (axis === 1 ? sgn : 0);
-        if (doorwayAxis(L, cellAt, nx, nz) === axis && !L.low[nz * 16 + nx]) continue;
+        const ni = nz * 16 + nx;
+        const sameArch = doorwayAxis(L, cellAt, nx, nz) === axis && !L.low[ni]
+          && Math.abs(L.h[ni] - f) < 1e-3 && Math.abs(ceilOf(L, ni, ceil) - top) < 0.01;
+        if (sameArch) continue;
         for (let k = 0; k < pts.length - 1; k++) {
           const a = pts[k], b = pts[k + 1], lo = [sy + a[1], sy + b[1]], hi = [top, top];
           if (axis === 1) st.wallZ(sgn < 0 ? oz + z : oz + z + 1, cx + a[0], cx + b[0], lo, hi, sgn, wallC, wallC, lightAt2);
@@ -1043,12 +1126,28 @@ export function* buildChunkSteps(world, L, opts) {
   yield;
   // ---------- rails, bars, pillars ----------
   st.tag = SURF_METAL;
+  // Deduplicate posts across corners and close every free rail end with a supporting end post.
+  const postKey = (px, py, pz) => `${Math.round(px * 100)},${Math.round(py * 100)},${Math.round(pz * 100)}`;
+  const railPosts = new Set();
+  const addRailPost = (px, py, pz, rh, color) => {
+    const pk = postKey(px, py, pz);
+    if (railPosts.has(pk)) return;
+    railPosts.add(pk);
+    st.beam([px, py, pz], [px, py + rh, pz], 0.05, color);
+  };
+  const railStarts = new Set();
+  for (const rl of L.rails) railStarts.add(postKey(rl.x0, rl.y0, rl.z0));
+  for (const [nx, nz] of [[16, 8], [-1, 8], [8, 16], [8, -1], [16, 16], [-1, 16], [16, -1], [-1, -1]]) {
+    const [M] = cellAt(nx, nz);
+    if (M && M !== L && M.rails) for (const rl of M.rails) railStarts.add(postKey(rl.x0, rl.y0, rl.z0));
+  }
   for (const rl of L.rails) {
     const rust = mix(railC, COL.rust, hash01(rl.x0, rl.z0, 3) * T * 0.6);
-    // one post per segment (the neighbouring segment brings the other), a top rail, thin balusters
     const RH = rl.h ?? RAIL_H;   // a half-sunk fence in a deep pool is taller than a rail
+    addRailPost(rl.x0, rl.y0, rl.z0, RH, rust);
+    // Add an end post whenever the rail segment ends without another segment starting at that vertex.
+    if (!railStarts.has(postKey(rl.x1, rl.y1, rl.z1))) addRailPost(rl.x1, rl.y1, rl.z1, RH, rust);
     const top0 = [rl.x0, rl.y0 + RH, rl.z0], top1 = [rl.x1, rl.y1 + RH, rl.z1];
-    st.beam([rl.x0, rl.y0, rl.z0], top0, 0.05, rust);
     st.beam(top0, top1, 0.05, rust);
     const nx = rl.z1 - rl.z0, nz = rl.x0 - rl.x1;   // normal of the rail's plane
     for (const f of [0.25, 0.5, 0.75]) {
@@ -1162,26 +1261,28 @@ export function* buildChunkSteps(world, L, opts) {
     buildBeam(sun, b, b.sky ? ceilAt(b.wx, b.wz) : ceil, (x, z) => world.floorAt(x, z) ?? 0);
   }
   yield;
-  const signQuad = (s, cell, mirror = false) => {
+  const signQuad = (buf, s, cell, mirror = false, off = 0.015) => {
     const [u0, v0, u1, v1] = cellUV(cell);
     const R = [s.nz, 0, -s.nx], hw = s.w / 2, hh = s.h / 2;
-    const c = [s.x + s.nx * 0.015, s.y, s.z + s.nz * 0.015];
+    const c = [s.x + s.nx * off, s.y, s.z + s.nz * off];
     const m = lightAt(allLamps, s.x - ox, s.z - oz, floods) * darkF(s.x - ox + s.nx * 0.5, s.z - oz + s.nz * 0.5) * 0.9 + 0.1;
     const col = [m, m, m];
     const p = [c[0] - R[0] * hw, c[1] - hh, c[2] - R[2] * hw, c[0] + R[0] * hw, c[1] - hh, c[2] + R[2] * hw,
       c[0] + R[0] * hw, c[1] + hh, c[2] + R[2] * hw, c[0] - R[0] * hw, c[1] + hh, c[2] - R[2] * hw];
     const uv = mirror ? [u1, v0, u0, v0, u0, v1, u1, v1] : [u0, v0, u1, v0, u1, v1, u0, v1];
-    lamps.quad(p, uv, col);
+    buf.quad(p, uv, col);
   };
   for (const s of L.signs) {
+    if (s.hide) continue;
     if (T < s.minT) continue;
     const odd = s.weird >= 0 && T > 0.45 && hash01(s.x, s.z, 7) < (T - 0.35) * 1.4;
-    signQuad(s, odd ? s.weird : s.cell);
+    // Keep random signs and graffiti flush with the wall (2 mm + polygonOffset) in their own fog-matched mesh.
+    signQuad(signs, s, odd ? s.weird : s.cell, false, 0.002);
   }
-  for (const g of guideSigns) signQuad(g, g.cell, g.mirror);
+  for (const g of guideSigns) signQuad(lamps, g, g.cell, g.mirror, 0.015);
 
   return {
-    static: st.geometry(), lamps: lamps.geometry(), water: water.geometry(), sun: sun.geometry(), abyss: ab.geometry(),
+    static: st.geometry(), lamps: lamps.geometry(), signs: signs.geometry(), water: water.geometry(), sun: sun.geometry(), abyss: ab.geometry(),
     floaters: L.floaters, guide: guideSigns.length > 0, poolLamps,
   };
 }
@@ -1249,16 +1350,29 @@ function buildSpiral(st, s, ceil, floorC, wallC, railC, shade) {
 const TUBE_SEGS = 14;
 function buildTube(st, s, T) {
   const base = mix(SLIDE_COLORS[s.color], COL.brown, Math.min(0.85, T * 0.8));
-  const pts = s.pts, segs = TUBE_SEGS, U = [0.06, 0.06];
+  // Drop near-duplicate consecutive samples so tangents never collapse to zero length.
+  const pts = [];
+  for (const p of s.pts) {
+    if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1], p[2] - pts[pts.length - 1][2]) > 1e-3) pts.push(p);
+  }
+  if (pts.length < 2) return;
+  const segs = TUBE_SEGS, U = [0.06, 0.06];
   const rings = [];
-  let along = 0;
+  let along = 0, prevSx = 1, prevSz = 0;
   for (let k = 0; k < pts.length; k++) {
     if (k) along += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2]);
     const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
     let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
     const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
-    // side vector (horizontal, perpendicular) and up vector
-    let sx = -tz, sz = tx; const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
+    // side vector (horizontal, perpendicular), falling back to previous side when nearly vertical to prevent pinching
+    let sx = -tz, sz = tx;
+    const sl = Math.hypot(sx, sz);
+    if (sl > 1e-3) {
+      sx /= sl; sz /= sl;
+      prevSx = sx; prevSz = sz;
+    } else {
+      sx = prevSx; sz = prevSz;
+    }
     const ux = ty * sz, uy = tz * sx - tx * sz, uz = -ty * sx;   // t × side
     const band = Math.floor(along / 0.7) % 2 ? 0.86 : 1;
     const ring = [];
