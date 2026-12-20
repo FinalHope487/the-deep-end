@@ -384,6 +384,12 @@ export function makeSignAtlas() {
     }
     glyphPlate(57, '#24705a', '#f2f2ee', 3, 22);
     plate(58, '#e9eef0', '#2b3a44', [['第 -1 層', 22, -6], ['FLOOR -1', 10, 16]]);
+    const BLUE = ['#f4f6f7', '#1f5fa8'], GREY = ['#e9eef0', '#2b3a44'], RED = ['#f4f6f7', '#c42b25'];
+    [['水深 0.2M', 'DEPTH', BLUE], ['水深 0.7M', 'DEPTH', BLUE], ['水深 1.1M', 'DEPTH', BLUE], ['水深 1.35M', 'DEPTH', BLUE],
+      ['淋浴間 02', 'SHOWER 02', GREY], ['淋浴間 07', 'SHOWER 07', GREY], ['置物櫃 001-060', 'LOCKERS', GREY], ['置物櫃 113-180', 'LOCKERS', GREY],
+      ['更衣室', 'CHANGING ROOM', GREY], ['失物招領', 'LOST AND FOUND', GREY], ['本池換水中', 'REFILLING', RED], ['請先沖腳', 'RINSE YOUR FEET', BLUE],
+      ['救生員休息中', 'NO LIFEGUARD', RED], ['閉館 21:00', 'CLOSING TIME', GREY], ['第 4 泳道', 'LANE 4', BLUE], ['請清點同行人數', 'COUNT YOUR PARTY', RED],
+    ].forEach(([text, sub, [bg, fg]], k) => plate(60 + k, bg, fg, [[text, text.length > 5 ? 15 : 20, -5], [sub, 9, 17]]));
     plate(59, '#e9eef0', '#2b3a44', [['B∞', 28, -6], ['地下無限樓', 10, 16]], { fade: 0.9 });
     g.fillStyle = '#ffffff'; g.fillRect(504, 504, 8, 8);
   });

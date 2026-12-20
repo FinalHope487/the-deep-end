@@ -22,10 +22,13 @@ export const SIGN = {
   // strange symbols (none points anywhere)
   T_HOLES: 48, T_EYES: 49, T_HANDS: 50, T_SEEDS: 51,
   D_HUGE: 52, D_NEG: 53, D_REPEAT: 54, X_GLYPH: 55, X_CAUTION: 56, X_GUIDE: 57, F_NEG: 58, F_INF: 59,
+  // more everyday plates with numbers, so one plate does not cover every wall
+  DEPTH_02: 60, DEPTH_07: 61, DEPTH_11: 62, DEPTH_135: 63, SHOWER_02: 64, SHOWER_07: 65, LOCKER_A: 66, LOCKER_B: 67,
+  CHANGING: 68, LOST: 69, REFILL: 70, RINSE: 71, GUARD_REST: 72, CLOSING: 73, LANE: 74, COUNT: 75,
 };
 // The sign atlas is 512 × 1024: text plates are 128 × 64 (cells 0-15 on top, 24-39 below the first pictures), pictures
 // 128 × 128 (cells 16-23 in the middle, 40-47 at the bottom). cellRect gives a cell's pixel rectangle [x, y, w, h].
-export const ATLAS_W = 512, ATLAS_H = 1792;
+export const ATLAS_W = 512, ATLAS_H = 2048;
 export function cellRect(cell) {
   if (cell < 16) return [(cell % 4) * 128, (cell >> 2) * 64, 128, 64];
   if (cell < 24) return [((cell - 16) % 4) * 128, 256 + ((cell - 16) >> 2) * 128, 128, 128];
@@ -255,6 +258,24 @@ export function signOn(g, wx, wz, dx, dz, cell, o = {}) {
 
 const CHALK = [[SIGN.G_SMILE, 0], [SIGN.G_DUCK, 0], [SIGN.CHALK_TEXT, 0.3], [SIGN.G_HANDS, 0.35], [SIGN.G_PRINT, 0.5]];
 const PLAIN = [[SIGN.WET, -1], [SIGN.NORUN, SIGN.W_NOLOOK], [SIGN.P_NORUN, SIGN.P_NOTURN], [SIGN.SHOWER, -1], [SIGN.LOCKER, -1]];
+// Plates that may stand in for a drawn one. Picked by position, not by a random draw, so neighbouring rooms differ and
+// nothing else in the chunk moves.
+const VARIANTS = {
+  [SIGN.DEPTH]: [SIGN.DEPTH, SIGN.DEPTH_02, SIGN.DEPTH_07, SIGN.DEPTH_11, SIGN.DEPTH_135, SIGN.LANE, SIGN.CLOSING, SIGN.COUNT],
+  [SIGN.WET]: [SIGN.WET, SIGN.REFILL, SIGN.GUARD_REST, SIGN.RINSE],
+  [SIGN.SHOWER]: [SIGN.SHOWER, SIGN.SHOWER_02, SIGN.SHOWER_07, SIGN.RINSE, SIGN.CHANGING],
+  [SIGN.LOCKER]: [SIGN.LOCKER, SIGN.LOCKER_A, SIGN.LOCKER_B, SIGN.CHANGING, SIGN.LOST],
+};
+const varied = (g, x, z, cell) => {
+  const list = VARIANTS[cell];
+  if (!list) return cell;
+  const k = Math.floor((g.ox ?? 0) / 16) * 3 + Math.floor((g.oz ?? 0) / 16) * 5 + x + z;
+  return list[((k % list.length) + list.length) % list.length];
+};
+// The room's draw for signGate: still random, but stratified over the chunk lattice, so the rooms with a sign to see from
+// the start are spread evenly instead of bunching.
+export const signRoll = (seed, cx, cz) => (((((cx * 3 + cz * 5 + seed) % 8) + 8) % 8) + hash2(seed, cx, cz, 6012) / 4294967296) / 8;
+
 // ordinary rooms also draw from these: [cell, the tension from which it can show]
 const CHALK_MORE = [[SIGN.G_KIDHANDS, 0.1], [SIGN.CHALK_COUNT, 0.25], [SIGN.CHALK_REPEAT, 0.4], [SIGN.G_POOLSCRAWL, 0.45], [SIGN.G_FIGURE, 0.5], [SIGN.CHALK_CROSS, 0.55], [SIGN.CHALK_UNDER, 0.6], [SIGN.G_CROWD, 0.7]];
 const ODD = [[SIGN.F_B7, 0.2], [SIGN.F_13, 0.3], [SIGN.R_CLOSED, 0.25], [SIGN.R_EMPTY, 0.35], [SIGN.R_ANSWER, 0.45], [SIGN.R_NAME, 0.5], [SIGN.F_FRAC, 0.5], [SIGN.R_GUARD, 0.6],
@@ -389,6 +410,23 @@ export function eerieSigns(g, r, minT) {
 export const SIGN_SHARE0 = 0.35;
 export const signGate = (roll) => Math.max(0, (roll - SIGN_SHARE0) / (1 - SIGN_SHARE0));
 
+// Re-time a room's signs to `gate` without touching which picture was drawn or where it hangs. A picture that belongs to a
+// tense run still waits for its own tension.
+export function respaceSigns(g, gate) {
+  const own = new Map([...CHALK, ...CHALK_MORE, ...ODD]);
+  for (const s of g.signs) {
+    const from = own.get(s.cell) ?? 0;
+    // a room whose turn is the start of the run, holding a picture that must wait: an everyday one hangs there until the
+    // run turns tense, then the drawn one takes its place (the same swap as the other odd signs)
+    if (gate === 0 && from > 0) {
+      s.weird = s.cell;
+      const x = Math.floor(s.x), z = Math.floor(s.z);
+      s.cell = isGraphic(s.cell) ? ((x + z) & 1 ? SIGN.G_SMILE : SIGN.G_DUCK) : varied(g, x, z, (x + z) & 1 ? SIGN.SHOWER : SIGN.LOCKER);
+    }
+    s.minT = Math.max(gate, own.get(s.cell) ?? 0);
+  }
+}
+
 // pick up to `count` wall faces (≥ 5 m apart) and put a sign there that fits what is around it
 function placeSigns(g, r, count, opts = {}) {
   const n = g.n, faces = [];
@@ -436,11 +474,11 @@ function placeSigns(g, r, count, opts = {}) {
     } else if (deep) {
       if (r() < 0.5) put(SIGN.DEEP, { weird: SIGN.W_DEPTH });
       else put(SIGN.P_NODIVE, { weird: SIGN.P_NOTURN });
-    } else if (shallow) put(SIGN.DEPTH, { weird: SIGN.W_DEPTH });
+    } else if (shallow) put(varied(g, x, z, SIGN.DEPTH), { weird: SIGN.W_DEPTH });
     else if (stairs && g.up) put(SIGN.UP2F, { weird: SIGN.W_3F });
     else {
       const [cell, weird] = PLAIN[(r() * PLAIN.length) | 0];
-      put(cell, { weird });
+      put(varied(g, x, z, cell), { weird });
     }
     chosen.push([x, z]);
   }
