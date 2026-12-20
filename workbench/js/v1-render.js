@@ -37,6 +37,7 @@ import { buildDefaultSnapshotPayload, resolveStartupSnapshot } from '/v1js/defau
 
 const DEFAULT_SEED = 28;
 const STREAM_RADIUS = 4;
+const FOG_GREY = 0.22, FOG_DARK = 0;   // fog colour for lit halls / dark zones; it only darkens, and the finish pass lifts it on screen
 const BUILD_BUDGET_MS = 3;
 const POINT_POOL = 4;
 const EXIT_RADIUS = 1.4;
@@ -870,7 +871,7 @@ export async function bootV1Render(q, wb, fail) {
     camera.rotation.order = 'YXZ';
 
     // Atmospheric fog using workbench kit/fog.js (integrated into both tiles and planar water).
-    const fog = createRoomFog({ color: [0, 0, 0], near: 12, far: 54, strength: 1, mode: 'radial' });
+    const fog = createRoomFog({ color: [FOG_GREY, FOG_GREY, FOG_GREY], near: 12, far: 54, strength: 1, mode: 'radial', darkenOnly: true });
     scene.background = new THREE.Color(0x000000);
 
     // Ambient floor is resolved cleanly via resolveStartupSnapshot (keeps saved values and explicit zeros).
@@ -894,6 +895,7 @@ export async function bootV1Render(q, wb, fail) {
     const targetTint = new THREE.Vector3();
     const atmosState = {
       fogK: 1,
+      fogGrey: FOG_GREY,
       megaK: 0,
       zoneK: 1,
       lampMul: [1, 1, 1],
@@ -1773,7 +1775,10 @@ export async function bootV1Render(q, wb, fail) {
       const baseFar = (54 - 18 * T) * atmosState.fogK * atmosState.zoneK * quality.cfg.fogMul;
       const fogFar = baseFar + (Math.min(baseFar, MEGA_FOG) - baseFar) * atmosState.megaK;
       atmosState.fogFar = fogFar;
+      // Distance settles to a grey in the lit halls, stays near black in the black pool and the basement.
+      atmosState.fogGrey += ((inB1 || inZ4 ? FOG_DARK : FOG_GREY * (1 - T)) - atmosState.fogGrey) * fogBlend;
       if (fog) {
+        fog.uniforms.uRoomFogColor.value.fill(atmosState.fogGrey);
         fog.uniforms.uRoomFogFar.value = fogFar;
         fog.uniforms.uRoomFogNear.value = fogFar * 0.22;
       }
@@ -2056,6 +2061,7 @@ export async function bootV1Render(q, wb, fail) {
         sceneTint: sceneTint.toArray(),
         fogFar: Number(atmosState.fogFar.toFixed(2)),
         fogK: Number(atmosState.fogK.toFixed(3)),
+        fogGrey: Number(atmosState.fogGrey.toFixed(3)),
         megaK: Number(atmosState.megaK.toFixed(3)),
         zoneK: Number(atmosState.zoneK.toFixed(3)),
         causticsMul: Number(atmosState.causticsMul.toFixed(3)),
