@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>未接入的 41 間房 — workbench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; height: 100vh; display: flex; background: #111; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  nav { width: 250px; overflow: auto; border-right: 1px solid #2a2a2a; padding: 0 0 16px; }
+  nav h2 { margin: 14px 12px 4px; font-size: 12px; color: #8ab; }
+  nav button { display: block; width: 100%; padding: 5px 12px; border: 0; background: none; color: inherit; font: 13px ui-monospace, monospace; text-align: left; cursor: pointer; }
+  nav button.on { background: #24403e; color: #fff; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; background: #181818; }
+  header button { min-height: 34px; padding: 0 12px; border: 1px solid #3a4c4b; border-radius: 8px; background: #222e2e; color: #e6f2f1; cursor: pointer; }
+  header a { color: #95e4df; }
+  #note { flex: 1; min-width: 200px; }
+  iframe { flex: 1; border: 0; background: #000; }
+  @media (max-width: 700px) { nav { width: 140px; } }
+</style>
+</head>
+<body>
+<nav id="list"></nav>
+<main>
+  <header>
+    <button id="prev">← 上一間</button>
+    <button id="next">下一間 →</button>
+    <span id="note"></span>
+    <label><input type="checkbox" id="panel"> 側邊欄</label>
+    <a id="open" target="_blank">單獨開啟</a>
+  </header>
+  <iframe id="view" title="房間" allow="fullscreen"></iframe>
+</main>
+<script>
+const ROOMS = [["元件展示", "component-gallery", "component-gallery", "全部形狀元件：柱、拱、平台、階梯、旋轉梯、小道具；左乾右水"], ["元件展示", "finish-demo", "finish-demo", "飾面：牆裙、池緣、端牆磁磚、不同磚尺寸"], ["元件展示", "lamp-gallery", "lamp-gallery", "元件廳加發光天花板燈板與紅點燈"], ["元件展示", "lamp-light", "lamp-light", "點光源與柱影：兩廳以隔牆分開"], ["元件展示", "wall-paths", "wall-paths", "路徑牆：斜直牆、四分之一弧、圓環、矮牆"], ["元件展示", "two-pools", "two-pools", "兩個不同水位的水體，中間乾道與門洞"], ["元件展示", "k1-demo", "k1-demo", "圓形天井"], ["元件展示", "k2-demo", "k2-demo", "階梯扶手"], ["元件展示", "k3-demo", "k3-demo", "斜頂牆"], ["元件展示", "k4-demo", "k4-demo", "拱頂天花板與喇叭柱"], ["元件展示", "k5-demo", "k5-demo", "圓形道具：球、盆、泳圈"], ["元件展示", "k6-demo", "k6-demo", "牆面水管與落水"], ["元件展示", "k7-demo", "k7-demo", "圓角平台"], ["元件展示", "k8-demo", "k8-demo", "斜壁龕"], ["氛圍與光照", "dark-test", "dark-test", "黑暗走廊：北窗照亮大廳，轉角後全暗"], ["氛圍與光照", "deep-gallery", "deep-gallery", "深水顏色：池底逐階由 2.4 m 到乾"], ["氛圍與光照", "fog-gallery", "fog-gallery", "霧：乾、濕兩條長廊"], ["氛圍與光照", "light-test-a", "light-test-a", "近全暗拱廳、水邊步道、一面亮牆"], ["氛圍與光照", "light-test-b", "light-test-b", "均勻明亮池廳：方柱、天花板燈板"], ["氛圍與光照", "light-test-c", "light-test-c", "暗廳，水面上一排亮窗"], ["氛圍與光照", "light-test-d", "light-test-d", "暗室看向有窗有陽光的房間"], ["試作與手感", "feel-test", "m2-feel-light", "移動手感：台階、斜坡、矮門、三種水深"], ["試作與手感", "pool-shaft", "pool-shaft", "下沉池、入水階梯、4 m 水井"], ["試作與手感", "poolcore-route", "poolcore-route", "低走廊→高挑淺水廳→高台回望"], ["試作與手感", "pool1-grab", "pool1-grab", "pool1 的早期版本，只用元件組成"], ["試作與手感", "pool15", "m1-pool15-e1", "pool15 原版參考房"], ["試作與手感", "pool15-doorways", "m1-pool15-doorways", "pool15 的連排門洞"], ["三房串接示範", "join-hall", "join-hall", "入口廳：乾步道、小池、天窗"], ["三房串接示範", "join-pool", "join-pool", "池室：階梯入水、柱、天窗"], ["三房串接示範", "join-gallery", "join-gallery", "開口端：淹水、三個朝東高開口"], ["長路線十房", "route-entry", "route-entry", "起點：小而暗，只有東側門口亮著"], ["長路線十房", "route-corridor", "route-corridor", "約 42 m 的曲折窄廊"], ["長路線十房", "route-hall", "route-hall", "大而亮的分岔廳"], ["長路線十房", "route-climb", "route-climb", "窄而帶一個折彎的爬升段"], ["長路線十房", "route-terrace", "route-terrace", "第二個開闊房與岔路"], ["長路線十房", "route-return", "route-return", "長直縫道，天窗成節奏"], ["長路線十房", "route-cistern", "route-cistern", "死路獎勵：暗室一束光"], ["長路線十房", "route-grotto", "route-grotto", "死路獎勵：蜿蜒窄路到天光室"], ["長路線十房", "route-outlook", "route-outlook", "終點：最亮，陽光從東側高開口進來"], ["四區旅程", "journey-start", "journey-start", "起點門廳：暖白、朝東"], ["四區旅程", "journey-exit", "journey-exit", "發光出口聖所"]];
+const $ = (id) => document.getElementById(id);
+let at = Math.max(0, ROOMS.findIndex((r) => r[1] === location.hash.slice(1)));
+let group = '';
+const buttons = ROOMS.map(([g, key], i) => {
+  if (g !== group) { group = g; const h = document.createElement('h2'); h.textContent = g; $('list').append(h); }
+  const b = document.createElement('button');
+  b.textContent = `${i + 1}. ${key}`;
+  b.addEventListener('click', () => show(i));
+  $('list').append(b);
+  return b;
+});
+function show(i) {
+  buttons[at].classList.remove('on');
+  at = (i + ROOMS.length) % ROOMS.length;
+  const [, key, sheet, note] = ROOMS[at];
+  const url = '/index.html?sheet=' + sheet + ($('panel').checked ? '&panel=1' : '');
+  $('view').src = url;
+  $('open').href = url;
+  $('note').textContent = `${at + 1}/${ROOMS.length}　${key}：${note}`;
+  buttons[at].classList.add('on');
+  buttons[at].scrollIntoView({ block: 'nearest' });
+  history.replaceState(null, '', '#' + key);
+}
+$('prev').addEventListener('click', () => show(at - 1));
+$('next').addEventListener('click', () => show(at + 1));
+$('panel').addEventListener('change', () => show(at));
+show(at);
+</script>
+</body>
+</html>
