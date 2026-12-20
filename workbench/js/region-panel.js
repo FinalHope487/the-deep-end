@@ -1,10 +1,14 @@
 // Per-region material, water, and lamp override controls inside the workbench panel (#wbp).
 // Region overrides and preset files have separate save actions.
 import { REGION_SCOPES, rgbToHex, hexToRgb, resolveRegionLook } from '/v1js/region-looks.js';
+import { tr } from './panel-lang.js';
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 const CSS = `
+#wbp-scene { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+#wbp-scene a { padding: 5px 12px; border: 1px solid #fff6; border-radius: 6px; color: #fff; text-decoration: none; }
+#wbp-scene label { display: flex; gap: 6px; align-items: center; margin-left: auto; }
 #wbp-reg { margin: 8px 0; border: 1px solid #8fd3cf66; border-radius: 6px; padding: 6px 8px; background: #142224cc; }
 #wbp-reg summary { font-weight: bold; color: #95e4df; cursor: pointer; padding: 4px 0; }
 #wbp-reg .reg-row { display: grid; grid-template-columns: 1fr 1.35fr auto; gap: 6px; align-items: center; min-height: 32px; margin: 2px 0; }
@@ -51,6 +55,12 @@ export function createWorldPanel(root) {
   const controls = el('div');
   root.querySelector('.top').after(controls);
   return {
+    mountScene({ fog, onFog }) {
+      const pick = el('select', { id: 'wbp-fog', ariaLabel: 'Far fog' }, el('option', { value: 'grey', textContent: 'Grey fog' }), el('option', { value: 'black', textContent: 'Black fog' }));
+      pick.value = fog;
+      pick.onchange = () => onFog(pick.value);
+      controls.before(el('div', { id: 'wbp-scene' }, el('a', { href: '/rooms.html', textContent: 'Rooms' }), el('label', {}, el('span', { textContent: 'Far fog' }), pick)));
+    },
     mountRegions(options) {
       const region = mountRegionPanel(controls, options);
       const box = controls.querySelector('#wbp-reg');
@@ -63,7 +73,7 @@ export function createWorldPanel(root) {
       const btn = el('button', { type: 'button', className: 'save', textContent: 'Set as default', style: 'flex:1' });
       const note = el('span', { className: 'msg', style: 'font-size:12px;color:#95e4df' });
       btn.onclick = async () => {
-        if (!confirm('Save current effective presets, region overrides, applied layout settings, visibility, and lens refraction as the workbench startup default?\n\nExcluded: seed, position, progress, pause, and diagnostics.')) return;
+        if (!confirm(tr('Save current effective presets, region overrides, applied layout settings, visibility, and lens refraction as the workbench startup default?\n\nExcluded: seed, position, progress, pause, and diagnostics.'))) return;
         btn.disabled = true;
         try {
           await onSetDefault();

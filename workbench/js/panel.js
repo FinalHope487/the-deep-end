@@ -2,6 +2,7 @@
 // The panel edits the live preset objects (`look[kind]`) and asks the viewer to apply them through ONE path: hooks.apply(Set of kinds).
 // Plain HTML inputs, no library. A drawer: one button opens and closes it; while it is open, walking and looking are off (hooks.setActive).
 import { PARAMS, DIAGNOSTICS } from './params.js';
+import { mountPanelLang, tr } from './panel-lang.js';
 
 const hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 const unhex = (h) => [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) / 255 * 1000) / 1000);
@@ -208,7 +209,7 @@ export function createPanel(hooks) {
     try { index = await api('index', {}); } catch (err) { say(`not saved: ${err.message}`); return; }
     if (auto && previewing) return;
     const lines = kinds.map((k) => { const n = (index[k].find((p) => p.id === ids[k])?.sheets || []).length; return `${k}: ${ids[k]}  (used by ${n} sheet${n === 1 ? '' : 's'})`; });
-    if (!auto && !confirm(`Overwrite these presets with the current values?\n\n${lines.join('\n')}`)) return;
+    if (!auto && !confirm(`${tr('Overwrite these presets with the current values?')}\n\n${lines.join('\n')}`)) return;
     try {
       for (const [k, id, values] of sent) { await api('save', { kind: k, id }, JSON.stringify(values)); if (ids[k] === id) loaded[k] = values; refreshKind(k); }
       say(`${auto ? 'auto-saved' : 'saved'}: ${sent.map(([k, id]) => `${k} ${id}`).join(', ')}`, true);
@@ -234,7 +235,7 @@ export function createPanel(hooks) {
     try { const m = await api('rename', { kind, id, to: to.trim() }); if (ids[kind] === id) ids[kind] = to.trim(); await reload(); say(`${kind} ${id}: ${m}`, true); } catch (err) { say(err.message); }
   }
   async function remove(kind, id) {
-    if (!confirm(`Delete the ${kind} preset "${id}"? No sheet uses it.`)) return;
+    if (!confirm(`${tr('Delete this preset? No sheet uses it.')} ${kind}: ${id}`)) return;
     try { const m = await api('delete', { kind, id }); await reload(); say(m, true); } catch (err) { say(err.message); }
   }
   function drawManager() {
@@ -424,6 +425,7 @@ export function createPanel(hooks) {
     }
     if (hooks.worldPanel) root.append(manager, el('details', {}, el('summary', { textContent: 'Compare presets' }), abBar()));
     root.append(diagBlock());
+    mountPanelLang(root, top, [openBtn]);
     try { await reload(); } catch (err) { manager.replaceChildren(el('summary', { textContent: 'saved looks' }), el('div', { className: 'msg', textContent: err.message })); }
   }
 

@@ -871,6 +871,15 @@ export async function bootV1Render(q, wb, fail) {
     camera.rotation.order = 'YXZ';
 
     // Atmospheric fog using workbench kit/fog.js (integrated into both tiles and planar water).
+    // Far fog, picked in the panel and kept in this browser: grey (dark halls stay dark) or v1's black.
+    const FOG_KEY = 'wb-v1-fog';
+    let fogMode = 'grey';
+    try { if (localStorage.getItem(FOG_KEY) === 'black') fogMode = 'black'; } catch { /* storage blocked */ }
+    const setFogMode = (mode) => {
+      fogMode = mode === 'black' ? 'black' : 'grey';
+      try { localStorage.setItem(FOG_KEY, fogMode); } catch { /* lasts for this page */ }
+      frame(0);
+    };
     const fog = createRoomFog({ color: [FOG_GREY, FOG_GREY, FOG_GREY], near: 12, far: 54, strength: 1, mode: 'radial', darkenOnly: true });
     scene.background = new THREE.Color(0x000000);
 
@@ -1776,7 +1785,7 @@ export async function bootV1Render(q, wb, fail) {
       const fogFar = baseFar + (Math.min(baseFar, MEGA_FOG) - baseFar) * atmosState.megaK;
       atmosState.fogFar = fogFar;
       // Distance settles to a grey in the lit halls, stays near black in the black pool and the basement.
-      atmosState.fogGrey += ((inB1 || inZ4 ? FOG_DARK : FOG_GREY * (1 - T)) - atmosState.fogGrey) * fogBlend;
+      atmosState.fogGrey += ((inB1 || inZ4 || fogMode === 'black' ? FOG_DARK : FOG_GREY * (1 - T)) - atmosState.fogGrey) * fogBlend;
       if (fog) {
         fog.uniforms.uRoomFogColor.value.fill(atmosState.fogGrey);
         fog.uniforms.uRoomFogFar.value = fogFar;
@@ -2056,6 +2065,7 @@ export async function bootV1Render(q, wb, fail) {
         key: s.key, pos: [Number(s.x.toFixed(2)), Number(s.y.toFixed(2)), Number(s.z.toFixed(2))],
         intensity: Number(s.intensity.toFixed(3)), target: Number(s.target.toFixed(3)),
       })),
+      setFogMode,
       atmosphereInfo: () => ({
         T: Number(state.T.toFixed(4)),
         sceneTint: sceneTint.toArray(),
@@ -2205,6 +2215,7 @@ export async function bootV1Render(q, wb, fail) {
           const { createWorldPanel } = await import('./region-panel.js');
           const panel = createWorldPanel(wbp);
           panel.mountDefaultAction(() => api.saveDefaultSnapshot());
+          panel.mountScene({ fog: fogMode, onFog: setFogMode });
           panel.mountRegions({
             overrides: regionOverrides,
             getBaseLook: regionBase,
