@@ -25,7 +25,7 @@
 
 ## 下一步
 
-- **待驗收**：[v1 連續世界 × 新版渲染](workbench/README.md#v1-連續世界--新版渲染)（`/?v1render=28` 已補齊啟動預設快照、`--default-snapshot` 單檔繼承、導引牌獨立受光、天空光遮蔽與一次日照反射、高側窗驗證、分開牆／地／池底材質 `split-pool-wall` 及 `poolcore-route` 試走房；圓柱旁破圖未重現仍留 `ROADMAP.md` 待補視角）。
+- **待驗收**：[v1 連續世界 × 新版渲染](workbench/README.md#v1-連續世界--新版渲染)（`/?v1render=28` 已補齊啟動預設快照、`--default-snapshot` 單檔繼承、導引牌獨立受光、天空光遮蔽與一次日照反射、高側窗驗證、分開牆／地／池底材質 `split-pool-wall`、`poolcore-route` 試走房、**全部 14 個 v1 音效**及 **池核生成 1–5 首版**〔淺水 35.6%、雙深度大池 76.6%、開闊度 20.7%〕；殘餘小池 27 座與圓柱旁破圖仍留 `ROADMAP.md`）。
 - **暫擱**：`/?journey=28` 仿造 v1 還原補修（依 2026-12-19 決策暫擱，原入口與測試保留不刪）。
 - **後續推進（待 user 驗收 `/?v1render=28` 後決定）**：光影／水色細調、音效與氛圍整合、手機實機效能、存檔接入與單檔 `dist/index.html` 打包。
 - **其他清單**：元件順序見 `docs/components-plan.md`；零星待辦見 `ROADMAP.md`。

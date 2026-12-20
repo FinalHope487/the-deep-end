@@ -25,6 +25,7 @@ import { lightAt, lampFloods } from '/v1js/lighting.js';
 import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/textures.js';
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
+import { AudioSys } from '/v1js/audio.js';
 import { MEGA_FOG } from '/v1js/mega.js';
 import { PATCH, patchOf } from '/v1js/levelmap.js';
 import { resolveRegionLook, scopeOfChunk, sanitizeOverrides, validateCeilOverrides } from '/v1js/region-looks.js';
@@ -843,7 +844,13 @@ function createV1HUD(seed, targets, onJump) {
     const d = document.createElement('span'); d.className = 'v1r-dot'; d.title = name; dotsEl.append(d); return d;
   });
   const itemEl = document.createElement('span'); itemEl.className = 'v1r-tag'; itemEl.textContent = '0/12';
-  hud.append(tagEl, locEl, dotsEl, itemEl);
+  const audioBtn = document.createElement('button');
+  audioBtn.type = 'button';
+  audioBtn.className = 'v1r-tag';
+  audioBtn.style.cssText = 'background:none;border:0;cursor:pointer;pointer-events:auto;padding:0 2px';
+  audioBtn.title = 'Toggle v1 audio';
+  audioBtn.textContent = '🔊';
+  hud.append(tagEl, locEl, dotsEl, itemEl, audioBtn);
 
   const jumpBox = document.createElement('aside');
   jumpBox.className = 'v1r-jump';
@@ -919,6 +926,7 @@ function createV1HUD(seed, targets, onJump) {
     },
     toast: showToast,
     zoneTitle: showZoneTitle,
+    audioBtn,
     dispose() {
       if (timer) clearTimeout(timer);
       if (zoneTimer) clearTimeout(zoneTimer);
@@ -1068,6 +1076,9 @@ export async function bootV1Render(q, wb, fail) {
     const finish = createFinish(renderer);
     const wet = new WetScreen();
     const items = new ItemSet(scene, glowTex);
+    const audio = new AudioSys();
+    audio.volume = 0.8;
+    const audioState = { muted: false, bgm: true };
 
     const state = {
       visited: [false, false, false, false],
@@ -1078,6 +1089,7 @@ export async function bootV1Render(q, wb, fail) {
       elapsed: 0,
       T: 0,
       wayKey: '',
+      lastInWater: false,
     };
     items.setItems(world.items, state.found);
 
@@ -1426,6 +1438,7 @@ export async function bootV1Render(q, wb, fail) {
       if (state.found.has(it.id)) return;
       state.found.add(it.id);
       m.visible = false;
+      audio.pickup();
       hud?.toast(`拾取：${it.name}（${state.found.size}/${world.items.length}）`);
     }
 
@@ -1448,6 +1461,20 @@ export async function bootV1Render(q, wb, fail) {
     if (!SHOT) {
       hud = createV1HUD(seed, jumpEntries, jumpTo);
       if (snapshotWarning) hud.toast(snapshotWarning);
+      const unlockOnce = () => { audio.unlock(); audio.resume(); };
+      addEventListener('pointerdown', unlockOnce, { once: true, capture: true });
+      addEventListener('keydown', unlockOnce, { once: true, capture: true });
+      addEventListener('touchstart', unlockOnce, { once: true, capture: true });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) audio.suspend();
+        else if (audio.ready) audio.resume();
+      });
+      hud.audioBtn.addEventListener('click', () => {
+        audio.unlock();
+        audioState.muted = !audioState.muted;
+        audio.setVolume(audioState.muted ? 0 : 0.8);
+        hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
+      });
       addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
         const match = jumpEntries.find((t) => t.key === e.key);
@@ -1539,6 +1566,15 @@ export async function bootV1Render(q, wb, fail) {
       const wayKey = tgt ? `${tgt.x},${tgt.z}` : '';
       if (wayKey !== state.wayKey) { state.wayKey = wayKey; chunks.refreshGuides(); }
       if (tgt) {
+        if (!audioState.bgm) audio.setGuide('', 1);
+        else if (tgt.zone < 0) audio.setGuide('music', 0.75);
+        else if (tgt.zone < 2) audio.setGuide('music', 1);
+        else audio.setGuide('sad', 0.85);
+      } else {
+        audio.setGuide('', 1);
+      }
+      audio.update(dt, player, state.T, tgt);
+      if (tgt) {
         const gKey = `${tgt.x.toFixed(1)},${tgt.z.toFixed(1)},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
         if (guideCache.key !== gKey || simTime >= guideCache.nextAt) {
           // Refresh the trail every GUIDE_REFRESH_SEC (3 s), or immediately on target/floor/reload change.
@@ -1629,6 +1665,8 @@ export async function bootV1Render(q, wb, fail) {
         const [lx, ly] = input.consumeLook();
         if (lx || ly) player.look(lx, ly);
         player.update(world, dt, input.move());
+        if (player.inWater && !state.lastInWater) audio.splash();
+        state.lastInWater = player.inWater;
         wet.update(dt, player.waterDepth, player.moving, player.running);
       }
       const lv = Math.round(player.floorH / LEVEL_H);
@@ -1761,8 +1799,26 @@ export async function bootV1Render(q, wb, fail) {
         frame(0);
         return { x: player.x, y: player.y, z: player.z, floorH: player.floorH, inWater: player.inWater };
       },
+      unlockAudio: () => { audio.unlock(); audio.resume(); },
+      setAudioVolume: (v) => {
+        const vol = clamp(Number(v) || 0, 0, 1);
+        audioState.muted = vol <= 0;
+        audio.setVolume(vol);
+        if (hud?.audioBtn) hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
+      },
+      setBgmEnabled: (on) => { audioState.bgm = Boolean(on); },
       status: () => ({
         seed,
+        audio: {
+          ready: audio.ready,
+          sounds: Object.keys(audio.buf).length,
+          failed: audio.failed,
+          state: audio.ctx ? audio.ctx.state : 'none',
+          volume: audio.volume,
+          bgm: audioState.bgm,
+          guide: audio.guideName,
+          loadedKeys: Object.keys(audio.buf).sort(),
+        },
         fromSnapshot: startup.fromSnapshot,
         snapshotWarning,
         ids: { ...ids },

@@ -43,9 +43,11 @@ function localGrid() {
 
 // ---------- normal rooms ----------
 
-function roomStart(g) {
-  fill(g, 11, 2, 14, 4, SHALLOW, SHALLOW_FLOOR);
-  fill(g, 2, 11, 4, 14, SHALLOW, SHALLOW_FLOOR);
+function roomStart(g, clean = false) {
+  if (!clean) {
+    fill(g, 11, 2, 14, 4, SHALLOW, SHALLOW_FLOOR);
+    fill(g, 2, 11, 4, 14, SHALLOW, SHALLOW_FLOOR);
+  }
   g.lamps.push({ x: 6, z: 6, w: 4, d: 4, k: 1 });
   for (const [x, z] of [[2, 2], [12, 12], [2, 12], [12, 2]]) g.lamps.push({ x, z, w: 2, d: 1, k: 0 });
 }
@@ -82,14 +84,25 @@ function zoneGrid32() {
   return g;
 }
 
-function zoneShallowHall(r) {
+function zoneShallowHall(r, clean = false) {
   const g = zoneGrid32();
   fill(g, 1, 1, 30, 30, WALL, 0);
   fill(g, 4, 4, 27, 27, FLOOR, 0);
-  fill(g, 5, 5, 26, 26, SHALLOW, SHALLOW_FLOOR);
-  for (let i = 0; i < 5; i++) {
-    const x = 6 + ((r() * 17) | 0), z = 6 + ((r() * 17) | 0);
-    fill(g, x, z, x + 2 + ((r() * 2) | 0), z + 2 + ((r() * 2) | 0), FLOOR, 0);
+  if (clean) {
+    // Clean shallow shelf on west entry side (x=5..10 at SHALLOW_FLOOR=-0.40 so water sits flush at -0.02),
+    // smooth 2 m ramp (x=11..12), deep flat bottom (x=13..26).
+    fill(g, 5, 5, 10, 26, SHALLOW, -0.4);
+    fill(g, 13, 5, 26, 26, SHALLOW, -1.0);
+    ramp(g, 11, 5, 12, 26, 1, -1.0, 0.3);
+    for (let z = 5; z <= 26; z++) for (let x = 11; x <= 12; x++) g.wet[z * 32 + x] = 1;
+    // One dry viewing platform flush to the east bank.
+    fill(g, 24, 13, 27, 18, FLOOR, 0);
+  } else {
+    fill(g, 5, 5, 26, 26, SHALLOW, SHALLOW_FLOOR);
+    for (let i = 0; i < 5; i++) {
+      const x = 6 + ((r() * 17) | 0), z = 6 + ((r() * 17) | 0);
+      fill(g, x, z, x + 2 + ((r() * 2) | 0), z + 2 + ((r() * 2) | 0), FLOOR, 0);
+    }
   }
   for (const [x, z] of [[9, 9], [9, 22], [22, 9], [22, 22]]) fill(g, x, z, x, z, WALL, 0);
   ringPassages(g, 3, 28);
@@ -322,7 +335,7 @@ export class World {
 
   zoneGrid(k) {
     if (!this.grids[k]) {
-      const g = ZONE_GEN[k](rngFor(this.seed, k, 0, 2001));
+      const g = ZONE_GEN[k](rngFor(this.seed, k, 0, 2001), k === 0 && this.opts.cleanTerrain);
       if (k !== 2 && hash2(this.seed, k, 0, 6001) / 4294967296 < ROUND_POOL_SHARE) roundPoolCorners(g);
       const tr = rngFor(this.seed, k, 0, 2002);   // its toys follow the tension it is first generated at, like any chunk
       for (const f of g.floaters) f.kind = toyKind(tr, this.tension);
@@ -522,15 +535,15 @@ export class World {
       g = R.chunk(cx, cz);
       // towers with ladders, spiral stairs and slides: where the land asks for them, then scattered by the tension; then a rail
       // on every drop of 0.7 m and more
-      addFacilities(g, r, this.tension, (x, z) => R.region(R.tileId(cx * CHUNK + x, cz * CHUNK + z)).arche, (x, z) => this.keepClear(cx * CHUNK + x, cz * CHUNK + z));
+      addFacilities(g, r, this.tension, (x, z) => R.region(R.tileId(cx * CHUNK + x, cz * CHUNK + z)).arche, (x, z) => this.keepClear(cx * CHUNK + x, cz * CHUNK + z), this.opts.cleanTerrain ? { cleanTerrain: true, cx, cz } : null);
       autoRails(g, 0.7);
       autoSigns(g, r, 1, { gate: signGate(hash2(this.seed, cx, cz, 6012) / 4294967296) });
       // now and then a giant sign or a wall of trypophobic graffiti, shown from its own tension on
       const eerie = hash2(this.seed, cx, cz, 6013) / 4294967296;
       if (eerie < EERIE_SHARE) eerieSigns(g, r, 0.35 + 0.65 * (eerie / EERIE_SHARE));
       scatterFloaters(g, r, 0.08, this.tension);
-      // the odd tube coiling down from the ceiling, wherever there is room (commoner as tension rises)
-      if (r() < DECO_SLIDE_SHARE[0] + (DECO_SLIDE_SHARE[1] - DECO_SLIDE_SHARE[0]) * this.tension) {
+      // the odd tube coiling down from the ceiling, wherever there is room (disabled in cleanTerrain normal regions)
+      if (!this.opts.cleanTerrain && r() < DECO_SLIDE_SHARE[0] + (DECO_SLIDE_SHARE[1] - DECO_SLIDE_SHARE[0]) * this.tension) {
         for (let t = 0; t < 24; t++) {
           const x = 3 + ((r() * 10) | 0), z = 3 + ((r() * 10) | 0);
           let free = true;
@@ -546,7 +559,7 @@ export class World {
     }
     if (this.stairRoomAt(cx, cz)) { kind = 'stairs'; g = stairRoom(r); }
     else if (isExit) { kind = 'exit'; roomExit(g); }
-    else { kind = 'start'; roomStart(g); }   // every other chunk is region floor
+    else { kind = 'start'; roomStart(g, this.opts.cleanTerrain); }   // every other chunk is region floor
     if (kind !== 'start' && kind !== 'exit') {
       autoRails(g);
       // one sign at most, shown from the room's own tension on (a sign the room already carries, such as a niche's chalk, is that one)

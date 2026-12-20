@@ -147,8 +147,9 @@ export function tryTower(g, r, want = {}) {
     h = Math.round(h * 10) / 10;
     if (h >= 1.5 && twPlatformFree(g, px, pz, base + h - g.h[i], clear)) sites.push([px, pz, base + h - g.h[i]]);
   }
+  if (want.deterministic) sites.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
   for (let tries = 0; tries < 8 && sites.length; tries++) {
-    const [px, pz, h] = sites.splice((r() * sites.length) | 0, 1)[0];
+    const [px, pz, h] = want.deterministic ? sites.shift() : sites.splice((r() * sites.length) | 0, 1)[0];
     const snap = twSnapshot(g), top = g.h[twAt(px, pz)] + h;
     // a spiral stair half the time where its 4 × 4 square of dry floor fits beside the platform, else a ladder
     const spiral = !want.cage && !(want.arche && want.arche(px, pz) === 'pillarpool') && r() < 0.5;
@@ -173,7 +174,7 @@ export function tryTower(g, r, want = {}) {
     const access_ = () => (access === 'ladder' ? [twFootOf(made)] : twSpiralTiles(made)).every((i) => !g.block[i]);
     const walkways = () => g.block.every((b, i) => !b || slideSnap.block[i] || (!clear(i % 16, i >> 4) && !(want.arche && want.arche(i % 16, i >> 4) === 'sunk')));
     if (slid && (!twKeepsWay(g, before, px, pz) || !access_() || !walkways())) { twRestore(g, slideSnap); slid = false; }
-    if (want.wet && !slid) { twRestore(g, snap); continue; }
+    if ((want.wet || want.requireSlide) && !slid) { twRestore(g, snap); continue; }
     const t = { x0: px, z0: pz, x1: px + 1, z1: pz + 1, h: top, access, slide: slid, terrain: !!(want.cage || want.wet) };
     g.towers.push(t);
     return t;
@@ -198,13 +199,22 @@ function twKeepsWay(g, before, px, pz) {
 }
 
 // the towers of a region chunk: by the land first (pillar pools, pools), then scattered by the tension
-export function addFacilities(g, r, tension, arche, clear) {
+export function addFacilities(g, r, tension, arche, clear, opts = null) {
   g.ladders ||= [];
   g.towers ||= [];
+  const clean = Boolean(opts?.cleanTerrain);
   let pillar = 0, pool = 0;
   for (let i = 0; i < 256; i++) {
     if (g.tiles[i] !== SHALLOW) continue;
     if (arche(i % 16, i >> 4) === 'pillarpool') pillar++; else pool++;
+  }
+  if (clean) {
+    // Grounded facilities only (skip random ceiling-hanging/isolated scattered towers), spaced by chunk parity.
+    const parityOk = ((opts.cx + opts.cz) & 1) === 0;
+    if (parityOk && pool >= 24 && r() < SLIDE_TOWER) {
+      tryTower(g, r, { wet: true, requireSlide: true, deterministic: true, arche, clear });
+    }
+    return;
   }
   if (pillar >= 40 && r() < POOL_TOWER) tryTower(g, r, { cage: true, arche, clear });
   else if (pool >= 20 && r() < SLIDE_TOWER) tryTower(g, r, { wet: true, arche, clear });

@@ -82,8 +82,13 @@ export class Regions {
     this.params = new Map();
     this.depths = new Map();   // region → pool depth: fixed the first time, so chunks generated later still match
     this.ceils = new Map();    // region → ceiling height, fixed the same way
+    this.fallbacks = new Map(); // fallback reason -> count (cleanTerrain diagnostics)
     this.ready = new Map();    // chunks worked out ahead by step(), waiting for chunk()
     this.job = null;
+  }
+
+  recordFallback(reason) {
+    this.fallbacks.set(reason, (this.fallbacks.get(reason) || 0) + 1);
   }
 
   coarseSite(ci, cj) {
@@ -94,7 +99,7 @@ export class Regions {
     return [(fi + 0.1 + 0.8 * rh01(this.seed, fi, fj, 8011)) * FINE, (fj + 0.1 + 0.8 * rh01(this.seed, fi, fj, 8012)) * FINE];
   }
 
-  isBig(ci, cj) { return rh01(this.seed, ci, cj, 8003) < BIG_SHARE; }
+  isBig(ci, cj) { return rh01(this.seed, ci, cj, 8003) < (this.cleanTerrain && !this.b1 ? 0.12 : BIG_SHARE); }
 
   nearestCoarse(px, pz) {
     const i0 = Math.floor(px / COARSE), j0 = Math.floor(pz / COARSE);
@@ -268,7 +273,8 @@ export class Regions {
         if (u < pf) P.water = 'pools';
         else {
           const rest = (u - pf) / Math.max(1e-9, 1 - pf);
-          P.water = rest < 30 / 55 ? 'dry' : rest < 45 / 55 ? 'ankle' : 'flooded';
+          if (this.cleanTerrain && !this.b1) P.water = rest < 38 / 55 ? 'dry' : rest < 45 / 55 ? 'ankle' : 'flooded';
+          else P.water = rest < 30 / 55 ? 'dry' : rest < 45 / 55 ? 'ankle' : 'flooded';
         }
       } else {
         P.water = weighted(r, [['dry', 30], ['ankle', 15], ['pools', 45], ['flooded', 10]]);
@@ -295,8 +301,15 @@ export class Regions {
     if (P.water === 'pools') {
       P.pool = { algo: this.cleanTerrain ? 'rects' : pick(r, ['rects', 'disc', 'blob', 'channel', 'ca', 'ring']) };
       Object.assign(P.pool, shapeParams(r, P, this.cleanTerrain));
-      if (this.cleanTerrain && !this.b1 && this.poolShare !== undefined) {
-        P.pool.rects = buildCleanPoolRects(this, P, this.poolShare);
+      if (this.cleanTerrain && !this.b1) {
+        const kv = rh01(this.seed, P.a, P.b, 8701);
+        // Weighted pool sub-types: shore 30, channel 15, cross 10, shallow 5 (sum = 60).
+        P.pool.kind = kv < 30 / 60 ? 'shore' : kv < 45 / 60 ? 'channel' : kv < 55 / 60 ? 'cross' : 'shallow';
+        const share = this.poolShare !== undefined ? this.poolShare : 0.65;
+        P.pool.rects = buildCleanPoolRects(this, P, share, P.pool.kind);
+        if (!P.pool.rects.length) {
+          this.recordFallback(P.pool.kind === 'channel' ? 'channel-too-small' : 'pool-under-36m2');
+        }
       }
     }
     if (P.up) Object.assign(P.up, shapeParams(r, P, this.cleanTerrain));
@@ -366,7 +379,13 @@ export class Regions {
     let d = this.depths.get(P.id);
     if (d === undefined) {
       const u = rh01(this.seed, P.a, P.b, P.big ? 8110 : 8111), v = rh01(this.seed, P.a, P.b, P.big ? 8112 : 8113);
-      d = this.b1 ? (u < 0.3 ? 0.9 : 0.4) : P.arche === 'pillarpool' ? (v < 1 / 3 ? 0.4 : v < 2 / 3 ? 0.9 : 1.4) : u < 0.2 + 0.4 * this.tension() ? (v < 1 / 3 ? 1.4 : 0.9) : 0.4;
+      if (this.cleanTerrain && !this.b1) {
+        if (P.pool?.kind === 'shallow') d = 0.36;
+        else if (P.arche === 'pillarpool') d = v < 0.15 ? 0.36 : v < 0.60 ? 0.96 : 1.24;
+        else d = u < 0.65 ? Math.round((0.96 + v * 0.22) * 50) / 50 : Math.round((1.20 + v * 0.18) * 50) / 50;
+      } else {
+        d = this.b1 ? (u < 0.3 ? 0.9 : 0.4) : P.arche === 'pillarpool' ? (v < 1 / 3 ? 0.4 : v < 2 / 3 ? 0.9 : 1.4) : u < 0.2 + 0.4 * this.tension() ? (v < 1 / 3 ? 1.4 : 0.9) : 0.4;
+      }
       this.depths.set(P.id, d);
     }
     return d;
@@ -502,11 +521,11 @@ export class Regions {
         const wx = ox + x, wz = oz + z, bx = Math.floor(wx / BLOCK), bz = Math.floor(wz / BLOCK), seg = segKey(bx, bz, d);
         const P = regs.get(id);
         if (P.forced.get(nb) === seg) continue;
-        const st = boundaryStyle(this.seed, id, nb);
-        const closed = rh01(this.seed, bx * 4 + d, bz, 8310) < [0, 0.55, 0.85, 0.7][st];
+        const st = boundaryStyle(this.seed, id, nb, this.cleanTerrain && !this.b1);
+        const closed = rh01(this.seed, bx * 4 + d, bz, 8310) < (this.cleanTerrain && !this.b1 ? [0, 0.72, 0.94, 0.78] : [0, 0.55, 0.85, 0.7])[st];
         if (!closed) continue;
         const along = d < 2 ? wz : wx;
-        if (st === 1 && rh01(this.seed, wx, wz, 8311) < 0.18) continue;          // a broken wall: holes here and there
+        if (st === 1 && rh01(this.seed, wx, wz, 8311) < (this.cleanTerrain && !this.b1 ? 0.10 : 0.18)) continue;          // a broken wall: holes here and there
         if (st === 3) {
           if (((along % 2) + 2) % 2 === 0) {
             if (this.cleanTerrain && !this.b1) boundCol[i] = 1;
@@ -580,7 +599,11 @@ export class Regions {
             if (water[j] === WATER || water[j] === DEEPW) { vis[j] = markId; q[qn++] = j; }
           }
         }
-        if (!edge && qn < 4) for (let k = 0; k < qn; k++) water[q[k]] = 0;
+        const minComp = (this.cleanTerrain && !this.b1) ? (P.pool?.kind === 'channel' ? 16 : 36) : 4;
+        if (!edge && qn < minComp) {
+          for (let k = 0; k < qn; k++) water[q[k]] = 0;
+          if (this.cleanTerrain && !this.b1) this.recordFallback('clipped-pool-removed');
+        }
       }
       vis.fill(0);
       if (!this.b1) {
@@ -590,6 +613,36 @@ export class Regions {
       // Plan B (cleanTerrain): reserve main walls, region boundaries, doorways, keep-clear paths, sealed rooms,
       // and shoreline first; then place whole pillars and (unless noShortWalls) whole straight/L short walls with >= 2 m clearance.
       placeCleanStructures(this.seed, this.b1, this.noScatterPillars, this.noShortWalls, regs, ox, oz, ids, tiles, water, form, keep, shut, baseWall, pillarMask, boundCol, at, inW);
+      if (!this.b1) {
+        // Post-structure cleanup: remove any isolated non-sealed puddles < 36 m² (< 16 m² for channels) clipped by walls/columns.
+        vis.fill(0);
+        let mk2 = 0;
+        for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
+          const i0 = at(x, z);
+          if (!water[i0] || tiles[i0] === WALL || shut[i0] || vis[i0]) continue;
+          const P = regs.get(ids[i0]);
+          if (P.water === 'sunk') continue;
+          mk2++;
+          let qn = 1, edge = false;
+          q[0] = i0; vis[i0] = mk2;
+          for (let k = 0; k < qn; k++) {
+            const ci = q[k], cx2 = ci % W, cz2 = (ci / W) | 0;
+            for (let d = 0; d < 4; d++) {
+              const nx = cx2 + DX4[d], nz = cz2 + DZ4[d];
+              if (!inW(nx, nz)) { edge = true; continue; }
+              const j = at(nx, nz);
+              if (vis[j] || tiles[j] === WALL || shut[j]) continue;
+              if (water[j]) { vis[j] = mk2; q[qn++] = j; }
+            }
+          }
+          const minA = P.pool?.kind === 'channel' ? 16 : 36;
+          if (!edge && qn < minA) {
+            for (let k = 0; k < qn; k++) water[q[k]] = 0;
+            this.recordFallback('post-structure-puddle-removed');
+          }
+        }
+        vis.fill(0);
+      }
     }
     yield;
     // 3. heights: pools step down from their rim, raised floors climb from their edge; both count a region boundary as an
@@ -682,12 +735,46 @@ export class Regions {
       }
       if (water[i] === DEEPW) { tt[i] = DEEP; hh[i] = DEEP_FLOOR; continue; }
       if (wet(i)) {
-        tt[i] = SHALLOW;
         const depth = P.water === 'sunk' ? 0.4 : this.depthOf(P);
         if (this.cleanTerrain && !this.b1) {
-          // Flat pool bottom with vertical walls (access stairs placed at discrete shoreline spots below).
-          hh[i] = depth > 0.41 ? -(depth + 0.02) : SHALLOW_FLOOR;
+          // Two-flat-bottom pool layout (single-side shallow shelf + smooth continuous ramp + flat deep bottom),
+          // computed deterministically from region pool rect P.pool.rects[0] so chunk load order never differs.
+          const deepH = depth > 0.41 ? -(depth + 0.02) : SHALLOW_FLOOR;
+          const R0 = P.water === 'pools' && P.pool?.rects?.length ? P.pool.rects[0] : null;
+          const rw = R0 ? R0[2] - R0[0] + 1 : 0, rd = R0 ? R0[3] - R0[1] + 1 : 0;
+          if (R0 && depth >= 0.88 && Math.max(rw, rd) >= 7) {
+            const alongX = rw >= rd;
+            const span = alongX ? rw : rd;
+            // Use SHALLOW_FLOOR (-0.40 m) so shelf water level (-0.40 + 0.38 = -0.02) matches DEEP_WATER exactly (no seam!).
+            const shelfH = SHALLOW_FLOOR;
+            const drop = shelfH - deepH;
+            const rampLen = drop > 0.80 ? 3 : 2;
+            const shelfLen = Math.max(2, Math.min(span - rampLen - 3, Math.round(span * 0.24)));
+            const flip = (hash2(this.seed, P.a, P.b, 8711) & 1) === 1;
+            const wx = ox + x, wz = oz + z;
+            const u = alongX ? (flip ? R0[2] - wx : wx - R0[0]) : (flip ? R0[3] - wz : wz - R0[1]);
+            if (u < shelfLen) {
+              tt[i] = SHALLOW;
+              hh[i] = shelfH;
+            } else if (u < shelfLen + rampLen) {
+              const rise = drop / rampLen;
+              const k = u - shelfLen;
+              tt[i] = RAMP;
+              hh[i] = deepH + (rampLen - 1 - k) * rise;
+              rrise[i] = rise;
+              rrdir[i] = alongX ? (flip ? 0 : 1) : (flip ? 2 : 3);
+              wetA[i] = 1;
+            } else {
+              tt[i] = SHALLOW;
+              hh[i] = deepH;
+              ff[i] |= FORM_DEEPER;
+            }
+            continue;
+          }
+          tt[i] = SHALLOW;
+          hh[i] = deepH;
         } else {
+          tt[i] = SHALLOW;
           const dd = dW[i] < 0 ? 6 : dW[i];
           const h = -Math.min(0.4 + POOL_STEP * (dd - 1), depth > 0.41 ? depth + 0.02 : 0.4);   // depth counted from the surface (-0.02)
           hh[i] = Math.abs(h - SHALLOW_FLOOR) < 0.01 ? SHALLOW_FLOOR : h;
@@ -706,7 +793,7 @@ export class Regions {
     yield;
     // 4b. For cleanTerrain 1F, carve 2 m wide pool stairs BEFORE pocket-filling so deep pools with stairs are never mistaken for shut-in pockets.
     if (this.cleanTerrain && !this.b1) {
-      addFlatPoolStairs(this.seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, stamp, B.q, at, inW);
+      addFlatPoolStairs(this.seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, stamp, B.q, at, inW, (rs) => this.recordFallback(rs));
     }
     // pockets: a few tiles that walls, columns and ledges happen to shut in, no way into them from 10 tiles off (walked
     // backwards from the tile: who can step onto it). They are filled in as wall. Sealed rooms are shut in on purpose
@@ -895,8 +982,9 @@ const segKey = (bx, bz, d) => (bx + 65536) * 524288 + (bz + 65536) * 4 + d;
 const tkey = (x, z) => (x + 1048576) * 2097152 + (z + 1048576);
 
 // 0 open, 1 a broken wall, 2 a wall with openings, 3 a row of columns
-function boundaryStyle(seed, a, b) {
+function boundaryStyle(seed, a, b, clean = false) {
   const v = hash2(seed, a | 0, b | 0, 8200) / 4294967296;
+  if (clean) return v < 0.08 ? 0 : v < 0.20 ? 1 : v < 0.85 ? 2 : 3;
   return v < 0.35 ? 0 : v < 0.65 ? 1 : v < 0.8 ? 2 : 3;
 }
 
@@ -981,7 +1069,7 @@ function pillarAt(seed, P, x, z) {
 // Place 2 m wide straight access ramps on deep flat-bottomed pools (hh < -STEP_UP).
 // If no legal 2 m ramp fits on a pool component (or it lacks straight dry shore), flatten it to SHALLOW_FLOOR
 // so players can always step back onto dry land.
-function addFlatPoolStairs(seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, vis, q, at, inW) {
+function addFlatPoolStairs(seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, vis, q, at, inW, onFallback = null) {
   vis.fill(0);
   let mark = 0;
   for (let z = 1; z < W - 1; z++) for (let x = 1; x < W - 1; x++) {
@@ -1042,9 +1130,20 @@ function addFlatPoolStairs(seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, k
       }
     }
     if (!cands.length) {
-      if (!touchesEdge) {
+      // Allow a deep pool that already connects via wet RAMP to a shallow shelf to keep its depth.
+      let hasRampExit = false;
+      for (const ci of comp) {
+        const cx2 = ci % W, cz2 = (ci / W) | 0;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx2 + DX4[d], nz = cz2 + DZ4[d];
+          if (inW(nx, nz) && tt[at(nx, nz)] === RAMP && wetA[at(nx, nz)]) { hasRampExit = true; break; }
+        }
+        if (hasRampExit) break;
+      }
+      if (!touchesEdge && !hasRampExit) {
         // Cannot fit any valid 2 m ramp in this bounded pool: shallow to SHALLOW_FLOOR so it is directly walkable.
         for (const ci of comp) { hh[ci] = SHALLOW_FLOOR; ff[ci] &= ~FORM_DEEPER; }
+        if (onFallback) onFallback('stair-missing-flattened');
       }
       continue;
     }
@@ -1084,7 +1183,7 @@ const waterKind = (w) => (w === WATER || w === DEEPW ? 1 : w === ANKLE ? 2 : 0);
 // Purely deterministic from P's geometry (no RNG consumption), so raising poolShare monotonically grows the pool
 // without altering region selection, pillars, or lamp patterns. Prioritizes one large unbroken rectangle (4 straight sides)
 // and only attaches a second wide wing (>= 4 m shared edge) in strongly L-shaped regions.
-function buildCleanPoolRects(self, P, poolShare) {
+function buildCleanPoolRects(self, P, poolShare, kind = 'shore') {
   if (poolShare <= 0) return [];
   const bw = P.x1 - P.x0 + 1, bd = P.z1 - P.z0 + 1;
   if (bw < 6 || bd < 6) return [];
@@ -1112,13 +1211,62 @@ function buildCleanPoolRects(self, P, poolShare) {
       if (usable(x, z)) totalOpen++;
     }
   }
+  const minArea = kind === 'channel' ? 20 : 36;
   const target = Math.floor(totalOpen * poolShare);
-  if (target < 16) return [];
+  if (target < minArea) return [];
 
   const rectClear = (x0, z0, x1, z1) => {
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (!canWet(x, z)) return false;
     return true;
   };
+
+  // Channel archetype: long narrow straight axis (width 2..4 m, length >= 10 m) aligned with the region's long axis.
+  if (kind === 'channel') {
+    const alongX = bw >= bd;
+    const chW = Math.min(4, Math.max(2, Math.round(Math.min(bw, bd) * 0.25)));
+    let best = null, bestLen = 0;
+    const colClear = (x, za, zb) => { for (let z = za; z <= zb; z++) if (!canWet(x, z)) return false; return true; };
+    const rowClear = (z, xa, xb) => { for (let x = xa; x <= xb; x++) if (!canWet(x, z)) return false; return true; };
+    if (alongX) {
+      const zStart = Math.round(P.cz - chW / 2);
+      for (let dz = 0; dz <= 4; dz++) {
+        for (const z0 of dz === 0 ? [zStart] : [zStart - dz, zStart + dz]) {
+          if (z0 < P.z0 || z0 + chW - 1 > P.z1) continue;
+          let run = -1;
+          for (let x = P.x0; x <= P.x1; x++) {
+            const ok = colClear(x, z0, z0 + chW - 1);
+            if (ok && run < 0) run = x;
+            if ((!ok || x === P.x1) && run >= 0) {
+              const end = ok ? x : x - 1;
+              const len = end - run + 1;
+              if (len >= 10 && len > bestLen) { bestLen = len; best = [run, z0, end, z0 + chW - 1]; }
+              run = -1;
+            }
+          }
+        }
+      }
+    } else {
+      const xStart = Math.round(P.cx - chW / 2);
+      for (let dx = 0; dx <= 4; dx++) {
+        for (const x0 of dx === 0 ? [xStart] : [xStart - dx, xStart + dx]) {
+          if (x0 < P.x0 || x0 + chW - 1 > P.x1) continue;
+          let run = -1;
+          for (let z = P.z0; z <= P.z1; z++) {
+            const ok = rowClear(z, x0, x0 + chW - 1);
+            if (ok && run < 0) run = z;
+            if ((!ok || z === P.z1) && run >= 0) {
+              const end = ok ? z : z - 1;
+              const len = end - run + 1;
+              if (len >= 10 && len > bestLen) { bestLen = len; best = [x0, run, x0 + chW - 1, end]; }
+              run = -1;
+            }
+          }
+        }
+      }
+    }
+    if (best) return [best];
+    // Fall back to standard rectangular pool if no long straight channel fits.
+  }
 
   // Pick a deterministic 4x4 interior seed rectangle closest to the region centroid.
   let seedRect = null, bestD = Infinity;
@@ -1155,6 +1303,7 @@ function buildCleanPoolRects(self, P, poolShare) {
   // If the region is strongly non-rectangular (e.g. L-shaped) and we are still well below target,
   // attach at most one wide flush wing (>= 4 m wide, sharing a full 4+ m edge with the main rectangle) to keep edges long.
   const rects = [[x0, z0, x1, z1]];
+  if (area < 36) return [];
   if (area < target * 0.72) {
     const inMain = (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
     let bestWing = null, bestArea = 0;
