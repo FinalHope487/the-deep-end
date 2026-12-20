@@ -211,7 +211,7 @@ export function addFacilities(g, r, tension, arche, clear, opts = null) {
   if (clean) {
     // Grounded facilities only (skip random ceiling-hanging/isolated scattered towers), spaced by chunk parity.
     const parityOk = ((opts.cx + opts.cz) & 1) === 0;
-    if (parityOk && pool >= 24 && r() < SLIDE_TOWER) {
+    if (parityOk && pool + pillar >= 36 && r() < 0.42) {
       tryTower(g, r, { wet: true, requireSlide: true, deterministic: true, arche, clear });
     }
     return;

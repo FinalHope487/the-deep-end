@@ -73,11 +73,9 @@ function resolveV1Finishes(matP, regionLook = null) {
   const fins = matP.finishes || {};
   const splitWall = fins.v1Wall || null;
   const splitFloor = fins.v1Floor || null;
-  const splitPool = fins.v1Pool || null;
   const floorRgb = regionLook ? regionLook.floorColor : (splitFloor ? splitFloor.colour : matP.floor);
   const wallRgb = regionLook ? regionLook.wallColor : (splitWall ? splitWall.colour : matP.wall);
   const ceilRgb = regionLook ? regionLook.ceilColor : matP.ceiling;
-  const poolRgb = splitPool ? splitPool.colour : floorRgb;
   const floorFinish = base(
     floorRgb,
     splitFloor?.tileSize ?? matP.tileSize,
@@ -92,14 +90,11 @@ function resolveV1Finishes(matP, regionLook = null) {
     splitWall?.groutColour ?? matP.groutColor,
     splitWall?.tileVariation ?? 0.16,
   );
-  const poolFinish = splitPool
-    ? base(poolRgb, splitPool.tileSize, splitPool.groutWidth, splitPool.groutColour, splitPool.tileVariation ?? 0.2)
-    : floorFinish;
   return {
     [SURF_FLOOR]: floorFinish,
     [SURF_WALL]: wallFinish,
     [SURF_CEIL]: base(ceilRgb, Math.max(0.45, matP.tileSize * 2), matP.groutWidth * 0.8, matP.groutColor, 0.08),
-    [SURF_POOL]: poolFinish,
+    [SURF_POOL]: wallFinish,
   };
 }
 
@@ -125,9 +120,6 @@ function sampleLocalLightRGB(world, fallbackL, wx, wz, lightP, getRegionLook, fl
   const gain = 0.44 * clamp(lightP.bounceGain, 0, 4.0);
   const lampEff = rl ? rl.lampGain : lightP.lampGain;
   const lampScale = lightP.lampGain > 1e-4 ? lampEff / lightP.lampGain : lampEff;
-  const lampTint = rl ? linRGB(rl.lampColor) : [1, 1, 1];
-  const zoneAtmosphere = vL.zone === 3 ? [0.68, 0.78, 0.94] : vL.zone === 2 ? [0.76, 0.94, 0.9] : vL.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
-  const coldTint = vL.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
   const floorMin = vL.zone === 3 ? 0.28 : vL.cold ? 0.28 : 0.16;
   const amb = Math.max(0, rl ? rl.ambientFloor : lightP.ambientFloor);
   const skyEff = Math.max(0, rl ? rl.skyStrength : lightP.skyStrength);
@@ -136,9 +128,9 @@ function sampleLocalLightRGB(world, fallbackL, wx, wz, lightP, getRegionLook, fl
   const luma = clamp(floorMin + (1 - floorMin) * Math.pow(clamp(0.4 + 1.15 * m, 0, 2.0), 1.15), floorMin, 1.8);
   const base = luma * gain * lampScale;
   return {
-    r: base * lampTint[0] * zoneAtmosphere[0] * coldTint[0] + amb,
-    g: base * lampTint[1] * zoneAtmosphere[1] * coldTint[1] + amb,
-    b: base * lampTint[2] * zoneAtmosphere[2] * coldTint[2] + amb,
+    r: base + amb,
+    g: base + amb,
+    b: base + amb,
     sky: skyEff,
   };
 }
@@ -178,12 +170,9 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null, world 
   const aTileSeed = new Float32Array(n);
 
   const zt = L.zone >= 0 ? ZONE_TINT_INV[L.zone] : [1, 1, 1];
-  const zoneAtmosphere = L.zone === 3 ? [0.68, 0.78, 0.94] : L.zone === 2 ? [0.76, 0.94, 0.9] : L.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
-  const coldTint = L.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
   const gain = 0.44 * clamp(lightP.bounceGain, 0, 4.0);
   const lampEff = regionLook ? regionLook.lampGain : lightP.lampGain;
   const lampScale = lightP.lampGain > 1e-4 ? lampEff / lightP.lampGain : lampEff;
-  const lampTint = regionLook ? linRGB(regionLook.lampColor) : [1, 1, 1];
   const floorMin = L.zone === 3 ? 0.28 : L.cold ? 0.28 : 0.16;
   const amb = Math.max(0, regionLook ? regionLook.ambientFloor : lightP.ambientFloor);
   const skyEff = Math.max(0, regionLook ? regionLook.skyStrength : lightP.skyStrength);
@@ -216,7 +205,7 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null, world 
       continue;
     }
 
-    // Submerged floors and treads inherit the dry floor. Keep the pool finish on vertical faces.
+    // Submerged floors and treads inherit the dry floor. Vertical faces inherit the wall finish.
     const poolFloor = tag === SURF_POOL && ny > 0.5;
     const fin = poolFloor ? finishes[SURF_FLOOR] : finishes[tag] || finishes[SURF_WALL];
     const ref = poolFloor ? POOL_FLOOR_REF : V1_REF[tag] || V1_REF[SURF_WALL];
@@ -226,18 +215,17 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null, world 
     const lb = cb / Math.max(0.08, ref[2] * zt[2]);
     // Preserve sculpted bright/shadow contrast while lifting deep darks so B1/Zone 4 stay readable.
     const lift = (v) => clamp(floorMin + (1 - floorMin) * Math.pow(clamp(v, 0, 2.0), 1.15), floorMin, 1.8);
-    const ir = lift(lr) * gain * lampScale * lampTint[0] * zoneAtmosphere[0] * coldTint[0] + amb;
-    const ig = lift(lg) * gain * lampScale * lampTint[1] * zoneAtmosphere[1] * coldTint[1] + amb;
-    const ib = lift(lb) * gain * lampScale * lampTint[2] * zoneAtmosphere[2] * coldTint[2] + amb;
+    // Carry only intensity from the legacy baked colours. The live palette supplies hue.
+    const indirect = lift(0.2126 * lr + 0.7152 * lg + 0.0722 * lb) * gain * lampScale + amb;
 
     // Gentle directional shading across ceiling/wall/floor for crisp depth readability.
     const shadeK = ny < -0.5 ? 0.82 : ny > 0.5 ? 1.0 : 0.94;
     nextCol[i * 3] = fin.colour[0];
     nextCol[i * 3 + 1] = fin.colour[1];
     nextCol[i * 3 + 2] = fin.colour[2];
-    aInd[i * 3] = ir * shadeK;
-    aInd[i * 3 + 1] = ig * shadeK;
-    aInd[i * 3 + 2] = ib * shadeK;
+    aInd[i * 3] = indirect * shadeK;
+    aInd[i * 3 + 1] = indirect * shadeK;
+    aInd[i * 3 + 2] = indirect * shadeK;
 
     const inv = 1 / fin.tileSize;
     nextUv[i * 2] = uv.getX(i) * inv;
@@ -293,19 +281,16 @@ function adaptLampGeometry(geo, lightP, regionLook) {
 // Match random wall signs/graffiti brightness to adaptStaticGeometry so distant decals never glow in dark rooms.
 function adaptSignGeometry(geo, L, lightP, regionLook = null) {
   const col = geo.attributes.color;
-  const zoneAtmosphere = L.zone === 3 ? [0.68, 0.78, 0.94] : L.zone === 2 ? [0.76, 0.94, 0.9] : L.zone === 0 ? [1.03, 1.0, 0.94] : [1, 1, 1];
-  const coldTint = L.cold ? [0.74, 0.92, 1.06] : [1, 1, 1];
   const gain = 0.44 * clamp(lightP.bounceGain, 0, 4.0);
   const lampEff = regionLook ? regionLook.lampGain : lightP.lampGain;
   const lampScale = lightP.lampGain > 1e-4 ? lampEff / lightP.lampGain : lampEff;
-  const lampTint = regionLook ? linRGB(regionLook.lampColor) : [1, 1, 1];
   const floorMin = L.zone === 3 ? 0.28 : L.cold ? 0.28 : 0.16;
   const amb = Math.max(0, regionLook ? regionLook.ambientFloor : lightP.ambientFloor);
   const lift = (v) => clamp(floorMin + (1 - floorMin) * Math.pow(clamp(v, 0, 2.0), 1.15), floorMin, 1.8);
   for (let i = 0; i < col.count; i++) {
-    const r = lift(col.getX(i)) * gain * lampScale * lampTint[0] * zoneAtmosphere[0] * coldTint[0] + amb;
-    const g = lift(col.getY(i)) * gain * lampScale * lampTint[1] * zoneAtmosphere[1] * coldTint[1] + amb;
-    const b = lift(col.getZ(i)) * gain * lampScale * lampTint[2] * zoneAtmosphere[2] * coldTint[2] + amb;
+    const r = lift(col.getX(i)) * gain * lampScale + amb;
+    const g = lift(col.getY(i)) * gain * lampScale + amb;
+    const b = lift(col.getZ(i)) * gain * lampScale + amb;
     col.setXYZ(i, r * 0.94, g * 0.94, b * 0.94);
   }
   col.needsUpdate = true;
@@ -1026,6 +1011,8 @@ export async function bootV1Render(q, wb, fail) {
       pointSlots.push({ key: null, x: 0, y: 0, z: 0, r: 1, g: 1, b: 1, intensity: 0, target: 0 });
     }
     const atmosUniforms = { uAtmosMul: { value: new THREE.Vector3(1, 1, 1) } };
+    const sceneTint = new THREE.Vector3(1, 1, 1);
+    const targetTint = new THREE.Vector3();
     const atmosState = {
       fogK: 1,
       megaK: 0,
@@ -1626,15 +1613,20 @@ export async function bootV1Render(q, wb, fail) {
       const T = state.T;
       world.tension = T;
 
-      // Normalized v1 Atmosphere multipliers (1.0 at T=0 so default workbench look stays identical without double-tinting).
-      const lerpC = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-      const norm = (v, a) => v.map((c, i) => (a[i] > 1e-4 ? c / a[i] : c));
-      const statMul = norm(lerpC([0.82, 0.80, 0.77], [0.20, 0.27, 0.28], T), [0.82, 0.80, 0.77]);
-      const lampMul = lerpC([1.0, 1.0, 1.0], [0.45, 0.62, 0.66], T);
-      const waterMul = norm(lerpC([0.95, 0.98, 1.0], [0.14, 0.30, 0.36], T), [0.95, 0.98, 1.0]);
-      const sunMul = norm(lerpC([1.0, 0.90, 0.70], [0.45, 0.60, 0.70], T), [1.0, 0.90, 0.70]);
-      atmosUniforms.uAtmosMul.value.set(statMul[0], statMul[1], statMul[2]);
-      atmosState.lampMul = lampMul;
+      // One smoothly changing palette for the whole view, independent of mesh ownership.
+      const pcx = Math.floor(player.x / CHUNK), pcz = Math.floor(player.z / CHUNK);
+      const curL = world.layout(pcx, pcz);
+      const palette = getRegionLook(curL).lampColor;
+      // A black lamp setting may disable lamps, but must never black out daylight.
+      targetTint.fromArray(palette).multiplyScalar(0.65).addScalar(0.35);
+      sceneTint.lerp(targetTint, 1 - Math.exp(-2 * dt));
+      const sky = look.light.skyTop;
+      const grade = sceneTint.toArray().map((v, i) => v * (1 + (sky[i] - 1) * T));
+      const dim = (amount) => grade.map(v => v * (1 - amount * T));
+      const waterMul = dim(0.65);
+      const sunMul = sky.map(v => 1 + (v - 1) * T);
+      atmosUniforms.uAtmosMul.value.fromArray(dim(0.6));
+      atmosState.lampMul = sunMul;
       atmosState.waterMul = waterMul;
       atmosState.sunMul = sunMul;
       atmosState.causticsMul = 1 - 0.7 * T;
@@ -1654,8 +1646,6 @@ export async function bootV1Render(q, wb, fail) {
       }
 
       // Smooth regional fog transitions matching v1 fogK (B1=0.6) and megaK (mega=40m) plus black pool (z3=36m).
-      const pcx = Math.floor(player.x / CHUNK), pcz = Math.floor(player.z / CHUNK);
-      const curL = world.layout(pcx, pcz);
       const inMega = curL.kind === 'mega';
       const inB1 = curL.lv < 0;
       const inZ4 = curL.zone === 3;
@@ -1944,6 +1934,7 @@ export async function bootV1Render(q, wb, fail) {
       })),
       atmosphereInfo: () => ({
         T: Number(state.T.toFixed(4)),
+        sceneTint: sceneTint.toArray(),
         fogFar: Number(atmosState.fogFar.toFixed(2)),
         fogK: Number(atmosState.fogK.toFixed(3)),
         megaK: Number(atmosState.megaK.toFixed(3)),
