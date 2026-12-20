@@ -5,78 +5,49 @@ import { REGION_SCOPES, rgbToHex, hexToRgb, resolveRegionLook } from '/v1js/regi
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 const CSS = `
-#wbp.world-panel{padding:0;width:min(400px,100vw);background:#10191d;color:#e7eeee;z-index:30;font:14px/1.45 Geist,system-ui,sans-serif;accent-color:#93dfd4;color-scheme:dark}
-#wbp.world-panel.open + #wbp-open{z-index:31;top:8px;right:16px;background:transparent;border:0}
-#wbp.world-panel header{padding:16px 16px 0;font-size:18px;font-weight:600}
-#wbp.world-panel nav{display:flex;gap:8px;margin-top:16px}
-#wbp.world-panel nav button{flex:1;border:0;background:none;border-radius:0;color:#a8bcbe;border-bottom:2px solid transparent}
-#wbp.world-panel nav button[aria-pressed=true]{color:#a4ede2;border-color:currentColor}
-#wbp.world-panel.open{display:flex;flex-direction:column;overflow:hidden}
-#wbp.world-panel section{overflow:auto;padding:16px 16px 40px;overscroll-behavior:contain}
-#wbp.world-panel details{margin:0;border:0;border-radius:0;padding:0}
-#wbp.world-panel summary{padding:12px 0;font-size:16px}
-#wbp.world-panel summary::marker{color:#82c9c2;font-size:12px}
-#wbp.world-panel h4,#wbp-gen .gen-sub{color:#96dcd4;font-size:12px;margin:16px 0 4px;letter-spacing:.06em;text-transform:uppercase}
-#wbp.world-panel :is(button,select){background:#213136;color:#e5eeee;border:1px solid #384a50;border-radius:8px;padding:4px 8px;min-height:36px;cursor:pointer}
-#wbp.world-panel button.save{color:#102523;background:#9be3d7;font-weight:600;border:none}
-#wbp.world-panel button:disabled{opacity:.5;cursor:default}
-#wbp.world-panel button:enabled:hover{filter:brightness(1.2)}
-#wbp.world-panel :focus-visible{outline:2px solid #9be3d7;outline-offset:1px}
-#wbp.world-panel .row,#wbp-reg .reg-row,#wbp-gen .gen-row{min-height:40px;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) auto;gap:8px;align-items:center}
-#wbp-reg .reg-row,#wbp-gen .gen-row{display:grid}
-#wbp.world-panel :is(.row,.reg-row,.gen-row)>*{min-width:0;overflow-wrap:anywhere}
-#wbp.world-panel .bar select{flex:1;min-width:0}
-#wbp.world-panel .top{gap:12px;margin-bottom:12px}
-#wbp.world-panel .top .save{margin-left:auto}
-#wbp.world-panel .bar{gap:8px;margin:0 0 8px}
-#wbp.world-panel .val{white-space:normal;overflow-wrap:anywhere}
-#wbp.world-panel .msg{overflow-wrap:anywhere}
-#wbp.world-panel .mgr .nm{background:none;border:0;padding:0}
-#wbp.world-panel .mgr .ops{width:auto}
+#wbp-reg { margin: 8px 0; border: 1px solid #8fd3cf66; border-radius: 6px; padding: 6px 8px; background: #142224cc; }
+#wbp-reg summary { font-weight: bold; color: #95e4df; cursor: pointer; padding: 4px 0; }
+#wbp-reg .reg-row { display: grid; grid-template-columns: 1fr 1.35fr auto; gap: 6px; align-items: center; min-height: 32px; margin: 2px 0; }
 #wbp-reg .reg-row.over .reg-lab { color: #fc6; font-weight: bold; }
 #wbp-reg .reg-color { display: flex; gap: 4px; align-items: center; }
 #wbp-reg .reg-color input[type=color] { width: 34px; height: 26px; flex: none; padding: 0; border: 1px solid #fff3; background: none; }
-#wbp-reg .reg-hex { flex: 1; width: 0; min-width: 64px; height: 28px; font: 12px monospace; color: #fff; background: #0006; border: 1px solid #fff3; border-radius: 4px; padding: 0 6px; }
+#wbp-reg .reg-hex { flex: 1; min-width: 64px; height: 26px; font: 12px monospace; color: #fff; background: #0006; border: 1px solid #fff3; border-radius: 4px; padding: 0 6px; }
 #wbp-reg .reg-rng { display: flex; gap: 4px; align-items: center; }
 #wbp-reg .reg-rng input[type=range] { flex: 1; min-width: 0; }
 #wbp-reg .reg-val { width: 38px; text-align: right; font: 11px monospace; color: #ccc; }
-#wbp.world-panel .reg-rst { width: 48px; font-size: 12px; padding: 0; }
+#wbp-reg .reg-rst { width: 42px; min-height: 26px; font-size: 11px; padding: 0 4px; }
 #wbp-reg .reg-rst[hidden] { visibility: hidden; display: inline-block; }
 #wbp-reg .reg-bar { display: flex; gap: 6px; margin-top: 8px; }
 #wbp-reg .reg-bar button { flex: 1; min-height: 30px; }
-#wbp-reg .reg-msg { font-size: 13px; color: #95e4df; margin-top: 4px; min-height: 14px; }
+#wbp-reg .reg-msg { font-size: 11px; color: #95e4df; margin-top: 4px; min-height: 14px; }
+#wbp-gen { margin: 8px 0; border: 1px solid #f0c97566; border-radius: 6px; padding: 6px 8px; background: #221d14cc; }
+#wbp-gen summary { font-weight: bold; color: #f6d58a; cursor: pointer; padding: 4px 0; }
+#wbp-gen .gen-row { display: grid; grid-template-columns: 1fr 1.25fr auto; gap: 6px; align-items: center; min-height: 30px; margin: 2px 0; font-size: 12px; }
 #wbp-gen .gen-row input[type=range] { width: 100%; min-width: 0; }
-#wbp-gen .gen-val { width: 44px; text-align: right; font: 12px monospace; color: #c9dfdf; }
-#wbp-gen .gen-chk { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
-#wbp-gen .gen-note { font-size: 13px; color: #ccc; margin: 4px 0; }
-#wbp-gen .gen-btn { width: 100%; margin: 12px 0; }
+#wbp-gen .gen-val { width: 42px; text-align: right; font: 11px monospace; color: #f6d58a; }
+#wbp-gen .gen-chk { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 3px 0; cursor: pointer; }
+#wbp-gen .gen-note { font-size: 11px; color: #ccc; margin: 4px 0; line-height: 1.35; }
+#wbp-gen .gen-btn { width: 100%; min-height: 30px; margin-top: 6px; }
+#wbp-gen .gen-sub { font-size: 11px; color: #95e4df; margin-top: 6px; font-weight: bold; }
+#wbp{z-index:30;font-size:14px}
+#wbp .top{padding-right:42px}
+#wbp-open{z-index:31}
+#wbp-reg .reg-hex{width:0}
+#wbp .bar select{flex:1;min-width:0}
+#wbp .msg{overflow-wrap:anywhere}
 `;
 
 export function createWorldPanel(root) {
-  let region;
   document.head.append(el('style', { textContent: CSS }));
-  root.classList.add('world-panel');
-  const nav = el('nav', { ariaLabel: 'Workbench sections' });
-  const pages = ['Presets', 'Regions', 'World'].map((name) => {
-    const page = el('section', { ariaLabel: name });
-    const button = el('button', { textContent: name });
-    button.onclick = () => {
-      for (const item of pages) {
-        item.page.hidden = item.page !== page;
-        item.button.setAttribute('aria-pressed', String(item.page === page));
-      }
-      if (page === pages[1].page) region?.refresh();
-    };
-    nav.append(button);
-    return { page, button };
-  });
-  const [presets, regions, world] = pages.map((item) => item.page);
-  presets.append(...root.children);
-  root.append(el('header', {}, 'Workbench', nav), presets, regions, world);
-  pages[0].button.click();
+  const controls = el('div');
+  root.querySelector('.top').after(controls);
   return {
-    mountRegions(options) { region = mountRegionPanel(regions, options); },
-    mountWorld(options) { mountWorldGenPanel(world, options); },
+    mountRegions(options) {
+      const region = mountRegionPanel(controls, options);
+      const box = controls.querySelector('#wbp-reg');
+      box.ontoggle = () => { if (box.open) region.refresh(); };
+    },
+    mountWorld(options) { mountWorldGenPanel(controls, options); },
     mountDefaultAction(onSetDefault) {
       const bar = el('div', { style: 'padding:8px 16px 0;display:flex;gap:8px;align-items:center' });
       const btn = el('button', { type: 'button', className: 'save', textContent: 'Set as default', style: 'flex:1' });
@@ -96,14 +67,13 @@ export function createWorldPanel(root) {
         }
       };
       bar.append(btn);
-      const header = root.querySelector('header');
-      header?.after(bar, note);
+      controls.before(bar, note);
     },
   };
 }
 
 export function mountRegionPanel(container, { overrides, getBaseLook, onChange, onSave }) {
-  const box = el('details', { id: 'wbp-reg', open: true });
+  const box = el('details', { id: 'wbp-reg', open: false });
   const sum = el('summary', { textContent: 'Region overrides' });
   const scopeSel = el('select', { ariaLabel: 'Region', style: 'width:100%;margin:4px 0 6px' });
   for (const s of REGION_SCOPES) scopeSel.append(el('option', { value: s.id, textContent: s.label }));
@@ -241,7 +211,7 @@ export function mountRegionPanel(container, { overrides, getBaseLook, onChange, 
 
 // World-generation controls (apply + reload with same seed) and live component visibility toggles.
 export function mountWorldGenPanel(container, { genState, visState, wetState, getStats, onApplyReload, onJumpSpot, onVisChange, onWetChange }) {
-  const box = el('details', { id: 'wbp-gen', open: true });
+  const box = el('details', { id: 'wbp-gen', open: false });
   const sum = el('summary', { textContent: 'Layout' });
 
   let shortWalls = Boolean(genState.shortWalls);

@@ -40,6 +40,7 @@ const TOY_COLORS = [0xe8463a, 0xf2c230, 0x3aa0e8, 0x46c06a];
 const TONE = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
 
 // Reference base colours used by js/chunkmesh.js so we can recover its baked light field cleanly.
+const POOL_FLOOR_REF = [0.55, 0.82, 0.97];
 const V1_REF = {
   [SURF_FLOOR]: [1, 0.985, 0.955],
   [SURF_WALL]: [0.85, 0.86, 0.86],
@@ -215,8 +216,10 @@ function adaptStaticGeometry(geo, L, finishes, lightP, regionLook = null, world 
       continue;
     }
 
-    const fin = finishes[tag] || finishes[SURF_WALL];
-    const ref = V1_REF[tag] || V1_REF[SURF_WALL];
+    // Submerged floors and treads inherit the dry floor. Keep the pool finish on vertical faces.
+    const poolFloor = tag === SURF_POOL && ny > 0.5;
+    const fin = poolFloor ? finishes[SURF_FLOOR] : finishes[tag] || finishes[SURF_WALL];
+    const ref = poolFloor ? POOL_FLOOR_REF : V1_REF[tag] || V1_REF[SURF_WALL];
     // Recover v1 baked light intensity (un-multiplying v1 reference base and zone tint).
     const lr = cr / Math.max(0.08, ref[0] * zt[0]);
     const lg = cg / Math.max(0.08, ref[1] * zt[1]);

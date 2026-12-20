@@ -549,6 +549,7 @@ export class Regions {
     }
     for (let i = 0; i < N; i++) if (keep[i]) { tiles[i] = FLOOR; water[i] = 0; up[i] = 0; form[i] = 0; }
     // sealed rooms: a closed ring of wall and bars, nothing standing in the tile round it, their own floor inside
+    const cleanF1 = this.cleanTerrain && !this.b1;
     const sealedHere = [];
     for (const P of regs.values()) {
       const S = P.sealed;
@@ -559,7 +560,12 @@ export class Regions {
         if (!inW(lx, lz)) continue;
         const i = at(lx, lz), ring = x === S.x || z === S.z || x === S.x + S.w - 1 || z === S.z + S.d - 1;
         shut[i] = 1;
-        if (x < S.x || z < S.z || x >= S.x + S.w || z >= S.z + S.d) { if (tiles[i] === WALL) tiles[i] = FLOOR; form[i] = 0; continue; }
+        if (x < S.x || z < S.z || x >= S.x + S.w || z >= S.z + S.d) {
+          // The reserved outer walkway cannot receive stairs. Keep it dry instead of trapping narrow deep strips.
+          if (cleanF1) water[i] = 0;
+          if (tiles[i] === WALL) tiles[i] = FLOOR;
+          form[i] = 0; continue;
+        }
         up[i] = 0; form[i] = 0;
         if (ring) { tiles[i] = sealedRing(S, x, z); water[i] = 0; continue; }
         tiles[i] = FLOOR;
@@ -576,6 +582,7 @@ export class Regions {
         if (inW(a, b) && water[at(a, b)]) up[i] = 0;
       }
     }
+    const smallPool = cleanF1 ? new Uint8Array(tt.length) : null;
     // cleanTerrain: remove tiny isolated water flecks (< 4 tiles) clipped off by walls or boundaries so pools stay whole
     if (this.cleanTerrain) {
       const vis = B.stamp, q = B.q;
@@ -639,6 +646,8 @@ export class Regions {
           if (!edge && qn < minA) {
             for (let k = 0; k < qn; k++) water[q[k]] = 0;
             this.recordFallback('post-structure-puddle-removed');
+          } else if (!edge && qn < 96) {
+            for (let k = 0; k < qn; k++) smallPool[q[k]] = 1;
           }
         }
         vis.fill(0);
@@ -792,13 +801,12 @@ export class Regions {
     }
     yield;
     // 4b. For cleanTerrain 1F, carve 2 m wide pool stairs BEFORE pocket-filling so deep pools with stairs are never mistaken for shut-in pockets.
-    if (this.cleanTerrain && !this.b1) {
+    if (cleanF1) {
       addFlatPoolStairs(this.seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, keep, stamp, B.q, at, inW, (rs) => this.recordFallback(rs));
     }
     // pockets: a few tiles that walls, columns and ledges happen to shut in, no way into them from 10 tiles off (walked
     // backwards from the tile: who can step onto it). They are filled in as wall. Sealed rooms are shut in on purpose
     // pocket: 0 unknown, 1 reachable, 2 shut in
-    const cleanF1 = this.cleanTerrain && !this.b1;
     const standable = (i) => (tt[i] === FLOOR || tt[i] === SHALLOW || (cleanF1 && tt[i] === RAMP)) && !shut[i];
     const POCKET_R = this.b1 ? MARGIN - 1 : 10;   // B1's mazes shut bigger pockets in
     let round = 0;
@@ -845,8 +853,8 @@ export class Regions {
       g.tiles[li] = tt[i]; g.h[li] = hh[i]; g.form[li] = ff[i]; g.wet[li] = wetA[i];
       if (rrdir[i] >= 0) { g.rdir[li] = rrdir[i]; g.rise[li] = rrise[i]; }
       // cleanTerrain 1F derives rails solely from final shoreline and access ramps (including chunk seams).
-      if (this.cleanTerrain && !this.b1) {
-        if (walkable(tt[i]) && tt[i] !== SPIRAL && !shut[i]) {
+      if (cleanF1) {
+        if (walkable(tt[i]) && tt[i] !== SPIRAL && (!shut[i] || tt[i] === FLOOR)) {
           const wx = x + MARGIN, wz = z + MARGIN;
           const topW = (idx, fx, fz) => {
             const t = tt[idx];
@@ -863,7 +871,15 @@ export class Regions {
             const a1 = topW(i, x1 - x - dx * 0.02, z1 - z - dz * 0.02);
             const b0 = topW(j, x0 - (x + dx) + dx * 0.02, z0 - (z + dz) + dz * 0.02);
             const b1 = topW(j, x1 - (x + dx) + dx * 0.02, z1 - (z + dz) + dz * 0.02);
-            if (a0 !== null && b0 !== null && (a0 - b0 + a1 - b1) / 2 >= 0.7 - 1e-6) {
+            if (a0 === null || b0 === null) continue;
+            const drop = (a0 - b0 + a1 - b1) / 2;
+            if (drop >= 0.7 - 1e-6) {
+              // Keep small pools and medium drops open through the later facility autoRails pass too.
+              if ((tb === SHALLOW || (tb === RAMP && wetA[j])) &&
+                  ((smallPool[j] && (tt[i] === FLOOR || wetA[i])) || (tt[i] === FLOOR && drop < 1.2))) {
+                g.noRail.push({ x0, z0, x1, z1 });
+                continue;
+              }
               g.rails.push({ x0, z0, x1, z1, y0: a0, y1: a1, ax: x, az: z });
             }
           }
@@ -912,7 +928,8 @@ export class Regions {
     const fine = cands.filter(lampOk);
     // lamps keep half a metre apart, and LAMP_CLEAR (2 m) off a skylight's patch; a skylight wins over any lamp
     const clash = (p, q) => { const m = p.sky || q.sky ? 2 : 0.5; return p.x - m < q.x + q.w && q.x - m < p.x + p.w && p.z - m < q.z + q.d && q.z - m < p.z + p.d; };
-    const kept = fine.filter((p) => !fine.some((q) => q !== p && q.pri > p.pri && clash(p, q)));
+    const kept = fine.filter((p) => !fine.some((q) => q !== p && q.pri > p.pri && clash(p, q)))
+      .filter((p) => !this.cleanTerrain || p.sky || hash2(this.seed, p.x, p.z, 8517) / 4294967296 < 0.55);
     const cx0 = cx * CHUNK, cz0 = cz * CHUNK;
     const mineAt = (x, z) => x >= cx0 && z >= cz0 && x < cx0 + CHUNK && z < cz0 + CHUNK;
     for (const S of sealedHere) {   // its own lamp over the inside, its record and its toy go to the chunk holding its middle
@@ -1093,6 +1110,26 @@ function addFlatPoolStairs(seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, k
         vis[j] = mark; q[qn++] = j;
       }
     }
+    // Use the usable deep area, excluding the shelf. A direct climb to dry land needs no extra stairs.
+    if (comp.length < 64 && !touchesEdge) {
+      const exitsViaShelf = comp.some((i) => DX4.some((dx, d) => {
+        let x = i % W, z = Math.floor(i / W);
+        const next = () => {
+          x += dx; z += DZ4[d];
+          return inW(x, z) ? at(x, z) : -1;
+        };
+        let j = next(), h = poolH;
+        if (tt[j] !== RAMP) return false;
+        while (tt[j] === RAMP && wetA[j] && rrdir[j] === d && !shut[j] && Math.abs(hh[j] - h) < 0.01) {
+          h += rrise[j];
+          j = next();
+        }
+        if (tt[j] !== SHALLOW || Math.abs(hh[j] - h) > 0.01) return false;
+        while (tt[j] === SHALLOW && !shut[j] && Math.abs(hh[j] - h) < 0.01) j = next();
+        return tt[j] === FLOOR && !shut[j] && Math.abs(hh[j] - h) <= STEP_UP;
+      }));
+      if (exitsViaShelf) continue;
+    }
     const len = -poolH > 1.0 ? 3 : 2;
     const rise = -poolH / len;
     // Enumerate candidate 2-tile-wide straight shoreline ramp sites leading from dry FLOOR (h=0) into this pool.
@@ -1147,10 +1184,10 @@ function addFlatPoolStairs(seed, ox, oz, tt, hh, ff, wetA, rrdir, rrise, shut, k
       }
       continue;
     }
-    // Sort deterministically by world coordinate priority and space out 2..4 stairs per pool.
+    // Sort deterministically by world coordinate priority and space out 1..2 stairs per pool.
     cands.sort((a, b) => b.pri - a.pri || a.wx - b.wx || a.wz - b.wz);
-    const want = comp.length >= 160 ? 4 : comp.length >= 80 ? 3 : 2;
-    const minSep = comp.length >= 80 ? 8 : 5;
+    const want = comp.length >= 160 ? 2 : 1;
+    const minSep = 10;
     const chosen = [];
     for (const c of cands) {
       if (chosen.length >= want) break;
