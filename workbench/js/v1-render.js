@@ -26,6 +26,8 @@ import { makeRippleTexture, makeGlowTexture, makeSignAtlas } from '/v1js/texture
 import { guideKey, staleGuideChunks, floorVisible } from '/v1js/guides.js';
 import { tensionTarget } from '/v1js/atmosphere.js';
 import { AudioSys } from '/v1js/audio.js';
+import { loadSettings, saveSettings } from '/v1js/save.js';
+import { Quality, QUALITY_LEVELS } from '/v1js/quality.js';
 import { MEGA_FOG } from '/v1js/mega.js';
 import { PATCH, patchOf } from '/v1js/levelmap.js';
 import { resolveRegionLook, scopeOfChunk, sanitizeOverrides, validateCeilOverrides } from '/v1js/region-looks.js';
@@ -829,6 +831,11 @@ function createV1HUD(seed, targets, onJump) {
     .v1r-zone-title.show { opacity:1; }
     .v1r-help { position:fixed; left:8px; bottom:8px; z-index:8; color:#fff; background:#0009; padding:5px 10px;
       border-radius:6px; font:12px/1.3 system-ui,sans-serif; pointer-events:none; }
+    #v1r-fps { position:fixed; left:8px; bottom:36px; z-index:8; font:12px/1.2 ui-monospace,monospace;
+      color:#e6f0ef; background:rgba(15,19,22,0.72); border:1px solid rgba(255,255,255,0.12);
+      padding:3px 8px; border-radius:6px; pointer-events:none; }
+    #v1r-grain { position:fixed; inset:0; pointer-events:none; z-index:7; opacity:0.06;
+      mix-blend-mode:multiply; background-size:128px 128px; }
   `;
   document.head.append(style);
 
@@ -910,7 +917,23 @@ function createV1HUD(seed, targets, onJump) {
     ? '觸控：左半拖曳移動、右半拖曳轉視角｜點物件拾取'
     : 'WASD 移動 · Shift 跑 · 左鍵拖曳/點擊鎖定轉視角 · E 拾取 · 1–8 快速直達 · R 選房';
 
-  document.body.append(hud, jumpBox, toast, zoneTitle, help);
+  const fpsEl = document.createElement('div');
+  fpsEl.id = 'v1r-fps';
+  fpsEl.hidden = true;
+
+  const grainEl = document.createElement('div');
+  grainEl.id = 'v1r-grain';
+  grainEl.hidden = true;
+  {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const x = c.getContext('2d'), im = x.createImageData(128, 128);
+    for (let i = 0; i < im.data.length; i += 4) { const v = 90 + Math.random() * 165; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+    x.putImageData(im, 0, 0);
+    grainEl.style.backgroundImage = `url(${c.toDataURL()})`;
+  }
+
+  document.body.append(grainEl, hud, jumpBox, toast, zoneTitle, fpsEl, help);
   return {
     update(floorLabel, locText, visited, zoneNow, foundCount, totalItems) {
       tagEl.textContent = `v1render #${seed} · ${floorLabel}`;
@@ -923,12 +946,17 @@ function createV1HUD(seed, targets, onJump) {
     },
     toast: showToast,
     zoneTitle: showZoneTitle,
+    setFps(text) { fpsEl.textContent = text; },
+    setFpsVisible(on) { fpsEl.hidden = !on; },
+    setGrainVisible(on) { grainEl.hidden = !on; },
     audioBtn,
+    fpsEl,
+    grainEl,
     dispose() {
       if (timer) clearTimeout(timer);
       if (zoneTimer) clearTimeout(zoneTimer);
       if (zoneFollowTimer) clearTimeout(zoneFollowTimer);
-      hud.remove(); jumpBox.remove(); toast.remove(); zoneTitle.remove(); help.remove(); style.remove();
+      grainEl.remove(); fpsEl.remove(); hud.remove(); jumpBox.remove(); toast.remove(); zoneTitle.remove(); help.remove(); style.remove();
     },
   };
 }
@@ -974,9 +1002,16 @@ export async function bootV1Render(q, wb, fail) {
     });
     const { ids, look } = startup;
 
+    const settings = loadSettings();
+    const touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const quality = new Quality(settings.quality, touchMode);
+    let lastNonZeroVol = settings.volume > 0 ? settings.volume : 0.8;
+    const qualityLabel = () => `${QUALITY_LEVELS[quality.level].name}・解析度 ×${quality.pixelRatio.toFixed(1)}`;
+    let generalPanel = null;
+
     const size = SHOT ? { x: 1280, y: 720 } : { x: innerWidth, y: innerHeight };
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(SHOT ? Math.min(window.devicePixelRatio || 1, 1.5) : quality.pixelRatio);
     renderer.setSize(size.x, size.y);
     const setTone = (l) => {
       renderer.toneMapping = TONE[l.toneMapping] ?? THREE.ACESFilmicToneMapping;
@@ -1091,8 +1126,8 @@ export async function bootV1Render(q, wb, fail) {
     const wet = new WetScreen();
     const items = new ItemSet(scene, glowTex);
     const audio = new AudioSys();
-    audio.volume = 0.8;
-    const audioState = { muted: false, bgm: true };
+    audio.volume = settings.volume;
+    const audioState = { muted: settings.volume <= 0, bgm: settings.bgm };
 
     const state = {
       visited: [false, false, false, false],
@@ -1485,15 +1520,81 @@ export async function bootV1Render(q, wb, fail) {
       });
       hud.audioBtn.addEventListener('click', () => {
         audio.unlock();
-        audioState.muted = !audioState.muted;
-        audio.setVolume(audioState.muted ? 0 : 0.8);
-        hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
+        toggleMute();
       });
+      syncAudioUI();
+      hud.setFpsVisible(settings.showFps);
+      hud.setGrainVisible(quality.cfg.grain);
+      if (settings.showFps) hud.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
       addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
         const match = jumpEntries.find((t) => t.key === e.key);
         if (match) jumpTo(match.id);
       });
+    }
+
+    function syncAudioUI() {
+      audioState.muted = settings.volume <= 0;
+      if (hud?.audioBtn) {
+        hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
+        hud.audioBtn.title = audioState.muted ? 'Unmute audio' : 'Mute audio';
+      }
+    }
+
+    function updateAudioGuide(tgt) {
+      if (tgt) {
+        if (!audioState.bgm) audio.setGuide('', 1);
+        else if (tgt.zone < 0) audio.setGuide('music', 0.75);
+        else if (tgt.zone < 2) audio.setGuide('music', 1);
+        else audio.setGuide('sad', 0.85);
+      } else {
+        audio.setGuide('', 1);
+      }
+    }
+
+    function applyQuality() {
+      if (!SHOT) {
+        renderer.setPixelRatio(quality.pixelRatio);
+        renderer.setSize(size.x, size.y);
+        waterSys.resize(size.x, size.y);
+      }
+      hud?.setGrainVisible(quality.cfg.grain);
+      if (settings.showFps && hud && !hud.fpsEl.textContent) hud.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
+      generalPanel?.sync(settings, qualityLabel());
+    }
+
+    function changeSettings(patch, persist = true) {
+      if (!patch || typeof patch !== 'object') return { ...settings };
+      if ('volume' in patch) {
+        const vol = clamp(Number(patch.volume) || 0, 0, 1);
+        settings.volume = vol;
+        if (vol > 0) lastNonZeroVol = vol;
+        audio.setVolume(vol);
+        syncAudioUI();
+      }
+      if ('bgm' in patch) {
+        settings.bgm = Boolean(patch.bgm);
+        audioState.bgm = settings.bgm;
+        updateAudioGuide(currentTarget());
+      }
+      if ('quality' in patch && ['auto', 'high', 'mid', 'low'].includes(patch.quality)) {
+        settings.quality = patch.quality;
+        quality.set(settings.quality);
+        applyQuality();
+      }
+      if ('showFps' in patch) {
+        settings.showFps = Boolean(patch.showFps);
+        hud?.setFpsVisible(settings.showFps);
+        if (settings.showFps && hud) hud.setFps(`-- fps · ${QUALITY_LEVELS[quality.level].name}`);
+      }
+      if (persist) saveSettings(settings);
+      generalPanel?.sync(settings, qualityLabel());
+      return { ...settings };
+    }
+
+    function toggleMute() {
+      if (settings.volume > 0) changeSettings({ volume: 0 });
+      else changeSettings({ volume: lastNonZeroVol > 0 ? lastNonZeroVol : 0.8 });
     }
 
     function syncCamera() {
@@ -1653,7 +1754,7 @@ export async function bootV1Render(q, wb, fail) {
       atmosState.fogK += ((inB1 ? 0.6 : 1.0) - atmosState.fogK) * fogBlend;
       atmosState.megaK += ((inMega ? 1.0 : 0.0) - atmosState.megaK) * fogBlend;
       atmosState.zoneK += ((inZ4 ? 0.667 : 1.0) - atmosState.zoneK) * fogBlend;
-      const baseFar = (54 - 18 * T) * atmosState.fogK * atmosState.zoneK;
+      const baseFar = (54 - 18 * T) * atmosState.fogK * atmosState.zoneK * quality.cfg.fogMul;
       const fogFar = baseFar + (Math.min(baseFar, MEGA_FOG) - baseFar) * atmosState.megaK;
       atmosState.fogFar = fogFar;
       if (fog) {
@@ -1686,14 +1787,7 @@ export async function bootV1Render(q, wb, fail) {
       const tgt = currentTarget();
       const wayKey = tgt ? `${tgt.x},${tgt.z}` : '';
       if (wayKey !== state.wayKey) { state.wayKey = wayKey; chunks.refreshGuides(); }
-      if (tgt) {
-        if (!audioState.bgm) audio.setGuide('', 1);
-        else if (tgt.zone < 0) audio.setGuide('music', 0.75);
-        else if (tgt.zone < 2) audio.setGuide('music', 1);
-        else audio.setGuide('sad', 0.85);
-      } else {
-        audio.setGuide('', 1);
-      }
+      updateAudioGuide(tgt);
       audio.update(dt, player, state.T, tgt);
       if (tgt) {
         const gKey = `${tgt.x.toFixed(1)},${tgt.z.toFixed(1)},${tgt.zone},${Math.round(player.floorH / LEVEL_H)}`;
@@ -1807,7 +1901,7 @@ export async function bootV1Render(q, wb, fail) {
       guideGroup.visible = true;
       renderer.render(scene, camera);
       finish.render(look.finish, 'full');
-      wet.renderOverlay(renderer, wetState.distort);
+      wet.renderOverlay(renderer, wetState.distort && quality.cfg.distort);
     }
 
     frame(0);
@@ -1921,13 +2015,10 @@ export async function bootV1Render(q, wb, fail) {
         return { x: player.x, y: player.y, z: player.z, floorH: player.floorH, inWater: player.inWater };
       },
       unlockAudio: () => { audio.unlock(); audio.resume(); },
-      setAudioVolume: (v) => {
-        const vol = clamp(Number(v) || 0, 0, 1);
-        audioState.muted = vol <= 0;
-        audio.setVolume(vol);
-        if (hud?.audioBtn) hud.audioBtn.textContent = audioState.muted ? '🔇' : '🔊';
-      },
-      setBgmEnabled: (on) => { audioState.bgm = Boolean(on); },
+      setAudioVolume: (v) => { changeSettings({ volume: v }); },
+      setBgmEnabled: (on) => { changeSettings({ bgm: on }); },
+      setSettings: (patch) => changeSettings(patch),
+      toggleMute: () => { toggleMute(); return settings.volume; },
       pointLightInfo: () => pointSlots.map((s) => ({
         key: s.key, pos: [Number(s.x.toFixed(2)), Number(s.y.toFixed(2)), Number(s.z.toFixed(2))],
         intensity: Number(s.intensity.toFixed(3)), target: Number(s.target.toFixed(3)),
@@ -1952,6 +2043,16 @@ export async function bootV1Render(q, wb, fail) {
       },
       status: () => ({
         seed,
+        settings: { ...settings },
+        quality: {
+          setting: quality.setting,
+          level: quality.level,
+          pixelRatio: quality.pixelRatio,
+          fogMul: quality.cfg.fogMul,
+          grain: quality.cfg.grain,
+          distort: quality.cfg.distort,
+          label: qualityLabel(),
+        },
         audio: {
           ready: audio.ready,
           sounds: Object.keys(audio.buf).length,
@@ -2037,12 +2138,16 @@ export async function bootV1Render(q, wb, fail) {
     if (!SHOT) {
       const fit = () => {
         size.x = innerWidth; size.y = innerHeight;
+        renderer.setPixelRatio(quality.pixelRatio);
         renderer.setSize(size.x, size.y);
         camera.aspect = size.x / size.y;
         camera.updateProjectionMatrix();
         waterSys.resize(size.x, size.y);
       };
       addEventListener('resize', fit);
+      addEventListener('storage', (ev) => {
+        if (ev.key === 'deepend.settings.v1') changeSettings(loadSettings(), false);
+      });
       fit();
 
       const stats = createStats();
@@ -2064,6 +2169,12 @@ export async function bootV1Render(q, wb, fail) {
           const { createWorldPanel } = await import('./region-panel.js');
           const panel = createWorldPanel(wbp);
           panel.mountDefaultAction(() => api.saveDefaultSnapshot());
+          generalPanel = panel.mountSettings({
+            settings,
+            qualityLabel: qualityLabel(),
+            onChange: (patch) => changeSettings(patch),
+            onToggleMute: () => { audio.unlock(); toggleMute(); },
+          });
           panel.mountRegions({
             overrides: regionOverrides,
             getBaseLook: regionBase,
@@ -2097,13 +2208,20 @@ export async function bootV1Render(q, wb, fail) {
         }
       }
 
-      let last = performance.now();
+      let last = performance.now(), fpsTimer = 0, fpsFrames = 0;
       const loop = (now) => {
         stats.tick(now);
-        const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+        const raw = (now - last) / 1000;
+        const dt = Math.max(0, Math.min(0.1, raw));
         last = now;
+        if (!wetState.paused && quality.sample(raw)) applyQuality();
         simTime += dt;
         frame(dt);
+        if (raw > 0 && raw < 10) { fpsTimer += raw; fpsFrames++; }
+        if (fpsTimer >= 0.5) {
+          if (settings.showFps && hud) hud.setFps(`${Math.round(fpsFrames / fpsTimer)} fps · ${QUALITY_LEVELS[quality.level].name}`);
+          fpsTimer = 0; fpsFrames = 0;
+        }
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);

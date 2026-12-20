@@ -29,6 +29,15 @@ const CSS = `
 #wbp-gen .gen-note { font-size: 11px; color: #ccc; margin: 4px 0; line-height: 1.35; }
 #wbp-gen .gen-btn { width: 100%; min-height: 30px; margin-top: 6px; }
 #wbp-gen .gen-sub { font-size: 11px; color: #95e4df; margin-top: 6px; font-weight: bold; }
+#wbp-set { margin: 8px 0; border: 1px solid #9cf6; border-radius: 6px; padding: 6px 8px; background: #141c24cc; }
+#wbp-set summary { font-weight: bold; color: #9cf; cursor: pointer; padding: 4px 0; }
+#wbp-set .set-row { display: grid; grid-template-columns: 1fr 1.35fr auto; gap: 6px; align-items: center; min-height: 30px; margin: 2px 0; font-size: 12px; }
+#wbp-set .set-row input[type=range] { width: 100%; min-width: 0; }
+#wbp-set .set-row select { width: 100%; min-height: 28px; }
+#wbp-set .set-val { width: 42px; text-align: right; font: 11px monospace; color: #9cf; }
+#wbp-set .set-mute { min-width: 48px; min-height: 26px; font-size: 11px; padding: 0 6px; }
+#wbp-set .set-chk { display: flex; align-items: center; justify-content: space-between; font-size: 12px; min-height: 28px; cursor: pointer; }
+#wbp-set .set-note { font-size: 11px; color: #bbb; margin-top: 4px; line-height: 1.35; }
 #wbp{z-index:30;font-size:14px}
 #wbp .top{padding-right:42px}
 #wbp-open{z-index:31}
@@ -48,6 +57,7 @@ export function createWorldPanel(root) {
       box.ontoggle = () => { if (box.open) region.refresh(); };
     },
     mountWorld(options) { mountWorldGenPanel(controls, options); },
+    mountSettings(options) { return mountSettingsPanel(controls, options); },
     mountDefaultAction(onSetDefault) {
       const bar = el('div', { style: 'padding:8px 16px 0;display:flex;gap:8px;align-items:center' });
       const btn = el('button', { type: 'button', className: 'save', textContent: 'Set as default', style: 'flex:1' });
@@ -330,4 +340,64 @@ export function mountWorldGenPanel(container, { genState, visState, wetState, ge
       updateStats();
     },
   };
+}
+
+// Shared game settings (js/save.js deepend.settings.v1): volume, BGM, quality, FPS display.
+// Persists in browser localStorage only and never overwrites workbench scene defaults.
+export function mountSettingsPanel(container, { settings, qualityLabel, onChange, onToggleMute }) {
+  const box = el('details', { id: 'wbp-set', open: false });
+  const sum = el('summary', { textContent: 'Game settings' });
+
+  const volRng = el('input', { type: 'range', id: 'wbp-opt-volume', min: '0', max: '100', step: '1', ariaLabel: 'Volume' });
+  const volVal = el('span', { className: 'set-val' });
+  const muteBtn = el('button', { type: 'button', id: 'wbp-opt-mute', className: 'set-mute', title: 'Mute / unmute audio' });
+  volRng.oninput = () => onChange({ volume: Number(volRng.value) / 100 });
+  muteBtn.onclick = () => onToggleMute();
+  const volRow = el('div', { className: 'set-row' },
+    el('span', { textContent: 'Volume' }),
+    el('div', { style: 'display:flex;gap:4px;align-items:center;min-width:0' }, volRng, volVal),
+    muteBtn,
+  );
+
+  const qSel = el('select', { id: 'wbp-opt-quality', ariaLabel: 'Quality' },
+    el('option', { value: 'auto', textContent: 'Auto' }),
+    el('option', { value: 'high', textContent: 'High' }),
+    el('option', { value: 'mid', textContent: 'Mid' }),
+    el('option', { value: 'low', textContent: 'Low' }),
+  );
+  const qNow = el('div', { id: 'wbp-quality-now', className: 'set-note', style: 'margin:0;color:#9cf' });
+  qSel.onchange = () => onChange({ quality: qSel.value });
+  const qRow = el('div', { className: 'set-row' }, el('span', { textContent: 'Quality' }), qSel, el('span'));
+
+  const bgmChk = el('input', { type: 'checkbox', id: 'wbp-opt-bgm' });
+  bgmChk.onchange = () => onChange({ bgm: bgmChk.checked });
+  const fpsChk = el('input', { type: 'checkbox', id: 'wbp-opt-fps' });
+  fpsChk.onchange = () => onChange({ showFps: fpsChk.checked });
+
+  const note = el('div', { className: 'set-note', textContent: 'Shared with the main game (browser storage). Does not overwrite scene defaults.' });
+
+  box.append(
+    sum,
+    volRow,
+    qRow,
+    qNow,
+    el('label', { className: 'set-chk' }, el('span', { textContent: 'Background music (BGM)' }), bgmChk),
+    el('label', { className: 'set-chk' }, el('span', { textContent: 'Show FPS' }), fpsChk),
+    note,
+  );
+  container.prepend(box);
+
+  function sync(next, label) {
+    const pct = Math.round(Math.max(0, Math.min(1, next.volume)) * 100);
+    volRng.value = String(pct);
+    volVal.textContent = `${pct}%`;
+    muteBtn.textContent = pct <= 0 ? 'Unmute' : 'Mute';
+    muteBtn.setAttribute('aria-pressed', String(pct <= 0));
+    qSel.value = next.quality;
+    bgmChk.checked = Boolean(next.bgm);
+    fpsChk.checked = Boolean(next.showFps);
+    if (label !== undefined) qNow.textContent = label;
+  }
+  sync(settings, qualityLabel);
+  return { sync };
 }
