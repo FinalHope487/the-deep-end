@@ -56,6 +56,7 @@
 | `docs/procedures/` | agent | `AGENTS.md`〈程序〉觸發時 |
 | `DESIGN.md` | 人、agent | 涉及 UI／UX／視覺時 |
 | `docs/handoff/` | agent | 被委派該里程碑時 |
+| [池形重做與全房接入](docs/handoff/sonnet-pools-and-rooms.md) | Sonnet | 先做水域，逐房接入與續跑見 F |
 | `workbench/README.md` | 人、agent | 操作工作臺、[三主題試走](workbench/README.md#三主題試走) |
 | `docs/testing.md` | agent | 選測、寫測或提報退場 |
 | `docs/test-retirement.md` | agent | 專責退場或階段移交時 |
