@@ -29,7 +29,6 @@ const WATER = 1, DEEPW = 2, ANKLE = 3;   // water kinds per tile
 
 const canStepH = (from, to) => to - from <= STEP_UP + 1e-6 && from - to <= STEP_DOWN + 1e-6;
 const rh01 = (seed, a, b, salt) => hash2(seed, a, b, salt) / 4294967296;
-const ROOMY = { big: 0.15, pillarPool: 0.08, raised: 0.5, openEdge: 0.12 };
 const pick = (r, list) => list[(r() * list.length) | 0];
 const weighted = (r, pairs) => { let v = r() * pairs.reduce((s, p) => s + p[1], 0); for (const [k, w] of pairs) { if ((v -= w) < 0) return k; } return pairs[0][0]; };
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -55,8 +54,7 @@ const windowBuffers = (N = W * W) => ({
 export class Regions {
   // clear(x, z): world tiles that must stay plain dry floor (see World.keepClear); a sealed room keeps 2 tiles off them
   // flavour 'b1': the basement's generator
-  // opts: optional { cleanTerrain, noScatterPillars, roomy } (all default false so default v1 stays bit-identical)
-  // roomy: fewer wide open halls, more walled rooms and raised floors
+  // opts: optional { cleanTerrain, noScatterPillars } (all default false so default v1 stays bit-identical)
   constructor(seed, tension = () => 0, clear = () => false, flavour = '', opts = null) {
     this.seed = seed >>> 0;
     this.b1 = flavour === 'b1';
@@ -64,7 +62,6 @@ export class Regions {
     this.clear = clear;
     this.cleanTerrain = Boolean(opts?.cleanTerrain);
     this.noScatterPillars = Boolean(opts?.noScatterPillars);
-    this.roomy = Boolean(opts?.roomy);
     this.blocks = new Map();
     this.owners = new Map();
     this.merged = new Map();
@@ -88,7 +85,7 @@ export class Regions {
     return [(fi + 0.1 + 0.8 * rh01(this.seed, fi, fj, 8011)) * FINE, (fj + 0.1 + 0.8 * rh01(this.seed, fi, fj, 8012)) * FINE];
   }
 
-  isBig(ci, cj) { return rh01(this.seed, ci, cj, 8003) < (this.roomy ? ROOMY.big : BIG_SHARE); }
+  isBig(ci, cj) { return rh01(this.seed, ci, cj, 8003) < BIG_SHARE; }
 
   nearestCoarse(px, pz) {
     const i0 = Math.floor(px / COARSE), j0 = Math.floor(pz / COARSE);
@@ -227,7 +224,7 @@ export class Regions {
       }
     }
     // archetype
-    P.arche = this.b1 ? '' : big && r() < (this.roomy ? ROOMY.pillarPool : PILLAR_POOL_SHARE) ? 'pillarpool' : r() < SUNK_REGION_SHARE && blocks.length >= 20 ? 'sunk' : '';
+    P.arche = this.b1 ? '' : big && r() < PILLAR_POOL_SHARE ? 'pillarpool' : r() < SUNK_REGION_SHARE && blocks.length >= 20 ? 'sunk' : '';
     if (this.b1) {   // narrow corridors, water from the land, sparse small lamps
       if (this.cleanTerrain) {
         P.water = weighted(r, [['dry', 35], ['ankle', 25], ['pools', 40]]);
@@ -255,7 +252,7 @@ export class Regions {
       P.up = null; P.part = null;
       P.lamps = { algo: weighted(r, [['scatter', 2], ['dark', 2], ['grid', 1]]) };
     } else {
-      P.water = weighted(r, [['dry', 30], ['ankle', 15], ['pools', 45], ['flooded', this.roomy ? 4 : 10]]);
+      P.water = weighted(r, [['dry', 30], ['ankle', 15], ['pools', 45], ['flooded', 10]]);
       P.pillars = this.noScatterPillars
         ? weighted(r, [[null, 60], ['grid', 25], ['rows', 15]])
         : weighted(r, [[null, 45], ['grid', 25], ['rows', 15], ['scatter', 15]]);
@@ -268,13 +265,10 @@ export class Regions {
       } else if (P.pillars === 'scatter') {
         P.pillars = { algo: 'scatter', cell: 4 + ((r() * 3) | 0), p: 0.35 + r() * 0.3, round: r() < 0.7 };
       }
-      // cleanTerrain drops raised floors (their round and blob outlines fragment); roomy brings back the rectangular ones
-      if (this.roomy) P.up = r() < ROOMY.raised ? { algo: 'rects', H: RAISE_STEP * (1 + ((r() * 3) | 0)), ledge: r() < 0.3 } : null;
-      else P.up = this.cleanTerrain ? null : (r() < 0.3 ? { algo: pick(r, ['rects', 'disc', 'blob']), H: RAISE_STEP * (1 + ((r() * 3) | 0)), ledge: r() < 0.4 } : null);
+      P.up = this.cleanTerrain ? null : (r() < 0.3 ? { algo: pick(r, ['rects', 'disc', 'blob']), H: RAISE_STEP * (1 + ((r() * 3) | 0)), ledge: r() < 0.4 } : null);
       if (P.up && P.up.ledge) P.up.H = LEDGE_H;
-      P.part = weighted(r, this.roomy ? [[null, 15], ['maze', 40], ['dashed', 25], ['stubs', 20]] : [[null, 60], ['dashed', 25], ['stubs', 15]]);
-      if (P.part === 'maze') P.part = { algo: 'maze', cell: 5 + ((r() * 3) | 0), braid: 0.3 + r() * 0.2 };   // rooms 4-6 m across, well joined
-      else if (P.part === 'dashed') P.part = { algo: 'dashed', alongX: r() < 0.5, every: 6 + ((r() * 4) | 0), run: 2 + ((r() * 3) | 0), gap: 2, o: (r() * 10) | 0, both: r() < 0.35 };
+      P.part = weighted(r, [[null, 60], ['dashed', 25], ['stubs', 15]]);
+      if (P.part === 'dashed') P.part = { algo: 'dashed', alongX: r() < 0.5, every: 6 + ((r() * 4) | 0), run: 2 + ((r() * 3) | 0), gap: 2, o: (r() * 10) | 0, both: r() < 0.35 };
       else if (P.part === 'stubs') P.part = { algo: 'stubs', cell: 7 + ((r() * 3) | 0), p: 0.5 + r() * 0.3 };
       P.lamps = { algo: weighted(r, [['grid', 30], ['strip', 12], ['scatter', 22], ['cluster', 12], ['along', 12], ['dark', 12], ['sky', 10]]) };
     }
@@ -479,7 +473,7 @@ export class Regions {
         const wx = ox + x, wz = oz + z, bx = Math.floor(wx / BLOCK), bz = Math.floor(wz / BLOCK), seg = segKey(bx, bz, d);
         const P = regs.get(id);
         if (P.forced.get(nb) === seg) continue;
-        const st = boundaryStyle(this.seed, id, nb, this.roomy ? ROOMY.openEdge : 0.35);
+        const st = boundaryStyle(this.seed, id, nb);
         const closed = rh01(this.seed, bx * 4 + d, bz, 8310) < [0, 0.55, 0.85, 0.7][st];
         if (!closed) continue;
         const along = d < 2 ? wz : wx;
@@ -804,9 +798,9 @@ const segKey = (bx, bz, d) => (bx + 65536) * 524288 + (bz + 65536) * 4 + d;
 const tkey = (x, z) => (x + 1048576) * 2097152 + (z + 1048576);
 
 // 0 open, 1 a broken wall, 2 a wall with openings, 3 a row of columns
-function boundaryStyle(seed, a, b, open) {
+function boundaryStyle(seed, a, b) {
   const v = hash2(seed, a | 0, b | 0, 8200) / 4294967296;
-  return v < open ? 0 : v < 0.65 ? 1 : v < 0.8 ? 2 : 3;
+  return v < 0.35 ? 0 : v < 0.65 ? 1 : v < 0.8 ? 2 : 3;
 }
 
 // Iteratively remove single-tile water tongues, 1-tile dry/water slits, and 2x2 diagonal checkerboard pinches

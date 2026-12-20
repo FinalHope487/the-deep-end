@@ -289,10 +289,10 @@ function shiftLevel(L, b) {
 }
 
 export class World {
-  // opts: optional { cleanTerrain, noScatterPillars, roomy } forwarded to continuous regions (default off = original v1)
+  // opts: optional { cleanTerrain, noScatterPillars } forwarded to continuous regions (default off = original v1)
   constructor(seed, opts = null) {
     this.seed = seed >>> 0;
-    this.opts = opts ? { cleanTerrain: Boolean(opts.cleanTerrain), noScatterPillars: Boolean(opts.noScatterPillars), roomy: Boolean(opts.roomy), ceilNormal: opts.ceilNormal, ceilB1: opts.ceilB1 } : { cleanTerrain: false, noScatterPillars: false };
+    this.opts = opts ? { cleanTerrain: Boolean(opts.cleanTerrain), noScatterPillars: Boolean(opts.noScatterPillars), ceilNormal: opts.ceilNormal, ceilB1: opts.ceilB1 } : { cleanTerrain: false, noScatterPillars: false };
     this.cache = new Map();
     this.rooms = new Map();      // chunk → its room grid before the edges are cut, and its ceiling variation
     this.doors = new Map();      // doorway → where it sits along the edge and the passage cut on each side (null: the middle)

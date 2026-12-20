@@ -766,7 +766,7 @@ export async function bootV1Render(q, wb, fail) {
     mats.litProp = litProp;
     mats.lightLevel = lightLevel;
 
-    const world = new World(seed, { cleanTerrain: true, noScatterPillars: true, roomy: true, ceilNormal: CEIL_NORMAL, ceilB1: CEIL_B1 });
+    const world = new World(seed, { cleanTerrain: true, noScatterPillars: true, ceilNormal: CEIL_NORMAL, ceilB1: CEIL_B1 });
     const player = new Player();
     const waterSys = createV1WaterSystem(renderer, scene, look.water, look.light, size, fog);
     const finish = createFinish(renderer);
