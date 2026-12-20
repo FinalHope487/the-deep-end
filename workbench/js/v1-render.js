@@ -1788,6 +1788,8 @@ export async function bootV1Render(q, wb, fail) {
       atmosState.fogGrey += ((inB1 || inZ4 || fogMode === 'black' ? FOG_DARK : FOG_GREY * (1 - T)) - atmosState.fogGrey) * fogBlend;
       if (fog) {
         fog.uniforms.uRoomFogColor.value.fill(atmosState.fogGrey);
+        // where nothing is drawn the clear colour shows through, and the fog shader never touches it
+        scene.background.setRGB(atmosState.fogGrey, atmosState.fogGrey, atmosState.fogGrey, THREE.SRGBColorSpace);
         fog.uniforms.uRoomFogFar.value = fogFar;
         fog.uniforms.uRoomFogNear.value = fogFar * 0.22;
       }
