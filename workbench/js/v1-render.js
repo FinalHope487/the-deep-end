@@ -13,7 +13,7 @@ import { loadPipes, addPipes } from './v1-landmarks.js';
 
 import { World, SPAWN, ZONE_NAMES, ZONE_COLORS, EXIT_COLOR } from '/v1js/world.js';
 import { CHUNK, FLOOR, WALL, SHALLOW, DEEP, LEVEL_H, FORM_CYL } from '/v1js/tiles.js';
-import { buildChunkSteps, SURF_FLOOR, SURF_WALL, SURF_CEIL, SURF_POOL, SURF_METAL, SURF_TUBE } from '/v1js/chunkmesh.js';
+import { buildChunkSteps, SURF_FLOOR, SURF_WALL, SURF_CEIL, SURF_POOL, SURF_METAL, SURF_TUBE, SURF_BOARD } from '/v1js/chunkmesh.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
 import { ItemSet } from '/v1js/items.js';
@@ -137,7 +137,7 @@ function adaptStaticGeometry(geo, L, finishes, lightP) {
     const cr = col.getX(i), cg = col.getY(i), cb = col.getZ(i);
     const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
 
-    if (tag === SURF_METAL || tag === SURF_TUBE) {
+    if (tag === SURF_METAL || tag === SURF_TUBE || tag === SURF_BOARD) {
       // Untiled prop (railing, ladder, bars, slide tube): keep vibrant colour, no grout.
       const boost = tag === SURF_TUBE ? 1.05 : 1.0;
       nextCol[i * 3] = srgbToLin(clamp(cr * boost, 0, 1));
@@ -259,6 +259,8 @@ function makeWorkbenchStaticMaterial(matP, waterP, fog, causticTime, atmos) {
       .replace('#include <common>', `#include <common>
 attribute vec3 aInd;
 attribute float wetDepth;
+attribute float surfaceClass;
+flat varying float vSurface;
 varying vec3 vInd;
 varying float vWetD;
 varying vec3 vWpos;
@@ -267,11 +269,13 @@ varying vec3 vWNorm;`)
 vInd = aInd;
 vWNorm = normalize(mat3(modelMatrix) * objectNormal);
 vWetD = wetDepth;
+vSurface = surfaceClass;
 vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vInd;
 varying float vWetD;
+flat varying float vSurface;
 varying vec3 vWpos;
 varying vec3 vWNorm;
 uniform float uV1CausTime, uV1CausAmt, uV1CausScale, uV1CausSpeed, uV1CausFade, uV1CausMean;
@@ -284,6 +288,17 @@ float v1cLayer(vec2 x, float ph) {
     if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
   }
   float v = 1.0 - smoothstep(0.0, 0.18, sqrt(d2) - sqrt(d1)); return v * v * v;
+}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+// Matte aggregate on the diving board. Fade the grains before they become subpixel.
+if (vSurface == ${SURF_BOARD}.0 && vWNorm.y > 0.9) {
+  vec2 p = vWpos.xz * 95.0;
+  vec3 h = fract(floor(p).xyx * vec3(0.1031, 0.1030, 0.0973));
+  h += dot(h, h.yzx + 33.33);
+  float grain = fract((h.x + h.y) * h.z) - 0.5;
+  float coverage = 1.0 - smoothstep(0.35, 1.5, length(fwidth(p)));
+  diffuseColor.rgb *= 1.0 + 0.32 * grain * coverage;
+  roughnessFactor = 0.86;
 }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 vec3 indLit = diffuseColor.rgb * vInd;

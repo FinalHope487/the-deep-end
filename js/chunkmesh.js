@@ -43,6 +43,7 @@ const BEAM_P = new Array(12), BEAM_UV = [TILE_UV, TILE_UV], BEAM_C = [0, 0, 0], 
 // tall face, so the shader sees the water line wherever it crosses and ripples fade 0.5 m above it
 export const DRY = -99;
 export const SURF_FLOOR = 0, SURF_WALL = 1, SURF_CEIL = 2, SURF_POOL = 3, SURF_METAL = 4, SURF_TUBE = 5;
+export const SURF_BOARD = 6;
 class GeoBuf {
   constructor(opts = {}) {
     this.pos = []; this.uv = []; this.col = []; this.idx = []; this.n = 0;
@@ -477,6 +478,23 @@ export function* buildChunkSteps(world, L, opts) {
   for (let i = 0; i < 256; i++) {
     const t = L.tiles[i];
     if (t === RAMP || t === VOID) continue;
+    if (rich && t === FLOOR && overPit(L, i)) {
+      // Trim only exposed edges, including the nose. Never draw a seam between chunks.
+      const x = i % 16, z = i >> 4, X = ox + x, Z = oz + z;
+      const [east, west, south, north] = DIRS.map(([dx, dz]) => {
+        const [M, j] = cellAt(x + dx, z + dz);
+        return M.tiles[j] === VOID ? 0.075 : 0;
+      });
+      const deck = (a, b, c, d, colour) => st.flat(X + a, Z + b, X + c, Z + d, L.h[i], colour);
+      st.tag = SURF_BOARD;
+      const trim = [0.89, 0.93, 0.9];
+      deck(west, north, 1 - east, 1 - south, [0.35, 0.54, 0.56]);
+      if (west) deck(0, 0, west, 1, trim);
+      if (east) deck(1 - east, 0, 1, 1, trim);
+      if (north) deck(west, 0, 1 - east, north, trim);
+      if (south) deck(west, 1 - south, 1 - east, 1, trim);
+      continue;
+    }
     let kind, h;
     if (t === WALL) {
       if (!(L.form[i] & FORM_CYL)) continue;
@@ -729,8 +747,8 @@ export function* buildChunkSteps(world, L, opts) {
         if (t === WALL) continue;
         const a0 = floorTop(L, i, ex0 - dx * 0.01, ez0 - dz * 0.01), a1 = floorTop(L, i, ex1 - dx * 0.01, ez1 - dz * 0.01);
         if (a0 !== null && Math.max(a0, a1) - WB >= 0.05) {
-          const c = shade(poolC, (ex0 + ex1) / 2, (ez0 + ez1) / 2);
-          st.tag = SURF_WALL;
+          const c = rich ? [0.18, 0.33, 0.36] : shade(poolC, (ex0 + ex1) / 2, (ez0 + ez1) / 2);
+          st.tag = rich ? SURF_BOARD : SURF_WALL;
           if (dx) st.wallX(ex0, ez0, ez1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dx, mul(c, 0.7), c);
           else st.wallZ(ez0, ex0, ex1, [a0 - BOARD_T, a1 - BOARD_T], [a0, a1], dz, mul(c, 0.7), c);
           hang[i] = 1;
@@ -812,12 +830,12 @@ export function* buildChunkSteps(world, L, opts) {
 
   // the underside of a board over an abyss, as thick as the fascia round its edge (seen from the walkway below)
   const slabUnder = tint(COL.slab, zm);
-  st.tag = SURF_CEIL;
+  st.tag = rich ? SURF_BOARD : SURF_CEIL;
   for (let i = 0; i < 256; i++) {
     if (!hang[i]) continue;
     const X = ox + (i % 16), Z = oz + (i >> 4), e = 0.01;
     const y = [[X, Z], [X + 1, Z], [X + 1, Z + 1], [X, Z + 1]].map(([px, pz]) => floorTop(L, i, px + (px > X ? -e : e), pz + (pz > Z ? -e : e)) - BOARD_T);
-    const c = wallShade(slabUnder, X + 0.5, Z + 0.5);
+    const c = rich ? [0.18, 0.33, 0.36] : wallShade(slabUnder, X + 0.5, Z + 0.5);
     if (y.every((v) => Math.abs(v - y[0]) < 1e-4)) st.flat(X, Z, X + 1, Z + 1, y[0], c, false);   // tiled like the floor above
     else st.face([X, y[0], Z, X + 1, y[1], Z, X + 1, y[2], Z + 1, X, y[3], Z + 1], [0, -1, 0], [X * 0.25, Z * 0.25], c);
   }
