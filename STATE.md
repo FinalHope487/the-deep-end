@@ -25,6 +25,7 @@
 
 ## 下一步
 
+- **待實作**：[B 方案建築群與預製房變體](docs/handoff/cluster-plan.md)。先做 seed 28 樣區，保留原配置對照。
 - **待驗收**：[v1 連續世界 × 新版渲染](workbench/README.md#v1-連續世界--新版渲染)（`/?v1render=28` 已補齊啟動預設、單檔繼承、導引受光、遮蔽日照反射、高側窗、分層材質與快速切換、14 個 v1 音效、池核生成 1–5 首版、動態燈去重防跳變、v1 時間／區域氛圍及淺水大廳水面齊平修復；黑池走查、殘餘小池 27 座與圓柱破圖仍留 `ROADMAP.md`）。
 - **待驗收**：`/?v1render=28&plan=1`（整池水域、21 間參考房）；`&room=pool20`、`&hall=long|lane|flooded|twin` 直達。檢查：`node workbench/room-acceptance.mjs`。
 - **暫擱**：`/?journey=28` 仿造 v1 還原補修（依 2026-12-19 決策暫擱，原入口與測試保留不刪）。
