@@ -31,8 +31,8 @@ test('[P0-D02] Pages runs on main and uploads the built dist directory', () => {
 });
 
 test('[P0-D02] version copy runs after build and before Pages upload', () => {
-  const build = position(/^\s*-\s*run:\s*node\s+tools\/build\.mjs\s*$/m,
-    'default release build step');
+  const build = position(/^\s*-\s*run:\s*node\s+tools\/build\.mjs\s+--out\s+dist\/legacy\/latest\s*$/m,
+    'latest legacy release build step');
   const upload = position(/^\s*-\s*uses:\s*actions\/upload-pages-artifact@v3\s*$/m,
     'Pages upload step');
   const segment = text.slice(build, upload);
