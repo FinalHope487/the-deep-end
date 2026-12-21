@@ -687,7 +687,8 @@ function createV1HUD(seed, targets, onJump) {
       });
       itemEl.textContent = `${foundCount}/${totalItems}`;
     },
-    toast: showToast,
+    // zone = true marks the "entered a new main-line area" text, the one message that stays visible when H hides the rest.
+    toast: (msg, zone = false) => { toast.classList.toggle('zone', zone); showToast(msg); },
     dispose() {
       if (timer) clearTimeout(timer);
       hud.remove(); jumpBox.remove(); toast.remove(); help.remove(); style.remove();
@@ -695,7 +696,8 @@ function createV1HUD(seed, targets, onJump) {
   };
 }
 
-// H hides every on-screen element except the 3D view (plus the film grain and fade, which are part of the picture); H again restores it.
+// H hides every on-screen element except the 3D view (plus the film grain and fade, which are part of the picture) and the
+// text shown on entering a new main-line area (zone toast); H again restores it.
 // Pure CSS on <html>, so panels, HUD, menus, toasts and the FPS box added later are covered without each one knowing about it.
 function installUiToggle() {
   if (document.getElementById('v1r-bare-style')) return;
@@ -705,7 +707,9 @@ function installUiToggle() {
     html.v1r-bare body > :not(#view):not(script):not(style):not(link),
     html.v1r-bare body > :not(#view):not(script):not(style):not(link) * { visibility:hidden !important; }
     html.v1r-bare body #v1r-ui-root #grain,
-    html.v1r-bare body #v1r-ui-root #fade { visibility:visible !important; }
+    html.v1r-bare body #v1r-ui-root #fade,
+    html.v1r-bare body #v1r-ui-root #toast-zone,
+    html.v1r-bare body > div.v1r-toast.zone:not(#view) { visibility:visible !important; }
   `;
   document.head.append(style);
   addEventListener('keydown', (e) => {
@@ -981,7 +985,7 @@ export async function bootV1Render(q, wb, fail) {
     let touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     const quality = new Quality(settings.quality, touchMode);
     audio.volume = settings.volume;
-    const notify = (kind, text, followUp = null) => { if (ui) ui.toast(kind, text, followUp); else hud?.toast(text); };
+    const notify = (kind, text, followUp = null) => { if (ui) ui.toast(kind, text, followUp); else hud?.toast(text, kind === 'zone'); };
 
     const statsData = () => ({
       explore: state.visited.filter(Boolean).length * 15 + state.found.size * (40 / Math.max(1, world.items.length)),
@@ -1293,7 +1297,7 @@ export async function bootV1Render(q, wb, fail) {
         else notify('zone', unlocked ? '四個地標已全數探索，2F 發光出口已解鎖' : `抵達區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
         persist();
       } else if (z && prevZ !== z.index) {
-        hud?.toast(`區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`);
+        hud?.toast(`區域 ${z.index + 1}・${ZONE_NAMES[z.index]}`, true);
       }
       if (state.exitUnlocked && Math.hypot(player.x - world.exit.x, player.z - world.exit.z) < EXIT_RADIUS && Math.abs(player.floorH - world.exit.level * LEVEL_H) < 1.5) {
         if (!ui) hud?.toast('已抵達發光出口，可繼續自由探索');
