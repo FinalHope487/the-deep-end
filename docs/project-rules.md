@@ -16,7 +16,7 @@
 ## 目錄
 
 - 網頁：repo 根目錄（`index.html`、`js/`、`audio/`），無建置步驟，直接開
-- 單檔版：`dist/index.html`（手動由 `node tools/build.mjs` 產生；Playwright 常駐測試使用 `--out` 建立獨立暫存發布版，不重建或覆寫此檔）
+- Pages 首頁與交件版建置見 [README](../README.md)。傳統 v1 仍由 `node tools/build.mjs --out <暫存目錄>` 產生，使用獨立目錄以免覆寫交件版。
 - Python：只用來跑 `tools/outline.py`
 
 ## 驗證指令

@@ -45,6 +45,13 @@ function makeImpulse(ctx, seconds, decay) {
   return buf;
 }
 
+function decodeBase64Audio(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
 export class AudioSys {
   constructor() {
     this.ctx = null;
@@ -97,19 +104,34 @@ export class AudioSys {
 
   // every file is usable as soon as it decodes; one slow or missing file never silences the rest
   load() {
+    const embedded = globalThis.__DEEPEND_ASSETS__?.audio;
     for (const [k, f] of Object.entries(AUDIO_FILES)) {
-      const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(), AUDIO_TIMEOUT_MS);
-      fetch(AUDIO_BASE + f, { signal: abort.signal })
-        .then((res) => res.arrayBuffer())
+      const loadBuffer = async () => {
+        if (embedded) {
+          if (!Object.hasOwn(embedded, f)) throw new Error('missing embedded audio: ' + f);
+          return decodeBase64Audio(embedded[f]);
+        }
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), AUDIO_TIMEOUT_MS);
+        try {
+          const res = await fetch(AUDIO_BASE + f, { signal: abort.signal });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return await res.arrayBuffer();
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      loadBuffer()
         .then((data) => new Promise((ok, bad) => this.ctx.decodeAudioData(data, ok, bad)))
         .then((b) => {
           this.buf[k] = b;
           if (k === 'drip') this.drips = findDrips(b.getChannelData(0), b.sampleRate);
           if (k === 'drone') this.loop('drone', this.droneGain);
         })
-        .catch(() => { this.failed++; /* missing sound is not fatal */ })
-        .finally(() => clearTimeout(timer));
+        .catch((error) => {
+          this.failed++;
+          console.warn('Audio unavailable: ' + f, error);
+        });
     }
   }
 

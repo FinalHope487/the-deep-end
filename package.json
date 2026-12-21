@@ -12,6 +12,7 @@
     "lint": "eslint --pass-on-no-patterns",
     "serve": "node tools/serve.mjs 8080",
     "build": "node tools/build.mjs",
+    "build:delivery": "node tools/build-delivery.mjs",
     "package:version": "node tools/package-version.mjs",
     "test:p0": "node --test tests/unit/p0-build-contract.test.mjs tests/unit/p0-deployment.test.mjs tests/unit/p0-package.test.mjs tests/unit/p0-save-namespace.test.mjs tests/unit/p0-review-fixes.test.mjs && playwright test -c tests/phase/playwright.config.js --timeout=120000",
     "test:p1": "node --test tests/unit/p1-contracts.test.mjs tests/unit/p1-ids.test.mjs tests/unit/p1-contracts-schema.test.mjs tests/unit/p1-boundaries.test.mjs tests/unit/p1-determinism.test.mjs tests/unit/p1-slice2-impl.test.mjs tests/unit/p1-slice3-impl.test.mjs tests/unit/p1-builder.test.mjs tests/unit/p1-registry.test.mjs tests/unit/p1-s4-entry.test.mjs tests/unit/p1-review-fixes.test.mjs && playwright test -c tests/phase/p1-playwright.config.js --timeout=120000",

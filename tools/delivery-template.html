@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#dfeef2">
+<script>
+  // Entry router.
+  // - ?gen=v3&phase=<id> opens a frozen phase artifact from versions/<id>/ (built by tools/package-version.mjs).
+  //   Any failure shows one plain error page and never starts the default game. An archived page skips the router.
+  // - ?v=pre-column opens legacy/pre-column/ (archived build from b2683e6).
+  // - ?v=latest opens legacy/latest/ (previous main build from 2495187).
+  // - ?v=no-colonnade opens legacy/no-colonnade/ (previous default page from a7ad18b + no-colonnade.patch).
+  (function () {
+    if (window.__deependVersion) return;
+    var q = new URLSearchParams(location.search);
+    if (q.get('gen') === 'v3') {
+      var id = q.get('phase') || '';
+      window.__deependRouted = true;
+      window.stop();
+      var show = function (text) {
+        document.documentElement.innerHTML = '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Deep End</title></head>' +
+          '<body style="margin:0;padding:24px;font:16px/1.6 system-ui,sans-serif"><p id="route-status"></p></body>';
+        document.getElementById('route-status').textContent = text;
+      };
+      var fail = function () { show('無法載入指定版本（版本不存在或尚未發布）。 Version unavailable.'); };
+      show('載入版本中… Loading version…');
+      if (!/^(p0|p1|p2|p2m|p3w|p3v|p3s|p3m|p3a|p3u|p4)(-r[1-9][0-9]*)?$/.test(id) || !window.fetch) { fail(); return; }
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 10000);
+      fetch('versions/' + id + '/manifest.json', { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+        .then(function (r) { if (r.status !== 200) throw new Error('status'); return r.json(); })
+        .then(function (m) {
+          if (!m || m.phase !== id || !/^[0-9a-f]{40}$/.test(m.commit) || !/^[0-9a-f]{64}$/.test(m.payloadHash)) throw new Error('manifest');
+          clearTimeout(timer);
+          q.delete('gen'); q.delete('phase'); q.delete('v');
+          var rest = q.toString();
+          location.replace(new URL('versions/' + id + '/index.html', location.href).pathname + (rest ? '?' + rest : '') + location.hash);
+        })
+        .catch(function () { clearTimeout(timer); fail(); });
+      return;
+    }
+    var v = q.get('v');
+    var legacy = v === 'pre-column' ? 'legacy/pre-column/'
+      : v === 'latest' ? 'legacy/latest/'
+      : v === 'no-colonnade' ? 'legacy/no-colonnade/'
+      : '';
+    if (legacy) {
+      window.__deependRouted = true;
+      location.replace(legacy + location.hash);
+    }
+  })();
+</script>
+<title>深水區 The Deep End</title>
+<meta name="description" content="池核（poolcore）空間的第一人稱探索網頁：循著遠處的光與聲音，走過四個區域，找到出口。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23bfe6f2'/%3E%3Cpath d='M2 10c2-1.5 4 1.5 6 0s4 1.5 6 0' stroke='%233a8fb5' fill='none' stroke-width='1.5'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #dfeef2; color: #24414c;
+    font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif;
+    overscroll-behavior: none; touch-action: none; }
+  canvas { display: block; touch-action: none; }
+  #delivery-status { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center;
+    font-size: 15px; letter-spacing: 0.12em; color: #24414c; background: #dfeef2; z-index: 20; }
+  #delivery-status.error { background: #1d2a30; color: #fff; font: 14px/1.6 ui-monospace, monospace; white-space: pre-wrap; text-align: left; }
+</style>
+<!--DELIVERY_IMPORTMAP-->
+</head>
+<body>
+<div id="delivery-status" role="status" aria-live="polite">載入中…</div>
+<noscript><div>這個作品需要開啟 JavaScript。</div></noscript>
+<script>
+  (function () {
+    if (window.__deependRouted) return;
+    var box = document.getElementById('delivery-status');
+    function showFail(msg) {
+      if (window.__deepEndBooted || window.__deependRouted || !box || box.classList.contains('error')) return;
+      box.className = 'error';
+      box.textContent = msg;
+    }
+    var probe = document.createElement('canvas');
+    if (!(probe.getContext && probe.getContext('webgl2'))) showFail('需要支援 WebGL2 的瀏覽器（新版 Chrome、Safari、Edge）');
+    else if (!(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('importmap'))) showFail('瀏覽器版本太舊，請更新後再開啟');
+    setTimeout(function () { showFail('載入失敗，請重新整理或檢查瀏覽器 WebGL2 支援'); }, 25000);
+  })();
+</script>
+<!--DELIVERY_ASSETS-->
+<!--DELIVERY_BOOT-->
+</body>
+</html>

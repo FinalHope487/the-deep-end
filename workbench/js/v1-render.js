@@ -61,7 +61,13 @@ const V1_REF = {
 };
 const ZONE_TINT_INV = [[1.06, 1.05, 1.0], [1.04, 1.0, 0.92], [0.7, 0.88, 0.85], [0.3, 0.34, 0.45]];
 
-const getJSON = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.json(); };
+const getJSON = async (u) => {
+  const embedded = globalThis.__DEEPEND_ASSETS__?.json;
+  if (embedded && Object.hasOwn(embedded, u)) return JSON.parse(JSON.stringify(embedded[u]));
+  const r = await fetch(u);
+  if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`);
+  return r.json();
+};
 const linRGB = (c) => { const k = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); return [k.r, k.g, k.b]; };
 const srgbToLin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -691,10 +697,11 @@ function createV1HUD(seed, targets, onJump) {
 
 export async function bootV1Render(q, wb, fail) {
   try {
-    const seed = parseSeed(q.get('v1render'));
+    const seed = parseSeed(q.get('v1render') ?? q.get('seed'));
     const SHOT = q.has('shot');
+    const DELIVERY = Boolean(globalThis.__DEEPEND_DELIVERY__);
     // The player-facing flow (title, pause, settings, ending). ?panel=1 and screenshots keep the workbench behaviour.
-    const PLAY = !SHOT && !q.has('panel');
+    const PLAY = !SHOT && (DELIVERY || !q.has('panel'));
     const ids = {
       light: q.get('light') || 'light-test-sky',
       water: q.get('water') || 'deep-demo',
@@ -1485,7 +1492,7 @@ export async function bootV1Render(q, wb, fail) {
       }
 
       const stats = createStats();
-      if (q.has('panel')) {
+      if (!DELIVERY && q.has('panel')) {
         const { createPanel } = await import('./panel.js');
         await createPanel({
           look,

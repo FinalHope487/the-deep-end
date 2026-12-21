@@ -3,7 +3,9 @@
 池核（poolcore）空間的第一人稱探索網頁。你在一座無止盡的白磁磚泳池建築裡醒來，循著遠處的光與聲音找到四個區域，最後走出發光的出口。前半段放鬆，越往後越安靜、越壓抑。
 
 - 線上遊玩：https://finalhope487.github.io/the-deep-end/
-- 單檔版：[`dist/index.html`](dist/index.html)（CSS 與 JS 全部內嵌，音檔在 `dist/audio/`）
+- 交件版是 Pages 首頁與 `main` 開發基準。執行 `npm run build:delivery` 產生 [單檔遊戲](dist/index.html)，可直接開啟，音效與 Three.js 已內嵌。
+- 工作臺開發用 `node workbench/serve.mjs`，開啟 `/?v1render=28`。發布入口使用同一套渲染與遊戲邏輯。
+- 舊存檔請用 [原首頁](https://finalhope487.github.io/the-deep-end/?v=no-colonnade) 或 [原主線](https://finalhope487.github.io/the-deep-end/?v=latest) 開啟。交件版分開儲存進度，避免把舊座標套到新地圖。另保留 [柱廊前版本](https://finalhope487.github.io/the-deep-end/?v=pre-column)。
 
 ## 操作
 
