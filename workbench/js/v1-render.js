@@ -695,6 +695,27 @@ function createV1HUD(seed, targets, onJump) {
   };
 }
 
+// H hides every on-screen element except the 3D view (plus the film grain and fade, which are part of the picture); H again restores it.
+// Pure CSS on <html>, so panels, HUD, menus, toasts and the FPS box added later are covered without each one knowing about it.
+function installUiToggle() {
+  if (document.getElementById('v1r-bare-style')) return;
+  const style = document.createElement('style');
+  style.id = 'v1r-bare-style';
+  style.textContent = `
+    html.v1r-bare body > :not(#view):not(script):not(style):not(link),
+    html.v1r-bare body > :not(#view):not(script):not(style):not(link) * { visibility:hidden !important; }
+    html.v1r-bare body #v1r-ui-root #grain,
+    html.v1r-bare body #v1r-ui-root #fade { visibility:visible !important; }
+  `;
+  document.head.append(style);
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyH' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
+    document.documentElement.classList.toggle('v1r-bare');
+  }, true);
+}
+
 export async function bootV1Render(q, wb, fail) {
   try {
     const seed = parseSeed(q.get('v1render') ?? q.get('seed'));
@@ -729,6 +750,7 @@ export async function bootV1Render(q, wb, fail) {
     setTone(look.light);
     document.body.append(renderer.domElement);
     renderer.domElement.id = 'view';
+    installUiToggle();
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(72, size.x / size.y, 0.05, 160);
