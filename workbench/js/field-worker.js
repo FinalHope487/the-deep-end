@@ -1,27 +1,36 @@
-// Builds areas of the world of js/field.js beside the page (some seconds each), hands them over as plain data, then keeps them
-// and works out the light boxes (js/field-light.js) asked of it. A second one of these may build the next area meanwhile and
-// give it to this one through a port.
-// in: { seed, area, port } an area to build (area: null for the one closed world; port: give it to that worker too), { port }
-//     where areas come from, { box, n, ny }. out: { data, net, ways } per area, { box } each time; { error } if anything fails
+// Two of these run beside the page. One keeps the areas of the world of js/field.js that are there and works out the light boxes
+// (js/field-light.js) asked of it; the other makes one area after another and hands each to the page and, by a port, to the first.
+// in: { seed, area, keep } an area to make (area: null for the one closed world; keep: it is this one's own to light),
+//     { port } where areas come from or go to, { drop: [i, j] } an area let go, { box, n, ny },
+//     { mesh: [cx, cz], areas } a chunk to mesh once so many areas have ever come
+// out: { data, net, ways, seconds } per area, { box } or { mesh, made } each time; { error } if anything fails
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { lightBox } from '/v1js/field-light.js';
+import { meshChunk, indexAdd, indexDrop } from './field-mesh.js';
 import { network } from '/v1js/field-line.js';
+import { SIDES, sideTo } from '/v1js/field-areas.js';
 import { wayTo } from '/v1js/field-signs.js';
 
 const W = new World();
+let port = null, come = 0, waiting = [];
+const take = (F) => { W.add(F); indexAdd(W, F); come++; const list = waiting; waiting = []; list.forEach(mesh); };
+function mesh(job) {
+  if (job.areas > come) { waiting.push(job); return; }
+  const made = meshChunk(W, ...job.mesh), parts = [made.solid, made.glow, made.water];
+  postMessage({ mesh: job.mesh, areas: job.areas, made }, parts.flatMap((B) => Object.values(B).map((v) => v.buffer)));
+}
 onmessage = ({ data }) => {
   try {
     if (data.seed !== undefined) {
-      const F = new Field(data.seed, data.area), net = network(F), packed = F.pack();
-      W.add(F);
-      // the way to each landmark by its number, and to the borders
+      const t = performance.now(), F = new Field(data.seed, data.area), net = network(F), packed = F.pack();
+      if (data.keep) take(F); else port?.postMessage({ add: packed });
+      // the way to each landmark by its number, and to the borders one leaves by for the others
       const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next };
       F.marks.forEach((m, k) => { ways[m.n] = wayTo(F, net, k); });
-      if (F.gates.length) ways.gate = wayTo(F, net, 'gate');
-      data.port?.postMessage({ add: packed });
-      postMessage({ data: packed, net: thin, ways });
-    } else if (data.port) data.port.onmessage = (e) => { W.add(Field.from(e.data.add)); };
+      if (data.area) for (const side of SIDES) if ([0, 1, 2, 3].some((n) => String(sideTo(data.area.i, data.area.j, n)) === String(side))) ways[side] = wayTo(F, net, side);
+      postMessage({ data: packed, net: thin, ways, seconds: (performance.now() - t) / 1000 });
+    } else if (data.port) { port = data.port; port.onmessage = (e) => { take(Field.from(e.data.add)); }; } else if (data.drop) { const A = W.get(...data.drop); if (A) { W.drop(A); indexDrop(W, A); } } else if (data.mesh) mesh(data);
     else {
       const { id: _id, ...box } = lightBox(W, data.box, data.n, data.ny);
       postMessage({ box }, [box.data.buffer, box.haze.buffer]);

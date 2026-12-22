@@ -1,0 +1,164 @@
+// The signs of js/field-signs.js seen from outside: walking to and fro heaps none up, a post stands only where nothing else
+// would do, and they lead to all four landmarks. node workbench/field-sign-check.mjs [seed]; PASS / FAIL lines, exit 1 on a FAIL
+import { Field } from '../js/field.js';
+import { SIZE, HALF } from '../js/field-size.js';
+import { network } from '../js/field-line.js';
+import { wayTo, Signs, readsSign, reached, spanId } from '../js/field-signs.js';
+
+const seed = Number(process.argv[2] ?? 28), D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const APART = 6, STOREY = 1.5, NEAR = 5, TRIPS = 10;
+let failed = 0;
+const say = (ok, what, note) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} [${seed}] ${what}: ${note}`); };
+const info = (note) => console.log(`INFO [${seed}] ${note}`);
+const began = performance.now(), F = new Field(seed), net = network(F);
+const ways = F.marks.map((_, g) => wayTo(F, net, g));
+info(`made in ${((performance.now() - began) / 1000).toFixed(1)} s; main line ${F.line.length} m, ${F.marks.length} landmarks`);
+
+const where = (s) => `(${s.x.toFixed(1)}, ${s.y.toFixed(1)}, ${s.z.toFixed(1)}) goal ${s.goal}`;
+const made = new Map();   // every sign that came into being in any test: -> the sign and where one stood then
+const stand = (p) => ({ x: p.x + 0.5, z: p.z + 0.5, y: p.y });
+// one step of the walker: the signs are told where it is; what comes out is noted
+function step(signs, p, goal, close) {
+  const at = stand(p), { made: s } = signs.update(at, goal, ways[goal]);
+  if (!s) return;
+  const key = `${s.x},${s.y},${s.z},${s.nx},${s.nz},${s.goal}`;
+  if (!made.has(key)) made.set(key, { s, at });
+  for (const q of signs.all) {
+    const d = Math.hypot(q.x - s.x, q.z - s.z);
+    if (q !== s && q.goal === s.goal && d < APART && Math.abs(q.floor - s.floor) < STOREY) close.set(`${where(q)} / ${where(s)}`, d);
+  }
+}
+// walks path TRIPS times over; path ends where it began. -> the most signs there at once, trip by trip
+function repeat(path, goal, close) {
+  const signs = new Signs(F, net), peaks = [];
+  for (let n = 0; n < TRIPS; n++) {
+    let peak = 0;
+    for (const p of path) { step(signs, p, goal, close); peak = Math.max(peak, signs.all.length); }
+    peaks.push(peak);
+  }
+  return peaks;
+}
+function judge(name, list) {
+  const close = new Map(), grown = [];
+  for (const { label, path, goal } of list) {
+    const peaks = repeat(path, goal, close);
+    info(`${name} ${label}: most signs at once, trip by trip ${peaks.join(' ')}`);
+    if (Math.max(...peaks.slice(1)) > peaks[0]) grown.push(`${label} ${peaks[0]} -> ${Math.max(...peaks.slice(1))}`);
+  }
+  say(list.length > 0 && !grown.length, `${name}, no more signs after the first trip`, list.length ? `${grown.length} of ${list.length} grew ${JSON.stringify(grown)}` : 'nothing to walk');
+  say(!close.size, `${name}, none of one goal within ${APART} m`, `${close.size} pairs ${[...close].slice(0, 3).map(([k, d]) => `[${d.toFixed(1)} m: ${k}]`).join(' ')}`);
+}
+const toAndFro = (part) => [...part, ...part.slice(0, -1).reverse()];
+const goalAt = (k) => { const g = F.marks.findIndex((m) => m.step >= k); return g < 0 ? F.marks.length - 1 : g; };
+const piece = (from, length) => ({ label: `line ${from}+${length}`, path: toAndFro(F.line.slice(from, from + length + 1)), goal: goalAt(from + length) });
+
+// ---- to and fro over long pieces of the main line, over short ones, and round in circles
+const L = F.line.length, spread = (n, length) => Array.from({ length: n }, (_, k) => Math.floor((Math.max(0, L - 1 - length) * k) / Math.max(1, n - 1)));
+judge('long pieces', [60, 90, 120].flatMap((length) => spread(3, length).map((from) => piece(from, length))));
+judge('15 m pieces', spread(8, 15).map((from) => piece(from, 15)));
+// a square walk of side n from the place a, back to it; null where it cannot be walked
+function square(a, d, turn, n) {
+  const out = [a];
+  for (let side = 0; side < 4; side++) for (let k = 0; k < n; k++) { a = net.next[a * 4 + ((d + side * turn) % 4)]; if (a < 0) return null; out.push(a); }
+  return a === out[0] ? out : null;
+}
+const spot = (a) => ({ x: (net.tile[a] % SIZE) - HALF, z: Math.floor(net.tile[a] / SIZE) - HALF, y: net.spans[a].lo });
+const rounds = [];
+for (const from of spread(12, 0)) {
+  if (rounds.length >= 6) break;
+  const p = F.line[from], a = spanId(F, net, p.x, p.z, p.y);
+  search: for (const n of [12, 8, 5]) for (let d = 0; d < 4; d++) for (const turn of [1, 3]) {
+    const ids = a >= 0 && square(a, d, turn, n);
+    if (ids) { rounds.push({ label: `square of ${n} m at line ${from}`, path: ids.map(spot), goal: goalAt(from) }); break search; }
+  }
+}
+judge('circles', rounds);
+
+// ---- from the start, going to the signs one can read, to each landmark in turn
+// the shortest walk from place a to place b
+function route(a, b) {
+  const back = new Map([[a, -1]]), q = [a];
+  for (let k = 0; k < q.length && !back.has(b); k++) for (let d = 0; d < 4; d++) { const c = net.next[q[k] * 4 + d]; if (c >= 0 && !back.has(c)) { back.set(c, q[k]); q.push(c); } }
+  if (!back.has(b)) return [];
+  const out = [];
+  for (let c = b; c !== a; c = back.get(c)) out.push(c);
+  return out.reverse();
+}
+{
+  const signs = new Signs(F, net), close = new Map(), visited = new Set(), at = [];
+  let p = F.line[0], goal = 0, steps = 0, guided = 0, dark = 0, worst = 0, home = false, path = [], target = null;
+  for (; steps < 20000 && !home; steps++) {
+    while (goal < F.marks.length - 1 && reached(F.marks[goal], p.x, p.z)) { at.push(`landmark ${goal} after ${steps} steps`); goal++; path = []; }
+    step(signs, p, goal, close);
+    const here = spanId(F, net, p.x, p.z, p.y), way = ways[goal], eye = stand(p);
+    if (here < 0) break;
+    const seen = signs.all.filter((s) => s.goal === goal && readsSign(F, eye.x, eye.z, eye.y, s));
+    dark = seen.length ? 0 : dark + 1; worst = Math.max(worst, dark);
+    if (goal === F.marks.length - 1 && way.left[here] === 0) { at.push(`way out after ${steps} steps`); home = true; break; }
+    if (!path.length) {
+      if (target) visited.add(target);
+      // the sign in view that stands furthest on
+      target = seen.filter((s) => !visited.has(s) && way.left[s.id] < way.left[here]).sort((a, b) => way.left[a.id] - way.left[b.id])[0] ?? null;
+      if (target) path = route(here, target.id);
+    }
+    let to = path.shift();
+    if (to === undefined) { if (way.to[here] < 0) break; to = net.next[here * 4 + way.to[here]]; } else guided++;
+    p = spot(to);
+  }
+  say(home, 'the signs lead to all four landmarks', `${at.join(', ') || 'none reached'}${home ? '' : `; stopped at ${JSON.stringify(p)} with goal ${goal}`}`);
+  info(`of ${steps} steps ${guided} went to a sign in view, ${steps - guided} by the way of wayTo for want of one; at most ${worst} steps in a row without a sign in view`);
+  say(!close.size, `the walk there, none of one goal within ${APART} m`, `${close.size} pairs ${[...close].slice(0, 3).map(([k, d]) => `[${d.toFixed(1)} m: ${k}]`).join(' ')}`);
+}
+
+// ---- what they are fixed to
+const kinds = { wall: 0, hung: 0, post: 0 };
+for (const { s } of made.values()) kinds[s.how]++;
+info(`${made.size} different signs in all: ${Object.entries(kinds).map(([k, n]) => `${k} ${n} (${((n / Math.max(1, made.size)) * 100).toFixed(0)} %)`).join(', ')}`);
+
+const spanAt = (x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);
+// is there a flat piece of wall for a sign at height y in the air tile (x, z), looking along (nx, nz)? (as wallFor does it)
+function wallAt(x, z, y, nx, nz) {
+  const X = x + 0.5 - nx * 0.42, Z = z + 0.5 - nz * 0.42;
+  if (F.lamps.some((l) => l.kind === 'wall' && l.nx === nx && l.nz === nz && Math.hypot(l.x - X, l.z - Z) < 1.6 && Math.abs(l.y - y) < 0.7)) return false;
+  return [-1, 0, 1].every((k) => {
+    const a = x + (nz ? k : 0), c = z + (nx ? k : 0);
+    return spanAt(a, c, y - 0.3) && spanAt(a, c, y + 0.35) && !F.blockedBy(a + 0.5, c + 0.5, y - 1.2, 0)
+      && !F.column(a - nx, c - nz).some((s) => s.lo < y + 0.35 && s.hi > y - 0.35)
+      && !F.windows.some((w) => w.dx === nx && w.dz === nz && w.x === a && w.z === c && w.y0 < y + 0.6 && w.y1 > y - 0.6);
+  });
+}
+// a place within NEAR m of post s where a wall or hung sign could be read by one who stands at v
+function better(s, v) {
+  const out = {};
+  for (let z = Math.floor(s.z - NEAR); z <= s.z + NEAR; z++) for (let x = Math.floor(s.x - NEAR); x <= s.x + NEAR; x++) {
+    if (Math.hypot(x + 0.5 - s.x, z + 0.5 - s.z) > NEAR) continue;
+    const floor = F.column(x, z).find((q) => Math.abs(q.lo - s.floor) < 0.75);
+    if (!floor) continue;
+    for (const [nx, nz] of D4) {
+      if (nx * s.nx + nz * s.nz < 0) continue;   // not turned away from the way the post faces
+      const wall = { nx, nz, y: s.floor + 1.95, x: nx ? x + (nx > 0 ? 0 : 1) : x + 0.5, z: nz ? z + (nz > 0 ? 0 : 1) : z + 0.5 };
+      if (!out.wall && wallAt(x, z, wall.y, nx, nz) && readsSign(F, v.x, v.z, v.y, wall)) out.wall = wall;
+      const room = floor.hi - floor.lo, hung = { nx, nz, y: s.floor + 2.62, x: x + 0.5, z: z + 0.5 };
+      if (!out.hung && room >= 3 && room <= 6.4 && [-1, 0, 1].every((k) => spanAt(x + (nz ? k : 0), z + (nx ? k : 0), s.floor + 2.6)) && readsSign(F, v.x, v.z, v.y, hung)) out.hung = hung;
+    }
+  }
+  return out;
+}
+const needless = { wall: 0, hung: 0, either: 0 }, onLine = [];
+for (const { s, at } of made.values()) {
+  if (s.how !== 'post') continue;
+  // read from where one stood when it came, if one could; else from 6 m before its face
+  const v = readsSign(F, at.x, at.z, at.y, s) ? at : { x: s.x + s.nx * 6, z: s.z + s.nz * 6, y: s.floor }, b = better(s, v);
+  if (b.wall) needless.wall++;
+  if (b.hung) needless.hung++;
+  if (b.wall || b.hung) needless.either++;
+  const x = Math.floor(s.x), z = Math.floor(s.z);
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (F.column(x + dx, z + dz).some((q) => q.line && Math.abs(q.lo - s.floor) < 0.05) && !onLine.includes(where(s))) onLine.push(where(s));
+  const whereOn = (q) => `(${q.x.toFixed(1)}, ${q.z.toFixed(1)}) facing ${q.nx},${q.nz}`;
+  info(`post ${where(s)}${b.wall ? `; wall free at ${whereOn(b.wall)}` : ''}${b.hung ? `; could hang at ${whereOn(b.hung)}` : ''}`);
+}
+say(!needless.either, `no post with a wall or a hanging place within ${NEAR} m`, `${needless.either} of ${kinds.post} posts had one (wall ${needless.wall}, hung ${needless.hung})`);
+say(!onLine.length, 'no post on the main line or beside it', `${onLine.length} ${onLine.slice(0, 3).join(' ')}`);
+
+console.log(`${failed ? 'FAIL' : 'OK'} [${seed}]: ${failed} failed, ${((performance.now() - began) / 1000).toFixed(0)} s`);
+process.exitCode = failed ? 1 : 0;

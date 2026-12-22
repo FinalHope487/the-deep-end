@@ -110,9 +110,9 @@ function land(F, { y: base, share }, n, shaft) {
   const about = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.shafts.some((s) => x >= s.x - VOID && z >= s.z - VOID && x < s.x + s.w + VOID && z < s.z + s.w + VOID); };
   let area = 0;
   for (let i = 0; i < N; i++) {
-    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && !F.keep[i] && about(i) && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
+    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), neck: D.cap[i] === D.cap[i], k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && !F.keep[i] && about(i) && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
       const s = surface(F, i);
-      if (s !== null && s < base && F.cap[i] !== F.cap[i]) openUp(F, i, s, topAt(i));
+      if (s !== null && s < base && F.cap[i] !== F.cap[i]) { openUp(F, i, s, topAt(i)); (F.atrium ??= new Uint8Array(N))[i] = 1; }   // meant to be high: a land looks out here
     }
   }
   F.lands.push({ n, y: base, area, reaches, own });

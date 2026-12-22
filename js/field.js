@@ -25,8 +25,8 @@ const R = 0.3;
 const r1 = (v) => Math.round(v * 10) / 10;
 
 export class Field {
-  // area: null for one closed world, else { i, j, open: [[di, dj]], marks: [n, ...], from, to: [di, dj] } one square of many:
-  // which borders have another beyond them, which landmarks stand here, and the borders the main line comes and goes by
+  // area: null for one closed world, else one square of many, js/field-areas.js areaPlan: which borders have another beyond
+  // them, which landmarks stand here, whether the main line begins here, and the borders it comes and goes by
   constructor(seed, area = null) {
     if (seed === null) return;
     this.base = seed >>> 0; this.area = area; this.ox = area ? area.i * PITCH : 0; this.oz = area ? area.j * PITCH : 0;
@@ -44,7 +44,8 @@ export class Field {
     this.air = new Map();      // tile -> [[lo, hi]] rock taken out besides
     this.by = new Map(); this.spans = null;
     this.layMarks(); this.layMass(); this.layLane(); this.settle(); this.cutChambers();
-    this.sinkPools(); this.join(); this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); layLine(this); this.standColumns(); this.light(); wallLamps(this);
+    this.sinkPools(); this.join(); this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings(); this.fillSlits();   // (again: each moves what the other looks at)
+     layLine(this); this.standColumns(); this.light(); wallLamps(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
@@ -54,7 +55,7 @@ export class Field {
     const first = new Uint32Array(N + 1), all = [];
     for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, s.line ? 1 : 0); }
     first[N] = all.length / 7;
-    delete o.spans; delete o.floors; delete o.air;
+    delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids;
     o.flat = { first, all: Float64Array.from(all) };
     return o;
   }
@@ -84,7 +85,7 @@ export class Field {
     if (this.area) {
       // one on the side one comes from, one on the side one goes to; well away from the borders
       const f = this.area.i + this.area.j ? 1 : -1, up = r() < 0.5 ? 1 : -1, near = (v) => 4 + 8 * Math.round((v * 72 + (r() - 0.5) * 20) / 8), high = [2.4, -4.8, 7.2, 0];
-      this.start = this.area.from ? null : [4 + 8 * Math.round((r() - 0.5) * 2), 4 + 8 * Math.round((r() - 0.5) * 2)];
+      this.start = !this.area.begins ? null : [4 + 8 * Math.round((r() - 0.5) * 2), 4 + 8 * Math.round((r() - 0.5) * 2)];
       this.marks = this.area.marks.map((n, k) => ({ n, x: near(k ? 1 : -1), z: near(k ? -up * f : up * f), y: high[n] * lift }));
       return;
     }
@@ -109,9 +110,15 @@ export class Field {
       const about = (i, n) => { const x = i % SIZE, z = Math.floor(i / SIZE); for (let c = Math.max(0, z - n); c <= Math.min(SIZE - 1, z + n); c++) for (let a = Math.max(0, x - n); a <= Math.min(SIZE - 1, x + n); a++) this.keep[c * SIZE + a] = 1; };
       for (let i = 0; i < N; i++) if (this.foreign[i] && !this.foreign[i - 1] !== !this.foreign[i + 1]) about(i, 2); else if (this.foreign[i]) this.keep[i] = 1; else if (this.foreign[i - SIZE] || this.foreign[i + SIZE]) about(i, 2);
       for (const L of D.links) if (L.gate) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) { const i = L.axis ? p * SIZE + s : s * SIZE + p; if (s >= 0 && s < SIZE && D.way[i]) this.keep[i] = 1; }
-      if (area.from) { this.from = gateOf(area.from); if (this.from) this.start = [this.from.x, this.from.z]; }
-      if (area.to) this.to = gateOf(area.to);
+      // without a landmark the line goes from gate to gate, to all of them
+      const from = area.begins ? null : (area.from && gateOf(area.from)) || this.gates[0];
+      if (from) { this.from = from; this.start = [from.x, from.z]; }
+      this.stops = area.marks.length ? [area.to && gateOf(area.to)].filter(Boolean) : this.gates.filter((g) => g !== from);
+      if (!this.start) this.start = [this.reaches[0].x, this.reaches[0].z].map(Math.round);   // (no gate at all: closed)
     }
+    // (none of those stands in the way of a gate)
+    const before = new Set();
+    for (const g of this.gates ?? []) for (let c = -26; c <= 26; c++) for (let a = -8; a <= 8; a++) { const x = g.x + (g.axis ? a : c), z = g.z + (g.axis ? c : a); if (this.inside(x, z)) before.add(this.regions.tileId(x, z)); }
     for (const m of this.marks) m.y = r1(this.h[this.at(m.x, m.z)]);
     for (let z = -HALF; z < HALF; z++) for (let x = -HALF; x < HALF; x++) {
       const i = this.at(x, z), rim = Math.min(x + HALF, z + HALF, HALF - 1 - x, HALF - 1 - z);
@@ -119,10 +126,10 @@ export class Field {
       if (rim < 4 || D.solid[i] || (this.foreign[i] && !D.way[i])) { this.mass[i] = 1; continue; }
       if (D.way[i]) { this.cap[i] = D.cap[i]; continue; }
       const id = this.regions.tileId(x, z);
-      if (id % 2 && hash2(this.seed, id % 65536, Math.floor(id / 65536), 9301) / 4294967296 < 0.07) this.mass[i] = 1;
+      if (id % 2 && !before.has(id) && hash2(this.seed, id % 65536, Math.floor(id / 65536), 9301) / 4294967296 < 0.07) this.mass[i] = 1;
     }
     for (const m of this.marks) this.clearRound(m.x, m.z, 13);
-    if (!area?.from) this.layStart();
+    if (!area || area.begins) this.layStart();
     if (area) { this.shut ??= new Set(); for (let i = 0; i < N; i++) if (this.foreign[i] && this.mass[i]) this.shut.add(i); }
   }
 
@@ -192,7 +199,7 @@ export class Field {
     this.way = [];
     let p = this.start;
     for (const m of this.marks) { m.step = this.way.length; const r = this.route(p, [m.x, m.z]); this.way.push(...(this.way.length ? r.slice(1) : r)); p = [m.x, m.z]; m.step = this.way.length - 1; }
-    if (this.to) this.way.push(...this.route(p, [this.to.x, this.to.z]).slice(1));
+    for (const g of this.stops ?? []) { const r = this.route(p, [g.x, g.z]); this.way.push(...(this.way.length ? r.slice(1) : r)); p = [g.x, g.z]; }
     const q = [];
     for (let k = 0; k + 1 < this.way.length; k++) {
       const [ax, az] = this.way[k], [bx, bz] = this.way[k + 1];
@@ -229,7 +236,8 @@ export class Field {
 
   // a chamber in the thick of a mass, with one narrow way in from open ground
   cutChambers() {
-    const seen = new Uint8Array(NB * NB), solid = (a, c) => a > 0 && c > 0 && a < NB - 1 && c < NB - 1 && D4.concat([[0, 0]]).every(([p, q]) => this.mass[this.at(a * B - HALF + 2 + p, c * B - HALF + 2 + q)] === 1) && !this.keep[this.at(a * B - HALF + 2, c * B - HALF + 2)];
+    const kept = (a, c) => { for (let q = 0; q < B; q++) for (let p = 0; p < B; p++) if (this.keep[this.at(a * B - HALF + p, c * B - HALF + q)]) return true; return false; };
+    const seen = new Uint8Array(NB * NB), solid = (a, c) => a > 0 && c > 0 && a < NB - 1 && c < NB - 1 && D4.concat([[0, 0]]).every(([p, q]) => this.mass[this.at(a * B - HALF + 2 + p, c * B - HALF + 2 + q)] === 1) && !kept(a, c);
     for (let c = 1; c < NB - 1; c++) for (let a = 1; a < NB - 1; a++) {
       if (seen[c * NB + a] || !solid(a, c)) continue;
       let best = null;
@@ -397,6 +405,164 @@ export class Field {
     this.spans = new Array(N);   // from here on nothing moves
   }
 
+  // One ceiling to one space: the open tiles of one reach whose air runs together. It is only ever brought down, so no way
+  // is lost: to the lowest of theirs, at least 2.8 m over the highest floor and at most 5.2 m over the lowest water or floor.
+  // What rises higher is left to the shafts and to where a land looks out. Necks, flights, what hangs low and what has been agreed on with
+  // a neighbour stay as they are
+  levelCeilings() {
+    this.lids = new Map(); this.spans = new Array(N);   // tile -> [[floor height, ceiling]]
+    const shaft = new Uint8Array(N);
+    for (const q of this.shafts) for (let z = q.z; z < q.z + q.w; z++) for (let x = q.x; x < q.x + q.w; x++) if (this.inside(x, z)) shaft[this.at(x, z)] = 1;
+    const own = (k) => (k === 0 ? this.own : this.lands[k - 4].own), surface = (s) => (s.wl > s.lo ? s.wl : s.lo);
+    const open = (i, k) => {
+      if (shaft[i] || this.keep[i] || this.foreign[i] || (k === 0 && (this.atrium?.[i] || this.cap[i] === this.cap[i]))) return null;
+      return this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).find((s) => s.k === k && s.hi - s.lo >= HEAD) ?? null;
+    };
+    for (const k of [0, ...this.lands.map((L) => 4 + L.n)]) {
+      const of = own(k), seen = new Uint8Array(N);
+      for (let first = 0; first < N; first++) {
+        if (seen[first]) continue;
+        const start = open(first, k);
+        if (!start) continue;
+        const list = [[first, start]]; seen[first] = 1;
+        let floor = -Infinity, water = Infinity;
+        for (const [i, s] of list) {
+          floor = Math.max(floor, s.lo); water = Math.min(water, surface(s));
+          for (const [dx, dz] of D4) {
+            const x = (i % SIZE) - HALF + dx, z = Math.floor(i / SIZE) - HALF + dz;
+            if (!this.inside(x, z)) continue;
+            // (a floor one steps to, whosever it is, keeps its headroom too)
+            for (const t of this.column(x, z)) if (t.lo - s.lo <= STEP_UP + 0.01 && s.lo - t.lo <= STEP_DOWN + 0.01 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) floor = Math.max(floor, t.lo);
+            const o = this.at(x, z);
+            if (seen[o] || of[o] !== of[i]) continue;
+            const t = open(o, k);
+            if (t && Math.min(s.hi, t.hi) - Math.max(surface(s), surface(t)) >= 1.5) { seen[o] = 1; list.push([o, t]); }
+          }
+        }
+        const least = floor + 2.8;
+        let top = water + 5.2;
+        for (const [, s] of list) if (s.hi >= least) top = Math.min(top, s.hi);
+        top = r1(Math.max(least, top));
+        for (const [i, s] of list) if (s.hi > top + 0.05) { (this.lids.get(i) ?? this.lids.set(i, []).get(i)).push([s.lo, top]); this.spans[i] = undefined; }
+      }
+    }
+  }
+
+  // No cracks a metre wide in corners and no such trenches between a floor and a wall. A crack is a floor shut in on two
+  // facing sides, two tiles long or more: it is filled, or, where it is the only way somewhere, made two metres wide. A trench
+  // is a drop seen from a floor beside it with floor or wall beyond: the floor is carried on over it. What has been agreed on
+  // with a neighbour (keep, foreign) is left alone
+  fillSlits() {
+    this.filled ??= new Map();   // tile -> floor heights whose air is solid after all
+    const down = STEP_DOWN + 1e-3, up = STEP_UP + 1e-3;
+    const steps = (s, t) => t.lo - s.lo <= up && s.lo - t.lo <= down && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD;
+    const beside = (x, z, y) => { const c = this.column(x, z); return c.some((t) => t.lo - y <= up && y - t.lo <= down && t.hi >= y + 1) ? 'floor' : c.some((t) => t.lo < y - down && t.hi >= y + 1) ? 'drop' : 'wall'; };
+    const mine = (x, z) => Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !this.keep[this.at(x, z)] && !this.foreign[this.at(x, z)];
+    // what is one tile of a slit at (x, z): { kind, x, z, y, axis, s } (s: the floor in the crack, or the floor beside the trench)
+    const items = (x, z) => {
+      const out = [];
+      for (const s of this.column(x, z)) {
+        if (s.hi - s.lo < HEAD || s.k === 3) continue;
+        D4.filter((d) => d[0] + d[1] > 0).forEach(([dx, dz]) => { if (beside(x + dx, z + dz, s.lo) === 'wall' && beside(x - dx, z - dz, s.lo) === 'wall') out.push({ kind: 'crack', x, z, y: s.lo, axis: dx ? 0 : 1, s }); });
+      }
+      for (const [dx, dz] of D4) for (const t of this.column(x + dx, z + dz)) if (t.hi - t.lo >= HEAD && t.k !== 3 && beside(x, z, t.lo) === 'drop' && beside(x - dx, z - dz, t.lo) !== 'drop') out.push({ kind: 'trench', x, z, y: t.lo, axis: dx ? 0 : 1, s: t });
+      return out;
+    };
+    const runOf = (first) => {
+      const run = [first], seen = new Set([this.at(first.x, first.z)]);
+      for (const a of run) for (const e of [-1, 1]) {
+        const x = a.x + (a.axis ? e : 0), z = a.z + (a.axis ? 0 : e);
+        if (!this.inside(x, z) || seen.has(this.at(x, z))) continue;
+        const b = items(x, z).find((o) => o.kind === a.kind && o.axis === a.axis && Math.abs(o.y - a.y) <= STEP + 0.01);
+        if (b) { seen.add(this.at(x, z)); run.push(b); }
+      }
+      return run;
+    };
+    // are these floors the only way between two of the places they lead to?
+    const needed = (run) => {
+      const id = (x, z, y) => this.at(x, z) * 1024 + Math.round((y + 40) * 10) % 1024, inRun = new Set(run.map((o) => id(o.x, o.z, o.s.lo))), exits = new Map();
+      for (const o of run) for (const [dx, dz] of D4) for (const t of this.column(o.x + dx, o.z + dz)) if (steps(o.s, t) && !inRun.has(id(o.x + dx, o.z + dz, t.lo))) exits.set(id(o.x + dx, o.z + dz, t.lo), [o.x + dx, o.z + dz, t]);
+      if (exits.size < 2) return false;
+      const [first, ...rest] = exits.keys(), left = new Set(rest), got = new Set([first]), q = [exits.get(first)];
+      for (let n = 0; n < q.length && left.size && n < 6000; n++) {
+        const [x, z, s] = q[n];
+        for (const [dx, dz] of D4) for (const t of this.column(x + dx, z + dz)) {
+          const k = id(x + dx, z + dz, t.lo);
+          if (got.has(k) || inRun.has(k) || !steps(s, t)) continue;
+          got.add(k); left.delete(k); q.push([x + dx, z + dz, t]);
+        }
+      }
+      return left.size > 0;
+    };
+    let changed = new Set();
+    const touch = (x, z) => { const i = this.at(x, z); this.spans[i] = undefined; changed.add(i); };
+    // would a floor at y with water at wl (NaN: dry) at (x, z) leave water standing beside lower open air?
+    const spills = (x, z, y, hi, wl) => D4.some(([dx, dz]) => this.column(x + dx, z + dz).some((t) => {
+      if (Math.min(t.hi, hi) - Math.max(t.lo, y) <= 0) return false;
+      const here = wl > y + 0.02, there = t.wl > t.lo + 0.02;
+      return here && there ? Math.abs(wl - t.wl) > 0.02 : here ? t.lo < wl - 0.02 : there && y < t.wl - 0.02;
+    }));
+    // a second metre beside one tile of a passage, out of rock or out of a higher floor: true if it is there now
+    const widen = (o, e) => {
+      const x = o.x + (o.axis ? 0 : e), z = o.z + (o.axis ? e : 0), s = o.s;
+      if (!mine(x, z)) return false;
+      const i = this.at(x, z), from = this.at(o.x, o.z), there = () => this.column(x, z).some((t) => steps(s, t));
+      if (there()) return true;
+      if (spills(x, z, s.lo, s.hi, s.wl)) return false;
+      const above = this.floors.get(i) ?? [];
+      if (s.k < 3 && (this.mass[i] === 1 || this.h[i] > s.lo + up) && above.every((f) => f.y - SLAB - s.lo >= HEAD)) {
+        this.mass[i] = 0; this.h[i] = s.lo; this.cap[i] = this.cap[from]; this.top[i] = this.top[from]; this.pool[i] = this.pool[from]; this.wl[i] = s.wl;
+      } else {
+        // out of rock or air, or an upper floor that stands higher comes down; air under it keeps its headroom
+        const deck = above.find((f) => f.y > s.lo + up && f.y <= s.lo + 2.05), col = this.column(x, z);
+        if (!col.every((t) => t.lo >= s.hi || (deck && Math.abs(t.lo - deck.y) < 0.05) || (t.lo < s.lo && s.lo - SLAB - t.lo >= HEAD))) return false;
+        if (deck) { deck.head = r1(deck.head + deck.y - s.lo); deck.y = s.lo; deck.wl = s.wl; this.spans[i] = undefined; }
+        else this.floor(i, { y: s.lo, head: r1(s.hi - s.lo), k: s.k, wl: s.wl });
+      }
+      touch(x, z);
+      return there();
+    };
+    // the floor at o.y carried on over a trench
+    const cover = (o) => {
+      const { x, z, y } = o, i = this.at(x, z), under = this.column(x, z).filter((t) => t.lo < y - down && t.hi >= y + 1)[0];
+      if (!under || under.k === 3 || spills(x, z, y, under.hi, NaN)) return;   // a flight stays as it is
+      if (under.lo > y - SLAB - 2.3) {   // no room left under a floor: what is under comes up
+        if (under.hi - under.lo >= HEAD && needed([{ x, z, s: under }])) return;
+        const ground = this.mass[i] !== 1 && this.mass[i] !== 2 && Math.abs(under.lo - this.h[i]) < 0.05, f = this.floors.get(i)?.find((q) => Math.abs(q.y - under.lo) < 0.05);
+        if (ground) { if (this.cap[i] === this.cap[i]) this.cap[i] = Math.max(2.4, this.cap[i] - (y - this.h[i])); this.h[i] = y; this.wl[i] = NaN; this.pool[i] = 0; this.top[i] = Math.max(this.top[i], y + 2.8); }
+        else if (f) { f.head = r1(Math.max(2.4, f.y + f.head - y)); f.y = y; f.wl = NaN; }
+        else return;
+      } else this.floor(i, { y, head: r1(Math.max(2.4, under.hi - y)), k: o.s.k >= 4 ? o.s.k : 3, wl: NaN });
+      touch(x, z);
+    };
+
+    let todo = new Set(); for (let i = 0; i < N; i++) todo.add(i);
+    for (let pass = 0; pass < 6 && todo.size; pass++) {
+      changed = new Set();
+      const seen = new Set();
+      for (const i of todo) {
+        const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
+        if (!mine(x, z)) continue;
+        for (const first of items(x, z)) {
+          const name = `${first.kind},${first.axis},${i},${Math.round(first.y * 10)}`;
+          // (asked again: an earlier one of this tile may have changed it)
+          if (seen.has(name) || !items(x, z).some((o) => o.kind === first.kind && o.axis === first.axis && Math.abs(o.y - first.y) < 0.05)) continue;
+          const run = runOf(first);
+          for (const o of run) seen.add(`${o.kind},${o.axis},${this.at(o.x, o.z)},${Math.round(o.y * 10)}`);
+          const free = run.filter((o) => mine(o.x, o.z));
+          if (run.length < 2 || !free.length) continue;
+          if (first.kind === 'trench') { for (const o of free) cover(o); continue; }
+          if (!needed(free)) { for (const o of free) { const k = this.at(o.x, o.z); (this.filled.get(k) ?? this.filled.set(k, []).get(k)).push(o.s.lo); touch(o.x, o.z); } continue; }
+          // the side on which more of it can be widened
+          const room = (e) => free.filter((o) => { const X = o.x + (o.axis ? 0 : e), Z = o.z + (o.axis ? e : 0); return mine(X, Z) && this.mass[this.at(X, Z)] === 1; }).length, e = room(1) >= room(-1) ? 1 : -1;
+          for (const o of free) if (!widen(o, e)) widen(o, -e);
+        }
+      }
+      todo = new Set();
+      for (const i of changed) for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) todo.add(i + a + c * SIZE);
+    }
+  }
+
   // each body of water has one level for the whole of it
   pourWater() {
     // below its lowest rim
@@ -422,6 +588,23 @@ export class Field {
     }
   }
 
+  // The whole of a reach takes what its highest floor needs, on the ground and on the lands. After the lands and their
+  // flights are laid: those are found by the heights as they were, and stay where they were. Necks, the landmarks and what
+  // has been agreed on with a neighbour are left alone
+  evenTops() {
+    const mark = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return this.marks.some((q) => Math.abs(x - q.x) < 13 && Math.abs(z - q.z) < 13); };
+    const high = (R) => R.y + Math.min(5.2, R.tall), floor = (i) => (this.pool[i] ? this.rim[i] : this.h[i]);
+    const need = this.reaches.map(high), alone = (i) => this.keep[i] || this.cap[i] === this.cap[i];
+    for (let i = 0; i < N; i++) if (this.mass[i] !== 1 && !alone(i) && !mark(i)) need[this.own[i]] = Math.max(need[this.own[i]], floor(i) + 2.8);
+    for (let i = 0; i < N; i++) if (!mark(i)) this.top[i] = Math.max(r1(alone(i) ? high(this.reaches[this.own[i]]) : need[this.own[i]]), floor(i) + 2.8);
+    for (const L of this.lands) {
+      const want = L.reaches.map(high), of = [];
+      for (const [i, list] of this.floors) for (const f of list) if (f.k === 4 + L.n && !f.neck) { of.push([i, f]); want[L.own[i]] = Math.max(want[L.own[i]], f.y + 2.8); }
+      for (const [i, f] of of) f.head = r1(Math.max(2.8, want[L.own[i]] - f.y));
+    }
+    this.spans = new Array(N);
+  }
+
   // columns keep to one lattice across the whole world, so a grid begun in one region runs on into the next
   standColumns() {
     // the first landmark is a thick round core: the page draws it, here it is only solid
@@ -429,7 +612,7 @@ export class Field {
     if (foot) this.add({ x: core.x, z: core.z, r: 2.6, y0: foot.lo, y1: foot.hi, kind: 'core' });
     for (let z = -HALF + 5; z < HALF - 5; z++) for (let x = -HALF + 5; x < HALF - 5; x++) {
       const i = this.at(x, z);
-      if (this.mass[i] || this.foreign[i]) continue;
+      if (this.mass[i] || this.foreign[i] || this.keep[i]) continue;
       if (this.cap[i] === this.cap[i] || this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 12)) continue;
       for (const s of this.column(x, z)) {
         const R = s.k === 0 ? this.reaches[this.own[i]] : s.k >= 4 ? this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[i]] : null;
@@ -465,11 +648,11 @@ export class Field {
 
   // windows in the faces of masses, lamps in ceilings, and the shafts of the landmarks
   light() {
-    // no place that the main line crosses is without a lamp
+    // no place that the main line crosses is a dim one
     for (const p of this.line) { const i = this.at(p.x, p.z), q = this.column(p.x, p.z).find((t) => Math.abs(t.lo - p.y) < 0.05), R = q?.k === 0 ? this.reaches[this.own[i]] : q?.k >= 4 ? this.lands[q.k - 4].reaches[this.lands[q.k - 4].own[i]] : null; if (R?.lamps === 'none') R.lamps = 'one'; }
     for (const m of this.marks) this.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: this.column(m.x, m.z).at(-1).hi, power: 1 });
     if (this.hall) { const { lx, lz } = this.hall, c = this.column(lx, lz)[0]; if (c) this.lamps.push({ kind: 'sky', x: lx, z: lz, r: 2.5, y: c.hi, power: 1 }); }   // what shines round the corner one sees first
-    for (const p of this.hall ? [0, 11, 22] : []) { const H = this.hall, x = this.start[0] + (H.axis ? 0 : H.dir * p), z = this.start[1] + (H.axis ? H.dir * p : 0), c = this.column(x, z)[0]; if (c) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: c.hi, power: 0.45 }); }   // and a row of lamps over the path
+    for (const p of this.hall ? [0, 11, 22] : []) { const H = this.hall, x = this.start[0] + (H.axis ? 0 : H.dir * p), z = this.start[1] + (H.axis ? H.dir * p : 0), c = this.column(x, z)[0]; if (c) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: c.hi, power: 0.8 }); }   // and a row of lamps over the path
     const single = new Set();
     for (const [dx, dz] of D4) for (let c = -HALF + 4; c < HALF - 4; c++) {
       let run = [];
@@ -505,11 +688,24 @@ export class Field {
       const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4, k = this.at(x, z), v = this.u(i, j, 9981), mood = this.mood(x, z);
       if (this.mass[k] || this.foreign[k] || this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 16)) continue;
       const s = this.column(x, z).at(-1);
-      // the lamps of a reach hang in one even grid, or there are none
-      const own = this.own[k], lit = (R) => R.lamps === 'all' ? (i + j) % 2 === 0 : R.lamps === 'one' && Math.abs(x - R.x) <= 4 && Math.abs(z - R.z) <= 4;
-      if (s && own && s.k < 3 && lit(this.reaches[own])) this.lamps.push({ kind: this.reaches[own].motif === 'bare' ? 'sky' : 'panel', x, z, r: this.reaches[own].motif === 'bare' ? 1.8 : 0.9, y: s.hi, power: 0.6 + 0.4 * mood.level });
-      if (s && s.k >= 4 && lit(this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]])) this.lamps.push({ kind: 'panel', x, z, r: 0.9, y: s.hi, power: 0.5 + 0.5 * mood.level });
-      for (const q of this.column(x, z).slice(0, -1)) if (own && q.k === 0 && lit(this.reaches[own])) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: q.hi, power: 0.4 });
+      // the lamps of a reach hang in one even grid: close, or wide apart, or so far apart that it is dim between them. High rooms
+      // need stronger ones
+      const own = this.own[k], lit = (R) => R.lamps === 'all' ? (i + j) % 2 === 0 : R.lamps === 'one' ? i % 2 === 0 && j % 2 === 0 : i % 3 === 0 && j % 3 === 0, strong = (R, q) => (R.lamps === 'none' ? 0.7 : 1) * Math.max(1, (q.hi - q.lo) / 4.2), dark = !own && this.hall;
+      if (s && !dark && s.k < 3 && lit(this.reaches[own])) this.lamps.push({ kind: this.reaches[own].motif === 'bare' ? 'sky' : 'panel', x, z, r: this.reaches[own].motif === 'bare' ? 1.8 : 0.9, y: s.hi, power: (0.6 + 0.4 * mood.level) * strong(this.reaches[own], s) });
+      if (s && s.k >= 4 && lit(this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]])) this.lamps.push({ kind: 'panel', x, z, r: 0.9, y: s.hi, power: (0.5 + 0.5 * mood.level) * strong(this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]], s) });
+      for (const q of this.column(x, z).slice(0, -1)) if (!dark && q.k === 0 && lit(this.reaches[own])) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: q.hi, power: 0.55 * strong(this.reaches[own], q) });
+    }
+    // where the grid misses, one more: nobody stands further than this from a lamp or a skylight of his own storey
+    const hung = this.lamps.filter((l) => l.kind !== 'wall');
+    for (let z = -HALF + 6; z < HALF - 6; z += 4) for (let x = -HALF + 6; x < HALF - 6; x += 4) {
+      const k = this.at(x, z);
+      if (this.foreign[k] || this.hall?.tiles.includes(k)) continue;
+      for (const s of this.column(x, z)) {
+        const R = s.k === 0 ? this.reaches[this.own[k]] : s.k >= 4 ? this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]] : null, far = R?.lamps === 'none' ? 15 : 11;
+        if (!R || s.hi - s.lo > 9 || hung.some((l) => Math.abs(l.y - s.hi) < 2.5 && Math.hypot(l.x - x, l.z - z) < far)) continue;
+        const l = { kind: 'panel', x, z, r: 0.8, y: s.hi, power: 0.75 * Math.max(1, (s.hi - s.lo) / 4.2) };
+        hung.push(l); this.lamps.push(l);
+      }
     }
     for (const c of this.chambers) if (this.u(c.x0, c.z0, 9982) < 0.6 && this.column((c.x0 + c.x1) >> 1, (c.z0 + c.z1) >> 1).length) this.lamps.push({ kind: 'panel', x: (c.x0 + c.x1) >> 1, z: (c.z0 + c.z1) >> 1, r: 0.7, y: this.column((c.x0 + c.x1) >> 1, (c.z0 + c.z1) >> 1)[0].hi, power: 0.45 });
   }
@@ -548,7 +744,8 @@ export class Field {
       for (const [a, b] of air) if (a <= hi + 0.01 && b > hi) hi = b;
       const next = cuts[n + 1];
       if (next) hi = Math.min(hi, next.y - SLAB - (next.under ?? 0));
-      if (hi - c.y > 0.4) out.push({ lo: c.y, hi: r1(hi), wl: c.wl, k: c.k });
+      for (const [y, top] of this.lids?.get(i) ?? []) if (Math.abs(y - c.y) < 0.05) hi = Math.min(hi, top);
+      if (hi - c.y > 0.4 && !this.filled?.get(i)?.some((y) => Math.abs(y - c.y) < 0.05)) out.push({ lo: c.y, hi: r1(hi), wl: c.wl, k: c.k });
     });
     if (this.spans) this.spans[i] = out;
     return out;

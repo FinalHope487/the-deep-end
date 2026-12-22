@@ -95,7 +95,7 @@ function disc(B, x, z, r0, r1, y, up, kind, sides = 24) {
 
 // ---------- what lies where, sorted once per world ----------
 const indexes = new WeakMap();
-const keyOf = (cx, cz) => (cx + 64) * 256 + cz + 64;
+const keyOf = (cx, cz) => (cx + 65536) * 131072 + cz + 65536;
 
 // the ceiling found above a lamp, or null
 function ceilingOf(F, l) {
@@ -113,38 +113,98 @@ function discTiles(x, z, r) {
   return out;
 }
 
+const chunkIn = (I, x, z) => {
+  const k = keyOf(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
+  let c = I.chunks.get(k);
+  if (!c) I.chunks.set(k, c = { columns: [], windows: [], lamps: [] });
+  return c;
+};
+
+// a skylight is cut only as wide as the ceiling is one plane; null where there is none
+function skyOf(F, l) {
+  const y = ceilingOf(F, l);
+  if (y === null) return null;
+  let r = l.r;
+  while (r >= 0.6 && !discTiles(l.x, l.z, r + 0.02).every(([a, c]) => hasCeiling(F, a, c, y))) r -= 0.2;
+  return r >= 0.6 ? { x: l.x, z: l.z, r: cm(r), y, power: l.power } : null;
+}
+
+// discs by squares of 4 m, to ask only the near ones
+function near() {
+  const cells = new Map();
+  let most = 0;
+  return {
+    put(o) { const k = keyOf(Math.floor(o.x / 4), Math.floor(o.z / 4)); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(o); most = Math.max(most, o.r); },
+    // is there one, of those whose middle may be within reach + its radius of o
+    some(o, reach, test) {
+      const e = reach + most;
+      for (let j = Math.floor((o.z - e) / 4); j <= Math.floor((o.z + e) / 4); j++) for (let i = Math.floor((o.x - e) / 4); i <= Math.floor((o.x + e) / 4); i++) if (cells.get(keyOf(i, j))?.some(test)) return true;
+      return false;
+    },
+  };
+}
+
+// the lamps of all chunks, laid out afresh: which panel stays depends on the order of all of them and on the skylights.
+// Only measuring a skylight is dear, and that is remembered in I.fits
+function layLamps(F, I) {
+  for (const c of I.chunks.values()) c.lamps = [];
+  I.skies = [];
+  const skies = near(), panels = near();
+  for (const l of F.lamps) {
+    if (l.kind !== 'sky') continue;
+    let s = I.fits.get(l);
+    if (s === undefined) I.fits.set(l, s = skyOf(F, l));
+    if (s) { I.skies.push(s); skies.put(s); }
+  }
+  for (const s of I.skies) chunkIn(I, s.x, s.z).lamps.push({ sky: true, ...s });
+  for (const l of F.lamps) {
+    if (l.kind === 'sky') continue;
+    if (l.kind === 'wall') { chunkIn(I, l.x, l.z).lamps.push(l); continue; }
+    if (panels.some(l, l.r, (p) => Math.abs(p.y - l.y) < 0.1 && Math.abs(p.x - l.x) < p.r + l.r && Math.abs(p.z - l.z) < p.r + l.r)) continue;
+    if (skies.some(l, l.r * 1.5, (s) => Math.abs(s.y - l.y) < 0.1 && Math.hypot(s.x - l.x, s.z - l.z) < s.r + l.r * 1.5)) continue;
+    panels.put(l);
+    chunkIn(I, l.x, l.z).lamps.push({ sky: false, x: l.x, z: l.z, r: l.r, y: l.y });
+  }
+  for (const [k, c] of I.chunks) if (!c.columns.length && !c.windows.length && !c.lamps.length) I.chunks.delete(k);
+}
+
 export function indexOf(F) {
   let I = indexes.get(F);
   if (I) return I;
-  I = { chunks: new Map(), flare: new Map(), skies: [] };
-  const chunk = (x, z) => {
-    const k = keyOf(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
-    let c = I.chunks.get(k);
-    if (!c) I.chunks.set(k, c = { columns: [], windows: [], lamps: [] });
-    return c;
-  };
-  for (const c of F.columns) chunk(c.x, c.z).columns.push(c);
-  for (const w of F.windows) chunk(w.x, w.z).windows.push(w);
-  // skylights: cut only as wide as the ceiling is one plane
-  for (const l of F.lamps) {
-    if (l.kind !== 'sky') continue;
-    const y = ceilingOf(F, l);
-    if (y === null) continue;
-    let r = l.r;
-    while (r >= 0.6 && !discTiles(l.x, l.z, r + 0.02).every(([a, c]) => hasCeiling(F, a, c, y))) r -= 0.2;
-    if (r >= 0.6) I.skies.push({ x: l.x, z: l.z, r: cm(r), y, power: l.power });
-  }
-  for (const s of I.skies) chunk(s.x, s.z).lamps.push({ sky: true, ...s });
-  const panels = [];
-  for (const l of F.lamps) {
-    if (l.kind === 'sky') continue;
-    if (l.kind === 'wall') { chunk(l.x, l.z).lamps.push(l); continue; }
-    if (panels.some((p) => Math.abs(p.y - l.y) < 0.1 && Math.abs(p.x - l.x) < p.r + l.r && Math.abs(p.z - l.z) < p.r + l.r)) continue;
-    if (I.skies.some((s) => Math.abs(s.y - l.y) < 0.1 && Math.hypot(s.x - l.x, s.z - l.z) < s.r + l.r * 1.5)) continue;
-    panels.push(l);
-    chunk(l.x, l.z).lamps.push({ sky: false, x: l.x, z: l.z, r: l.r, y: l.y });
-  }
+  I = { chunks: new Map(), flare: new Map(), skies: [], fits: new WeakMap() };
+  for (const c of F.columns) chunkIn(I, c.x, c.z).columns.push(c);
+  for (const w of F.windows) chunkIn(I, w.x, w.z).windows.push(w);
+  layLamps(F, I);
   indexes.set(F, I);
+  return I;
+}
+
+// skylights of F whose disc reaches onto the ground of area A are to be measured again: A has come or gone under them
+function measureAgain(F, I, A) {
+  for (const l of F.lamps) {
+    if (l.kind !== 'sky' || Math.max(Math.abs(l.x - A.ox), Math.abs(l.z - A.oz)) > HALF + l.r + 1) continue;
+    if (discTiles(l.x, l.z, l.r + 0.02).some(([a, c]) => A.inside(a - A.ox, c - A.oz) && !A.foreign[A.at(a - A.ox, c - A.oz)])) I.fits.delete(l);
+  }
+}
+
+// after F.add(A): the index as indexOf would make it now
+export function indexAdd(F, A) {
+  const I = indexes.get(F);
+  if (!I) return indexOf(F);
+  for (const c of F.columns) if (c.of === A) chunkIn(I, c.x, c.z).columns.push(c);
+  for (const w of F.windows) if (w.of === A) chunkIn(I, w.x, w.z).windows.push(w);
+  measureAgain(F, I, A);
+  layLamps(F, I);
+  return I;
+}
+
+// after F.drop(A)
+export function indexDrop(F, A) {
+  const I = indexes.get(F);
+  if (!I) return indexOf(F);
+  for (const c of I.chunks.values()) { c.columns = c.columns.filter((o) => o.of !== A); c.windows = c.windows.filter((o) => o.of !== A); }
+  measureAgain(F, I, A);
+  layLamps(F, I);
   return I;
 }
 
@@ -355,11 +415,112 @@ export function meshSigns(signs, rectOf, exit) {
   return [pack(A), faces];
 }
 
+// ---------- slanting outlines ----------
+// The world is made of square tiles, so a slanting wall or pool edge comes as stairs. Here the points the tiles meet in are moved
+// onto the line those stairs mean: walls, floors, ceilings and water all ask for the same points, so nothing comes apart. The
+// body still meets the square tiles; no point moves further than SHIFT
+const SHIFT = 0.28, LOOK = 3, WEIGHT = [4, 3, 2, 1], STILL = { x: 0, z: 0, moved: false };
+const TURN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+function outlines(F, windows) {
+  const air = new Map(), done = new Map(), corners = new Map();
+  const open = (x, z, y) => { const k = `${x},${z},${y}`; let v = air.get(k); if (v === undefined) air.set(k, v = F.column(x, z).some((s) => s.lo < y && s.hi > y)); return v; };
+  // the ways an outline goes on from point (x, z) at height y: 0-3 as in TURN
+  const ends = (x, z, y) => { const a = open(x, z - 1, y), b = open(x, z, y), c = open(x - 1, z, y), d = open(x - 1, z - 1, y), out = []; if (a !== b) out.push(0); if (b !== c) out.push(1); if (c !== d) out.push(2); if (d !== a) out.push(3); return out; };
+  const straight = (x, z, y, d) => { for (let n = 0; n < LOOK; n++) { x += TURN[d][0]; z += TURN[d][1]; const e = ends(x, z, y); if (e.length !== 2) return true; if (n < LOOK - 1 && !e.includes(d)) return false; } return true; };
+  // a true corner has a good piece of straight wall on both sides: it is not smoothed but rounded (below)
+  const corner = (x, z, y) => { const k = `${x},${z},${y}`; let v = corners.get(k); if (v === undefined) { const e = ends(x, z, y); corners.set(k, v = e.length === 2 && (e[0] ^ e[1]) !== 2 && e.every((d) => straight(x, z, y, d))); } return v; };
+  const at = (x, z, y) => {
+    const e = ends(x, z, y);
+    if (e.length !== 2 || corner(x, z, y)) return null;
+    if (windows.some((w) => w.y0 < y + 4 && w.y1 > y - 4 && Math.abs(w.x + 0.5 - x) < 1.6 && Math.abs(w.z + 0.5 - z) < 1.6)) return null;
+    const arms = e.map((d) => { const out = []; let X = x, Z = z, go = d; while (out.length < LOOK) { X += TURN[go][0]; Z += TURN[go][1]; const f = ends(X, Z, y); if (f.length !== 2) break; out.push([X - x, Z - z]); if (corner(X, Z, y)) break; const to = f.find((q) => q !== (go ^ 2)); if (to === undefined) break; go = to; } return out; });
+    const n = Math.min(arms[0].length, arms[1].length);
+    if (!n) return null;
+    let sum = WEIGHT[0], dx = 0, dz = 0;
+    for (let k = 0; k < n; k++) for (const arm of arms) { dx += arm[k][0] * WEIGHT[k + 1]; dz += arm[k][1] * WEIGHT[k + 1]; sum += WEIGHT[k + 1]; }
+    dx /= sum; dz /= sum;
+    const far = Math.hypot(dx, dz), tx = arms[1][n - 1][0] - arms[0][n - 1][0], tz = arms[1][n - 1][1] - arms[0][n - 1][1], l = Math.hypot(tx, tz) || 1;
+    if (far < 0.01) return null;
+    const q = Math.min(1, SHIFT / far);
+    return { x: dx * q, z: dz * q, moved: true, tx: tx / l, tz: tz / l };
+  };
+  // the levels at which the upright line through (x, z) may bend: every wall that ends on this line asks for the same ones
+  const lines = new Map();
+  const bends = (x, z) => { const k = `${x},${z}`; let v = lines.get(k); if (!v) lines.set(k, v = [...new Set([[0, 0], [-1, 0], [0, -1], [-1, -1]].flatMap(([a, c]) => F.column(x + a, z + c).flatMap((s) => [cm(s.lo), cm(s.hi)])))].sort((p, q) => p - q)); return v; };
+  // An upright line moves as one piece from end to end, or tall walls would lean and twist: by what its longest stretch asks for
+  const parts = (x, z) => {
+    const L = bends(x, z), out = [];
+    let run = null;
+    for (let i = 0; i + 1 < L.length; i++) {
+      const mid = cm((L[i] + L[i + 1]) / 2), long = L[i + 1] - L[i];
+      if (long < 0.015) continue;
+      if (!ends(x, z, mid).length) { run = null; continue; }
+      if (!run) out.push(run = { from: L[i], to: 0, best: 0, mid });
+      run.to = L[i + 1];
+      if (long > run.best) { run.best = long; run.mid = mid; }
+    }
+    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.column(x + a, z + c).some((t) => t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length))) ? STILL : at(x, z, q.mid) ?? STILL;
+    return out;
+  };
+  const shift = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015)?.v ?? STILL; };
+  return { shift, corner, bends };
+}
+
+// ---------- rounded corners ----------
+// Upright edges are rounded, where two whole walls meet: what the body bumps into stays the square corner, a hand's breadth off.
+// A corner is judged by its own tiles only, so that both walls, and both chunks, come to the same radius
+const OUT = 0.5, IN = 0.5, WIDE_IN = 0.95, ARC = 7;
+const same = (F, x, z, lo, hi) => F.column(x, z).find((t) => cm(t.lo) === lo && cm(t.hi) === hi);
+const shut = (F, x, z, y0, y1) => !F.column(x, z).some((t) => t.lo < y1 - 0.02 && t.hi > y0 + 0.02);
+const windowBy = (windows, px, pz, y0, y1) => windows.some((w) => w.y0 < y1 && w.y1 > y0 && Math.hypot(w.x + 0.5 - px, w.z + 0.5 - pz) < 0.9 + w.wide / 2 + WIDE_IN);
+// how far up from lo the solid on side (dx, dz) of the tile goes, if it is whole: hi, or the edge of a deck
+function wallTop(F, x, z, dx, dz, lo, hi) {
+  // (a low edge is a step to climb, unless water stands at it: then it is the rim of a shallow pool)
+  const me = same(F, x, z, lo, hi), least = me && me.wl > me.lo + 0.02 ? 0.3 : 0.45;
+  let top = hi;
+  for (const t of F.column(x + dx, z + dz)) { const a = cm(t.lo), b = cm(t.hi); if (b <= lo || a >= hi) continue; if (a <= lo + least) return null; top = Math.min(top, a); }
+  return top;
+}
+// the corner of tile (x, z) towards (sx, sz), both sides solid: { r, top } or null
+function hollow(F, O, windows, x, z, sx, sz, lo, hi) {
+  if (!O.corner(x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), cm(lo + 0.2))) return null;
+  const top = wallTop(F, x, z, sx, 0, lo, hi);
+  if (top === null || top !== wallTop(F, x, z, 0, sz, lo, hi) || (top < hi && !shut(F, x + sx, z + sz, lo, top))) return null;
+  if (windowBy(windows, x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), lo, top) || O.shift(x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), lo).moved) return null;
+  // wider where both walls run on
+  const on = (a, c, dx, dz) => same(F, x + a, z + c, lo, hi) && wallTop(F, x + a, z + c, dx, dz, lo, hi) === top;
+  return { r: on(-sx, 0, 0, sz) && on(0, -sz, sx, 0) ? WIDE_IN : IN, top };
+}
+// the corner of the solid that juts out towards tile (x, z) from (sx, sz): is it whole from floor to ceiling, with level floor round it?
+// Or it is the corner of a deck over a basin. -> how high it goes, or null (0 is a height)
+function jut(F, O, windows, x, z, sx, sz, lo, hi) {
+  if (!O.corner(x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), cm(lo + 0.2))) return null;
+  if (hi - lo <= 1 || !same(F, x, z, lo, hi) || !same(F, x + sx, z, lo, hi) || !same(F, x, z + sz, lo, hi)) return null;
+  const top = wallTop(F, x + sx, z, 0, sz, lo, hi);
+  if (top === null || (top < hi && rails(F, x + sx, z + sz, F.column(x + sx, z + sz).find((t) => cm(t.lo) === top)))) return null;
+  return shut(F, x + sx, z + sz, lo, top) && !O.shift(x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), lo).moved && !windowBy(windows, x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), lo, top) ? top : null;
+}
+// a quarter of a round upright from angle to angle round (cx, cz); out: 1 seen from outside, -1 from inside
+function quarter(B, cx, cz, r, from, y0, y1, out, u0, ao, ex) {
+  for (let k = 0; k < ARC; k++) {
+    const p = [k, k + 1].map((q) => { const t = from + (q / ARC) * (Math.PI / 2); return [Math.cos(t), Math.sin(t), u0 + (q / ARC) * r * Math.PI / 2]; });
+    const at = [[p[0], y0], [p[1], y0], [p[1], y1], [p[0], y1]].map(([[c, s, u], y]) => vert(B, [cx + c * r, y, cz + s * r], [out * c, 0, out * s], [u, y], KIND.wall, ao, ex));
+    if (out > 0) B.idx.push(at[0], at[3], at[2], at[0], at[2], at[1]); else B.idx.push(at[0], at[1], at[2], at[0], at[2], at[3]);
+  }
+}
+// the level piece between a square corner (px, pz) and the arc round (cx, cz), as triangles [[x, z] x 3]
+const gusset = (px, pz, cx, cz, r, from) => Array.from({ length: ARC }, (_, k) => [[px, pz], ...[k, k + 1].map((q) => { const t = from + (q / ARC) * (Math.PI / 2); return [cx + Math.cos(t) * r, cz + Math.sin(t) * r]; })]);
+const level = (B, tri, y, up, kind, ex = ZERO) => face(B, tri.map(([a, c]) => [a, y, c]), [0, up, 0], tri.map(([a, c]) => [a, c]), kind, ZERO, ex);
+// the angle a quarter begins at that lies towards (sx, sz) of its middle
+const quadrant = (sx, sz) => (sx > 0 ? (sz > 0 ? 0 : 1.5) : sz > 0 ? 0.5 : 1) * Math.PI;
+
 // ---------- one chunk ----------
 export function meshChunk(F, cx, cz) {
   const I = indexOf(F), B = buffer(), G = buffer(), W = { pos: [], depth: [], idx: [] };
-  const x0 = cx * CHUNK, z0 = cz * CHUNK, mine = I.chunks.get(keyOf(cx, cz));
+  const x0 = cx * CHUNK, z0 = cz * CHUNK, mine = I.chunks.get(keyOf(cx, cz)), windows = [];
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) windows.push(...(I.chunks.get(keyOf(cx + dx, cz + dz))?.windows ?? []));
 
+  const O = outlines(F, windows);
   // shadows of column feet and heads, and skylight holes, by tile
   const under = new Map(), over = new Map();
   const mark = (map, x, z, y, ex) => map.set(`${x},${z},${cm(y)}`, ex);
@@ -383,10 +544,24 @@ export function meshChunk(F, cx, cz) {
     if (!g) map.set(key, g = { ...data, cells: new Map() });
     return g.cells;
   };
+  // the four points of a tile at height y, if any of them is moved
+  const bentTile = (x, z, y) => { const p = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]].map(([a, c]) => { const v = O.shift(a, c, y); return [a + v.x, c + v.z, v.moved, a, c]; }); return p.some((q) => q[2]) ? p : null; };
   const addFlat = (x, z, y, up, kind, ao, ex) => {
+    const p = bentTile(x, z, y);
+    if (p) { const e = 0.001, mx = x + 0.5, mz = z + 0.5; face(B, p.map(([a, c, moved]) => [moved ? a : a + Math.sign(a - mx) * LAP, y, moved ? c : c + Math.sign(c - mz) * LAP]), [0, up, 0], p.map((q) => [q[3] === x ? x + e : x + 1 - e, q[4] === z ? z + e : z + 1 - e]), kind, ao, ex); return; }
     cellsOf(flats, `${up}|${y}|${ao.join()}|${ex.join()}`, { y, up, kind, ao: [...ao], ex }).set((z - z0) * CHUNK + x - x0, true);
   };
 
+  // may the corners round this span be rounded? (not beside steps and galleries)
+  const plainAt = (x, z, lo, hi) => { const s = same(F, x, z, lo, hi); return s && s.k !== 3 && hi - lo > 0.9 && (s.k === 2 || !climbs(F, x, z, s).length); };
+  const juts = (x, z, sx, sz, lo, hi) => {
+    const top = jut(F, O, windows, x, z, sx, sz, lo, hi);
+    if (top === null || !plainAt(x, z, lo, hi) || !plainAt(x + sx, z, lo, hi) || !plainAt(x, z + sz, lo, hi)) return null;
+    const deck = top < hi && F.column(x + sx, z + sz).find((t) => cm(t.lo) === top);
+    return deck && (deck.k === 3 || climbs(F, x + sx, z + sz, deck).length) ? null : top;
+  };
+  // is this corner of a deck tile taken off?
+  const lost = (x, z, sx, sz, y) => F.column(x + sx, z + sz).some((t) => t.lo < y - 0.3 && t.hi > y && juts(x + sx, z + sz, -sx, -sz, cm(t.lo), cm(t.hi)) === y);
   for (let z = z0; z < z0 + CHUNK; z++) for (let x = x0; x < x0 + CHUNK; x++) {
     for (const s of F.column(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 ? cm(s.wl) : null;
@@ -398,25 +573,85 @@ export function meshChunk(F, cx, cz) {
         const X = x + AROUND[d][0], Z = z + AROUND[d][1], col = F.column(X, Z);
         if (!col.some((t) => t.lo <= s.lo + 0.2 && t.hi >= s.lo + 0.2)) low |= 1 << d;
         if (!col.some((t) => t.lo <= s.hi - 0.2 && t.hi >= s.hi - 0.2)) high |= 1 << d;
-        if (d < 4 && col.some((t) => s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01)) nose |= 1 << d;
+        if (d < 4 && col.some((t) => s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01 && !(t.wl > t.lo + 0.02))) nose |= 1 << d;
       }
       const foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
-      addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
+      const off = s.k === 3 || up.length ? [] : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => lost(x, z, sx, sz, lo));
+      if (off.includes(true)) {
+        // the tile without the corners that are rounded off
+        const e = 0.001, ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([sx, sz], n) => {
+          const px = x + (sx > 0 ? 1 : 0), pz = z + (sz > 0 ? 1 : 0);
+          if (!off[n]) return [[px + sx * LAP, pz + sz * LAP]];
+          const a = quadrant(sx, sz);
+          return Array.from({ length: ARC + 1 }, (_, k) => { const t = a + (k / ARC) * (Math.PI / 2); return [px - sx * OUT + Math.cos(t) * OUT, pz - sz * OUT + Math.sin(t) * OUT]; });
+        });
+        face(B, [[x + 0.5, lo, z + 0.5], ...ring.map(([q, c]) => [q, lo, c]), [ring[0][0], lo, ring[0][1]]], [0, 1, 0], [[x + 0.5, z + 0.5], ...ring, ring[0]].map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]), KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
+      } else addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
       const falls = over.has(head) ? -1 : soffit(F, x, z, s);
       if (falls < 0) addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO); else slope(F, B, x, z, hi, falls);
+
+      const round = plainAt(x, z, lo, hi);
+      if (round) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const px = x + (sx > 0 ? 1 : 0), pz = z + (sz > 0 ? 1 : 0); const ex = rim === null ? ZERO : [rim, 1, 0, 0];
+        const h = hollow(F, O, windows, x, z, sx, sz, lo, hi);
+        if (h) {
+          const X = px - sx * h.r, Z = pz - sz * h.r, a = quadrant(sx, sz);
+          quarter(B, X, Z, h.r, a, lo - LAP, h.top + LAP, -1, px, [lo, h.top === hi ? hi : -NONE, NONE, NONE], ex);
+          if (h.top < hi) for (const t of gusset(px, pz, X, Z, h.r, a)) level(B, t, h.top, 1, KIND.floor);
+          continue;
+        }
+        const high = juts(x, z, sx, sz, lo, hi);
+        if (high !== null) {
+          const X = px + sx * OUT, Z = pz + sz * OUT, a = quadrant(-sx, -sz);
+          quarter(B, X, Z, OUT, a, lo - LAP, high + (high === hi ? LAP : 0), 1, px, [lo, high === hi ? hi : -NONE, NONE, NONE], ex);
+          for (const t of gusset(px, pz, X, Z, OUT, a)) {
+            level(B, t, lo, 1, KIND.floor, [X, Z, OUT, 1]); if (high === hi) level(B, t, hi, -1, KIND.ceiling, [X, Z, OUT, 1]);
+            if (wl !== null) { const base = W.pos.length / 3; for (const [q, c] of t) { W.pos.push(q, wl, c); W.depth.push(cm(wl - lo)); } W.idx.push(base, base + 1, base + 2); }
+          }
+        }
+      }
 
       for (let d = 0; d < 4; d++) {
         const [dx, dz] = SIDES[d], open = F.column(x + dx, z + dz);
         const axis = dx ? 0 : 1, c = dx ? x + (dx > 0 ? 1 : 0) : z + (dz > 0 ? 1 : 0), a = dx ? z : x, look = -(dx || dz);
+        // what a rounded corner takes off this wall at its end towards e (-1, 1 along it)
+        const cut = (e, ya, yb) => {
+          if (!round || ya !== lo) return 0;
+          const h = hollow(F, O, windows, x, z, dx || e, dz || e, lo, hi);
+          if (h) return h.top === yb ? h.r : 0;
+          const X = x + (dx ? 0 : e), Z = z + (dz ? 0 : e);   // from there the solid beside this wall is seen to end
+          return juts(X, Z, dx || -e, dz || -e, lo, hi) === yb ? OUT : 0;
+        };
         // the parts of this span the neighbour has no air beside
         let y = lo;
         const put = (ya, yb) => {
           if (yb - ya < 0.015) return;
+          const side = (n) => { const X = dx ? c : a + n, Z = dx ? a + n : c; return [ya, ...O.bends(X, Z).filter((h) => h > ya + 0.001 && h < yb - 0.001), yb].map((h) => { const v = O.shift(X, Z, h); return { x: X + v.x, z: Z + v.z, y: h, v, n }; }); };
+          const left = side(0), right = side(1), ends = [...left, ...right];
+          if (ends.some((q) => q.v.moved)) {
+            // a piece of a slanting wall. It is lit as the whole line is, and its tiles run on along it
+            const nx = dx ? look : 0, nz = dx ? 0 : look, l0 = Math.hypot(right[0].x - left[0].x, right[0].z - left[0].z) || 1;
+            const own = [(right[0].x - left[0].x) / l0, (right[0].z - left[0].z) / l0], lead = ends.find((q) => q.v.moved).v, turn = Math.round(Math.atan2(lead.tz, lead.tx) / (Math.PI / 8)) * (Math.PI / 8), along = [Math.cos(turn), Math.sin(turn)], sgn = along[0] * own[0] + along[1] * own[1] < 0 ? -1 : 1, u0 = left[0].x * along[0] + left[0].z * along[1];
+            const ao = [Math.abs(ya - lo) < 0.02 ? lo : NONE, Math.abs(yb - hi) < 0.02 ? hi : -NONE, NONE, NONE], ex = rim === null ? ZERO : [rim, 1, 0, 0];
+            const put1 = (q) => {
+              let [tx, tz] = q.v.moved ? [q.v.tx, q.v.tz] : own, m = [tz, -tx];
+              if (m[0] * nx + m[1] * nz < 0) m = [-m[0], -m[1]];
+              if (m[0] * nx + m[1] * nz < 0.05) m = [nx, nz];
+              return vert(B, [q.x, q.y + (q.y === ya ? -LAP : q.y === yb ? LAP : 0), q.z], [m[0], 0, m[1]], [u0 + q.n * sgn * l0, q.y], KIND.wall, ao, ex);
+            };
+            const l = left.map(put1), w = right.map(put1), out = -(right[0].z - left[0].z) * nx + (right[0].x - left[0].x) * nz > 0;   // winding by the side it looks to
+            for (let i = 0, k = 0; i + 1 < l.length || k + 1 < w.length;) {
+              const up = k + 1 >= w.length || (i + 1 < l.length && left[i + 1].y <= right[k + 1].y), t = up ? [l[i], w[k], l[i + 1]] : [l[i], w[k], w[k + 1]];
+              if (up) i++; else k++;
+              B.idx.push(t[0], t[out ? 1 : 2], t[out ? 2 : 1]);
+            }
+            return;
+          }
           const mid = (ya + yb) / 2, riser = yb - ya <= 0.45 && yb < hi - 0.05;
           // a short riser is dark under the lip of the step above
           const bot = Math.abs(ya - lo) < 0.02 ? lo : NONE, top = Math.abs(yb - hi) < 0.02 ? hi : riser ? yb + 0.22 : -NONE;
           const ca = !airAt(F, x - (dz ? 1 : 0), z - (dx ? 1 : 0), mid), cb = !airAt(F, x + (dz ? 1 : 0), z + (dx ? 1 : 0), mid);
-          cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}|${rim}`, { axis, c, y0: ya, y1: yb, look, bot, top, rim }).set(a, [ca, cb]);
+          cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}|${rim}`, { axis, c, y0: ya, y1: yb, look, bot, top, rim }).set(a, [ca && !cut(-1, ya, yb), cb && !cut(1, ya, yb), cut(-1, ya, yb), cut(1, ya, yb)]);
         };
         for (const t of open) {
           const ta = cm(t.lo), tb = cm(t.hi);
@@ -445,7 +680,8 @@ export function meshChunk(F, cx, cz) {
 
       if (wl !== null) {
         const depth = cm(wl - lo);
-        cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
+        const p = bentTile(x, z, wl);
+        if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(depth); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
       }
     }
   }
@@ -456,7 +692,7 @@ export function meshChunk(F, cx, cz) {
     for (let i = 0, j = 1; i < at.length; j++) if (j >= at.length || at[j] !== at[j - 1] + 1) { fn(at[i], at[j - 1] + 1, cells.get(at[i]), cells.get(at[j - 1])); i = j; }
   };
   for (const g of walls.values()) runs(g.cells, (a0, a1, first, lastBits) => {
-    wall(B, g.axis, g.c, a0 - LAP, a1 + LAP, g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE], g.rim === null ? ZERO : [g.rim, 1, 0, 0]);
+    wall(B, g.axis, g.c, a0 + (first[2] || -LAP), a1 - (lastBits[3] || -LAP), g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE], g.rim === null ? ZERO : [g.rim, 1, 0, 0]);
   });
   // greedy rectangles of equal tiles
   const rects = (cells, fn) => {

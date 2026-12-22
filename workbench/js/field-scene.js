@@ -3,13 +3,14 @@
 // meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).
 import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
-import { World, SAMPLE, BORDER } from '/v1js/field-world.js';
+import { World } from '/v1js/field-world.js';
+import { areaPlan, awayFrom, sideTo, PITCH } from '/v1js/field-areas.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
-import { Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
+import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
-import { meshChunk, meshMarks, meshSigns, indexOf, forgetIndex, CHUNK, KIND } from './field-mesh.js';
+import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
 const seed = Number(query.get('seed') ?? 28) >>> 0;
@@ -23,7 +24,7 @@ const note = document.getElementById('note'), hud = document.getElementById('hud
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view'), antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(shot ? 1 : Math.min(devicePixelRatio, touch ? 1.25 : 1.5));
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(75, 1, 0.08, 400);
+const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
 const NEUTRAL = [0.16, 0.17, 0.17, 0.3];   // rgb and haze while there is no box for this place yet
@@ -45,7 +46,7 @@ const LIGHT = `
   // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
   vec4 box(sampler3D vol, vec3 at, vec3 p) {
     vec3 u = (p - at) / volSize;
-    vec4 t = texture(vol, u);
+    vec4 t = textureLod(vol, u, 0.0);   // (plain texture() keeps the card from skipping what is not needed)
     t.rgb /= max(t.a, 0.004);
     vec2 rim = min(u.xz, 1.0 - u.xz) * volSize.xz;
     return vec4(t.rgb * t.rgb * ${TOP.toFixed(2)}, smoothstep(1.0, 10.0, min(rim.x, rim.y)));
@@ -60,12 +61,12 @@ const LIGHT = `
     if (volMix > 0.0) s = mix(s, box(volB, atB, p), volMix);
     return grade(mix(camLight, s.rgb, s.a * volHave));
   }
-  // exposed, and rolled off softly towards white
+  // exposed, and rolled off softly well below white: that is left to lamps, windows and what mirrors them
   vec3 tone(vec3 c) {
     c *= expo;
-    const float knee = 0.66;
+    const float knee = 0.42, most = 0.86;
     vec3 over = max(c - knee, 0.0);
-    return min(c, knee) + over * (1.0 - knee) / (over + 1.0 - knee);
+    return min(c, knee) + over * (most - knee) / (over + most - knee);
   }
   vec3 hazeColour(vec3 there, vec3 dir, float dist) {
     float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / fogFar));
@@ -82,9 +83,21 @@ const LIGHT = `
   uniform vec4 lampAt[${LAMPS}], paneAt[${PANES}];
   uniform vec2 paneSize[${PANES}];
   uniform int lampCount, paneCount;
+  // is there solid at p? The box of light knows which cells hold air
+  float airAt(vec3 p) {
+    vec3 u = (p - atA) / volSize;
+    return volHave > 0.0 && all(greaterThan(u, vec3(0.0))) && all(lessThan(u, vec3(1.0))) ? smoothstep(0.28, 0.6, textureLod(volA, u, 0.0).a) : 1.0;
+  }
+  // the light a little way along a look, or before the first wall that way: never that of the room behind it
+  vec3 lightAlong(vec3 p, vec3 r, float len) {
+    vec3 at = p;
+    float open = 1.0;
+    for (int i = 1; i <= 4; i++) { vec3 to = p + r * len * float(i) * 0.25; open *= airAt(to); at = mix(at, to, open); }
+    return lightAt(at);
+  }
   // how much of a lamp or a window is met by a look from p along r; blur widens its edge with the way there
   float glints(vec3 p, vec3 r, float blur) {
-    float g = 0.0;
+    float g = 0.0, len = 0.0;
     if (r.y > 0.03) {
       float k = 1.0 / r.y;
       vec2 go = r.xz * k;
@@ -93,7 +106,8 @@ const LIGHT = `
         float up = lampAt[i].y - p.y;
         vec2 o = p.xz + go * up - lampAt[i].xz;
         float size = abs(lampAt[i].w), soft = 0.1 + 2.0 * blur * up * k;
-        if (up > 0.0) g = max(g, clamp((size - sqrt(dot(o, o)) * 0.9) / soft + 0.5, 0.0, 1.0) * size / (size + 0.5 * soft));
+        float one = up > 0.0 ? clamp((size - sqrt(dot(o, o)) * 0.9) / soft + 0.5, 0.0, 1.0) * size / (size + 0.5 * soft) : 0.0;
+        if (one > g) { g = one; len = up * k; }
       }
     }
     for (int i = 0; i < ${PANES}; i++) {
@@ -105,7 +119,14 @@ const LIGHT = `
       if (t < 0.03 || to * w.w > 0.0) continue;
       vec3 h = d + r * t;
       vec2 m = clamp((paneSize[i] - abs(vec2(alongX ? h.x : h.z, h.y))) / (0.1 + 2.0 * blur * t) + 0.5, 0.0, 1.0);
-      g = max(g, m.x * m.y / (1.0 + blur * t));
+      float one = m.x * m.y / (1.0 + blur * t);
+      if (one > g) { g = one; len = t; }
+    }
+    // it must be in sight of this very place, not only of the eye
+    if (g > 0.01) {
+      float n = min(9.0, ceil(len / 1.2)), open = 1.0;
+      for (float i = 1.0; i < n && open > 0.02; i += 1.0) { float t = len * i / n; if (t > 0.7 && len - t > 0.9) open *= airAt(p + r * t); }
+      g *= open;
     }
     return g * g * (3.0 - 2.0 * g);
   }
@@ -214,7 +235,8 @@ const solidMaterial = new THREE.ShaderMaterial({
         surface *= 1.0 + (band > 0.0 ? 0.7 : 0.26) * own * clamp(1.3 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
         if (band > 0.0) tile = vec3(0.07, 0.36, 0.33);
       }
-      vec3 colour = tone(tile * surface * shade * (L + sight + 0.003));
+      // (joints and shadows after the exposure: they must not drown where it is bright)
+      vec3 colour = tone(tile * mix(1.0, shade, 0.5) * (L + sight + 0.003)) * surface * (shade / mix(1.0, shade, 0.5));
       float haze = hazeAmount(dist);
       if (kind == ${KIND.floor}) {
       } else if (kind == ${KIND.paint}) {
@@ -256,7 +278,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (glazed && dist < 30.0) {
         // what the glaze throws back: the room's light, and lamps and windows broken up tile by tile
         float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.05 + 0.6 * edge * edge * edge * edge * edge;
-        if (f > 0.1 && dist < 30.0) colour = mix(colour, tone(lightAt(vWorld + n * 0.6 + thrown * 2.2)), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
+        if (f > 0.1 && dist < 30.0) colour = mix(colour, tone(lightAlong(vWorld + n * 0.6, thrown, 2.2)), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
         // floors are the duller glaze; out of reach of the eye the sparkle goes
         float reach = 1.0 - smoothstep(20.0, 30.0, dist);
         if (reach > 0.0) {
@@ -309,7 +331,7 @@ const waterMaterial = new THREE.ShaderMaterial({
       float far = 1.6 / max(r.y, 0.25);
       for (int i = 1; i <= 4; i++) {
         vec3 at = vWorld + vec3(0.0, 0.3, 0.0) + r * far * float(i) * 0.25;
-        if (texture(volA, (at - atA) / volSize).a < 0.6) break;
+        if (textureLod(volA, (at - atA) / volSize, 0.0).a < 0.6) break;
         above = max(lightAt(at), base);
       }
       vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.002);
@@ -358,17 +380,16 @@ function fail(why) {
   console.error('field:', why);
 }
 worker.onerror = (e) => fail(e.message || 'worker error');
-// ?areas=2: the sample of one area after another; the second is made when one comes near it
-const AREAS = query.get('areas') === '2' ? SAMPLE : [null];
+// ?areas=...: the world without end, one area after another, each made when one comes near it; else one closed square
+const ENDLESS = query.has('areas');
 const data = await new Promise((resolve) => {
   worker.onmessage = ({ data: m }) => { if (m.data) resolve(m); else fail(m.error); };
-  worker.postMessage({ seed, area: AREAS[0] });
+  worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, keep: true });
 });
 clearInterval(ticking);
 note.textContent = '鋪設磁磚中…';
 const F = new World();
 F.add(Field.from(data.data));
-indexOf(F);
 
 // ---------- the box of light ----------
 // One box is shown (old), a newer one fades in over it (next). Boxes are asked of the worker one at a time
@@ -401,7 +422,7 @@ function receive(box) {
   show('next', null); show('old', b);
   light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
 }
-worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else fail(m.error); };
+worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else if (m.mesh) arrived.push(m); else fail(m.error); };
 function ask() {
   const p = camera.position;
   if (light.pending || light.next) return;
@@ -463,8 +484,9 @@ const lit = () => Boolean(light.old && !light.next && light.have >= 1 && covers(
 
 // ---------- chunks ----------
 const built = new Map();   // key -> { cx, cz, meshes, tris }
-let wanted = [], streamedAt = null, ready = false;
-const buildTimes = [];
+// Chunks are meshed beside the page, a few at a time, and only put into the scene here: one alone takes longer than a frame
+let wanted = [], arrived = [], streamedAt = null, ready = false;
+const asked = new Map(), buildTimes = [];   // asked: key -> how many areas had come
 
 function geometry(B, names) {
   const g = new THREE.BufferGeometry();
@@ -495,7 +517,7 @@ for (const B of meshMarks(F)) addSolid(B);
 const EXIT = 3, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
 const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: new Signs(A, net) });
 partOf(data, F.areas[0]);
-const wayOf = (p) => p.ways[way.goal] ?? p.ways.gate;
+const wayOf = ({ A, ways }) => ways[way.goal] ?? (A.area ? ways[sideTo(A.area.i, A.area.j, way.goal)] : undefined);
 const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
 function signSheet() {
   const c = document.createElement('canvas'), g = c.getContext('2d'), W = PIC, H = PIC_H;
@@ -554,15 +576,20 @@ function pull(s) {
   way.shown.delete(s);
 }
 function signpost() {
+  const under = way.parts.find((p) => p.A === F.areaAt(Math.floor(player.x), Math.floor(player.z)));
+  way.on = followWay(way.parts.includes(way.on) ? way.on : null, under, player.x, player.z, player.floorH, wayOf);
   for (const p of way.parts) {
+    if (p === under && p !== way.on) continue;
+    if (p.A.area && awayFrom(p.A.area.i, p.A.area.j, player.x, player.z) > 70) continue;
     const { A, signs } = p, local = (s) => ({ ...s, x: s.x + A.ox, z: s.z + A.oz }), to = wayOf(p);
     if (!to) continue;
     const { made, gone } = signs.update({ x: player.x - A.ox, z: player.z - A.oz, y: player.floorH }, way.goal, to, ready && !way.fresh ? (s) => inView(local(s)) : undefined);
     gone.forEach(pull);
     if (made) { way.fresh = false; plant(made, A); }
     // beyond the border too the first one is there before one gets to it
-    const G = A.from;
-    if (G && p.ways[way.goal] && !signs.all.length && F.areaAt(Math.floor(player.x), Math.floor(player.z)) !== A && Math.hypot(player.x - A.ox - G.x, player.z - A.oz - G.z) < 45) { const s = signs.seed(...A.start, A.column(...A.start)[0].lo, way.goal, to); if (s) plant(s, A); }
+    if (signs.all.length || F.areaAt(Math.floor(player.x), Math.floor(player.z)) === A) continue;
+    const G = A.gates.find((g) => Math.hypot(player.x - A.ox - g.x, player.z - A.oz - g.z) < 45), q = G && A.column(G.x, G.z)[0], s = q && signs.seed(G.x, G.z, q.lo, way.goal, to);
+    if (s) plant(s, A);
   }
 }
 
@@ -570,17 +597,20 @@ function signpost() {
 // the original's: drips, steps, and a music box heard from the way that leads on. A browser wants a touch first
 const audio = new AudioSys(), sound = document.getElementById('sound');
 sound.checked = localStorage.getItem('field-sound') !== 'off';
+const music = document.getElementById('music');
+music.checked = localStorage.getItem('field-music') === 'on';   // off unless asked for: it does not suit the place yet
+music.addEventListener('change', () => localStorage.setItem('field-music', music.checked ? 'on' : 'off'));
 const hear = () => { audio.volume = sound.checked ? 0.6 : 0; if (audio.master) audio.master.gain.value = audio.volume * 0.7; };
 sound.addEventListener('change', () => { localStorage.setItem('field-sound', sound.checked ? 'on' : 'off'); hear(); });
 if (!shot) for (const e of ['pointerup', 'touchend', 'keydown']) addEventListener(e, () => { hear(); audio.unlock(); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
   if (!audio.ready) return;
-  const { goal } = way, A = F.areaAt(Math.floor(player.x), Math.floor(player.z)), part = way.parts.find((q) => q.A === A), net = part?.net, to = part && wayOf(part)?.to;
+  const { goal } = way, part = way.parts.includes(way.on) ? way.on : null, A = part?.A, net = part?.net, to = part && wayOf(part)?.to;
   const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
   if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5 + A.ox, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 + A.oz }; }
   const l = way.sound;
-  audio.setGuide(l ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
+  audio.setGuide(l && music.checked ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
   // four times as far off as it is, so that it is not at one's ear
   audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
 }
@@ -588,34 +618,70 @@ function listen(dt) {
 function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reached(m, player.x, player.z)) way.goal++; }
 function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, F.marks.length); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
 
-// ---------- the next area ----------
-// made beside the page once one is this near to its border; what was built along the border before is built again
-const COME = RADIUS + 15, next = { state: AREAS.length > 1 ? 'none' : 'all', began: 0 };
-function comeNear() {
-  if (next.state !== 'none' || player.x < BORDER - COME) return;
-  next.state = 'making'; next.began = performance.now();
-  const maker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), link = new MessageChannel();
-  worker.postMessage({ port: link.port1 }, [link.port1]);
-  maker.onerror = (e) => fail(e.message || 'worker error');
-  maker.onmessage = ({ data: m }) => {
-    if (!m.data) { fail(m.error); return; }
-    const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
-    F.add(A); forgetIndex(F); indexOf(F); partOf(m, A);
-    for (const B of meshMarks(F, F.marks.slice(marks))) addSolid(B);
-    for (const [key, b] of built) if ((b.cx + 1) * CHUNK > BORDER - 40) { for (const q of b.meshes) { scene.remove(q); q.geometry.dispose(); } built.delete(key); }
-    streamedAt = null; stream(true); light.stale = true; fillMenu();
-    next.state = 'there'; next.seconds = (t - next.began) / 1000; next.hitch = performance.now() - t;
-    maker.terminate();
-  };
-  maker.postMessage({ seed, area: AREAS[1], port: link.port2 }, [link.port2]);
+// ---------- areas come and go ----------
+// Made beside the page one at a time, the one ahead first, as soon as one is within reach of it; what was built along its border
+// before is built again. One that is far behind is let go: made again it is the same. The two with the landmarks stay
+const SEEN = RADIUS + 15, LINGER = 70, KEPT = new Set(['0,0', '1,0']);
+const next = { maker: null, making: null, began: 0, seconds: data.seconds, hitch: 0, made: 1, gone: 0, last: null };
+// the slower the device, the earlier it has to begin: what one runs while two areas are made
+const reach = () => Math.min(170, Math.max(SEEN, RADIUS * 0.4 + next.seconds * 6 * 2));
+function areasAbout() {
+  if (!ENDLESS) return;
+  const { x, z } = player, l = next.last ?? { x, z, dx: 0, dz: 0 }, step = Math.hypot(x - l.x, z - l.z);
+  // the way one has been heading for the last metres
+  if (step > 30) next.last = { x, z, dx: 0, dz: 0 }; else if (step > 3) next.last = { x, z, dx: l.dx * 0.6 + ((x - l.x) / step) * 0.4, dz: l.dz * 0.6 + ((z - l.z) / step) * 0.4 }; else if (!next.last) next.last = l;
+  const { dx, dz } = next.last;
+  for (const A of [...F.areas]) if (!KEPT.has(`${A.area.i},${A.area.j}`) && awayFrom(A.area.i, A.area.j, x, z) > reach() + LINGER) letGo(A);
+  if (next.making) return;
+  const I = Math.round(x / PITCH), J = Math.round(z / PITCH); let best = null;
+  for (let j = J - 1; j <= J + 1; j++) for (let i = I - 1; i <= I + 1; i++) {
+    const far = awayFrom(i, j, x, z), X = i * PITCH - x, Z = j * PITCH - z, n = far - ((X * dx + Z * dz) / Math.max(1, Math.hypot(X, Z))) * 60;
+    if (far < reach() && !F.get(i, j) && (!best || n < best.n)) best = { n, i, j };
+  }
+  if (best) make(best.i, best.j);
+}
+function make(i, j) {
+  if (!next.maker) {
+    next.maker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' });
+    const link = new MessageChannel();
+    worker.postMessage({ port: link.port1 }, [link.port1]); next.maker.postMessage({ port: link.port2 }, [link.port2]);
+    next.maker.onerror = (e) => fail(e.message || 'worker error');
+    next.maker.onmessage = ({ data: m }) => { if (m.data) takeIn(m); else fail(m.error); };
+  }
+  next.making = [i, j]; next.began = performance.now();
+  next.maker.postMessage({ seed, area: areaPlan(i, j) });
+}
+const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUNK - area.i * PITCH) - (PITCH + CHUNK) / 2), Math.max(0, Math.abs((b.cz + 0.5) * CHUNK - area.j * PITCH) - (PITCH + CHUNK) / 2));
+function takeIn(m) {
+  const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
+  F.add(A); partOf(m, A);
+  if (F.marks.length > marks) { for (const B of meshMarks(F, F.marks.slice(marks))) addSolid(B); fillMenu(); }
+  // the old ones stand until the new ones are there
+  for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
+  next.making = null; next.made++;
+  stream(true); light.stale = true; next.seconds = m.seconds; next.hitch = performance.now() - t;
+}
+function letGo(A) {
+  const k = way.parts.findIndex((p) => p.A === A), [part] = way.parts.splice(k, 1);
+  part.signs.all.forEach(pull);
+  F.drop(A);
+  worker.postMessage({ drop: [A.area.i, A.area.j] });
+  for (const [key, b] of built) if (gap(b, A) === 0) { remove(b); built.delete(key); }
+  next.gone++;
 }
 
-function build(cx, cz) {
-  const t = performance.now(), made = meshChunk(F, cx, cz), meshes = [];
+const remove = (b) => { for (const m of b.meshes) { scene.remove(m); m.geometry.dispose(); } };
+function build({ mesh: [cx, cz], areas, made }) {
+  const t = performance.now(), key = `${cx},${cz}`, meshes = [];
+  if (asked.get(key) === areas) asked.delete(key);
+  if (chunkDistance(cx, cz, player.x, player.z) > RADIUS + KEEP) return;
   if (made.solid.idx.length) meshes.push(...addSolid(made.solid));
   if (made.glow.idx.length) meshes.push(addMesh(geometry(made.glow, SOLID), glowMaterial, 3));
   if (made.water.idx.length) meshes.push(addMesh(geometry(made.water, WATER), waterMaterial, 2));
-  built.set(`${cx},${cz}`, { cx, cz, meshes, tris: (made.solid.idx.length + made.water.idx.length) / 3 });
+  const was = built.get(key);
+  if (was) remove(was);
+  // asked for before an area came that reaches here: it will be made once more
+  built.set(key, { cx, cz, meshes, stale: areas < next.made && F.areas.slice(1).some((A) => gap({ cx, cz }, A) < 40), tris: (made.solid.idx.length + made.water.idx.length) / 3 });
   buildTimes.push(performance.now() - t);
 }
 
@@ -629,20 +695,23 @@ function stream(force) {
     if (d <= RADIUS) list.push([d, cx, cz]);
   }
   list.sort((a, b) => a[0] - b[0]);
-  wanted = list.filter(([, cx, cz]) => !built.has(`${cx},${cz}`));
+  wanted = list.filter(([, cx, cz]) => missing(cx, cz));
   for (const [key, b] of built) {
     if (chunkDistance(b.cx, b.cz, player.x, player.z) <= RADIUS + KEEP) continue;
-    for (const m of b.meshes) { scene.remove(m); m.geometry.dispose(); }
+    remove(b);
     built.delete(key);
   }
 }
+const missing = (cx, cz) => (built.get(`${cx},${cz}`)?.stale ?? true) && asked.get(`${cx},${cz}`) !== next.made;
 function work(budget) {
   const until = performance.now() + budget;
-  while (wanted.length && performance.now() < until) {
+  // one in a frame while one walks: the graphics card takes its time over each as well
+  for (let n = 0; arrived.length && (ready ? n < 1 : performance.now() < until); n++) build(arrived.shift());
+  while (wanted.length && asked.size < (ready ? 2 : 6)) {
     const [, cx, cz] = wanted.shift();
-    if (!built.has(`${cx},${cz}`)) build(cx, cz);
+    if (missing(cx, cz)) { asked.set(`${cx},${cz}`, next.made); worker.postMessage({ mesh: [cx, cz], areas: next.made }); }
   }
-  return !wanted.length;
+  return !wanted.length && !asked.size && !arrived.length;
 }
 
 // ---------- the player ----------
@@ -834,11 +903,13 @@ function markPlace(n) {
 }
 // before a gate to the next area, some way off, looking through it
 function gatePlace(n, back = false) {
-  const A = F.areas[back ? 1 : 0], net = way.parts[back ? 1 : 0].net, g = A.gates.reduce((m, q) => (Math.abs(q.z - F.areas[0].gates[n].z) < Math.abs(m.z - F.areas[0].gates[n].z) ? q : m)), d = back ? -1 : 1;
+  const O = F.areas[0], from = O.gates[n], B = back ? F.get(O.area.i + from.dir[0], O.area.j + from.dir[1]) : O;
+  if (!B) return null;
+  const A = B, net = way.parts.find((p) => p.A === A).net, g = A.gates.find((q) => q.x + A.ox === from.x + O.ox && q.z + A.oz === from.z + O.oz), [dx, dz] = back ? from.dir.map((v) => -v) : from.dir;
   let best = null;
   for (let q = 0; q < net.tile.length; q++) { const i = net.tile[q], x = (i % (HALF * 2)) - HALF, z = Math.floor(i / (HALF * 2)) - HALF, far = Math.hypot(x - g.x, z - g.z); if (far < 9 || far > 26 || A.foreign[i]) continue; const s = A.column(x, z)[q - net.first[i]], y = A.column(g.x, g.z)[0].lo; if (s.k !== 0 || s.wl - s.lo > 0.5 || Math.abs(s.lo - y) > 2.6 || !clear(A, x + 0.5, s.lo + 1.6, z + 0.5, g.x + 0.5, y + 1.4, g.z + 0.5) || A.blockedBy(x + 0.5, z + 0.5, s.lo)) continue; const v = -Math.abs(far - 16); if (!best || v > best.v) best = { v, x, z, s }; }
   if (!best) best = { x: g.x, z: g.z, s: A.column(g.x, g.z)[0] };
-  return { x: best.x + A.ox + 0.5, y: best.s.lo, z: best.z + A.oz + 0.5, yaw: best.x === g.x && best.z === g.z ? yawTo(d, 0) : yawTo(g.x - best.x, g.z - best.z), pitch: 0 };
+  return { x: best.x + A.ox + 0.5, y: best.s.lo, z: best.z + A.oz + 0.5, yaw: best.x === g.x && best.z === g.z ? yawTo(dx, dz) : yawTo(g.x - best.x, g.z - best.z), pitch: 0 };
 }
 const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
@@ -846,7 +917,7 @@ const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：柱環', '地標四：出口'];
 function fillMenu() {
   jump.replaceChildren();
-  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...(F.areas[0].gates.map((_, n) => [`gate:${n}`, `兩區交界 ${n + 1}`])), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }
 jump.addEventListener('change', () => {
   const [kind, arg] = jump.value.split(':');
@@ -879,7 +950,7 @@ function progress() {
 }
 const stats = { fps: 0, frameMs: 0, triangles: 0, chunks: 0, radius: RADIUS, buildTimes, buildSeconds: 0 };
 function report() {
-  hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)${{ all: '', none: '\n第二區：還沒生成', making: `\n第二區：背景生成中 ${((performance.now() - next.began) / 1000).toFixed(0)} 秒`, there: `\n第二區：已接上（${next.seconds?.toFixed(1)} 秒）` }[next.state]}`;
+  hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)${ENDLESS ? `\n${F.areas.length} 區在記憶體 · 釋放過 ${next.gone}${next.making ? ` · 背景生成中 ${((performance.now() - next.began) / 1000).toFixed(0)} 秒` : ''}` : ''}`;
 }
 
 // ---------- loop ----------
@@ -897,7 +968,7 @@ function frame(now) {
   const move = input.move();
   if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
   lead();
-  comeNear();
+  areasAbout();
   signpost();
   climbSmoothly(dt);
   stream(false);
@@ -943,5 +1014,5 @@ else go(startPlace());
 note.hidden = false;
 fillMenu();
 
-window.__field = { audio, next, gatePlace, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

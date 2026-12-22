@@ -30,8 +30,8 @@ export function layLine(F) {
   got[start] = 1;
   for (const a of q) for (let d = 0; d < 4; d++) { const b = next[a * 4 + d]; if (b >= 0 && !got[b]) { got[b] = 1; q.push(b); } }
   // what a step costs: the middle of broad dry ground is the way to go
-  const cost = new Uint8Array(M);
-  for (let a = 0; a < M; a++) { let c = 2; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; const s = spans[a]; if (s.wl === s.wl) c += s.wl - s.lo > 0.5 ? 3 : 1; if (F.mass[tile[a]] !== 1 && s.k === 2) c += 9; if (Math.hypot((tile[a] % SIZE) - HALF + 0.5 - F.marks[0].x, Math.floor(tile[a] / SIZE) - HALF + 0.5 - F.marks[0].z) < 4.5) c += 200; cost[a] = c; }
+  const cost = new Uint8Array(M), core = F.marks[0];
+  for (let a = 0; a < M; a++) { let c = 2; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; const s = spans[a]; if (s.wl === s.wl) c += s.wl - s.lo > 0.5 ? 3 : 1; if (F.mass[tile[a]] !== 1 && s.k === 2) c += 9; if (core && Math.hypot((tile[a] % SIZE) - HALF + 0.5 - core.x, Math.floor(tile[a] / SIZE) - HALF + 0.5 - core.z) < 4.5) c += 200; cost[a] = c; }
   const route = (from, to) => {
     const best = new Int32Array(M * 4).fill(0x7fffffff), back = new Int32Array(M * 4).fill(-1), buckets = [];
     const put = (k, c) => { (buckets[c] ??= []).push(k); };
@@ -61,7 +61,7 @@ export function layLine(F) {
     if (leg.length) { F.line.push(...(F.line.length ? leg.slice(1) : leg)); at = to; }
     m.step = F.line.length - 1; m.at = [(tile[to] % SIZE) - HALF, spans[to].lo, Math.floor(tile[to] / SIZE) - HALF];
   });
-  if (F.to) { const leg = route(at, idAt(F.to.x, F.to.z, (a, b) => a.lo < b.lo)); if (leg.length) F.line.push(...leg.slice(1)); }
+  for (const g of F.stops ?? []) { const to = idAt(g.x, g.z, (a, b) => a.lo < b.lo), leg = route(at, to); for (const a of leg) cost[a] = 1; if (leg.length) { F.line.push(...(F.line.length ? leg.slice(1) : leg)); at = to; } }
   // how far everything is from the line, and the direction home
   const ring = [...new Set(F.line)];
   for (const s of spans) { s.far = FAR; s.home = -1; s.line = false; }

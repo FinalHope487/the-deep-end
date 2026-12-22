@@ -66,6 +66,9 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
   for (const g of gates) links.push({ ...g.w, a: Math.floor(g.k / 1000), b: g.k % 1000, narrow: g.narrow, v: g.v, low: g.low, gate: g });
   const solid = new Uint8Array(N), cap = new Float32Array(N).fill(NaN), way = new Uint8Array(N);
   for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) solid[z * SIZE + x] = thick[Math.floor(z / B) * NB + Math.floor(x / B)];
+  // the border is opened by gates alone: other necks keep a block away from it
+  const mine = (c) => sites[own[c]].mine, rim = new Uint8Array(NB * NB);
+  if (grid) for (let c = 0; c < NB * NB; c++) { const i = c % NB; rim[c] = !mine(c) || (i && !mine(c - 1)) || (i < NB - 1 && !mine(c + 1)) || (c >= NB && !mine(c - NB)) || (c < NB * NB - NB && !mine(c + NB)) ? 1 : 0; }
   for (const L of links) {
     const w = L.narrow ? 2 + Math.floor(L.v * 3) : 9 + 2 * Math.floor(L.v * 4), from = L.p0 * B, to = (L.p1 + 1) * B, waist = Math.round((from + to) / 2), s0 = L.l * B + 2 - Math.floor(w / 2);
     for (let p = from; p < to; p++) {
@@ -73,7 +76,7 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
       const off = Math.max(0, Math.ceil((Math.abs(p + 0.5 - waist) - 2) / 3)), wide = off * 3;
       for (let s = s0 - wide; s < s0 + w + wide; s++) {
         const i = L.axis ? p * SIZE + s : s * SIZE + p;
-        if (s < 5 || s >= SIZE - 5) continue;
+        if (s < 5 || s >= SIZE - 5 || (!L.gate && solid[i] && rim[Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B)])) continue;
         if (solid[i]) solid[i] = 0; else if (off) continue;
         way[i] = 1;
         if (L.narrow && off < 1) cap[i] = Math.round(L.low * 10) / 10; else if (cap[i] !== cap[i] && off) way[i] = 2;
