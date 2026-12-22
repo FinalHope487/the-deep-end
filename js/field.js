@@ -55,7 +55,7 @@ export class Field {
     const first = new Uint32Array(N + 1), all = [];
     for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, s.line ? 1 : 0); }
     first[N] = all.length / 7;
-    delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids;
+    delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids; delete o.agreed; delete o.sill;
     o.flat = { first, all: Float64Array.from(all) };
     return o;
   }
@@ -109,7 +109,18 @@ export class Field {
       for (let i = 0; i < N; i++) if (!D.sites[reachOf(D, i)].mine) this.foreign[i] = 1;
       const about = (i, n) => { const x = i % SIZE, z = Math.floor(i / SIZE); for (let c = Math.max(0, z - n); c <= Math.min(SIZE - 1, z + n); c++) for (let a = Math.max(0, x - n); a <= Math.min(SIZE - 1, x + n); a++) this.keep[c * SIZE + a] = 1; };
       for (let i = 0; i < N; i++) if (this.foreign[i] && !this.foreign[i - 1] !== !this.foreign[i + 1]) about(i, 2); else if (this.foreign[i]) this.keep[i] = 1; else if (this.foreign[i - SIZE] || this.foreign[i + SIZE]) about(i, 2);
-      for (const L of D.links) if (L.gate) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) { const i = L.axis ? p * SIZE + s : s * SIZE + p; if (s >= 0 && s < SIZE && D.way[i]) this.keep[i] = 1; }
+      // agreed: the ways through the gates, which both areas work out. sill: of those, the tiles about the line between them,
+      // with the one ceiling both give them, from nothing but what has been agreed on
+      this.agreed = new Uint8Array(N); this.sill = new Map();
+      const atLine = (i) => { for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) if (this.foreign[i + a + c * SIZE] !== this.foreign[i]) return true; return false; };
+      for (const L of D.links) if (L.gate) {
+        const { ya, yb } = L.gate, high = Math.max(ya, yb), lintel = r1(L.narrow ? high + L.low : Math.max(high + 2.8, Math.min(high + 3.6, Math.min(ya, yb) + 5.2)));
+        for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) { const i = L.axis ? p * SIZE + s : s * SIZE + p; if (s >= 0 && s < SIZE && D.way[i]) {
+          this.keep[i] = 1; this.agreed[i] = 1;
+          // (and what lies open just over the line from it, which only the other area knows to be open)
+          if (atLine(i)) for (const o of [i, i + 1, i + 2, i - 1, i - 2, i + SIZE, i + 2 * SIZE, i - SIZE, i - 2 * SIZE]) if (o === i || this.foreign[o] !== this.foreign[i]) this.sill.set(o, Math.max(lintel, this.sill.get(o) ?? lintel));
+        } }
+      }
       // without a landmark the line goes from gate to gate, to all of them
       const from = area.begins ? null : (area.from && gateOf(area.from)) || this.gates[0];
       if (from) { this.from = from; this.start = [from.x, from.z]; }
@@ -127,6 +138,26 @@ export class Field {
       if (D.way[i]) { this.cap[i] = D.cap[i]; continue; }
       const id = this.regions.tileId(x, z);
       if (id % 2 && !before.has(id) && hash2(this.seed, id % 65536, Math.floor(id / 65536), 9301) / 4294967296 < 0.07) this.mass[i] = 1;
+    }
+    // the steps in which the sides of a gate fall back leave cracks a metre wide against the rock. Both areas know the rock
+    // and the way, so both fill them: blind ones only, two tiles or more
+    if (area) {
+      const shared = new Set(), rock = (i) => (D.solid[i] && !D.way[i]) || shared.has(i);
+      for (let pass = 0; pass < 4; pass++) {
+        const fill = [];
+        for (const i of this.agreed.keys()) {
+          if (!this.agreed[i] || rock(i)) continue;
+          for (const [e, f] of [[1, SIZE], [SIZE, 1]]) {
+            const crack = (j) => this.agreed[j] && !rock(j) && rock(j + e) && rock(j - e);
+            if (!crack(i) || crack(i - f)) continue;   // (from its first tile)
+            const run = [i];
+            while (crack(run.at(-1) + f)) run.push(run.at(-1) + f);
+            if (run.length >= 2 && (rock(i - f) || rock(run.at(-1) + f))) fill.push(...run);
+          }
+        }
+        if (!fill.length) break;
+        for (const i of fill) { shared.add(i); this.mass[i] = 1; this.cap[i] = NaN; this.sill.delete(i); }
+      }
     }
     for (const m of this.marks) this.clearRound(m.x, m.z, 13);
     if (!area || area.begins) this.layStart();
@@ -272,7 +303,8 @@ export class Field {
     this.pool = new Uint8Array(N); this.rim = new Float32Array(N); this.walk = new Uint8Array(N);
     for (let i = 0; i < N; i++) if (this.near[i] <= 1) this.walk[i] = this.near[i] ? 1 : 2;
     for (const i of this.hall?.path ?? []) this.walk[i] = 2;
-    for (const m of this.marks) for (let c = -3; c < 4; c++) for (let a = -3; a < 4; a++) this.walk[this.at(m.x + a, m.z + c)] = 2;   // dry ground at the foot of each landmark
+    // dry ground at the foot of each landmark, and a way round the first, which is a thick column
+    for (const m of this.marks) { const w = m.n === 0 ? 5 : 3; for (let c = -w; c <= w; c++) for (let a = -w; a <= w; a++) this.walk[this.at(m.x + a, m.z + c)] = 2; }
     for (const n of this.necks) {
       const near = this.reaches.map((R, k) => [Math.hypot(R.x - n.x, R.z - n.z), k]).sort((a, b) => a[0] - b[0]).slice(0, 2);
       for (const [, k] of near) {
@@ -407,15 +439,14 @@ export class Field {
 
   // One ceiling to one space: the open tiles of one reach whose air runs together. It is only ever brought down, so no way
   // is lost: to the lowest of theirs, at least 2.8 m over the highest floor and at most 5.2 m over the lowest water or floor.
-  // What rises higher is left to the shafts and to where a land looks out. Necks, flights, what hangs low and what has been agreed on with
-  // a neighbour stay as they are
+  // What rises higher is left to the shafts and to where a land looks out. Necks, sills, flights and what hangs low stay as they are
   levelCeilings() {
     this.lids = new Map(); this.spans = new Array(N);   // tile -> [[floor height, ceiling]]
     const shaft = new Uint8Array(N);
     for (const q of this.shafts) for (let z = q.z; z < q.z + q.w; z++) for (let x = q.x; x < q.x + q.w; x++) if (this.inside(x, z)) shaft[this.at(x, z)] = 1;
     const own = (k) => (k === 0 ? this.own : this.lands[k - 4].own), surface = (s) => (s.wl > s.lo ? s.wl : s.lo);
     const open = (i, k) => {
-      if (shaft[i] || this.keep[i] || this.foreign[i] || (k === 0 && (this.atrium?.[i] || this.cap[i] === this.cap[i]))) return null;
+      if (shaft[i] || this.foreign[i] || (k === 0 && (this.atrium?.[i] || this.cap[i] === this.cap[i]))) return null;
       return this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).find((s) => s.k === k && s.hi - s.lo >= HEAD) ?? null;
     };
     for (const k of [0, ...this.lands.map((L) => 4 + L.n)]) {
@@ -450,14 +481,15 @@ export class Field {
 
   // No cracks a metre wide in corners and no such trenches between a floor and a wall. A crack is a floor shut in on two
   // facing sides, two tiles long or more: it is filled, or, where it is the only way somewhere, made two metres wide. A trench
-  // is a drop seen from a floor beside it with floor or wall beyond: the floor is carried on over it. What has been agreed on
-  // with a neighbour (keep, foreign) is left alone
+  // is a drop seen from a floor beside it with floor or wall beyond: the floor is carried on over it. The ways through the
+  // gates, which a neighbour works out too, and what touches a neighbour's ground are left alone
   fillSlits() {
     this.filled ??= new Map();   // tile -> floor heights whose air is solid after all
     const down = STEP_DOWN + 1e-3, up = STEP_UP + 1e-3;
     const steps = (s, t) => t.lo - s.lo <= up && s.lo - t.lo <= down && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD;
     const beside = (x, z, y) => { const c = this.column(x, z); return c.some((t) => t.lo - y <= up && y - t.lo <= down && t.hi >= y + 1) ? 'floor' : c.some((t) => t.lo < y - down && t.hi >= y + 1) ? 'drop' : 'wall'; };
-    const mine = (x, z) => Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !this.keep[this.at(x, z)] && !this.foreign[this.at(x, z)];
+    // (not a neighbour's, not what both work out, and nothing that touches a neighbour's)
+    const mine = (x, z) => { const i = this.at(x, z); return Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !this.agreed?.[i] && !this.foreign[i] && D4.every(([a, c]) => !this.foreign[i + a + c * SIZE]); };
     // what is one tile of a slit at (x, z): { kind, x, z, y, axis, s } (s: the floor in the crack, or the floor beside the trench)
     const items = (x, z) => {
       const out = [];
@@ -589,14 +621,15 @@ export class Field {
   }
 
   // The whole of a reach takes what its highest floor needs, on the ground and on the lands. After the lands and their
-  // flights are laid: those are found by the heights as they were, and stay where they were. Necks, the landmarks and what
-  // has been agreed on with a neighbour are left alone
+  // flights are laid: those are found by the heights as they were, and stay where they were. Necks and the landmarks are
+  // left alone. Where one area meets another the gate gets a lintel of one height, the same in both
   evenTops() {
     const mark = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return this.marks.some((q) => Math.abs(x - q.x) < 13 && Math.abs(z - q.z) < 13); };
     const high = (R) => R.y + Math.min(5.2, R.tall), floor = (i) => (this.pool[i] ? this.rim[i] : this.h[i]);
-    const need = this.reaches.map(high), alone = (i) => this.keep[i] || this.cap[i] === this.cap[i];
+    const need = this.reaches.map(high), alone = (i) => this.cap[i] === this.cap[i];
     for (let i = 0; i < N; i++) if (this.mass[i] !== 1 && !alone(i) && !mark(i)) need[this.own[i]] = Math.max(need[this.own[i]], floor(i) + 2.8);
     for (let i = 0; i < N; i++) if (!mark(i)) this.top[i] = Math.max(r1(alone(i) ? high(this.reaches[this.own[i]]) : need[this.own[i]]), floor(i) + 2.8);
+    for (const [i, y] of this.sill ?? []) if (this.mass[i] !== 1) { this.top[i] = y; this.cap[i] = r1(y - this.h[i]); }
     for (const L of this.lands) {
       const want = L.reaches.map(high), of = [];
       for (const [i, list] of this.floors) for (const f of list) if (f.k === 4 + L.n && !f.neck) { of.push([i, f]); want[L.own[i]] = Math.max(want[L.own[i]], f.y + 2.8); }
@@ -721,6 +754,14 @@ export class Field {
   // ---------- what everything reads ----------
   // the spans of air of the column at tile (x, z), lowest first: { lo, hi, wl, k }  k 0 ground, 2 the top of a
   // free-standing block, 3 a stair or gallery, 4 and up the lands
+  // what there is to see: column(), and the wedge of air under the foot of a flight, down to the floor. Nobody fits in there, so to
+  // the body (column) it is solid
+  look(x, z) {
+    const c = this.column(x, z), u = c.length && this.inside(x, z) ? this.hollows?.get(this.at(x, z)) : null;
+    if (!u || u.y - SLAB - u.lo < 0.3 || Math.abs(c[0].lo - u.y) > 0.05) return c;
+    return (u.look ??= [{ lo: u.lo, hi: r1(u.y - SLAB), wl: u.wl, k: 0, ghost: true }, ...c]);
+  }
+
   column(x, z) {
     if (!this.inside(x, z)) return [];
     const i = this.at(x, z);

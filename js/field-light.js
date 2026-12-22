@@ -15,7 +15,7 @@ const FAINT = 1 / 32;   // the weight of a solid cell
 export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4);
   const sy = n, sz = n * ny;
-  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.column(X + i, Z + k).forEach((s, m) => {
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.look(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
     const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = AIR / high ** 0.35;
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {

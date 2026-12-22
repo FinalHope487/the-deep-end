@@ -19,6 +19,7 @@ export class World extends Field {
   }
   inside(x, z) { return this.areaAt(x, z) !== null; }
   column(x, z) { const A = this.areaAt(x, z); return A ? A.column(x - A.ox, z - A.oz) : []; }
+  look(x, z) { const A = this.areaAt(x, z); return A ? A.look(x - A.ox, z - A.oz) : []; }
   mood(x, z, y, near) { const [A] = this.areas; return A.mood(x - A.ox, z - A.oz, y, near); }   // (the same in all)
   get(i, j) { return this.grid.get(`${i},${j}`); }
   // lets go of an area that nobody is near; made again it comes out the same

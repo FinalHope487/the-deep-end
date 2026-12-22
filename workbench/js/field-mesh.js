@@ -19,7 +19,7 @@ const AROUND = [...SIDES, [1, 1], [-1, 1], [-1, -1], [1, -1]];
 
 const cm = (v) => Math.round(v * 100) / 100;
 const mod = (a, b) => ((a % b) + b) % b;
-const airAt = (F, x, z, y) => F.column(x, z).some((s) => s.lo <= y && s.hi >= y);
+const airAt = (F, x, z, y) => F.look(x, z).some((s) => s.lo <= y && s.hi >= y);
 
 // ---------- buffers ----------
 function buffer() { return { pos: [], nor: [], uv: [], kind: [], ao: [], ex: [], idx: [] }; }
@@ -99,10 +99,10 @@ const keyOf = (cx, cz) => (cx + 65536) * 131072 + cz + 65536;
 
 // the ceiling found above a lamp, or null
 function ceilingOf(F, l) {
-  const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y);
+  const s = F.look(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y);
   return s ? s.hi : null;
 }
-const hasCeiling = (F, x, z, y) => F.column(x, z).some((s) => Math.abs(s.hi - y) < 0.02);
+const hasCeiling = (F, x, z, y) => F.look(x, z).some((s) => Math.abs(s.hi - y) < 0.02);
 
 // tiles a disc of radius r at (x, z) touches
 function discTiles(x, z, r) {
@@ -212,20 +212,20 @@ export function indexDrop(F, A) {
 const CLIFF = 1.2;   // a drop from here on gets a railing
 // bits of the sides of span s of column (x, z) that fall away and cannot be stepped over; a pool's edge counts by its water, not by its bed
 function rails(F, x, z, s) {
-  if (s.hi - s.lo < HEAD || s.k === 2) return 0;
+  if (s.hi - s.lo < HEAD || s.k === 2 || s.ghost) return 0;
   let bits = 0;
   for (let d = 0; d < 4; d++) {
     let step = false, fall = false;
-    for (const t of F.column(x + SIDES[d][0], z + SIDES[d][1])) {
+    for (const t of F.look(x + SIDES[d][0], z + SIDES[d][1])) {
       if (t.lo - s.lo <= STEP_UP + 0.01 && s.lo - t.lo <= STEP_DOWN + 0.01 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) step = true;
-      else if (t.lo < s.lo - STEP_DOWN - 0.01 && t.hi > s.lo + 0.25 && s.lo - (t.wl > t.lo ? t.wl : t.lo) > CLIFF - 0.01) fall = true;
+      else if (!t.ghost && t.lo < s.lo - STEP_DOWN - 0.01 && t.hi > s.lo + 0.25 && s.lo - (t.wl > t.lo ? t.wl : t.lo) > CLIFF - 0.01) fall = true;
     }
     if (fall && !step) bits |= 1 << d;
   }
   return bits;
 }
 const railsAt = (F, x, z, y) => {
-  const s = F.column(x, z).find((q) => Math.abs(q.lo - y) < 0.05);
+  const s = F.look(x, z).find((q) => Math.abs(q.lo - y) < 0.05);
   return s ? rails(F, x, z, s) : 0;
 };
 
@@ -247,10 +247,11 @@ function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0) {
 }
 
 // ---------- flights ----------
-const spanNear = (F, x, z, y) => F.column(x, z).find((q) => Math.abs(q.lo - y) < 0.05);
+const spanNear = (F, x, z, y) => F.look(x, z).find((q) => !q.ghost && Math.abs(q.lo - y) < 0.05);
 // the sides on which a floor tile goes up by one step as part of a flight of two or more
 function climbs(F, x, z, s) {
   const out = [];
+  if (s.ghost) return out;
   for (let d = 0; d < 4; d++) {
     const [dx, dz] = SIDES[d];
     if (!spanNear(F, x + dx, z + dz, s.lo + 0.4)) continue;
@@ -295,7 +296,7 @@ function column(F, B, c) {
   if (c.kind === 'core') return;   // drawn with the landmarks
   const y0 = cm(c.y0), y1 = cm(c.y1), x = Math.floor(c.x), z = Math.floor(c.z);
   // air goes on above its head: it needs a top
-  const open = F.column(x, z).some((s) => s.lo < y1 - 0.05 && s.hi > y1 + 0.05);
+  const open = F.look(x, z).some((s) => s.lo < y1 - 0.05 && s.hi > y1 + 0.05);
   const ao = [y0, open ? -NONE : y1, NONE, NONE];
   if (c.r !== undefined) {
     if (c.kind === 'funnel') {
@@ -377,22 +378,23 @@ function lamp(F, B, l) {
 
 // ---------- the underside of flights ----------
 // a ceiling that comes down by one step to each next tile is one smooth slope: the side it falls to, or -1
-const ceilingAt = (F, x, z, y) => F.column(x, z).some((q) => Math.abs(q.hi - y) < 0.05);
+const ceilingAt = (F, x, z, y) => F.look(x, z).some((q) => Math.abs(q.hi - y) < 0.05);
 function soffit(F, x, z, s) {
-  if (s.hi - s.lo < 2.2) return -1;
-  for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if (ceilingAt(F, x + dx, z + dz, s.hi - 0.4) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
+  // (under the foot of a flight it goes on down to the floor)
+  if (s.hi - s.lo < 2.2 && !s.ghost) return -1;
+  for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if ((ceilingAt(F, x + dx, z + dz, s.hi - 0.4) || (s.ghost && s.hi - s.lo < 0.75 && !airAt(F, x + dx, z + dz, s.lo + 0.1))) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
   return -1;
 }
 function slope(F, B, x, z, hi, d) {
   const [dx, dz] = SIDES[d], y = (px, pz) => hi - 0.4 * (dx ? (dx > 0 ? px : 1 - px) : dz > 0 ? pz : 1 - pz), l = Math.hypot(1, 0.4), n = [-dx * 0.4 / l, -1 / l, -dz * 0.4 / l];
-  const q = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const e = LAP * 1.5, q = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]];
   face(B, q.map(([a, b]) => [x + a, y(a, b), z + b]), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO);
   // its cheeks, where the air beside it goes higher
   for (const k of [(d + 1) % 4, (d + 3) % 4]) {
     const [sx, sz] = SIDES[k];
     if (!airAt(F, x + sx, z + sz, hi - 0.05)) continue;
     const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => (sx ? [c, h, z + t] : [x + t, h, c]), low = (dx || dz) > 0 ? 1 : 0;
-    face(B, [p(0, hi), p(1, hi), p(low, hi - 0.4)], [sx, 0, sz], [[0, hi], [1, hi], [low, hi - 0.4]], KIND.wall);
+    face(B, [p(low ? -e : 0, hi + e), p(low ? 1 : 1 + e, hi + e), p(low, hi - 0.4 - e)], [sx, 0, sz], [[0, hi], [1, hi], [low, hi - 0.4]], KIND.wall);
   }
 }
 
@@ -423,7 +425,7 @@ const SHIFT = 0.28, LOOK = 3, WEIGHT = [4, 3, 2, 1], STILL = { x: 0, z: 0, moved
 const TURN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 function outlines(F, windows) {
   const air = new Map(), done = new Map(), corners = new Map();
-  const open = (x, z, y) => { const k = `${x},${z},${y}`; let v = air.get(k); if (v === undefined) air.set(k, v = F.column(x, z).some((s) => s.lo < y && s.hi > y)); return v; };
+  const open = (x, z, y) => { const k = `${x},${z},${y}`; let v = air.get(k); if (v === undefined) air.set(k, v = F.look(x, z).some((s) => s.lo < y && s.hi > y)); return v; };
   // the ways an outline goes on from point (x, z) at height y: 0-3 as in TURN
   const ends = (x, z, y) => { const a = open(x, z - 1, y), b = open(x, z, y), c = open(x - 1, z, y), d = open(x - 1, z - 1, y), out = []; if (a !== b) out.push(0); if (b !== c) out.push(1); if (c !== d) out.push(2); if (d !== a) out.push(3); return out; };
   const straight = (x, z, y, d) => { for (let n = 0; n < LOOK; n++) { x += TURN[d][0]; z += TURN[d][1]; const e = ends(x, z, y); if (e.length !== 2) return true; if (n < LOOK - 1 && !e.includes(d)) return false; } return true; };
@@ -446,7 +448,7 @@ function outlines(F, windows) {
   };
   // the levels at which the upright line through (x, z) may bend: every wall that ends on this line asks for the same ones
   const lines = new Map();
-  const bends = (x, z) => { const k = `${x},${z}`; let v = lines.get(k); if (!v) lines.set(k, v = [...new Set([[0, 0], [-1, 0], [0, -1], [-1, -1]].flatMap(([a, c]) => F.column(x + a, z + c).flatMap((s) => [cm(s.lo), cm(s.hi)])))].sort((p, q) => p - q)); return v; };
+  const bends = (x, z) => { const k = `${x},${z}`; let v = lines.get(k); if (!v) lines.set(k, v = [...new Set([[0, 0], [-1, 0], [0, -1], [-1, -1]].flatMap(([a, c]) => F.look(x + a, z + c).flatMap((s) => [cm(s.lo), cm(s.hi)])))].sort((p, q) => p - q)); return v; };
   // An upright line moves as one piece from end to end, or tall walls would lean and twist: by what its longest stretch asks for
   const parts = (x, z) => {
     const L = bends(x, z), out = [];
@@ -459,7 +461,7 @@ function outlines(F, windows) {
       run.to = L[i + 1];
       if (long > run.best) { run.best = long; run.mid = mid; }
     }
-    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.column(x + a, z + c).some((t) => t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length))) ? STILL : at(x, z, q.mid) ?? STILL;
+    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length))) ? STILL : at(x, z, q.mid) ?? STILL;
     return out;
   };
   const shift = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015)?.v ?? STILL; };
@@ -470,15 +472,15 @@ function outlines(F, windows) {
 // Upright edges are rounded, where two whole walls meet: what the body bumps into stays the square corner, a hand's breadth off.
 // A corner is judged by its own tiles only, so that both walls, and both chunks, come to the same radius
 const OUT = 0.5, IN = 0.5, WIDE_IN = 0.95, ARC = 7;
-const same = (F, x, z, lo, hi) => F.column(x, z).find((t) => cm(t.lo) === lo && cm(t.hi) === hi);
-const shut = (F, x, z, y0, y1) => !F.column(x, z).some((t) => t.lo < y1 - 0.02 && t.hi > y0 + 0.02);
+const same = (F, x, z, lo, hi) => F.look(x, z).find((t) => cm(t.lo) === lo && cm(t.hi) === hi);
+const shut = (F, x, z, y0, y1) => !F.look(x, z).some((t) => t.lo < y1 - 0.02 && t.hi > y0 + 0.02);
 const windowBy = (windows, px, pz, y0, y1) => windows.some((w) => w.y0 < y1 && w.y1 > y0 && Math.hypot(w.x + 0.5 - px, w.z + 0.5 - pz) < 0.9 + w.wide / 2 + WIDE_IN);
 // how far up from lo the solid on side (dx, dz) of the tile goes, if it is whole: hi, or the edge of a deck
 function wallTop(F, x, z, dx, dz, lo, hi) {
   // (a low edge is a step to climb, unless water stands at it: then it is the rim of a shallow pool)
   const me = same(F, x, z, lo, hi), least = me && me.wl > me.lo + 0.02 ? 0.3 : 0.45;
   let top = hi;
-  for (const t of F.column(x + dx, z + dz)) { const a = cm(t.lo), b = cm(t.hi); if (b <= lo || a >= hi) continue; if (a <= lo + least) return null; top = Math.min(top, a); }
+  for (const t of F.look(x + dx, z + dz)) { const a = cm(t.lo), b = cm(t.hi); if (b <= lo || a >= hi) continue; if (a <= lo + least) return null; top = Math.min(top, a); }
   return top;
 }
 // the corner of tile (x, z) towards (sx, sz), both sides solid: { r, top } or null
@@ -497,7 +499,7 @@ function jut(F, O, windows, x, z, sx, sz, lo, hi) {
   if (!O.corner(x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), cm(lo + 0.2))) return null;
   if (hi - lo <= 1 || !same(F, x, z, lo, hi) || !same(F, x + sx, z, lo, hi) || !same(F, x, z + sz, lo, hi)) return null;
   const top = wallTop(F, x + sx, z, 0, sz, lo, hi);
-  if (top === null || (top < hi && rails(F, x + sx, z + sz, F.column(x + sx, z + sz).find((t) => cm(t.lo) === top)))) return null;
+  if (top === null || (top < hi && rails(F, x + sx, z + sz, F.look(x + sx, z + sz).find((t) => cm(t.lo) === top)))) return null;
   return shut(F, x + sx, z + sz, lo, top) && !O.shift(x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), lo).moved && !windowBy(windows, x + (sx > 0 ? 1 : 0), z + (sz > 0 ? 1 : 0), lo, top) ? top : null;
 }
 // a quarter of a round upright from angle to angle round (cx, cz); out: 1 seen from outside, -1 from inside
@@ -557,23 +559,23 @@ export function meshChunk(F, cx, cz) {
   const juts = (x, z, sx, sz, lo, hi) => {
     const top = jut(F, O, windows, x, z, sx, sz, lo, hi);
     if (top === null || !plainAt(x, z, lo, hi) || !plainAt(x + sx, z, lo, hi) || !plainAt(x, z + sz, lo, hi)) return null;
-    const deck = top < hi && F.column(x + sx, z + sz).find((t) => cm(t.lo) === top);
+    const deck = top < hi && F.look(x + sx, z + sz).find((t) => cm(t.lo) === top);
     return deck && (deck.k === 3 || climbs(F, x + sx, z + sz, deck).length) ? null : top;
   };
   // is this corner of a deck tile taken off?
-  const lost = (x, z, sx, sz, y) => F.column(x + sx, z + sz).some((t) => t.lo < y - 0.3 && t.hi > y && juts(x + sx, z + sz, -sx, -sz, cm(t.lo), cm(t.hi)) === y);
+  const lost = (x, z, sx, sz, y) => F.look(x + sx, z + sz).some((t) => t.lo < y - 0.3 && t.hi > y && juts(x + sx, z + sz, -sx, -sz, cm(t.lo), cm(t.hi)) === y);
   for (let z = z0; z < z0 + CHUNK; z++) for (let x = x0; x < x0 + CHUNK; x++) {
-    for (const s of F.column(x, z)) {
+    for (const s of F.look(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 ? cm(s.wl) : null;
       const rb = rails(F, x, z, s), up = s.k === 2 ? [] : fineSteps(F, B, x, z, s);
       // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
       const rim = wl === null ? null : cm(Math.ceil((wl - 0.01) / 0.4) * 0.4);
       let low = 0, high = 0, nose = 0;
       for (let d = 0; d < 8; d++) {
-        const X = x + AROUND[d][0], Z = z + AROUND[d][1], col = F.column(X, Z);
+        const X = x + AROUND[d][0], Z = z + AROUND[d][1], col = F.look(X, Z);
         if (!col.some((t) => t.lo <= s.lo + 0.2 && t.hi >= s.lo + 0.2)) low |= 1 << d;
         if (!col.some((t) => t.lo <= s.hi - 0.2 && t.hi >= s.hi - 0.2)) high |= 1 << d;
-        if (d < 4 && col.some((t) => s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01 && !(t.wl > t.lo + 0.02))) nose |= 1 << d;
+        if (d < 4 && col.some((t) => !t.ghost && s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01 && !(t.wl > t.lo + 0.02))) nose |= 1 << d;
       }
       const foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
       const off = s.k === 3 || up.length ? [] : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => lost(x, z, sx, sz, lo));
@@ -612,7 +614,7 @@ export function meshChunk(F, cx, cz) {
       }
 
       for (let d = 0; d < 4; d++) {
-        const [dx, dz] = SIDES[d], open = F.column(x + dx, z + dz);
+        const [dx, dz] = SIDES[d], open = F.look(x + dx, z + dz);
         const axis = dx ? 0 : 1, c = dx ? x + (dx > 0 ? 1 : 0) : z + (dz > 0 ? 1 : 0), a = dx ? z : x, look = -(dx || dz);
         // what a rounded corner takes off this wall at its end towards e (-1, 1 along it)
         const cut = (e, ya, yb) => {
@@ -742,7 +744,7 @@ export const forgetIndex = (F) => indexes.delete(F);
 export function meshMarks(F, marks = F.marks) {
   return marks.map((m) => {
     const n = m.n;
-    const B = buffer(), x = m.x, z = m.z, col = F.column(x, z);
+    const B = buffer(), x = m.x, z = m.z, col = F.look(x, z);
     const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = cm(s.lo), top = cm(s.hi);
     if (n === 0) {
       // a thick round core, banded every few metres

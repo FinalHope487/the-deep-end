@@ -140,7 +140,7 @@ function fit(F, x, z, y, head, rock) {
 }
 function put(F, t, k) {
   if (t.meet) return;
-  if (t.raise) { F.h[t.i] = t.y; F.wl[t.i] = NaN; F.pool[t.i] = 0; openUp(F, t.i, t.y, t.hi); } else F.floor(t.i, { y: t.y, head: r1(t.hi - t.y), k, wl: NaN });
+  if (t.raise) { (F.hollows ??= new Map()).set(t.i, { lo: F.hollows?.get(t.i)?.lo ?? F.h[t.i], y: t.y, wl: F.wl[t.i] }); F.h[t.i] = t.y; F.wl[t.i] = NaN; F.pool[t.i] = 0; openUp(F, t.i, t.y, t.hi); } else F.floor(t.i, { y: t.y, head: r1(t.hi - t.y), k, wl: NaN });
 }
 
 // would the ground, raised to carry these tiles, shut a way?
@@ -163,14 +163,14 @@ function wind(F, s) {
   for (let first = 0; first < 4; first++) {
     let y = s.y, d = first, n = 0;
     for (; y < s.top - 6; n++) {
-      const [dx, dz] = D4[d], cx = d === 0 || d === 3 ? 0 : side - w, cz = d === 0 || d === 1 ? 0 : side - w, rise = n % 2 ? 0 : 1, tiles = [];
+      const [dx, dz] = D4[d], cx = d === 0 || d === 3 ? 0 : side - w, cz = d === 0 || d === 1 ? 0 : side - w, rise = Math.max(0, Math.min(side - 2 * w, Math.floor((s.top - 2.8 - y) / STEP))), tiles = [];   // every side climbs, from corner to corner
       let ok = true;
       for (let k = 0; k < side - w && ok; k++) for (let q = 0; q < w; q++) {
-        const up = k < w ? 0 : Math.min(12, k - w + 1) * rise, t = fit(F, s.x + cx + (dx > 0 ? k : dx < 0 ? w - 1 - k : q), s.z + cz + (dz > 0 ? k : dz < 0 ? w - 1 - k : q), r1(y + STEP * up), 99, true);
+        const up = k < w ? 0 : Math.min(rise, k - w + 1), t = fit(F, s.x + cx + (dx > 0 ? k : dx < 0 ? w - 1 - k : q), s.z + cz + (dz > 0 ? k : dz < 0 ? w - 1 - k : q), r1(y + STEP * up), 99, true);
         if (!t) { ok = false; break; }
         tiles.push(t);
       }
-      const gain = STEP * Math.min(12, side - 2 * w) * rise;
+      const gain = STEP * rise;
       if (!ok || shuts(F, tiles)) break;
       for (const t of tiles) put(F, t, 3);
       y = r1(y + gain); d = (d + 1) % 4;
@@ -204,7 +204,7 @@ function link(F, r) {
     for (const p of todo) {
       const want = round === 0 ? 1 + Math.round(p.mine.length / 2600) : 1;
       let made = 0;
-      for (let t = 0; t < (round ? 700 : 260) * want && made < want; t++) {
+      for (let t = 0; t < (round ? 1100 : 400) * want && made < want; t++) {
         const [i, y] = p.mine[Math.floor(r() * p.mine.length)], d = Math.floor(r() * 4), w = 3 + Math.floor(r() * (round ? 2 : 4));
         if (stair(F, r, i, y, d, w, round, got)) made++;
       }
@@ -221,11 +221,11 @@ function stair(F, r, i, y, d, w, round, got) {
   if (k >= 40) return false;
   for (let s = 0; s < w; s++) if (!has(x + (dz ? s : 0), z + (dx ? s : 0)) || has(x + dx + (dz ? s : 0), z + dz + (dx ? s : 0))) return false;
   const tiles = [], used = new Map(), rock = round > 1 ? 26 : round > 0 ? 12 : 3, y0 = y;
-  let blind = 0, flight = 0, land = 0, arrived = 0, most = 9 + Math.floor(r() * 9), turns = round ? 2 : r() < 0.35 ? 2 : 0;
+  let blind = 0, flight = 0, land = 0, arrived = 0, most = 9 + Math.floor(r() * 9), turns = round ? 2 : r() < 0.35 ? 2 : 0, bridge = r() < 0.4 ? 0 : 1 + Math.floor(r() * (round ? 14 : 8));   // level at first, out over the air, then one slope
   const goal = r() < 0.35 && !round ? 14 : 0;   // some go on past the first floor they could reach, two lands down
   for (let n = 0; n < 150; n++) {
     x += dx; z += dz;
-    const down = land > 0 ? 0 : STEP;
+    const down = land > 0 || bridge > 0 ? 0 : STEP;
     y = r1(y - down);
     const row = [];
     let meet = 0, dark = 0;
@@ -246,14 +246,14 @@ function stair(F, r, i, y, d, w, round, got) {
       return true;
     }
     arrived = 0;
-    if (land > 0) {
+    if (bridge > 0) bridge--; else if (land > 0) {
       land--;
-      if (!land && turns > 0 && r() < 0.6) {   // round the corner: the landing is as deep as the way is wide
+      if (!land && turns > 0) {   // round the corner: the landing is as deep as the way is wide
         const side = r() < 0.5 ? 1 : 3, x0 = x + (dx > 0 ? 1 - w : 0), z0 = z + (dz > 0 ? 1 - w : 0);
         d = (d + side) % 4; [dx, dz] = D4[d]; turns--;
         x = dx > 0 ? x0 + w - 1 : x0; z = dz > 0 ? z0 + w - 1 : z0;
       }
-    } else if (++flight >= most) { flight = 0; land = Math.max(2, turns ? w : 2); }
+    } else if (++flight >= most && turns > 0) { flight = 0; land = w; }   // a landing only where it turns: else one slope all the way
   }
   return false;
 }

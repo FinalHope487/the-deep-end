@@ -46,19 +46,20 @@ say(!differ && agreed > 0, 'ground at the gates', `${differ} of ${agreed} tiles 
 say(longest < 110, 'form of the borders', `at most ${longest} of ${PITCH} m in one plane`);
 
 // ---- where air meets air over a border, corners too
-let open = 0, cliff = 0, wet = 0; const bad = [], half = PITCH * 1.5;
+let open = 0, cliff = 0, wet = 0, lintel = 0; const uneven = []; const bad = [], half = PITCH * 1.5;
 for (let z = J * PITCH - half; z < J * PITCH + half; z++) for (let x = I * PITCH - half; x < I * PITCH + half; x++) {
   const P = W.areaAt(x, z);
   if (P) for (const [dx, dz] of [[1, 0], [0, 1]]) {
     const Q = W.areaAt(x + dx, z + dz);
     if (!Q || P === Q) continue;
     for (const s of W.column(x, z)) for (const t of W.column(x + dx, z + dz)) if (Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) > 0.3) {
-      open++; if (Math.abs(s.lo - t.lo) > 0.41) { cliff++; bad.push([x, z, s.lo, t.lo]); }
+      open++; if (Math.abs(s.lo - t.lo) > 0.41) { cliff++; bad.push([x, z, s.lo, t.lo]); } else if (Math.abs(s.hi - t.hi) > 0.05) { lintel++; uneven.push([x, z, s.hi, t.hi]); }
       if ((s.wl === s.wl) !== (t.wl === t.wl) || (s.wl === s.wl && Math.abs(s.wl - t.wl) > 0.02)) { wet++; bad.push([x, z, 'water', s.wl, t.wl]); }
     }
   }
 }
 say(open > 0 && !cliff && !wet, 'over the borders', `${open} m open, ${cliff} cliffs, ${wet} water edges ${JSON.stringify(bad.slice(0, 3))}`);
+say(!lintel, 'ceilings over the borders', `${lintel} of ${open} m open with the ceiling higher on one side ${JSON.stringify(uneven.slice(0, 3))}`);
 
 // ---- from the middle one gets to every gate, and round every corner
 const key = (x, z, n) => ((z + 4096) * 16384 + x + 4096) * 16 + n, M = W.get(I, J), first = [M.start[0] + M.ox, M.start[1] + M.oz], got = new Set([key(...first, 0)]), queue = [[...first, 0]];
