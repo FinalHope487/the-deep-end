@@ -71,6 +71,9 @@ export function layLine(F) {
 
 // There is no line to see. What leads on is one warm lamp at a time: from where each hangs the next is in plain view, and it
 // comes on when the one before is reached. -> F.beacons [{ x, z, y floor, top the height it hangs at, hung }]
+// The original leads to each of its zones by that zone's own colour: a faint glow, and a sound from over there. So do these, by
+// the landmark they lead to; the way out is white
+export const GUIDE_TINTS = [[1, 0.84, 0.42], [0.37, 0.88, 0.77], [0.36, 0.5, 1], [1, 1, 1]];
 export function layBeacons(F) {
   const L = F.line, spanOf = (p) => F.column(p.x, p.z).find((q) => Math.abs(q.lo - p.y) < 0.05);
   const topOf = (p) => { const s = spanOf(p); return s.hi - s.lo > 4.6 ? p.y + 3.4 : s.hi; };
@@ -87,7 +90,7 @@ export function layBeacons(F) {
     for (let k = i + 2, miss = 0; k < Math.min(L.length, i + 50) && miss < 8; k++) { if (Math.hypot(L[k].x - L[i].x, L[k].z - L[i].z) > 38 || Math.abs(L[k].y - L[i].y) > 4) break; if (clear(i, k)) { j = k; miss = 0; } else miss++; }
     j = Math.max(j, Math.min(L.length - 1, i + 2));
     const p = L[j], s = spanOf(p), hung = s.hi - s.lo > 4.6;
-    F.beacons.push({ x: p.x + 0.5, z: p.z + 0.5, y: p.y, top: hung ? p.y + 3.4 : s.hi, roof: s.hi, hung, at: j });
+    F.beacons.push({ x: p.x + 0.5, z: p.z + 0.5, y: p.y, top: hung ? p.y + 3.4 : s.hi, roof: s.hi, hung, at: j, leg: Math.max(0, F.marks.findIndex((m) => j <= m.step)) });
     i = j;
   }
 }

@@ -12,7 +12,8 @@
   #hud { left: 8px; top: 8px; padding: 6px 10px; white-space: pre; pointer-events: none; }
   #jump { right: 8px; top: 8px; padding: 6px; max-width: 46vw; }
   #glow { right: 8px; top: 46px; padding: 4px 8px; display: flex; align-items: center; gap: 6px; }
-  #glow input { width: 96px; height: 24px; }
+  #glow input { width: 80px; height: 24px; }
+  #glow #sound { width: 20px; }
   #jump option { color: #000; }
   #note { left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 14px; white-space: nowrap; pointer-events: none; }
   #note.loading { bottom: 50%; }
@@ -27,7 +28,7 @@
 <canvas id="view"></canvas>
 <div id="hud" hidden></div>
 <select id="jump" aria-label="跳到" hidden></select>
-<label id="glow" hidden>亮度 <input id="bright" type="range" min="0.6" max="3" step="0.1"></label>
+<label id="glow" hidden>亮度 <input id="bright" type="range" min="0.6" max="3" step="0.1"> <input id="sound" type="checkbox" aria-label="聲音">聲音</label>
 <div id="note" class="loading" role="status">載入中…</div>
 <div id="joy" class="joy" hidden><i></i></div>
 <script type="module" src="/js/field-scene.js"></script>

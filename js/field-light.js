@@ -2,6 +2,7 @@
 // slow fields of the position alone, so no line can show anywhere), and spreads through the
 // air: along each axis in turn, forward and back, stopping at walls and floors. A cell is 1 x 0.8 x 1 m. The answer for a
 // cell depends on the world and the place only, as long as it is MARGIN from the box's rim.
+import { GUIDE_TINTS } from './field-line.js';
 export const CELL_Y = 0.8, TOP = 1.5, MARGIN = 20;   // TOP: the brightest light a byte can hold
 // how much of the light goes on to the next cell: a near spread (pools of light under lamps) and a far one (the room, the doorway)
 const NEAR = 0.5, FAR = 0.915, FAR_Y = 0.9, NEAR_SHARE = 0.2, GAIN = 7;   // GAIN: what a source gives, all told
@@ -39,9 +40,9 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2.4 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.5 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
-  // the one lamp that is on along the way: warm, and stronger than anything near it
+  // the one lamp that is on along the way: weak, and of the colour of what it leads to
   const b = F.beacons?.[lit];
-  if (b) for (let y = b.top - 0.5; y > b.y; y -= CELL_Y) give(b.x, y, b.z, 1.5, WARM, 1, 0, 1);
+  if (b) for (let y = b.top - 0.5; y > b.y; y -= CELL_Y) give(b.x, y, b.z, 0.32, mix(lamp(...GUIDE_TINTS[b.leg]), [1, 1, 1], 0.2), 1, 0, 1);
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {
@@ -95,7 +96,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
 // the tints of the reference pictures, one running over into the next: t 0..1
 const lamp = (r, g, b) => { const l = 0.3 * r + 0.55 * g + 0.15 * b; return [r / l, g / l, b / l]; };
 const DAY = lamp(1, 1, 0.97), RUN = [lamp(1.22, 0.97, 0.58), lamp(1.14, 1, 0.74), DAY, lamp(0.8, 1.07, 0.8), lamp(0.64, 1.06, 1.06), lamp(0.68, 0.96, 1.32)];
-const SUN = lamp(1.12, 1, 0.8), WARM = lamp(1.25, 0.95, 0.52);
+const SUN = lamp(1.12, 1, 0.8);
 const mix = (a, b, t) => a.map((v, q) => v + (b[q] - v) * t);
 function tintOf(t) { const u = Math.max(0, Math.min(0.999, t * 1.5 - 0.25)) * (RUN.length - 1), i = Math.floor(u); return mix(RUN[i], RUN[i + 1], u - i); }
 

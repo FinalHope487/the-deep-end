@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
-import { seesBeacon, beaconFor } from '/v1js/field-line.js';
+import { seesBeacon, beaconFor, GUIDE_TINTS } from '/v1js/field-line.js';
+import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
 import { meshChunk, meshMarks, meshBeacon, indexOf, CHUNK, KIND } from './field-mesh.js';
 
@@ -28,7 +29,7 @@ const NEUTRAL = [0.16, 0.17, 0.17, 0.3];   // rgb and haze while there is no box
 const uniforms = {
   time: { value: 0 }, fogFar: { value: RADIUS * 1.02 }, expo: { value: 1.6 },
   volA: { value: null }, volB: { value: null }, atA: { value: new THREE.Vector3() }, atB: { value: new THREE.Vector3() }, volSize: { value: new THREE.Vector3(1, 1, 1) },
-  volMix: { value: 0 }, volHave: { value: 0 },
+  guide: { value: new THREE.Vector3(1, 1, 1) }, volMix: { value: 0 }, volHave: { value: 0 },
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
   paneAt: { value: Array.from({ length: PANES }, () => new THREE.Vector4()) }, paneSize: { value: Array.from({ length: PANES }, () => new THREE.Vector2()) }, paneCount: { value: 0 },
@@ -39,7 +40,7 @@ const LIGHT = `
   precision highp sampler3D;
   uniform sampler3D volA, volB;
   uniform vec3 atA, atB, volSize, camLight;
-  uniform float volMix, volHave, camHaze, expo, fogFar, time;
+  uniform vec3 guide; uniform float volMix, volHave, camHaze, expo, fogFar, time;
   // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
   vec4 box(sampler3D vol, vec3 at, vec3 p) {
     vec3 u = (p - at) / volSize;
@@ -234,8 +235,8 @@ const solidMaterial = new THREE.ShaderMaterial({
         } else if (vEx.w > 0.5 && abs(vUv.y + slide.y * deep) < 0.03) colour = vec3(0.45, 0.48, 0.46);
         haze *= 0.25;
       } else if (kind == ${KIND.beacon}) {
-        colour = vec3(1.0, 0.86, 0.58);
-        haze *= 0.15;
+        colour = mix(guide, vec3(1.0), 0.15) * 0.75;
+        haze *= 0.5;
       } else if (kind == ${KIND.lamp}) {
         colour = min(vec3(1.0), vec3(0.93, 0.96, 0.93) + tone(L) * 0.12);
         haze *= 0.4;
@@ -490,7 +491,44 @@ for (const B of meshMarks(F)) addSolid(B);
 // one is lit at a time. Who comes under it, or under a later one, puts it out and the next comes on
 const beacons = F.beacons.map((l) => { const [A, G] = meshBeacon(l); addSolid(A); const glow = addSolid(G); return { l, glow }; });
 let ahead = 0;
-const showAhead = () => beacons.forEach(({ glow }, k) => { for (const m of glow) m.visible = k === ahead; });
+// round it a soft glow, as in the original: walls hide it, so it shows through openings only
+const halo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+  uniforms: { guide: uniforms.guide, much: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform vec3 guide; uniform float much; varying vec2 vUv; void main() { float r = 1.0 - min(1.0, length(vUv)); gl_FragColor = vec4(guide * r * r * much, 1.0); }',
+}));
+halo.renderOrder = 4; halo.frustumCulled = false;
+scene.add(halo);
+const showAhead = () => {
+  beacons.forEach(({ glow }, k) => { for (const m of glow) m.visible = k === ahead; });
+  if (beacons[ahead]) uniforms.guide.value.set(...GUIDE_TINTS[beacons[ahead].l.leg]);
+};
+function glowAhead() {
+  const l = beacons[ahead]?.l;
+  halo.visible = !!l;
+  if (!l) return;
+  const d = Math.hypot(l.x - player.x, l.z - player.z), size = 1.6 + d * 0.11;
+  halo.position.set(l.x, l.top - 0.25, l.z);
+  halo.quaternion.copy(camera.quaternion);
+  halo.scale.set(size, size, 1);
+  halo.material.uniforms.much.value = 0.55 * Math.min(1, Math.max(0.15, (d - 2) / 14));
+}
+
+// ---------- sound ----------
+// the original's: drips, steps, and a music box heard from where the lamp ahead is. A browser wants a touch first
+const audio = new AudioSys(), sound = document.getElementById('sound');
+sound.checked = localStorage.getItem('field-sound') !== 'off';
+const hear = () => { audio.volume = sound.checked ? 0.6 : 0; if (audio.master) audio.master.gain.value = audio.volume * 0.7; };
+sound.addEventListener('change', () => { localStorage.setItem('field-sound', sound.checked ? 'on' : 'off'); hear(); });
+if (!shot) for (const e of ['pointerup', 'touchend', 'keydown']) addEventListener(e, () => { hear(); audio.unlock(); }, { passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
+function listen(dt) {
+  if (!audio.ready) return;
+  const l = beacons[ahead]?.l;
+  audio.setGuide(l ? (l.leg < 2 || l.leg === 3 ? 'music' : 'sad') : '', l?.leg === 3 ? 0.75 : l?.leg === 2 ? 0.85 : 1);
+  // four times as far off as it is, so that coming nearer is heard over one lamp's distance
+  audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: l.y, zone: l.leg === 3 ? -1 : l.leg } : null);
+}
 function lead() {
   for (let k = beacons.length - 1; k >= ahead; k--) {
     const { l } = beacons[k];
@@ -800,6 +838,8 @@ function frame(now) {
   if (whole && !ready) { ready = true; note.classList.remove('loading'); note.textContent = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步'; note.hidden = shot; setTimeout(() => { note.hidden = true; }, 6000); }
   uniforms.time.value = now / 1000;
   aim();
+  glowAhead();
+  listen(dt);
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
   draw();
@@ -836,5 +876,5 @@ else go(startPlace());
 note.hidden = false;
 fillMenu();
 
-window.__field = { get ahead() { return ahead; }, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { audio, get ahead() { return ahead; }, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);
