@@ -11,6 +11,9 @@ import { meshChunk, indexAdd, indexDrop } from './field-mesh.js';
 import { network } from '/v1js/field-line.js';
 import { SIDES, sideTo } from '/v1js/field-areas.js';
 import { wayTo } from '/v1js/field-signs.js';
+import { gridOf } from '/v1js/field-eye.js';
+import { roomOf } from '/v1js/field-patch.js';
+import { makeSpace } from '/v1js/spaces/index.js';
 
 const W = new World();
 let port = null, come = 0, waiting = [];
@@ -18,12 +21,14 @@ const take = (F) => { W.add(F); indexAdd(W, F); come++; const list = waiting; wa
 function mesh(job) {
   if (job.areas > come) { waiting.push(job); return; }
   const made = meshChunk(W, ...job.mesh), parts = [made.solid, made.glow, made.water];
-  postMessage({ mesh: job.mesh, areas: job.areas, made }, parts.flatMap((B) => Object.values(B).map((v) => v.buffer)));
+  const { first, list, ...at } = gridOf(made.solid.pos, made.solid.idx);
+  made.near = { ...at, first, list };
+  postMessage({ mesh: job.mesh, areas: job.areas, made }, [...parts.flatMap((B) => Object.values(B).map((v) => v.buffer)), first.buffer, list.buffer]);
 }
 onmessage = ({ data }) => {
   try {
     if (data.seed !== undefined) {
-      const t = performance.now(), F = new Field(data.seed, data.area), net = network(F), packed = F.pack();
+      const t = performance.now(), F = data.space ? roomOf(data.space, makeSpace(data.space, data.vary), data.seed) : new Field(data.seed, data.area), net = network(F), packed = F.pack();
       if (data.keep) take(F); else port?.postMessage({ add: packed });
       // the way to each landmark by its number, and to the borders one leaves by for the others
       const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next };

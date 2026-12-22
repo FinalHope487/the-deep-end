@@ -11,13 +11,15 @@ import { Input } from '/v1js/input.js';
 import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
+import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings } from './field-settings.js';
 import { openGame } from './field-game.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
-const game = query.has('at') || shot ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
+const space = query.get('space');   // one of js/spaces/ alone
+const game = query.has('at') || shot || space ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
 const seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 5, PANES = 4;
@@ -414,7 +416,7 @@ worker.onerror = (e) => fail(e.message || 'worker error');
 const ENDLESS = Boolean(game) || query.has('areas');
 const data = await new Promise((resolve) => {
   worker.onmessage = ({ data: m }) => { if (m.data) resolve(m); else fail(m.error); };
-  worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, keep: true });
+  worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, keep: true, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) });
 });
 clearInterval(ticking);
 note.textContent = '鋪設磁磚中…';
@@ -536,7 +538,9 @@ function addSolid(B) {
   const g = geometry(B, SOLID);
   return [addMesh(g, solidMaterial), addMesh(g, depthMaterial, -1)];
 }
-for (const B of meshMarks(F)) addSolid(B);
+const hard = [];   // the landmarks, for the eye to keep off
+const addMark = (B) => { addSolid(B); hard.push({ grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
+for (const B of meshMarks(F)) addMark(B);
 
 // ---------- the signs ----------
 // painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
@@ -688,7 +692,7 @@ const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUN
 function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
   F.add(A); partOf(m, A);
-  if (F.marks.length > marks) { for (const B of meshMarks(F, F.marks.slice(marks))) addSolid(B); fillMenu(); }
+  if (F.marks.length > marks) { for (const B of meshMarks(F, F.marks.slice(marks))) addMark(B); fillMenu(); }
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
   next.making = null; next.made++;
@@ -714,7 +718,7 @@ function build({ mesh: [cx, cz], areas, made }) {
   const was = built.get(key);
   if (was) remove(was);
   // asked for before an area came that reaches here: it will be made once more
-  built.set(key, { cx, cz, meshes, stale: areas < next.made && F.areas.slice(1).some((A) => gap({ cx, cz }, A) < 40), tris: (made.solid.idx.length + made.water.idx.length) / 3 });
+  built.set(key, { cx, cz, meshes, near: { grid: made.near, pos: made.solid.pos, idx: made.solid.idx }, stale: areas < next.made && F.areas.slice(1).some((A) => gap({ cx, cz }, A) < 40), tris: (made.solid.idx.length + made.water.idx.length) / 3 });
   buildTimes.push(performance.now() - t);
 }
 
@@ -785,8 +789,17 @@ function climbSmoothly(dt) {
   for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) if (near(x + dx, z + dz, y + 0.4) && (near(x + 2 * dx, z + 2 * dz, y + 0.8) || near(x - dx, z - dz, y - 0.4))) { const t = dx ? (dx > 0 ? player.x - x : 1 - player.x + x) : dz > 0 ? player.z - z : 1 - player.z + z; to = Math.max(to, 0.4 * Math.max(0, t - 0.15)); }
   lift += (to - lift) * Math.min(1, dt * 12);
 }
+// the eye goes where the body is, but never into or behind anything that is drawn
+let lens = [0, -1e6, 0];
+function touching(x, y, z, r, fn) {
+  const has = ({ grid: g }) => x + r > g.x0 * 2 && x - r < (g.x0 + g.w) * 2 && z + r > g.z0 * 2 && z - r < (g.z0 + g.h) * 2;
+  for (const b of built.values()) if (has(b.near)) around(b.near, x, y, z, r, fn);
+  for (const m of hard) if (has(m)) around(m, x, y, z, r, fn);
+}
 function aim() {
-  camera.position.set(player.x, player.y + lift, player.z);
+  const to = [player.x, player.y + lift, player.z];
+  lens = ride ? to : holdOff(lens, to, touching);
+  camera.position.set(...lens);
   camera.rotation.set(player.pitch, player.yaw, ride ? ride.roll : 0);
 }
 // the lamps the water may mirror: those whose air reaches down to the eye's level
@@ -946,8 +959,8 @@ function places() {
 }
 
 function startPlace() {
-  const [x, z] = F.start, s = F.column(x, z)[0], H = F.hall;
-  return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(H.axis ? 0 : H.dir, H.axis ? H.dir : 0), pitch: 0 };
+  const [x, z] = F.start, s = F.column(x, z)[0], H = F.hall, way = H ? [H.axis ? 0 : H.dir, H.axis ? H.dir : 0] : F.face ?? [0, 1];
+  return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(...way), pitch: 0 };
 }
 function markPlace(n) {
   const m = F.marks[n], [x, y, z] = m.at, foot = F.column(m.x, m.z)[0]?.lo ?? y;
