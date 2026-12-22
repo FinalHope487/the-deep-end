@@ -1,6 +1,6 @@
 // js/field.js world -> geometry, one 16 x 16 m chunk of columns (whole height) at a time. Pure: no THREE, no DOM.
 // A face is drawn exactly where air meets solid, so what is seen and what stops a body cannot disagree. Dressing (columns,
-// railings, windows, lamps, the way) is added on top and never lies in the same plane as another face looking the same way.
+// railings, windows, lamps) is added on top and never lies in the same plane as another face looking the same way.
 //
 // Every vertex carries: pos, nor, uv (metres), kind, ao (vec4) and ex (vec4).
 //   flat faces (floor, ceiling): ao = [wall bits (8), unused (4), stair nose bits (4), 0]; ex = [cx, cz, r, shape]
@@ -8,10 +8,10 @@
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
 export const CHUNK = 16;
-export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10 };
+export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11, beacon: 12 };
 export const NONE = -10000;
 const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7, HALF = 192;
-const RAIL_H = 1.0, RAIL_T = 0.15, STRIPE = 0.35, LIFT = 0.012, LAP = 0.004;   // LAP: faces reach a little past their edge, or light shows through the seams
+const LAP = 0.004;   // LAP: faces reach a little past their edge, or light shows through the seams
 // 0:+x 1:+z 2:-x 3:-z, then the diagonals
 const SIDES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const AROUND = [...SIDES, [1, 1], [-1, 1], [-1, -1], [1, -1]];
@@ -119,7 +119,7 @@ export function indexOf(F) {
   const chunk = (x, z) => {
     const k = keyOf(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
     let c = I.chunks.get(k);
-    if (!c) I.chunks.set(k, c = { columns: [], windows: [], lamps: [], way: new Map() });
+    if (!c) I.chunks.set(k, c = { columns: [], windows: [], lamps: [] });
     return c;
   };
   for (const c of F.columns) chunk(c.x, c.z).columns.push(c);
@@ -141,20 +141,6 @@ export function indexOf(F) {
     if (I.skies.some((s) => Math.abs(s.y - l.y) < 0.1 && Math.hypot(s.x - l.x, s.z - l.z) < s.r + l.r * 1.5)) continue;
     panels.push(l);
     chunk(l.x, l.z).lamps.push({ sky: false, x: l.x, z: l.z, r: l.r, y: l.y });
-  }
-  // the way: for each floor tile on the line, the sides the line leaves it by
-  const line = F.line;
-  for (let k = 0; k < line.length; k++) {
-    const p = line[k], m = chunk(p.x, p.z).way, key = `${p.x},${p.z},${cm(p.y)}`;
-    let t = m.get(key);
-    if (!t) m.set(key, t = { x: p.x, z: p.z, y: cm(p.y), out: new Set(), drop: new Map() });
-    for (const q of [line[k - 1], line[k + 1]]) {
-      if (!q) continue;
-      const d = SIDES.findIndex(([dx, dz]) => q.x - p.x === dx && q.z - p.z === dz);
-      if (d < 0) continue;
-      t.out.add(d);
-      if (cm(q.y) < t.y - 0.02) t.drop.set(d, cm(q.y));   // the higher tile dresses the riser between them
-    }
   }
   indexes.set(F, I);
   return I;
@@ -181,20 +167,55 @@ const railsAt = (F, x, z, y) => {
   return s ? rails(F, x, z, s) : 0;
 };
 
-// two bars over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
-function handrail(B, axis, c, a, y0, y1, foot, post) {
-  const T = 0.022, p = (s, along, y) => (axis === 0 ? [c + s, y, along] : [along, y, c + s]), slope = y1 - y0, long = Math.hypot(1, slope);
-  const up = axis === 0 ? [0, 1 / long, -slope / long] : [-slope / long, 1 / long, 0];
-  for (const h of [0.5, 0.95]) {
-    const A = y0 + h, Z = y1 + h, uv = [[0, 0], [1, 0], [1, 0.04], [0, 0.04]];
-    face(B, [p(-T, a, A + T), p(T, a, A + T), p(T, a + 1, Z + T), p(-T, a + 1, Z + T)], up, uv, KIND.trim, ZERO);
-    face(B, [p(-T, a, A - T), p(T, a, A - T), p(T, a + 1, Z - T), p(-T, a + 1, Z - T)], up.map((v) => -v), uv, KIND.trim, ZERO);
-    for (const s of [-T, T]) face(B, [p(s, a, A - T), p(s, a + 1, Z - T), p(s, a + 1, Z + T), p(s, a, A + T)], axis === 0 ? [Math.sign(s), 0, 0] : [0, 0, Math.sign(s)], uv, KIND.trim, ZERO);
-  }
-  if (post) { const [x, , z] = p(0, a + 0.5, 0); box(B, x - T, foot, z - T, x + T, (y0 + y1) / 2 + 0.95, z + T, KIND.trim, 'y0'); }
+// a round steel tube from p to q
+function tube(B, p, q, r, sides = 8) {
+  const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(...d) || 1, t = d.map((v) => v / l), level = Math.abs(t[1]) < 0.9;
+  const u = level ? [-t[2], 0, t[0]] : [1, 0, 0], ul = Math.hypot(...u), a = u.map((v) => v / ul), b = [t[1] * a[2] - t[2] * a[1], t[2] * a[0] - t[0] * a[2], t[0] * a[1] - t[1] * a[0]];
+  const ring = (at) => Array.from({ length: sides }, (_, k) => { const w = (k / sides) * Math.PI * 2, n = a.map((v, i) => v * Math.cos(w) + b[i] * Math.sin(w)); return vert(B, at.map((v, i) => v + n[i] * r), n, [k / sides, 0], KIND.trim, ZERO, ZERO); });
+  const A = ring(p), Z = ring(q);
+  for (let k = 0; k < sides; k++) { const m = (k + 1) % sides; B.idx.push(A[k], A[m], Z[m], A[k], Z[m], Z[k]); }
+}
+// a rail over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
+function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0) {
+  const p = (along, y, off = 0) => (axis === 0 ? [c + off, y, along] : [along, y, c + off]);
+  tube(B, p(a, y0 + 0.95), p(a + 1, y1 + 0.95), 0.027);
+  if (wallSide) { if (posts.length) { const y = (y0 + y1) / 2 + 0.95; tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.01), 0.012, 5); tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.07, wallSide * 0.1), 0.012, 5); } return; }
+  tube(B, p(a, y0 + 0.5), p(a + 1, y1 + 0.5), 0.014, 6);
+  for (const t of posts) { const y = y0 + (y1 - y0) * t, foot = t === 0.5 ? Math.min(y0, y1) + (y0 === y1 ? 0 : 0.13) : t < 0.5 ? y0 : y1; tube(B, p(a + t, Math.min(foot, y)), p(a + t, y + 0.95), 0.02, 6); }
 }
 
-// ---------- columns ----------
+// ---------- flights ----------
+const spanNear = (F, x, z, y) => F.column(x, z).find((q) => Math.abs(q.lo - y) < 0.05);
+// the sides on which a floor tile goes up by one step as part of a flight of two or more
+function climbs(F, x, z, s) {
+  const out = [];
+  for (let d = 0; d < 4; d++) {
+    const [dx, dz] = SIDES[d];
+    if (!spanNear(F, x + dx, z + dz, s.lo + 0.4)) continue;
+    if (spanNear(F, x + 2 * dx, z + 2 * dz, s.lo + 0.8) || spanNear(F, x - dx, z - dz, s.lo - 0.4)) out.push(d);
+  }
+  return out;
+}
+const STEPS = 3;   // to the eye each step is three, a third of a metre deep: one tile
+function fineSteps(F, B, x, z, s) {
+  const dirs = climbs(F, x, z, s), lo = cm(s.lo), h = 0.4 / STEPS;
+  for (const d of dirs) {
+    const [dx, dz] = SIDES[d], ax = dx ? 0 : 1, sign = dx || dz;
+    // does the same step run on beside it?
+    const on = (k) => { const X = x + (dz ? k : 0), Z = z + (dx ? k : 0), t = spanNear(F, X, Z, s.lo); return Boolean(t && climbs(F, X, Z, t).includes(d)) || !airAt(F, X, Z, s.lo + 0.2); };
+    const l = on(-1), r = on(1);
+    for (let k = 1; k < STEPS; k++) {
+      const a = k / STEPS, y0 = lo + h * (k - 1), y1 = lo + h * k, put = (t) => (sign > 0 ? t : 1 - t);
+      const u0 = Math.min(put(a), put(1)), u1 = Math.max(put(a), put(1));
+      const bx = ax === 0 ? [x + u0, z, x + u1, z + 1] : [x, z + u0, x + 1, z + u1], front = ax === 0 ? (sign > 0 ? 'x0' : 'x1') : (sign > 0 ? 'z0' : 'z1');
+      const skip = ['y0', 'x0', 'x1', 'z0', 'z1'].filter((f) => f !== front && !(f === (ax === 0 ? 'z0' : 'x0') && !l) && !(f === (ax === 0 ? 'z1' : 'x1') && !r)).join();
+      box(B, bx[0], y0, bx[1], bx[2], y1, bx[3], KIND.step, skip);
+    }
+  }
+  return dirs;
+}
+
+// ---------- columns ----------// ---------- columns ----------
 const flaring = new WeakMap();
 // how wide a funnel may open under its ceiling: every tile it covers must have that very ceiling
 function flareOf(F, c) {
@@ -285,29 +306,40 @@ function lamp(F, B, l) {
   }
 }
 
-// ---------- the way ----------
-function way(B, t) {
-  const h = STRIPE / 2, cx = t.x + 0.5, cz = t.z + 0.5, y = t.y + LIFT;
-  const rect = (x0, z0, x1, z1) => flat(B, x0, z0, x1, z1, y, 1, KIND.paint);
-  rect(cx - h, cz - h, cx + h, cz + h);
-  for (const d of t.out) {
-    if (d === 0) rect(cx + h, cz - h, t.x + 1, cz + h);
-    else if (d === 1) rect(cx - h, cz + h, cx + h, t.z + 1);
-    else if (d === 2) rect(t.x, cz - h, cx - h, cz + h);
-    else rect(cx - h, t.z, cx + h, cz - h);
-  }
-  for (const [d, low] of t.drop) {
-    const [dx, dz] = SIDES[d], axis = dx ? 0 : 1, s = dx || dz, edge = axis === 0 ? t.x + (dx > 0 ? 1 : 0) : t.z + (dz > 0 ? 1 : 0), mid = axis === 0 ? cz : cx;
-    wall(B, axis, edge + s * LIFT, mid - h, mid + h, low, y, s, KIND.paint);
+// ---------- the underside of flights ----------
+// a ceiling that comes down by one step to each next tile is one smooth slope: the side it falls to, or -1
+const ceilingAt = (F, x, z, y) => F.column(x, z).some((q) => Math.abs(q.hi - y) < 0.05);
+function soffit(F, x, z, s) {
+  if (s.hi - s.lo < 2.2) return -1;
+  for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if (ceilingAt(F, x + dx, z + dz, s.hi - 0.4) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
+  return -1;
+}
+function slope(F, B, x, z, hi, d) {
+  const [dx, dz] = SIDES[d], y = (px, pz) => hi - 0.4 * (dx ? (dx > 0 ? px : 1 - px) : dz > 0 ? pz : 1 - pz), l = Math.hypot(1, 0.4), n = [-dx * 0.4 / l, -1 / l, -dz * 0.4 / l];
+  const q = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  face(B, q.map(([a, b]) => [x + a, y(a, b), z + b]), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO);
+  // its cheeks, where the air beside it goes higher
+  for (const k of [(d + 1) % 4, (d + 3) % 4]) {
+    const [sx, sz] = SIDES[k];
+    if (!airAt(F, x + sx, z + sz, hi - 0.05)) continue;
+    const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => (sx ? [c, h, z + t] : [x + t, h, c]), low = (dx || dz) > 0 ? 1 : 0;
+    face(B, [p(0, hi), p(1, hi), p(low, hi - 0.4)], [sx, 0, sz], [[0, hi], [1, hi], [low, hi - 0.4]], KIND.wall);
   }
 }
 
-// an arrow set in the floor, pointing to side d
-function arrow(B, x, z, y, d) {
-  const [dx, dz] = SIDES[d], at = (f, s) => [x + 0.5 + dx * f - dz * s, y + LIFT, z + 0.5 + dz * f + dx * s];
-  const put = (p) => face(B, p, [0, 1, 0], p.map((q) => [q[0], q[2]]), KIND.paint, ZERO);
-  put([at(-0.34, -0.08), at(0.04, -0.08), at(0.04, 0.08), at(-0.34, 0.08)]);
-  put([at(0.04, -0.26), at(0.36, 0), at(0.04, 0.26)]);
+// ---------- the lamps that lead on ----------
+// one mesh for its casing, one for what glows in it
+export function meshBeacon(l) {
+  const A = buffer(), G = buffer(), { x, z, top } = l;
+  if (l.hung) {
+    tube(A, [x, top + 0.2, z], [x, l.roof, z], 0.012, 5);
+    turned(A, x, z, [[0.42, top], [0.36, top + 0.14], [0.05, top + 0.2]], 1, KIND.trim, FREE, 20);
+    disc(G, x, z, 0, 0.4, top + 0.01, -1, KIND.beacon, 20);
+  } else {
+    box(A, x - 0.62, top - 0.05, z - 0.62, x + 0.62, top, z + 0.62, KIND.trim, 'y1');
+    flat(G, x - 0.54, z - 0.54, x + 0.54, z + 0.54, top - 0.056, -1, KIND.beacon);
+  }
+  return [pack(A), pack(G)];
 }
 
 // ---------- one chunk ----------
@@ -345,7 +377,7 @@ export function meshChunk(F, cx, cz) {
   for (let z = z0; z < z0 + CHUNK; z++) for (let x = x0; x < x0 + CHUNK; x++) {
     for (const s of F.column(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 ? cm(s.wl) : null;
-      const rb = rails(F, x, z, s);
+      const rb = rails(F, x, z, s), up = s.k === 2 ? [] : fineSteps(F, B, x, z, s);
       // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
       const rim = wl === null ? null : cm(Math.ceil((wl - 0.01) / 0.4) * 0.4);
       let low = 0, high = 0, nose = 0;
@@ -357,7 +389,8 @@ export function meshChunk(F, cx, cz) {
       }
       const foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
       addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
-      addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO);
+      const falls = over.has(head) ? -1 : soffit(F, x, z, s);
+      if (falls < 0) addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO); else slope(F, B, x, z, hi, falls);
 
       for (let d = 0; d < 4; d++) {
         const [dx, dz] = SIDES[d], open = F.column(x + dx, z + dz);
@@ -382,8 +415,17 @@ export function meshChunk(F, cx, cz) {
 
         if (rb >> d & 1) {
           // a steel railing: sloping beside steps, level along a cliff
-          const on = (k) => [lo - 0.4, lo, lo + 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
-          handrail(B, axis, c + look * 0.08, a, lo + ((before ?? lo) - lo) / 2, lo + ((after ?? lo) - lo) / 2, lo, mod(a, 3) === 0 || before === undefined || after === undefined);
+          const on = (k) => [lo + 0.4, lo, lo - 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
+          const y0 = Math.max(lo, before ?? lo), y1 = Math.max(lo, after ?? lo);
+          handrail(B, axis, c + look * 0.08, a, y0, y1, [...(before === undefined ? [0.03] : []), ...(mod(a, 2) === 0 && before !== undefined && after !== undefined ? [0.5] : []), ...(after === undefined ? [0.97] : [])]);
+        } else {
+          // where a flight runs along a wall: a dark band that climbs with it, and a rail on brackets
+          const e = up.find((q) => (q & 1) !== (d & 1));
+          if (e !== undefined && [0.2, 1, 1.7].every((q) => !airAt(F, x + dx, z + dz, lo + q))) {
+            const rise = SIDES[e][0] + SIDES[e][1] > 0, y0 = lo + (rise ? 0 : 0.4), y1 = lo + (rise ? 0.4 : 0), at = c + look * 0.006, p = (q, h) => (axis === 0 ? [at, h, q] : [q, h, at]);
+            face(B, [p(a, y0 - 0.1), p(a + 1, y1 - 0.1), p(a + 1, y1 + 0.75), p(a, y0 + 0.75)], axis === 0 ? [look, 0, 0] : [0, 0, look], [[a, y0 - 0.1], [a + 1, y1 - 0.1], [a + 1, y1 + 0.75], [a, y0 + 0.75]], KIND.wall, FREE, [0, 2, 0, 0]);
+            handrail(B, axis, c + look * 0.1, a, y0, y1, mod(a, 2) === 0 ? [0.5] : [], -look);
+          }
         }
 
       }
@@ -392,7 +434,6 @@ export function meshChunk(F, cx, cz) {
         const depth = cm(wl - lo);
         cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
       }
-      if (!s.line && s.home >= 0 && s.far > 8 && mod(x, 10) === 5 && mod(z, 10) === 5) arrow(B, x, z, lo, s.home);
     }
   }
 
@@ -432,7 +473,6 @@ export function meshChunk(F, cx, cz) {
     for (const c of mine.columns) column(F, B, c);
     for (const w of mine.windows) window_(B, w);
     for (const l of mine.lamps) lamp(F, B, l);
-    for (const t of mine.way.values()) way(B, t);
   }
   return { solid: pack(B), water: { pos: new Float32Array(W.pos), depth: new Float32Array(W.depth), idx: new Uint32Array(W.idx) } };
 }

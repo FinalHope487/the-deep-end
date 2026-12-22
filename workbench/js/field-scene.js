@@ -5,8 +5,9 @@ import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
+import { seesBeacon, beaconFor } from '/v1js/field-line.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
-import { meshChunk, meshMarks, indexOf, CHUNK, KIND } from './field-mesh.js';
+import { meshChunk, meshMarks, meshBeacon, indexOf, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
 const seed = Number(query.get('seed') ?? 28) >>> 0;
@@ -50,7 +51,7 @@ const LIGHT = `
   // what is lit is lit and what is not falls away; the tint of the light is held back, so that white tiles stay white in it
   vec3 grade(vec3 c) {
     float l = dot(c, vec3(0.3, 0.55, 0.15));
-    return mix(vec3(l), c, 0.72) * sqrt(clamp(l * 5.0, 0.02, 3.0));
+    return mix(vec3(l), c, 0.72) * pow(clamp(l * 5.0, 0.004, 3.0), 0.38);
   }
   vec3 lightAt(vec3 p) {
     vec4 s = box(volA, atA, p);
@@ -125,7 +126,7 @@ const solidMaterial = new THREE.ShaderMaterial({
     varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
-    // contact shadow of a floor or ceiling tile: walls and steps beside it, parapets on it, column feet
+    // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
       vec2 f = fract(vUv);
       int walls = int(vAO.x + 0.5), rails = int(vAO.y + 0.5), nose = int(vAO.z + 0.5);
@@ -189,16 +190,18 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 along = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x)), up = level ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
       vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fade * share;
       vec3 look = ray / dist, bump = normalize(n + along * bent.x + up * bent.y), thrown = reflect(look, bump);
-      bool glazed = kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint};
+      bool glazed = kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint};
       float band = 0.0;
-      if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
+      if (kind == ${KIND.wall} && vEx.y > 1.5) band = 1.0;
+      else if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
 
       float shade = facing;
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
       else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
+      else if (kind == ${KIND.step}) shade *= level ? 1.0 : 0.82;
 
       // the eye finds the floor at arm's length even where no light is
-      vec3 sight = vec3(0.028, 0.034, 0.037) * (1.0 - smoothstep(2.0, 14.0, dist));
+      vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));
       vec3 tile = vec3(0.90, 0.92, 0.90);
       if (band > 0.0 || kind == ${KIND.paint}) {
         // mosaic: four small stones to a tile, each of its own depth
@@ -207,7 +210,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         surface *= 1.0 + (band > 0.0 ? 0.7 : 0.26) * own * clamp(1.3 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
         if (band > 0.0) tile = vec3(0.07, 0.36, 0.33);
       }
-      vec3 colour = tone(tile * surface * shade * (L + sight + 0.042));
+      vec3 colour = tone(tile * surface * shade * (L + sight + 0.003));
       float haze = hazeAmount(dist);
       if (kind == ${KIND.floor}) {
       } else if (kind == ${KIND.paint}) {
@@ -219,11 +222,14 @@ const solidMaterial = new THREE.ShaderMaterial({
         float g = 0.93 + 0.07 * sin(vUv.x * 2.1) * sin(vUv.y * 1.3);
         colour = min(vec3(1.0), vec3(0.80, 0.93, 0.97) * g + tone(L) * 0.25);
         haze *= 0.45;
+      } else if (kind == ${KIND.beacon}) {
+        colour = vec3(1.0, 0.86, 0.58);
+        haze *= 0.15;
       } else if (kind == ${KIND.lamp}) {
         colour = min(vec3(1.0), vec3(0.93, 0.96, 0.93) + tone(L) * 0.12);
         haze *= 0.4;
       } else if (kind == ${KIND.trim}) {
-        colour = tone(vec3(0.46, 0.52, 0.52) * facing * (L + sight + 0.012));
+        colour = tone(vec3(0.46, 0.52, 0.52) * facing * (L + sight + 0.002));
       } else if (kind == ${KIND.tube}) {
         // the shaft of a skylight: lit from above, brighter the higher
         float up = clamp((vWorld.y - vAO.x) / max(vAO.y - vAO.x, 0.1), 0.0, 1.0);
@@ -284,7 +290,7 @@ const waterMaterial = new THREE.ShaderMaterial({
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
       vec3 body = mix(vec3(0.24, 0.44, 0.42), vec3(0.012, 0.07, 0.075), smoothstep(0.1, 1.3, vDepth));
-      vec3 colour = tone(body * (L * 0.95 + 0.02));
+      vec3 colour = tone(body * (L * 0.95 + 0.002));
       float alpha = mix(0.34, 0.93, smoothstep(0.1, 1.5, vDepth));
       vec3 r = reflect(-v, n);
       // the mirror takes its light from a way along the reflected look
@@ -296,7 +302,7 @@ const waterMaterial = new THREE.ShaderMaterial({
         if (texture(volA, (at - atA) / volSize).a < 0.6) break;
         above = max(lightAt(at), base);
       }
-      vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.012);
+      vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.002);
       // lamps and windows are drawn out into long bent streaks, less so far away
       float glow = glints(vWorld, reflect(-v, normalize(vec3(n.x * 0.75, n.y, n.z * 0.75))), 0.015);
       mirror = mix(mirror, vec3(0.96, 0.98, 0.95), glow * 0.95);
@@ -379,11 +385,11 @@ worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else fail(m.err
 function ask() {
   const p = camera.position;
   if (light.pending || light.next) return;
-  if (light.old && covers(light.old, p)) { const [h, v] = off(light.old, p); if (h <= 10 && v <= 4) return; }
+  if (light.old && covers(light.old, p)) { const [h, v] = off(light.old, p); if (h <= 10 && v <= 4 && light.old.lit === ahead) return; }
   const box = boxAt(p.x, p.y, p.z, VN, VY);
-  if (light.old && box.x === light.old.x && box.y === light.old.y && box.z === light.old.z) return;
+  if (light.old && box.x === light.old.x && box.y === light.old.y && box.z === light.old.z && light.old.lit === ahead) return;
   light.pending = true;
-  worker.postMessage({ box, n: VN, ny: VY });
+  worker.postMessage({ box, n: VN, ny: VY, lit: ahead });
 }
 
 // the light [r, g, b, haze] of a box at a point, read between its cells as the shader does
@@ -426,7 +432,7 @@ function relight(dt) {
   light.adapted = follow(light.adapted, luma(s), dt, 2.5);
   uniforms.camLight.value.set(light.seen[0], light.seen[1], light.seen[2]);
   uniforms.camHaze.value = Math.min(1, light.seen[3]);
-  uniforms.expo.value = Math.min(3.2, Math.max(1.1, (1.45 / Math.max(0.02, light.adapted)) ** 0.55));
+  uniforms.expo.value = Math.min(1.9, Math.max(1.1, (1.45 / Math.max(0.02, light.adapted)) ** 0.4));
 }
 const lit = () => Boolean(light.old && !light.next && light.have >= 1 && covers(light.old, camera.position));
 
@@ -456,6 +462,33 @@ function addSolid(B) {
   return [addMesh(g, solidMaterial), addMesh(g, depthMaterial, -1)];
 }
 for (const B of meshMarks(F)) addSolid(B);
+
+// ---------- the lamps that lead on ----------
+// one is lit at a time. Who comes under it, or under a later one, puts it out and the next comes on
+const beacons = F.beacons.map((l) => { const [A, G] = meshBeacon(l); addSolid(A); const glow = addSolid(G); return { l, glow }; });
+let ahead = 0;
+const showAhead = () => beacons.forEach(({ glow }, k) => { for (const m of glow) m.visible = k === ahead; });
+function lead() {
+  for (let k = beacons.length - 1; k >= ahead; k--) {
+    const { l } = beacons[k];
+    if (Math.hypot(l.x - player.x, l.z - player.z) > 2 || Math.abs(l.y - player.floorH) > 1.5) continue;
+    ahead = k + 1; showAhead(); mirrorLamps();
+    return;
+  }
+}
+// who has not seen it for a while is met by one that can be seen
+let unseen = 0;
+function meet(dt) {
+  if ((unseen += dt) < 1) return;
+  const l = beacons[ahead]?.l, whole = Math.floor(unseen);
+  if (!l || seesBeacon(F, player.x, player.z, player.floorH, l)) { unseen = 0; meet.for = 0; return; }
+  meet.for = (meet.for ?? 0) + whole; unseen = 0;
+  if (meet.for < 8) return;
+  const k = beaconFor(F, player.x, player.z, player.floorH, ahead);
+  if (k >= 0) { ahead = k; meet.for = 0; showAhead(); mirrorLamps(); }
+}
+function leadFrom(share) { ahead = beacons.findIndex(({ l }) => l.at > share * (F.line.length - 1) + 3); if (ahead < 0) ahead = beacons.length; showAhead(); }
+showAhead();
 
 function build(cx, cz) {
   const t = performance.now(), made = meshChunk(F, cx, cz), meshes = [];
@@ -494,19 +527,35 @@ function work(budget) {
 // ---------- the player ----------
 const player = new Player();
 
+// the body climbs by whole steps; the eye goes by the finer ones it sees
+let lift = 0;
+function climbSmoothly(dt) {
+  const x = Math.floor(player.x), z = Math.floor(player.z), y = player.floorH, near = (a, b, h) => F.column(a, b).some((s) => Math.abs(s.lo - h) < 0.05);
+  let to = 0;
+  for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) if (near(x + dx, z + dz, y + 0.4) && (near(x + 2 * dx, z + 2 * dz, y + 0.8) || near(x - dx, z - dz, y - 0.4))) { const t = dx ? (dx > 0 ? player.x - x : 1 - player.x + x) : dz > 0 ? player.z - z : 1 - player.z + z; to = Math.max(to, 0.4 * Math.max(0, t - 0.15)); }
+  lift += (to - lift) * Math.min(1, dt * 12);
+}
 function aim() {
-  camera.position.set(player.x, player.y, player.z);
+  camera.position.set(player.x, player.y + lift, player.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
 }
 // the lamps the water may mirror: those whose air reaches down to the eye's level
+// is the air clear between the eye and the plumb line under a lamp? (what a wall hides must not shine in the water)
+function plain(x, z) {
+  const n = Math.ceil(Math.hypot(x - player.x, z - player.z)) || 1;
+  for (let k = 1; k < n; k++) { const t = k / n; if (!F.column(Math.floor(player.x + (x - player.x) * t), Math.floor(player.z + (z - player.z) * t)).some((q) => q.lo < player.y && q.hi > player.y)) return false; }
+  return true;
+}
 function mirrorLamps() {
   const I = [];
   for (const l of F.lamps) {
     const d = Math.hypot(l.x - player.x, l.z - player.z);
     if (d > 45) continue;
     const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.lo <= player.y && q.hi >= player.y);
-    if (s && s.hi >= l.y - 0.5) I.push([d, l.x, l.kind === 'sky' ? s.hi : l.y, l.z, l.kind === 'sky' ? -l.r : l.r]);
+    if (s && s.hi >= l.y - 0.5 && plain(l.x, l.z)) I.push([d, l.x, l.kind === 'sky' ? s.hi : l.y, l.z, l.kind === 'sky' ? -l.r : l.r]);
   }
+  const on = beacons[ahead]?.l;
+  if (on && Math.hypot(on.x - player.x, on.z - player.z) < 45) I.push([-1, on.x, on.top, on.z, 0.5]);
   I.sort((a, b) => a[0] - b[0]);
   uniforms.lampCount.value = Math.min(LAMPS, I.length);
   for (let i = 0; i < uniforms.lampCount.value; i++) uniforms.lampAt.value[i].set(I[i][1], I[i][2], I[i][3], I[i][4]);
@@ -514,7 +563,7 @@ function mirrorLamps() {
   const P = [];
   for (const w of F.windows) {
     const cx = w.x + (w.dx ? (w.dx > 0 ? 0 : 1) : w.w / 2), cz = w.z + (w.dz ? (w.dz > 0 ? 0 : 1) : w.w / 2), cy = (w.y0 + w.y1) / 2, d = Math.hypot(cx - player.x, cz - player.z, (cy - player.y) * 1.5);
-    if (d < 45 && F.column(w.x, w.z).some((q) => q.lo <= player.y && q.hi >= player.y)) P.push([d / Math.sqrt(w.w), cx, cy, cz, w.dx ? w.dx : w.dz * 2, w.w / 2 - 0.04, (w.y1 - w.y0) / 2]);
+    if (d < 45 && F.column(w.x, w.z).some((q) => q.lo <= player.y && q.hi >= player.y) && plain(w.x + 0.5, w.z + 0.5)) P.push([d / Math.sqrt(w.w), cx, cy, cz, w.dx ? w.dx : w.dz * 2, w.w / 2 - 0.04, (w.y1 - w.y0) / 2]);
   }
   P.sort((a, b) => a[0] - b[0]);
   uniforms.paneCount.value = Math.min(PANES, P.length);
@@ -526,6 +575,7 @@ function place(x, y, z, yaw = 0, pitch = 0) {
   player.reset(x, z, yaw, h);
   player.pitch = pitch;
   player.teleport(F, x, z, yaw, h);
+  leadFrom(progress());
   streamedAt = null;
   stream(true);
   ready = false;
@@ -648,8 +698,8 @@ function places() {
 }
 
 function startPlace() {
-  const [x, z] = F.start, s = F.column(x, z)[0], p = F.line[Math.min(8, F.line.length - 1)];
-  return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(p.x - x, p.z - z), pitch: 0 };
+  const [x, z] = F.start, s = F.column(x, z)[0], H = F.hall;
+  return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(H.axis ? 0 : H.dir, H.axis ? H.dir : 0), pitch: 0 };
 }
 function markPlace(n) {
   const m = F.marks[n], [x, y, z] = m.at, foot = F.column(m.x, m.z)[0]?.lo ?? y;
@@ -717,6 +767,9 @@ function frame(now) {
   player.look(lx, ly);
   const move = input.move();
   if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
+  lead();
+  meet(dt);
+  climbSmoothly(dt);
   stream(false);
   // while something is missing from the view it may take more of the frame
   const whole = work(ready ? BUDGET : 14);
@@ -759,5 +812,5 @@ else go(startPlace());
 note.hidden = false;
 fillMenu();
 
-window.__field = { F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { get ahead() { return ahead; }, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

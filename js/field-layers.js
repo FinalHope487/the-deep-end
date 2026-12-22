@@ -120,6 +120,7 @@ function land(F, { y: base, share }, n, shaft) {
 // can a floor lie here at height y, in open air? { meet } one does already, { raise } the ground comes up to carry it
 function fit(F, x, z, y, head, rock) {
   if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 6) return null;
+  if (F.marks.some((m) => Math.hypot(x + 0.5 - m.x, z + 0.5 - m.z) < 6)) return null;   // the middle of a landmark's shaft stays open to the sky
   const i = F.at(x, z), spans = F.column(x, z), out = { i, y, hi: y + head };
   for (const s of spans) {
     if (Math.abs(s.lo - y) < 0.05) return s.wl === s.wl ? null : { i, y, meet: true };

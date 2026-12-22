@@ -12,7 +12,8 @@ onmessage = ({ data }) => {
       postMessage({ data: F.pack() });
       return;
     }
-    const { id: _id, ...box } = lightBox(F, data.box, data.n, data.ny);
+    const { id: _id, ...box } = lightBox(F, data.box, data.n, data.ny, data.lit);
+    box.lit = data.lit;
     postMessage({ box }, [box.data.buffer, box.haze.buffer]);
   } catch (err) { postMessage({ error: String(err?.stack ?? err) }); }
 };
