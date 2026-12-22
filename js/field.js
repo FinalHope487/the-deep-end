@@ -86,13 +86,14 @@ export class Field {
 
   // What a reach is like: one kind of water, one thing that repeats, one height of ceiling. Nothing changes within it
   //   water  sheet wall to wall, crossed on causeways; basin with a deck all round; wade everywhere, the way too; or none
-  //   motif  round, square or funnel columns, slots of window, one broad pane, or bare
+  //   sun    the windows in its walls, small and far apart: capsules, sashes in storeys, portholes, a single one; or none
+  //   motif  round, square or funnel columns, or bare
   character(k, land) {
     const u = (n) => this.u(k, n, 9320 + land * 7), pick = (v, list) => { for (const [name, share] of list) if ((v -= share) < 0) return name; return list.at(-1)[0]; };
     return {
       water: pick(u(1), [['sheet', 0.48], ['basin', 0.18], ['wade', 0.24], ['none', 0.1]]), deep: [0.8, 1.2, 1.6, 2.8][Math.floor(u(2) * 4)],
-      motif: pick(u(3), [['round', 0.16], ['square', 0.18], ['funnel', 0.1], ['slots', 0.26], ['pane', 0.12], ['bare', 0.18]]), thick: 0.35 + 0.3 * u(4), gap: u(5) < 0.5 ? 6 : 8,
-      tall: [3.4, 3.8, 4.4, 5.2, 6.8][Math.floor(u(6) * 5)], lamps: pick(u(8), [['all', 0.34], ['one', 0.36], ['none', 0.3]]), narrow: u(7) < 0.5,   // narrow: its causeways are two metres wide, not four
+      motif: pick(u(3), [['round', 0.16], ['square', 0.18], ['funnel', 0.1], ['bare', 0.56]]), thick: 0.35 + 0.3 * u(4), gap: u(5) < 0.5 ? 6 : 8,
+      tall: [3.4, 3.8, 4.4, 5.2, 6.8][Math.floor(u(6) * 5)], lamps: pick(u(8), [['all', 0.46], ['one', 0.4], ['none', 0.14]]), sun: u(9) < 0.75 ? pick(u(10), [['capsule', 0.4], ['sash', 0.32], ['round', 0.12], ['lone', 0.16]]) : null, narrow: u(7) < 0.5,   // narrow: its causeways are two metres wide, not four
     };
   }
 
@@ -118,7 +119,8 @@ export class Field {
     [H.lx, H.lz] = tile(len - 3, out - side * 4);
     H.path = []; for (let p = -4; p < len; p++) for (let s = -2; s < 2; s++) H.path.push(this.at(...tile(p, s)));
     this.start = c;
-    Object.assign(this.reaches[0], { water: 'sheet', deep: 1.6, motif: 'square', thick: 0.4, gap: 6, tall: 5.2 });
+    const f = side > 0 ? -1 : 1;   // here they stand beyond the water
+    Object.assign(this.reaches[0], { facing: [0, 2, 1, 3].indexOf(D4.findIndex(([a, b]) => (axis ? a === f && !b : b === f && !a))), water: 'sheet', deep: 1.6, motif: 'square', sun: 'capsule', thick: 0.4, gap: 6, tall: 5.2 });
   }
 
   clearRound(x, z, r) { for (let c = Math.floor(z - r); c < z + r; c++) for (let a = Math.floor(x - r); a < x + r; a++) if (this.inside(a, c) && Math.min(a + HALF, c + HALF, HALF - 1 - a, HALF - 1 - c) >= 4) this.mass[this.at(a, c)] = 0; }
@@ -418,18 +420,29 @@ export class Field {
 
   // windows in the faces of masses, lamps in ceilings, and the shafts of the landmarks
   light() {
+    // no place that the main line crosses is without a lamp
+    for (const p of this.line) { const i = this.at(p.x, p.z), q = this.column(p.x, p.z).find((t) => Math.abs(t.lo - p.y) < 0.05), R = q?.k === 0 ? this.reaches[this.own[i]] : q?.k >= 4 ? this.lands[q.k - 4].reaches[this.lands[q.k - 4].own[i]] : null; if (R?.lamps === 'none') R.lamps = 'one'; }
     for (const m of this.marks) this.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: this.column(m.x, m.z).at(-1).hi, power: 1 });
     { const { lx, lz } = this.hall, c = this.column(lx, lz)[0]; if (c) this.lamps.push({ kind: 'sky', x: lx, z: lz, r: 2.5, y: c.hi, power: 1 }); }   // what shines round the corner one sees first
-    this.lamps.push({ kind: 'panel', x: this.start[0], z: this.start[1], r: 0.7, y: this.column(...this.start)[0].hi, power: 0.6 });   // and one weak lamp over the head
+    for (const p of [0, 11, 22]) { const H = this.hall, x = this.start[0] + (H.axis ? 0 : H.dir * p), z = this.start[1] + (H.axis ? H.dir * p : 0), c = this.column(x, z)[0]; if (c) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: c.hi, power: 0.45 }); }   // and a row of lamps over the path
+    const single = new Set();
     for (const [dx, dz] of D4) for (let c = -HALF + 4; c < HALF - 4; c++) {
       let run = [];
       const close = () => {
         if (run.length >= 5) {
-          const [x, z, y, t] = run[0], v = this.u(x * 2 + dx, z * 2 + dz, 9971), n = run.length, motif = this.reaches[this.own[this.at(x, z)]].motif;
-          if ((motif === 'slots' && v < 0.7) || (motif === 'pane' && v < 0.5)) {
-            const tall = Math.min(t - y, 7), slots = motif === 'slots';   // a row of tall slots, or one broad pane high up
-            if (slots) for (let k = 1; k + 1 < n; k += 2) this.windows.push({ x: run[k][0], z: run[k][1], dx, dz, w: 1, y0: y + 0.8, y1: y + tall - 0.5 });
-            else this.windows.push({ x: run[1][0], z: run[1][1], dx, dz, w: Math.min(n - 2, 8), y0: y + Math.max(1.6, tall * 0.45), y1: y + tall - 0.6 });
+          const [x, z, lo, t] = run[0], own = this.own[this.at(x, z)], Q = this.reaches[own], kind = Q.sun;
+          // the sun stands in one quarter of the sky: a place has windows on one side only, one of the two that face it
+          // (storeys of sashes look at each other across the place)
+          const quarter = Math.floor(this.u(3, 3, 9972) * 4), side = Q.facing ?? (quarter + (this.u(own, 11, 9972) < 0.5 ? 0 : 1)) % 4, look = D4.findIndex(([a, b]) => a === dx && b === dz), to = [0, 2, 1, 3][side];
+          if (kind && (look === to || (kind === 'sash' && look === (to ^ 1)))) {
+            const w = this.wl[this.at(x, z)], y = r1(w === w ? Math.max(lo, w) : lo);
+            const put = (at, y0, h, shape, wide = 0.9) => { if (y0 + h < t - 0.35) this.windows.push({ x: at[0], z: at[1], dx, dz, w: 1, y0, y1: y0 + h, shape, wide }); };
+            const cells = run.slice(1, -1).filter(([a, c]) => (((dx ? c : a) % 4) + 4) % 4 === 1);
+            if (kind === 'lone') { if (cells.length && !single.has(own)) { single.add(own); put(cells[cells.length >> 1], y + 0.6, 1.9, 'sash', 0.96); } } else for (const at of cells) {
+              if (kind === 'capsule') { const h = Math.min(2.6, t - y - 1.1); if (h >= 1.5) put(at, y + 0.6, h, 'capsule', 0.84); if (t - y > 5.6) put(at, y + 4, 0.96, 'capsule', 0.96); }
+              if (kind === 'round') put(at, y + 1.9, 0.96, 'capsule', 0.96);
+              if (kind === 'sash') for (let up = y + 1.2; up < t - 1.7; up += 2.6) put(at, up, 1.35, 'sash');
+            }
           }
         }
         run = [];
@@ -438,7 +451,7 @@ export class Field {
         const x = dx ? c : s, z = dx ? s : c, i = this.at(x, z), o = this.at(x - dx, z - dz), S = !this.mass[i] && this.mass[o] === 1 && this.cap[i] !== this.cap[i] ? this.column(x, z)[0] : null;
         let deep = Boolean(S) && S.hi - S.lo >= 3.4;
         for (let k = 1; k <= 3 && deep; k++) deep = this.inside(x - dx * k, z - dz * k) && this.mass[this.at(x - dx * k, z - dz * k)] === 1 && this.column(x - dx * k, z - dz * k).every((q) => q.hi <= S.lo || q.lo >= S.hi);
-        if (!deep || (run.length && (Math.abs(run[0][2] - S.lo) > 0.01 || Math.abs(run[0][3] - S.hi) > 0.01)) || run.length >= 18) close();
+        if (!deep || (run.length && (Math.abs(run[0][2] - S.lo) > 0.01 || Math.abs(run[0][3] - S.hi) > 0.01))) close();
         if (deep) run.push([x, z, S.lo, S.hi]);
       }
       close();

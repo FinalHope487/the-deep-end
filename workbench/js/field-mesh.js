@@ -269,22 +269,18 @@ function column(F, B, c) {
 }
 
 // ---------- windows ----------
-function window_(B, w) {
-  const y0 = cm(w.y0), y1 = cm(w.y1);
-  const axis = w.dx ? 0 : 1, s = w.dx || w.dz, plane = (axis === 0 ? w.x : w.z) + (s > 0 ? 0 : 1), a = axis === 0 ? w.z : w.x;
-  const put = (b0, b1, ya, yb, d0, d1) => {
-    const n0 = plane + s * d0, n1 = plane + s * d1, lo = Math.min(n0, n1), hi = Math.max(n0, n1), back = s > 0 ? '0' : '1';
-    if (axis === 0) box(B, lo, ya, b0, hi, yb, b1, KIND.trim, `x${back}`); else box(B, b0, ya, lo, b1, yb, hi, KIND.trim, `z${back}`);
-  };
-  const b0 = a + 0.04, b1 = a + w.w - 0.04;
-  wall(B, axis, plane + s * 0.015, b0, b1, y0, y1, s, KIND.pane);
-  // frame, a sill and a bar every metre
-  put(b0 - 0.08, b1 + 0.08, y0 - 0.1, y0, 0, 0.14);
-  put(b0 - 0.08, b1 + 0.08, y1, y1 + 0.08, 0, 0.08);
-  put(b0 - 0.08, b0, y0, y1, 0, 0.08);
-  put(b1, b1 + 0.08, y0, y1, 0, 0.08);
-  for (let m = a + 1; m < a + w.w; m++) put(m - 0.025, m + 0.025, y0, y1, 0.015, 0.06);
-  for (let y = y0 + 1.6; y < y1 - 0.5; y += 1.6) put(b0, b1, y - 0.025, y + 0.025, 0.015, 0.05);
+// A window is a bright hole in a thick wall. Its depth is worked out in the shader from the way one looks into it (ex: half
+// width, half height, corner radius); G takes the glow on the wall round it
+function window_(B, w, G) {
+  const axis = w.dx ? 0 : 1, s = w.dx || w.dz, plane = (axis === 0 ? w.x : w.z) + (s > 0 ? 0 : 1), mid = (axis === 0 ? w.z : w.x) + 0.5, hx = w.wide / 2, hy = (w.y1 - w.y0) / 2, y = w.y0 + hy;
+  const at = (u, v, d) => (axis === 0 ? [plane + s * d, y + v, mid + u] : [mid + u, y + v, plane + s * d]), n = axis === 0 ? [s, 0, 0] : [0, 0, s];
+  const quad = (X, a, b, d, kind, ex) => face(X, [at(-a, -b, d), at(a, -b, d), at(a, b, d), at(-a, b, d)], n, [[-a, -b], [a, -b], [a, b], [-a, b]], kind, ZERO, ex);
+  quad(B, hx, hy, 0.012, KIND.pane, [hx, hy, w.shape === 'capsule' ? hx : 0.02, w.shape === 'capsule' ? 0 : 1]);
+  quad(G, hx + 1.1, hy + 1.1, 0.03, KIND.pane, [hx, hy, w.shape === 'capsule' ? hx : 0.02, 0]);
+  if (w.shape !== 'sash') return;
+  const put = (u0, u1, v0, v1, d) => { const p = at(u0, v0, 0), q = at(u1, v1, d); box(B, Math.min(p[0], q[0]), p[1], Math.min(p[2], q[2]), Math.max(p[0], q[0]), q[1], Math.max(p[2], q[2]), KIND.trim, axis === 0 ? (s > 0 ? 'x0' : 'x1') : s > 0 ? 'z0' : 'z1'); };
+  put(-hx - 0.07, hx + 0.07, hy, hy + 0.07, 0.05); put(-hx - 0.09, hx + 0.09, -hy - 0.08, -hy, 0.1);
+  put(-hx - 0.07, -hx, -hy, hy, 0.05); put(hx, hx + 0.07, -hy, hy, 0.05);
 }
 
 // ---------- lamps ----------
@@ -344,7 +340,7 @@ export function meshBeacon(l) {
 
 // ---------- one chunk ----------
 export function meshChunk(F, cx, cz) {
-  const I = indexOf(F), B = buffer(), W = { pos: [], depth: [], idx: [] };
+  const I = indexOf(F), B = buffer(), G = buffer(), W = { pos: [], depth: [], idx: [] };
   const x0 = cx * CHUNK, z0 = cz * CHUNK, mine = I.chunks.get(keyOf(cx, cz));
 
   // shadows of column feet and heads, and skylight holes, by tile
@@ -471,10 +467,10 @@ export function meshChunk(F, cx, cz) {
 
   if (mine) {
     for (const c of mine.columns) column(F, B, c);
-    for (const w of mine.windows) window_(B, w);
+    for (const w of mine.windows) window_(B, w, G);
     for (const l of mine.lamps) lamp(F, B, l);
   }
-  return { solid: pack(B), water: { pos: new Float32Array(W.pos), depth: new Float32Array(W.depth), idx: new Uint32Array(W.idx) } };
+  return { solid: pack(B), glow: pack(G), water: { pos: new Float32Array(W.pos), depth: new Float32Array(W.depth), idx: new Uint32Array(W.idx) } };
 }
 
 // the water's surface, seen from above and from below (its material draws both sides)

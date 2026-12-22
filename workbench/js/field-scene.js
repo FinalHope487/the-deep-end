@@ -117,13 +117,15 @@ const VERTEX = `
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
-const HOLE = 'if (vEx.w > 2.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard;';
+const SHAPE = `float shaped(vec2 p, vec3 e) { vec2 q = abs(p) - e.xy + e.z; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - e.z; }`;
+const HOLE = `if (int(vKind + 0.5) == ${KIND.pane} && shaped(vUv, vEx.xyz) > 0.0) discard; ` + 'if (vEx.w > 2.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard;';
 
 const solidMaterial = new THREE.ShaderMaterial({
   uniforms, vertexShader: VERTEX,
   fragmentShader: `
     ${LIGHT}
     varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+    ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
@@ -219,9 +221,18 @@ const solidMaterial = new THREE.ShaderMaterial({
         colour = max(tone(clay * (L + sight)), clay * 0.56);
         haze *= 0.5;
       } else if (kind == ${KIND.pane}) {
-        float g = 0.93 + 0.07 * sin(vUv.x * 2.1) * sin(vUv.y * 1.3);
-        colour = min(vec3(1.0), vec3(0.80, 0.93, 0.97) * g + tone(L) * 0.25);
-        haze *= 0.45;
+        // looking into the depth of the wall: one meets the glass, or the side of the hole first
+        vec3 along2 = vec3(abs(n.z), 0.0, abs(n.x)), into = ray / dist;
+        float deep = 0.34, inward = max(0.05, -dot(into, n));
+        vec2 slide = vec2(dot(into, along2), into.y) / inward;
+        vec3 white = vec3(1.0, 1.0, 0.97);
+        colour = white;
+        if (shaped(vUv + slide * deep, vEx.xyz) > 0.0) {
+          float a = 0.0, b = deep;
+          for (int i = 0; i < 6; i++) { float m = (a + b) * 0.5; if (shaped(vUv + slide * m, vEx.xyz) > 0.0) b = m; else a = m; }
+          colour = mix(vec3(0.62, 0.65, 0.60), vec3(0.93, 0.95, 0.90), a / deep);
+        } else if (vEx.w > 0.5 && abs(vUv.y + slide.y * deep) < 0.03) colour = vec3(0.45, 0.48, 0.46);
+        haze *= 0.25;
       } else if (kind == ${KIND.beacon}) {
         colour = vec3(1.0, 0.86, 0.58);
         haze *= 0.15;
@@ -266,7 +277,7 @@ const solidMaterial = new THREE.ShaderMaterial({
 // the solids' depth alone, drawn first: the light is then worked out once a pixel, however much stands behind it
 const depthMaterial = new THREE.ShaderMaterial({
   colorWrite: false, vertexShader: VERTEX,
-  fragmentShader: `varying vec3 vWorld; varying vec4 vEx; void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
+  fragmentShader: `varying vec3 vWorld; varying vec4 vEx; varying vec2 vUv; varying float vKind; ${SHAPE} void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
 });
 
 const waterMaterial = new THREE.ShaderMaterial({
@@ -312,6 +323,13 @@ const waterMaterial = new THREE.ShaderMaterial({
       float f = hazeAmount(dist);
       gl_FragColor = vec4(dither(mix(colour, hazeColour(L, -v, dist), f)), mix(alpha, 1.0, f));
     }`,
+});
+
+// the glow a window throws on the wall round it
+const glowMaterial = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: VERTEX,
+  fragmentShader: `varying vec2 vUv; varying vec4 vEx; varying vec3 vWorld; ${SHAPE}
+    void main() { float d = shaped(vUv, vEx.xyz); if (d < 0.0) discard; float g = clamp(1.0 - d / 1.1, 0.0, 1.0); gl_FragColor = vec4(vec3(1.0, 1.0, 0.94) * g * g * g * 0.34 / (1.0 + distance(vWorld, cameraPosition) * 0.03), 1.0); }`,
 });
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.ShaderMaterial({
@@ -409,6 +427,11 @@ function read(b, x, y, z) {
   return [out[0] * out[0] * f, out[1] * out[1] * f, out[2] * out[2] * f, out[3] / Math.max(w0, 0.004)];
 }
 
+// how bright the picture is, as the player likes it: a phone starts brighter
+let bright = Number(localStorage.getItem('field-bright')) || (touch ? 1.3 : 1);
+const knob = document.getElementById('bright');
+knob.value = bright;
+knob.addEventListener('input', () => { bright = Number(knob.value); localStorage.setItem('field-bright', bright); });
 // the light where the eye is: the haze follows it quickly, the eye's opening slowly
 const luma = (c) => 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
 const follow = (from, to, dt, tau) => from + (to - from) * (1 - Math.exp(-dt / tau));
@@ -432,7 +455,7 @@ function relight(dt) {
   light.adapted = follow(light.adapted, luma(s), dt, 2.5);
   uniforms.camLight.value.set(light.seen[0], light.seen[1], light.seen[2]);
   uniforms.camHaze.value = Math.min(1, light.seen[3]);
-  uniforms.expo.value = Math.min(1.9, Math.max(1.1, (1.45 / Math.max(0.02, light.adapted)) ** 0.4));
+  uniforms.expo.value = bright * Math.min(1.9, Math.max(0.75, (1.1 / Math.max(0.02, light.adapted)) ** 0.4));
 }
 const lit = () => Boolean(light.old && !light.next && light.have >= 1 && covers(light.old, camera.position));
 
@@ -493,6 +516,7 @@ showAhead();
 function build(cx, cz) {
   const t = performance.now(), made = meshChunk(F, cx, cz), meshes = [];
   if (made.solid.idx.length) meshes.push(...addSolid(made.solid));
+  if (made.glow.idx.length) meshes.push(addMesh(geometry(made.glow, SOLID), glowMaterial, 3));
   if (made.water.idx.length) meshes.push(addMesh(geometry(made.water, WATER), waterMaterial, 2));
   built.set(`${cx},${cz}`, { cx, cz, meshes, tris: (made.solid.idx.length + made.water.idx.length) / 3 });
   buildTimes.push(performance.now() - t);
@@ -563,7 +587,7 @@ function mirrorLamps() {
   const P = [];
   for (const w of F.windows) {
     const cx = w.x + (w.dx ? (w.dx > 0 ? 0 : 1) : w.w / 2), cz = w.z + (w.dz ? (w.dz > 0 ? 0 : 1) : w.w / 2), cy = (w.y0 + w.y1) / 2, d = Math.hypot(cx - player.x, cz - player.z, (cy - player.y) * 1.5);
-    if (d < 45 && F.column(w.x, w.z).some((q) => q.lo <= player.y && q.hi >= player.y) && plain(w.x + 0.5, w.z + 0.5)) P.push([d / Math.sqrt(w.w), cx, cy, cz, w.dx ? w.dx : w.dz * 2, w.w / 2 - 0.04, (w.y1 - w.y0) / 2]);
+    if (d < 45 && F.column(w.x, w.z).some((q) => q.lo <= player.y && q.hi >= player.y) && plain(w.x + 0.5, w.z + 0.5)) P.push([d, cx, cy, cz, w.dx ? w.dx : w.dz * 2, w.wide / 2, (w.y1 - w.y0) / 2]);
   }
   P.sort((a, b) => a[0] - b[0]);
   uniforms.paneCount.value = Math.min(PANES, P.length);
@@ -728,7 +752,7 @@ jump.addEventListener('change', () => {
   jump.value = '';
   jump.blur();
 });
-addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat) { hud.hidden = !hud.hidden; jump.hidden = hud.hidden; } });
+addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat) { hud.hidden = !hud.hidden; jump.hidden = knob.parentElement.hidden = hud.hidden; } });
 
 const canvas = renderer.domElement;
 const input = new Input(canvas, {
@@ -804,7 +828,7 @@ function bench(n = 60) {
   return (performance.now() - t) / n;
 }
 
-hud.hidden = jump.hidden = false;
+hud.hidden = jump.hidden = knob.parentElement.hidden = false;
 stats.buildSeconds = (performance.now() - began) / 1000;
 const at = query.get('at')?.split(',').map(Number);
 if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2], at[3] ?? 0, at[4] ?? 0);

@@ -42,7 +42,17 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
   // the one lamp that is on along the way: warm, and stronger than anything near it
   const b = F.beacons?.[lit];
   if (b) for (let y = b.top - 0.5; y > b.y; y -= CELL_Y) give(b.x, y, b.z, 1.5, WARM, 1, 0, 1);
-  for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, w.w > 1 ? 0.9 : 1.5, t, 0, 0, 0); }
+  for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
+  // and the sun through them: it slants down into the place and lies on the floor or the water
+  for (const w of F.windows) {
+    if (w.x < X - 22 || w.z < Z - 22 || w.x > X + n + 22 || w.z > Z + n + 22) continue;
+    const t = mix(SUN, DAY, 0.3), top = w.y1 - 0.4;
+    for (let k = 0; k < w.w; k++) for (let y = top; y > w.y0; y -= 0.8) for (let d = 0.5; d < 14; d += 1) {
+      const x = w.x + (w.dz ? k + 0.5 : w.dx > 0 ? d : 1 - d), z = w.z + (w.dx ? k + 0.5 : w.dz > 0 ? d : 1 - d), h = y - d * 0.62;
+      if (!F.column(Math.floor(x), Math.floor(z)).some((s) => s.lo < h + 0.62 && s.hi > h)) break;
+      give(x, h, z, 0.3, t, 0, 0, 0);
+    }
+  }
   // which cells pass light on to the next along x, y and z
   const open = new Uint8Array(N);
   for (let c = 0; c < N; c++) {
@@ -85,7 +95,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
 // the tints of the reference pictures, one running over into the next: t 0..1
 const lamp = (r, g, b) => { const l = 0.3 * r + 0.55 * g + 0.15 * b; return [r / l, g / l, b / l]; };
 const DAY = lamp(1, 1, 0.97), RUN = [lamp(1.22, 0.97, 0.58), lamp(1.14, 1, 0.74), DAY, lamp(0.8, 1.07, 0.8), lamp(0.64, 1.06, 1.06), lamp(0.68, 0.96, 1.32)];
-const WARM = lamp(1.25, 0.95, 0.52);
+const SUN = lamp(1.12, 1, 0.8), WARM = lamp(1.25, 0.95, 0.52);
 const mix = (a, b, t) => a.map((v, q) => v + (b[q] - v) * t);
 function tintOf(t) { const u = Math.max(0, Math.min(0.999, t * 1.5 - 0.25)) * (RUN.length - 1), i = Math.floor(u); return mix(RUN[i], RUN[i + 1], u - i); }
 
