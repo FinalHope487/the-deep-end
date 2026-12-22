@@ -13,7 +13,8 @@ import { laySlides } from './field-slides.js';
 import { tuckCeilings } from './field-lids.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
-import { settleLamps, wallLamps } from './field-signs.js';
+import { wallLamps } from './field-signs.js';
+import { settleLamps, lightDark } from './field-lamps.js';
 import { bordersOf, sameBorders, layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
 import { raiseLands, evenCrossings } from './field-layers.js';
@@ -53,7 +54,7 @@ export class Field {
     if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1); }
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings(); this.fillSlits();   // (again: each moves what the other looks at)
     tuckCeilings(this); evenCrossings(this);
-    layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this);
+    layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this); lightDark(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one

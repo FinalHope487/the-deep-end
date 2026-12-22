@@ -37,7 +37,7 @@ function thingsAt(F, x, z) {
   return I.get(`${Math.floor(x / 16)},${Math.floor(z / 16)}`) ?? { lamps: none, windows: none };
 }
 // a flat piece of wall wide enough for a sign, looking along (nx, nz), whose air tile is (x, z)
-function wallFor(F, x, z, y, nx, nz) {
+export function wallFor(F, x, z, y, nx, nz) {
   const X = x + 0.5 - nx * 0.42, Z = z + 0.5 - nz * 0.42;
   const { lamps, windows } = thingsAt(F, x, z);
   if (lamps.some((l) => l.nx === nx && l.nz === nz && Math.hypot(l.x - X, l.z - Z) < 1.6 && Math.abs(l.y - y) < 0.7)) return false;
@@ -70,7 +70,7 @@ function* places(F, p, vx, vz) {
   // over the way itself if the ceiling is low enough there, else over the floor beside it
   for (const side of [0, 2, -2, 4, -4, 5, -5]) {
     const x = p.x + (nz ? side : 0), z = p.z + (nx ? side : 0), q = side ? floorAt(F, x, z, p.y) : s, high = q ? q.hi - p.y : 0;
-    if (high < 3 || high > 9 || ![-1, 0, 1].every((k) => { const t = spanAt(F, x + (nz ? k : 0), z + (nx ? k : 0), p.y + 2.6); return t && t.hi >= q.hi - 0.05; })) continue;
+    if (high < 3 || high > 9 || ![-1, 0, 1].every((k) => { const t = spanAt(F, x + (nz ? k : 0), z + (nx ? k : 0), p.y + 2.6); return t && t.hi >= q.hi - 0.05; }) || F.columns.some((c) => { const e = (c.r ?? c.hx) + 0.1, along = Math.abs(nz ? c.x - x - 0.5 : c.z - z - 0.5), off = Math.abs(nz ? c.z - z - 0.5 : c.x - x - 0.5); return along < EXIT_W / 2 + e && off < 0.15 + e && c.y0 < p.y + 3.1 && c.y1 > p.y + 2.1; })) continue;
     yield { ...base, how: 'hung', nx, nz, y: p.y + 2.62, x: x + 0.5, z: z + 0.5, roof: q.hi, gain: side ? 1 : 3 }; break;
   }
   // a post, well beside the way: only where there is neither wall nor ceiling for one (js next)
@@ -216,38 +216,6 @@ export class Signs {
   }
 }
 
-// a lamp in the ceiling keeps clear of the heads of the columns, and all of it lies in one ceiling: else it moves to the nearest
-// place that has room for it. Where there is none it goes, unless it would only have hung over an edge
-export function settleLamps(F) {
-  const under = (x, z, r, y) => { for (let c = Math.floor(z - r); c < z + r; c++) for (let a = Math.floor(x - r); a < x + r; a++) if (!F.column(a, c).some((s) => Math.abs(s.hi - y) < 0.05)) return false; return true; };
-  const by = new Map();
-  for (const c of F.columns) if (c.kind !== 'slide') { const k = `${Math.floor(c.x / 8)},${Math.floor(c.z / 8)}`; (by.get(k) ?? by.set(k, []).get(k)).push(c); }
-  const hits = (x, z, r, y) => {
-    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) for (const c of by.get(`${Math.floor(x / 8) + a},${Math.floor(z / 8) + b}`) ?? []) {
-      if (c.y1 < y - 0.3 || c.y0 > y) continue;
-      const e = (c.kind === 'funnel' ? 2.2 : (c.r ?? c.hx) + 0.05) + 0.1;
-      if (Math.hypot(Math.max(0, Math.abs(c.x - x) - r), Math.max(0, Math.abs(c.z - z) - r)) < e) return true;
-    }
-    return false;
-  };
-  const near = []; for (let c = -4; c <= 4; c++) for (let a = -4; a <= 4; a++) near.push([a, c, Math.hypot(a, c)]);
-  near.sort((p, q) => p[2] - q[2]);
-  F.moved = [0, 0];
-  const kept = [], full = (x, z, r, y) => kept.some((m) => Math.abs(m.y - y) < 0.1 && Math.abs(m.x - x) < m.r + r + 0.5 && Math.abs(m.z - z) < m.r + r + 0.5);
-  const good = (l, x, z) => !F.foreign[F.at(x, z)] && under(x, z, l.r, l.y) && !hits(x, z, l.r, l.y) && !full(x, z, l.r, l.y);
-  for (const l of F.lamps) {
-    if (l.kind === 'wall' || l.r > 2 || good(l, l.x, l.z)) { kept.push(l); continue; }
-    // (a round skylight with no room for it becomes a square lamp)
-    for (const as of l.kind === 'sky' ? [l, { ...l, kind: 'panel', r: 0.9 }] : [l]) {
-      const to = near.find(([a, c]) => good(as, l.x + a, l.z + c));
-      if (to) { F.moved[0]++; kept.push({ ...as, x: l.x + to[0], z: l.z + to[1] }); break; }
-      if (as.kind === 'sky') continue;
-      if (hits(l.x, l.z, as.r, l.y) || full(l.x, l.z, as.r, l.y)) F.moved[1]++; else kept.push(as);
-    }
-  }
-  F.lamps = kept;
-}
-
 // small round lamps on the wall: where the main line goes through a narrow way one in about nine metres, and where no other
 // light is near it, so that nobody has to go on into black
 export function wallLamps(F) {
@@ -276,11 +244,14 @@ export function wallLamps(F) {
     if (F.foreign[i]) continue;
     const X = (i % SIZE) - HALF, Z = Math.floor(i / SIZE) - HALF;
     for (const s of F.column(X, Z)) {
-      if (s.k !== 3 || s.hi - s.lo > 7 || s.hi - s.lo < 2.3) continue;
-      const y = s.lo + 2.05, by = (l) => { const h = l.y ?? l.y0; return h > s.lo && h < s.lo + 9 && Math.hypot(l.x - X, l.z - Z) < (l.kind === 'wall' ? 7 : 6); };
+      if (s.k !== 3 || s.hi - s.lo < 2.3) continue;
+      // (a high one only in a shaft: by an open place it has the light of that)
+      const y = s.lo + 2.05, wall = ([dx, dz]) => { for (let k = 1; k <= 5; k++) if (!spanAt(F, X + dx * k, Z + dz * k, y)) return true; return false; };
+      if (s.hi - s.lo > 7 && !((wall(D4[0]) && wall(D4[1])) || (wall(D4[2]) && wall(D4[3])))) continue;
+      const by = (l) => { const h = l.y ?? l.y0; return h > s.lo && h < s.lo + 9 && Math.hypot(l.x - X, l.z - Z) < (l.kind === 'wall' ? 7 : 6); };
       if (put.some(by) || F.lamps.some(by)) continue;
       const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
-      if (at) { const [nx, nz] = at; put.push({ kind: 'wall', nx, nz, y, r: 0.17, power: 0.45, x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 }); }
+      if (at) { const [nx, nz] = at; put.push({ kind: 'wall', nx, nz, y, r: 0.17, power: 0.5 * Math.max(1, (s.hi - s.lo) / 4.2), x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 }); }
     }
   }
   F.lamps.push(...put);

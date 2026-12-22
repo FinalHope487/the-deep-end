@@ -256,7 +256,9 @@ const solidMaterial = new THREE.ShaderMaterial({
       // glaze: no two tiles are set quite alike, and each is rounded off at its edge
       vec3 along = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x)), up = level ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
       vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fade * share;
-      vec3 look = ray / dist, bump = normalize(n + along * bent.x + up * bent.y), thrown = reflect(look, bump);
+      // (far away the tiles run together: a soft light on the wall, not single squares lit or dark)
+      float even = 1.0 - 0.85 * smoothstep(5.0, 16.0, dist);
+      vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
       bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint});
       float band = 0.0;
       if (kind == ${KIND.wall} && vEx.y > 1.5) band = 1.0;
@@ -351,7 +353,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         // floors are the duller glaze; out of reach of the eye the sparkle goes
         float reach = 1.0 - smoothstep(20.0, 30.0, dist);
         if (reach > 0.0) {
-          float here = min(1.0, 0.25 + dot(L, vec3(1.3, 2.4, 0.6))), dull = kind == ${KIND.floor} ? 0.11 : 0.055;
+          float here = min(1.0, 0.25 + dot(L, vec3(1.3, 2.4, 0.6))), dull = (kind == ${KIND.floor} ? 0.11 : 0.055) + 0.10 * (1.0 - even);
           colour += (vec3(0.97, 0.98, 0.94) - colour) * min(0.9, glints(vWorld + n * 0.02, thrown, dull) * (kind == ${KIND.floor} ? 0.5 : 0.95)) * (1.0 - 0.8 * grout) * here * reach;
         }
       } else if (kind == ${KIND.trim}) {

@@ -267,12 +267,14 @@ function slide(B, s) {
     band(0.1, 0.2, R + 0.13, R);
     for (let j = 0; j < ROUND; j++) { const a = (j / ROUND) * Math.PI * 2, b = ((j + 1) / ROUND) * Math.PI * 2; face(B, [spot(0.02, 0, 0), spot(0.02, Math.sin(a) * s.r, Math.cos(a) * s.r), spot(0.02, Math.sin(b) * s.r, Math.cos(b) * s.r)], [ux, 0, uz], [[0, 0], [0, 0], [0, 0]], KIND.slide, FREE, [0.004, 0.004, 0.004, 0]); }
   } else {
-    // the mouth: a panel across the gap in the railing with the round opening in it
-    const low = s.entry.y - oy, high = low + 1.86, white = [0.62, 0.64, 0.61, 0], edge = (a) => { const u = Math.sin(a), v = Math.cos(a), t = Math.min(1 / Math.max(1e-6, Math.abs(u)), (v > 0 ? high : low) / (v || 1e-6)); return [u * t, v * t]; };
+    // the mouth: a tiled block across the gap in the railing, as thick as a wall, with the round opening in it
+    const low = s.entry.y - oy, high = low + 1.86, front = -0.05, back = 0.36, edge = (a) => { const u = Math.sin(a), v = Math.cos(a), t = Math.min(1 / Math.max(1e-6, Math.abs(u)), (v > 0 ? high : low) / (v || 1e-6)); return [u * t, v * t]; };
     const cuts = [...Array(48).keys()].map((k) => (k / 48) * Math.PI * 2).concat([Math.atan2(1, high), -Math.atan2(1, high) + Math.PI * 2, Math.atan2(1, low), Math.PI * 2 - Math.atan2(1, low)]).sort((p, q) => p - q);
-    for (const [d, n] of [[-0.05, -1], [0.05, 1]]) cuts.forEach((a, j) => { const b = cuts[(j + 1) % cuts.length] + (j + 1 === cuts.length ? Math.PI * 2 : 0), [p, q] = edge(a), [v, w] = edge(b); face(B, [spot(d, Math.sin(a) * s.r, Math.cos(a) * s.r), spot(d, p, q), spot(d, v, w), spot(d, Math.sin(b) * s.r, Math.cos(b) * s.r)], [ux * n, 0, uz * n], [[0.7, 0.5], [0.7, 0.5], [0.7, 0.5], [0.7, 0.5]], KIND.slide, FREE, white); });
-    for (const e of [-1, 1]) face(B, [spot(-0.05, e, low), spot(0.05, e, low), spot(0.05, e, high), spot(-0.05, e, high)], [sx * e, 0, sz * e], [[0.7, 0.5], [0.7, 0.5], [0.7, 0.5], [0.7, 0.5]], KIND.slide, FREE, white);
-    face(B, [spot(-0.05, -1, high), spot(0.05, -1, high), spot(0.05, 1, high), spot(-0.05, 1, high)], [0, 1, 0], [[0.7, 0.5], [0.7, 0.5], [0.7, 0.5], [0.7, 0.5]], KIND.slide, FREE, white);
+    // (laid with the tiles of the walls: their courses go by the world)
+    const along = (b) => (sx ? ox * sx : oz * sz) + b, tiled = (q, n) => face(B, q.map((v) => spot(...v)), n, q.map(([d, b, c]) => [Math.abs(n[0] * sx + n[2] * sz) > 0.5 ? d : along(b), n[1] ? d : oy + c]), n[1] ? KIND.trim : KIND.wall);
+    for (const [d, n] of [[front, -1], [back, 1]]) cuts.forEach((a, j) => { const b = cuts[(j + 1) % cuts.length] + (j + 1 === cuts.length ? Math.PI * 2 : 0), [p, q] = edge(a), [v, w] = edge(b); tiled([[d, Math.sin(a) * s.r, Math.cos(a) * s.r], [d, p, q], [d, v, w], [d, Math.sin(b) * s.r, Math.cos(b) * s.r]], [ux * n, 0, uz * n]); });
+    for (const e of [-1, 1]) tiled([[front, e, low], [back, e, low], [back, e, high], [front, e, high]], [sx * e, 0, sz * e]);
+    for (const [c, n] of [[high, 1], [low, -1]]) tiled([[front, -1, c], [back, -1, c], [back, 1, c], [front, 1, c]], [0, n, 0]);
     // a rolled rim in the slide's colour, to take hold of
     for (let j = 0; j < 40; j++) for (let i = 0; i < 8; i++) {
       const g = (a, b) => { const c = s.r + 0.02 + 0.055 * Math.cos(b), h = -0.06 - 0.055 * Math.sin(b); return spot(h, Math.sin(a) * c, Math.cos(a) * c); }, a = (j / 40) * Math.PI * 2, b = ((j + 1) / 40) * Math.PI * 2, u = (i / 8) * Math.PI * 2, v = ((i + 1) / 8) * Math.PI * 2, m = (a + b) / 2, w = (u + v) / 2;
