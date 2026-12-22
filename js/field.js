@@ -10,7 +10,8 @@
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB } from './field-size.js';
-import { layLine, layBeacons } from './field-line.js';
+import { layLine } from './field-line.js';
+import { laySigns } from './field-signs.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays } from './field-plates.js';
 import { raiseLands } from './field-layers.js';
@@ -37,7 +38,7 @@ export class Field {
     this.air = new Map();      // tile -> [[lo, hi]] rock taken out besides
     this.by = new Map(); this.spans = null;
     this.layMarks(); this.layMass(); this.layLane(); this.settle(); this.cutChambers();
-    this.sinkPools(); this.join(); this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); layLine(this); this.standColumns(); layBeacons(this); this.light();
+    this.sinkPools(); this.join(); this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); layLine(this); this.standColumns(); this.light(); laySigns(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back

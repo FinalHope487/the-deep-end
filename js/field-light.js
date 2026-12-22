@@ -2,7 +2,6 @@
 // slow fields of the position alone, so no line can show anywhere), and spreads through the
 // air: along each axis in turn, forward and back, stopping at walls and floors. A cell is 1 x 0.8 x 1 m. The answer for a
 // cell depends on the world and the place only, as long as it is MARGIN from the box's rim.
-import { GUIDE_TINTS } from './field-line.js';
 export const CELL_Y = 0.8, TOP = 1.5, MARGIN = 20;   // TOP: the brightest light a byte can hold
 // how much of the light goes on to the next cell: a near spread (pools of light under lamps) and a far one (the room, the doorway)
 const NEAR = 0.5, FAR = 0.915, FAR_Y = 0.9, NEAR_SHARE = 0.2, GAIN = 7;   // GAIN: what a source gives, all told
@@ -13,7 +12,7 @@ const FAINT = 1 / 32;   // the weight of a solid cell
 // -> { ...box, n, ny, data, haze }  data: RGBA bytes, x first, then y, then z, as a WebGL 3D texture of size (n, ny, n) wants
 //    them. a: weight, 1 in air and next to nothing in what is solid; r, g, b: weight * sqrt(light / TOP). Read between cells
 //    and divided by the weight, a point beside a wall takes the light of its own side only. haze: a byte per cell
-export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
+export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4);
   const sy = n, sz = n * ny;
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.column(X + i, Z + k).forEach((s, m) => {
@@ -33,6 +32,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
     for (let k = k0 - rz; k <= k0 + rz; k++) for (let j = j0 - ry; j <= j0 + ry; j++) for (let i = i0 - rx; i <= i0 + rx; i++) if (i >= 0 && j >= 0 && k >= 0 && i < n && j < ny && k < n) { const c = k * sz + j * sy + i; if (id[c]) for (let q = 0; q < 3; q++) src[c * 4 + q] += GAIN * e * tint[q]; }
   };
   for (const l of F.lamps) {
+    if (l.kind === 'wall') { give(l.x, l.y, l.z, l.power, mix(tintOf(F.mood(l.x, l.z, l.y).tint), SUN, 0.35), 0, 1, 0); continue; }
     const t = tintOf(F.mood(l.x, l.z, l.y).tint), sky = l.kind === 'sky', R = Math.round(l.r);
     // daylight falls as far as the air goes: a shaft of light seen from every floor about it
     const s = F.column(l.x, l.z).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 6;
@@ -40,9 +40,8 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny, lit = -1) {
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2.4 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.5 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
-  // the one lamp that is on along the way: weak, and of the colour of what it leads to
-  const b = F.beacons?.[lit];
-  if (b) for (let y = b.top - 0.5; y > b.y; y -= CELL_Y) give(b.x, y, b.z, 0.32, mix(lamp(...GUIDE_TINTS[b.leg]), [1, 1, 1], 0.2), 1, 0, 1);
+  // the lit signs: just enough to be seen by
+  for (const g of F.signs ?? []) give(g.x + g.nx * 0.5, g.y, g.z + g.nz * 0.5, 0.1, DAY, 0, 0, 0);
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {

@@ -7,8 +7,9 @@
 //     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight)
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
+import { SIGN_W, SIGN_H } from '/v1js/field-signs.js';
 export const CHUNK = 16;
-export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11, beacon: 12 };
+export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11 };
 export const NONE = -10000;
 const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7, HALF = 192;
 const LAP = 0.004;   // LAP: faces reach a little past their edge, or light shows through the seams
@@ -137,6 +138,7 @@ export function indexOf(F) {
   const panels = [];
   for (const l of F.lamps) {
     if (l.kind === 'sky') continue;
+    if (l.kind === 'wall') { chunk(l.x, l.z).lamps.push(l); continue; }
     if (panels.some((p) => Math.abs(p.y - l.y) < 0.1 && Math.abs(p.x - l.x) < p.r + l.r && Math.abs(p.z - l.z) < p.r + l.r)) continue;
     if (I.skies.some((s) => Math.abs(s.y - l.y) < 0.1 && Math.hypot(s.x - l.x, s.z - l.z) < s.r + l.r * 1.5)) continue;
     panels.push(l);
@@ -285,6 +287,17 @@ function window_(B, w, G) {
 
 // ---------- lamps ----------
 function lamp(F, B, l) {
+  if (l.kind === 'wall') {
+    // a round bulkhead lamp: a steel ring on the wall and a glass in it
+    const { x, y, z, nx, nz } = l, N = 20, bx = x - nx * 0.08, bz = z - nz * 0.08, at = (r, k, d) => { const a = (k / N) * Math.PI * 2; return [bx + nz * r * Math.cos(a) + nx * d, y + r * Math.sin(a), bz - nx * r * Math.cos(a) + nz * d]; };
+    for (let k = 0; k < N; k++) {
+      const a = ((k + 0.5) / N) * Math.PI * 2, side = [nz * Math.cos(a), Math.sin(a), -nx * Math.cos(a)], uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+      face(B, [at(0.17, k, 0), at(0.17, k + 1, 0), at(0.17, k + 1, 0.07), at(0.17, k, 0.07)], side, uv, KIND.trim);
+      face(B, [at(0.14, k, 0.07), at(0.17, k, 0.07), at(0.17, k + 1, 0.07), at(0.14, k + 1, 0.07)], [nx, 0, nz], uv, KIND.trim);
+      face(B, [at(0, k, 0.09), at(0.14, k, 0.07), at(0.14, k + 1, 0.07)], [nx, 0, nz], uv.slice(0, 3), KIND.lamp);
+    }
+    return;
+  }
   if (l.sky) {
     const h = Math.min(2.4, 0.6 + l.r * 0.35), y = l.y;
     // ao: the heights of the mouth and of the pane above it, for the daylight that grows towards the top
@@ -323,19 +336,23 @@ function slope(F, B, x, z, hi, d) {
   }
 }
 
-// ---------- the lamps that lead on ----------
-// one mesh for its casing, one for what glows in it
-export function meshBeacon(l) {
-  const A = buffer(), G = buffer(), { x, z, top } = l;
-  if (l.hung) {
-    tube(A, [x, top + 0.2, z], [x, l.roof, z], 0.012, 5);
-    turned(A, x, z, [[0.42, top], [0.36, top + 0.14], [0.05, top + 0.2]], 1, KIND.trim, FREE, 20);
-    disc(G, x, z, 0, 0.4, top + 0.01, -1, KIND.beacon, 20);
-  } else {
-    box(A, x - 0.62, top - 0.05, z - 0.62, x + 0.62, top, z + 0.62, KIND.trim, 'y1');
-    flat(G, x - 0.54, z - 0.54, x + 0.54, z + 0.54, top - 0.056, -1, KIND.beacon);
+// ---------- the signs ----------
+// -> their casings, posts and rods as one mesh, and their faces: { pos, uv, idx }, one picture of `cells` to each kind of sign
+export function meshSigns(F, cellOf, cells) {
+  const A = buffer(), faces = { pos: [], uv: [], idx: [] }, w = SIGN_W / 2, h = SIGN_H / 2;
+  for (const s of F.signs) {
+    const { x, y, z, nx, nz } = s, thick = 0.09, back = s.how === 'wall' ? 0 : thick;
+    const at = (u, v, d) => [x + nz * u + nx * d, y + v, z - nx * u + nz * d];   // u: to the reader's right
+    const block = (u0, u1, v0, v1, d0, d1) => { const p = at(u0, v0, d0), q = at(u1, v1, d1); box(A, Math.min(p[0], q[0]), p[1], Math.min(p[2], q[2]), Math.max(p[0], q[0]), q[1], Math.max(p[2], q[2]), KIND.trim); };
+    block(-w - 0.03, w + 0.03, -h - 0.03, h + 0.03, -back, thick);
+    if (s.how === 'hung') for (const u of [-w * 0.7, w * 0.7]) { const p = at(u, h, 0); tube(A, p, [p[0], s.roof, p[2]], 0.012, 5); }
+    if (s.how === 'post') { const p = at(0, -h, -0.02); tube(A, [p[0], s.foot, p[2]], p, 0.035, 10); disc(A, p[0], p[2], 0, 0.17, s.foot + 0.02, 1, KIND.trim, 20); }
+    const n = faces.pos.length / 3, v0 = 1 - (cellOf(s) + 1) / cells, v1 = 1 - cellOf(s) / cells, d = thick + 0.004;
+    faces.pos.push(...at(-w, -h, d), ...at(w, -h, d), ...at(w, h, d), ...at(-w, h, d));
+    faces.uv.push(0, v0, 1, v0, 1, v1, 0, v1);
+    faces.idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
   }
-  return [pack(A), pack(G)];
+  return [pack(A), faces];
 }
 
 // ---------- one chunk ----------

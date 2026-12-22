@@ -289,7 +289,13 @@ function checkSolid(S, solid) {
       if (!open || hole || !(w.y1 > w.y0)) { bad.window.push(`(${x},${z}) facing (${w.dx},${w.dz}) pane ${f1(w.y0)}..${f1(w.y1)}: ${!open ? 'not open in front' : hole ? `air ${f1(hole.lo)}..${f1(hole.hi)} behind` : 'no height'}`); break; }
     }
   }
+  // what hangs on a wall: air in front, solid behind. A sign on the floor or the ceiling: air about it
+  for (const l of [...F.lamps.filter((q) => q.kind === 'wall'), ...F.signs]) {
+    const air = (d) => col(Math.floor(l.x + l.nx * d), Math.floor(l.z + l.nz * d)).some((s) => s.lo < l.y && s.hi > l.y), wall = l.kind === 'wall' || l.how === 'wall';
+    if (!air(0.4) || (wall && air(-0.4))) bad.lamp.push(`${l.kind ?? `sign ${l.how}`} (${l.x},${l.z}) y ${f1(l.y)}: ${!air(0.4) ? 'no air before it' : 'no wall behind it'}`);
+  }
   for (const l of F.lamps) {
+    if (l.kind === 'wall') continue;
     const c = col(Math.floor(l.x), Math.floor(l.z));
     const under = c.some((s) => s.lo < l.y - 0.3 && s.hi >= l.y - 0.3);
     const above = c.some((s) => s.lo < l.y + 0.05 && s.hi > l.y + 0.05);
