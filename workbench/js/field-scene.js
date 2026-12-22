@@ -288,8 +288,14 @@ const waterMaterial = new THREE.ShaderMaterial({
       float alpha = mix(0.34, 0.93, smoothstep(0.1, 1.5, vDepth));
       vec3 r = reflect(-v, n);
       // the mirror takes its light from a way along the reflected look
-      // (never far below the light just over the water: a look that ends inside a wall must not turn black)
-      vec3 above = max(lightAt(vWorld + r * (1.6 / max(r.y, 0.25))), lightAt(vWorld + vec3(0.0, 1.2, 0.0)) * 0.8);
+      // (it stops where it meets a wall, or it would fetch the colour of the place behind)
+      vec3 base = lightAt(vWorld + vec3(0.0, 1.2, 0.0)) * 0.8, above = base;
+      float far = 1.6 / max(r.y, 0.25);
+      for (int i = 1; i <= 4; i++) {
+        vec3 at = vWorld + vec3(0.0, 0.3, 0.0) + r * far * float(i) * 0.25;
+        if (texture(volA, (at - atA) / volSize).a < 0.6) break;
+        above = max(lightAt(at), base);
+      }
       vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.012);
       // lamps and windows are drawn out into long bent streaks, less so far away
       float glow = glints(vWorld, reflect(-v, normalize(vec3(n.x * 0.75, n.y, n.z * 0.75))), 0.015);
@@ -660,7 +666,7 @@ function markPlace(n) {
 const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
 // ---------- interface ----------
-const MARK_NAMES = ['地標一：巨柱', '地標二：浮球', '地標三：柱環', '地標四：出口'];
+const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：柱環', '地標四：出口'];
 function fillMenu() {
   for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }

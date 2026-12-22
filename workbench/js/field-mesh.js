@@ -465,10 +465,7 @@ export function meshMarks(F) {
         disc(B, x, z, 2.6, 2.85, h, -1, KIND.round, 40);
       }
     } else if (n === 1) {
-      // a great white sphere that floats
-      const R = 3.6, c = y + 8, profile = [];
-      for (let k = 0; k <= 20; k++) { const a = -Math.PI / 2 + (Math.PI * k) / 20; profile.push([Math.max(0.001, Math.cos(a) * R), c + Math.sin(a) * R]); }
-      turned(B, x, z, profile, 1, KIND.sphere, FREE, 40);
+      // nothing: an empty shaft with daylight falling down it
     } else if (n === 2) {
       // a ring of slim columns under a ring beam
       const h = Math.min(top, y + 17);

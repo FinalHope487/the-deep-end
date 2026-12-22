@@ -11,7 +11,7 @@ import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB } from './field-size.js';
 import { layLine } from './field-line.js';
-import { layDistricts } from './field-districts.js';
+import { layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays } from './field-plates.js';
 import { raiseLands } from './field-layers.js';
 
@@ -36,12 +36,12 @@ export class Field {
     this.floors = new Map();   // tile -> [{ y, head, k, wl }] over or under its ground; k 3 a stair or gallery, 4 and up the lands
     this.air = new Map();      // tile -> [[lo, hi]] rock taken out besides
     this.by = new Map(); this.spans = null;
-    this.layMarks(); this.layGround(); this.layMass(); this.layLane(); this.settle(); this.cutChambers();
-    this.sinkPools(); this.join(); this.pourWater(); this.raiseCeiling(); this.layEdges(); this.spans = new Array(N); raiseLands(this); this.prune(); layLine(this); this.standColumns(); this.light();
+    this.layMarks(); this.layMass(); this.layLane(); this.settle(); this.cutChambers();
+    this.sinkPools(); this.join(); this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); layLine(this); this.standColumns(); this.light();
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back
-  pack() { const o = { ...this }; delete o.regions; delete o.stairMask; o.lands = this.lands.map(({ n, y, area }) => ({ n, y, area })); return o; }
+  pack() { const o = { ...this }; delete o.regions; delete o.stairMask; o.lands = this.lands.map(({ n, y, area, reaches, own }) => ({ n, y, area, reaches, own })); return o; }
   static from(data) { return Object.assign(Object.create(Field.prototype), data); }
 
   u(a, b, salt) { return hash2(this.seed, a, b, salt) / 4294967296; }
@@ -64,43 +64,57 @@ export class Field {
     this.marks = at.map(([x, z], n) => ({ n, x, z, y: level[n] }));
   }
 
-  layGround() {
-    const c = (this.cells = new Float32Array(NC * NC));
-    for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) {
-      const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4;
-      let g = (this.noise(9201, x, z, 88) * 0.78 + this.noise(9202, x, z, 40) * 0.22 - 0.5) * 24, w = 0, t = 0;
-      for (const m of [...this.marks, { x: this.start[0], z: this.start[1], y: 0 }]) { const k = Math.max(0, 1 - Math.hypot(x - m.x, z - m.z) / 46) ** 0.7; w = Math.max(w, Math.min(1, k * 1.9)); t += k * m.y; if (k) this.pull = (this.pull ?? 0) + k; }
-      if (w) g = g * (1 - w) + (t / this.pull) * w;
-      this.pull = 0;
-      c[j * NC + i] = TERRACE * Math.round(Math.max(-7.2, Math.min(7.2, g)) / TERRACE);
-    }
-    for (let z = -HALF; z < HALF; z++) for (let x = -HALF; x < HALF; x++) this.h[this.at(x, z)] = c[Math.floor((z + HALF) / CELL) * NC + Math.floor((x + HALF) / CELL)];
-  }
-
   // thick solid between the reaches of open space (js/field-districts.js); inside a reach a few of v1's smaller regions are
   // solid too, and some stop short of the ceiling
   layMass() {
     const D = layDistricts((a, b, s) => this.u(a, b, s), (s, x, z, w) => this.noise(s, x, z, w), { salt: 9310, fixed: [this.start, ...this.marks.map((m) => [m.x, m.z])] });
     this.necks = D.links.map(({ at, axis, w, narrow }) => ({ x: at[0], z: at[1], axis, w, narrow }));
-    // a neck is level, and so is what lies just before and behind it; and no plate stands more than one terrace over the next
-    const c = this.cells, cell = (x, z) => Math.floor((z + HALF) / CELL) * NC + Math.floor((x + HALF) / CELL);
-    for (let pass = 0; pass < 24; pass++) {
-      for (const n of this.necks) { const y = Math.min(...[-9, -3, 3, 9].map((k) => c[cell(n.x + (n.axis ? 0 : k), n.z + (n.axis ? k : 0))])); for (let k = -9; k <= 9; k += 3) for (const s of [-3, 3]) c[cell(n.x + (n.axis ? s : k), n.z + (n.axis ? k : s))] = y; }
-      for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) for (const [a, b] of D4) if (i + a >= 0 && j + b >= 0 && i + a < NC && j + b < NC) c[j * NC + i] = Math.min(c[j * NC + i], c[(j + b) * NC + i + a] + TERRACE);
-    }
-    for (let z = -HALF; z < HALF; z++) for (let x = -HALF; x < HALF; x++) this.h[this.at(x, z)] = c[cell(x, z)];
+    const { level, h } = levelReaches(D, ({ x, z }, k) => (k === 0 ? 0 : k < 5 ? this.marks[k - 1].y : TERRACE * Math.round((this.noise(9201, x, z, 88) - 0.5) * 22 / TERRACE)));
+    this.h = h; this.reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...this.character(k, 0) })); this.own = new Uint8Array(N);
     for (const m of this.marks) m.y = r1(this.h[this.at(m.x, m.z)]);
     for (let z = -HALF; z < HALF; z++) for (let x = -HALF; x < HALF; x++) {
       const i = this.at(x, z), rim = Math.min(x + HALF, z + HALF, HALF - 1 - x, HALF - 1 - z);
-      if (rim < 4) { this.mass[i] = 1; continue; }
-      if (D.solid[i]) { this.mass[i] = 1; continue; }
+      this.own[i] = reachOf(D, i);
+      if (rim < 4 || D.solid[i]) { this.mass[i] = 1; continue; }
       if (D.way[i]) { this.cap[i] = D.cap[i]; continue; }
       const id = this.regions.tileId(x, z);
-      if (id % 2 === 0) continue;
-      const v = hash2(this.seed, id % 65536, Math.floor(id / 65536), 9301) / 4294967296;
-      if (v < 0.17) this.mass[i] = v < 0.08 ? 2 : 1;
+      if (id % 2 && hash2(this.seed, id % 65536, Math.floor(id / 65536), 9301) / 4294967296 < 0.07) this.mass[i] = 1;
     }
-    for (const m of [...this.marks, { x: this.start[0], z: this.start[1] }]) this.clearRound(m.x, m.z, 13);
+    for (const m of this.marks) this.clearRound(m.x, m.z, 13);
+    this.layStart();
+  }
+
+  // What a reach is like: one kind of water, one thing that repeats, one height of ceiling. Nothing changes within it
+  //   water  sheet wall to wall, crossed on causeways; basin with a deck all round; wade everywhere, the way too; or none
+  //   motif  round, square or funnel columns, slots of window, one broad pane, or bare
+  character(k, land) {
+    const u = (n) => this.u(k, n, 9320 + land * 7), pick = (v, list) => { for (const [name, share] of list) if ((v -= share) < 0) return name; return list.at(-1)[0]; };
+    return {
+      water: pick(u(1), [['sheet', 0.5], ['basin', 0.22], ['wade', 0.14], ['none', 0.14]]), deep: [0.8, 1.2, 1.6, 2.8][Math.floor(u(2) * 4)],
+      motif: pick(u(3), [['round', 0.16], ['square', 0.18], ['funnel', 0.1], ['slots', 0.26], ['pane', 0.12], ['bare', 0.18]]), thick: 0.35 + 0.3 * u(4), gap: u(5) < 0.5 ? 6 : 8,
+      tall: [3.4, 3.8, 4.4, 5.2, 6.8][Math.floor(u(6) * 5)],
+    };
+  }
+
+  // where one begins there is a single picture: one way along a wall, a wide sheet of dark
+  // water beside it, one bright opening at its end
+  layStart() {
+    const [sx, sz] = this.start, m = this.marks[0], axis = Math.abs(m.x - sx) > Math.abs(m.z - sz) ? 0 : 1, dir = Math.sign(axis ? m.z - sz : m.x - sx) || 1;
+    const c = [sx + 2, sz + 2], len = 30, side = this.u(1, 2, 9331) < 0.5 ? 1 : -1, a = side > 0 ? -4 : -20, b = a + 24, H = (this.hall = { axis, dir, x: c[0], z: c[1], len, side });   // the lane runs in the middle of a 4 m block
+    const tile = (p, s) => { const q = dir > 0 ? p : -1 - p; return axis ? [c[0] + s, c[1] + q] : [c[0] + q, c[1] + s]; };
+    H.tiles = [];
+    for (let p = -8; p < len + 9; p++) for (let s = a - 4; s < b + 4; s++) {
+      const [x, z] = tile(p, s);
+      if (Math.min(x + HALF, z + HALF, HALF - 1 - x, HALF - 1 - z) < 5) continue;
+      const i = this.at(x, z), door = s >= -2 && s < 2;
+      if (p >= len + 3) { if (Math.abs(s + 0.5) < 5) { this.mass[i] = 0; this.cap[i] = NaN; } continue; }
+      this.own[i] = 0; this.h[i] = this.reaches[0].y;
+      if (p >= -6 && p < len && s >= a && s < b) { this.mass[i] = 0; this.cap[i] = NaN; H.tiles.push(i); } else if (p >= len && door) { this.mass[i] = 0; this.cap[i] = 3; } else this.mass[i] = 1;
+    }
+    [H.lx, H.lz] = tile(len + 6, 0);
+    H.path = []; for (let p = -4; p < len; p++) for (let s = -2; s < 2; s++) H.path.push(this.at(...tile(p, s)));
+    this.start = c;
+    Object.assign(this.reaches[0], { water: 'sheet', deep: 1.6, motif: 'square', thick: 0.4, gap: 6, tall: 5.2 });
   }
 
   clearRound(x, z, r) { for (let c = Math.floor(z - r); c < z + r; c++) for (let a = Math.floor(x - r); a < x + r; a++) if (this.inside(a, c) && Math.min(a + HALF, c + HALF, HALF - 1 - a, HALF - 1 - c) >= 4) this.mass[this.at(a, c)] = 0; }
@@ -186,7 +200,7 @@ export class Field {
         if (Math.abs(this.h[i] - this.h[j]) < 0.01) fit.push({ x, z, dx, dz, k, y: this.h[i] });
         break;
       }
-      if (!fit.length || this.u(a, c, 9601) > 0.6) continue;
+      if (!fit.length || this.u(a, c, 9601) > 0.2) continue;
       const D = fit[Math.floor(this.u(a, c, 9602) * fit.length)], sink = this.u(a, c, 9603) < 0.45 ? 0.8 : 0, y = D.y, tall = r1(2.8 + 2.8 * this.u(a, c, 9604));
       for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) { const i = this.at(x, z), n = Math.min(x - x0, z - z0, x1 - 1 - x, z1 - 1 - z); this.mass[i] = 0; this.h[i] = r1(y - Math.min(sink, STEP * Math.max(0, n))); this.cap[i] = tall + (y - this.h[i]); }
       for (let k = 0; k < D.k; k++) for (let s = 0; s < 2; s++) { const i = this.at(D.x + D.dx * k + (D.dz ? s : 0), D.z + D.dz * k + (D.dx ? s : 0)); this.mass[i] = 0; this.h[i] = y; this.cap[i] = 2.4; }
@@ -194,51 +208,46 @@ export class Field {
     }
   }
 
-  // v1's pools: a rectangle let into a terrace
+  // One great sheet of water to a reach instead of many small pools. Causeways lead over it from every neck to the middle, and
+  // they run together with the lane where they can
   sinkPools() {
-    this.pool = new Uint8Array(N); this.rim = new Float32Array(N);
-    const ids = new Set(), whole = [];
-    for (let z = -HALF + 6; z < HALF - 6; z += B) for (let x = -HALF + 6; x < HALF - 6; x += B) ids.add(this.regions.tileId(x, z));
-    for (const id of ids) {
-      const P = this.regions.region(id);
-      if (P.water === 'flooded' || P.water === 'ankle' || this.u(id % 65536, 5, 9702) < (P.big ? 0.92 : 0.62)) { whole.push(P); continue; }
-      if (P.water !== 'pools' || !P.pool.rects) continue;
-      for (const [x0, z0, x1, z1] of P.pool.rects) {
-        if (!this.inside(x0 - 2, z0 - 2) || !this.inside(x1 + 2, z1 + 2)) continue;
-        // the largest part of it that lies on one terrace
-        const y = this.h[this.at((x0 + x1) >> 1, (z0 + z1) >> 1)], ok = (x, z) => { const i = this.at(x, z); return !this.mass[i] && this.h[i] === y && this.near[i] > 3 && this.cap[i] !== this.cap[i]; };
-        let a = x0, b = x1, c = z0, d = z1;
-        const clean = () => { for (let x = a - 1; x <= b + 1; x++) if (!ok(x, c - 1)) return 'c'; for (let x = a - 1; x <= b + 1; x++) if (!ok(x, d + 1)) return 'd'; for (let z = c - 1; z <= d + 1; z++) if (!ok(a - 1, z)) return 'a'; for (let z = c - 1; z <= d + 1; z++) if (!ok(b + 1, z)) return 'b'; return ''; };
-        for (let s; (s = clean()) && b - a > 2 && d - c > 2;) { if (s === 'a') a++; if (s === 'b') b--; if (s === 'c') c++; if (s === 'd') d--; }
-        if (b - a < 3 || d - c < 3) continue;
-        let all = true;
-        for (let z = c; z <= d && all; z++) for (let x = a; x <= b && all; x++) all = ok(x, z);
-        if (!all) continue;
-        const v = this.u(x0, z0, 9701), deep = v < 0.3 && b - a > 5 && d - c > 5 ? 2.8 : v < 0.7 ? 1.2 : 0.4;
-        for (let z = c; z <= d; z++) for (let x = a; x <= b; x++) { const i = this.at(x, z); this.rim[i] = y; this.h[i] = r1(y - deep); this.pool[i] = 1; }
+    this.pool = new Uint8Array(N); this.rim = new Float32Array(N); this.walk = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (this.near[i] <= 1) this.walk[i] = 1;
+    for (const i of this.hall.path) this.walk[i] = 1;
+    for (const n of this.necks) {
+      const near = this.reaches.map((R, k) => [Math.hypot(R.x - n.x, R.z - n.z), k]).sort((a, b) => a[0] - b[0]).slice(0, 2);
+      for (const [, k] of near) {
+        const w = k === 0 ? [] : this.route([n.x, n.z], [this.reaches[k].x, this.reaches[k].z]);
+        for (let q = 0; q + 1 < w.length; q++) { const [ax, az] = w[q], [bx, bz] = w[q + 1]; for (let t = 0; t <= B; t++) for (let a = -2; a < 2; a++) for (let c = -2; c < 2; c++) this.walk[this.at(ax + Math.sign(bx - ax) * t + a, az + Math.sign(bz - az) * t + c)] = 1; }
       }
     }
-    for (const P of whole) this.sinkRegion(P);
-    const tiles = new Set();
-    for (let i = 0; i < N; i++) if (this.pool[i]) tiles.add(i);
+    const wall = this.fromWall(), ok = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const R = this.reaches[this.own[i]];
+      if (this.mass[i] || this.cap[i] === this.cap[i] || R.water === 'none' || (R.water !== 'wade' && this.walk[i]) || (R.water === 'basin' && wall[i] < 5)) continue;
+      let flat = true;
+      for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!this.mass[o] && (Math.abs(this.h[o] - this.h[i]) > 0.01 || this.own[o] !== this.own[i])) { flat = false; break; } }
+      if (flat) ok[i] = 1;
+    }
+    const tiles = new Set(), seen = new Uint8Array(N);
+    for (let s = 0; s < N; s++) {
+      if (!ok[s] || seen[s]) continue;
+      const list = [s]; seen[s] = 1;
+      for (const v of list) for (const [dx, dz] of D4) { const o = v + dx + dz * SIZE; if (ok[o] && !seen[o] && this.own[o] === this.own[s]) { seen[o] = 1; list.push(o); } }
+      if (list.length < 40) continue;   // no puddles
+      const R = this.reaches[this.own[s]], deep = R.water === 'wade' ? STEP : R.deep;
+      for (const i of list) { this.rim[i] = this.h[i]; this.pool[i] = 1; tiles.add(i); }
+      for (const i of list) this.h[i] = r1(this.rim[i] - deep);
+    }
     keepWays(this.h, tiles, this.rim, (i) => !this.mass[i]);
     layPoolSteps(this.h, tiles, this.rim, (i) => !this.mass[i], (k) => this.u(Math.round(k * 2), 2, 9704));
   }
 
-  // v1's flooded regions: the terrace sinks in the region's own outline, and the lane crosses it as a causeway
-  // (either to wade through or too deep to enter, nothing between)
-  sinkRegion(P) {
-    const deep = P.water === 'ankle' ? 0.4 : [0.4, 0.4, 0.4, 1.2, 1.6][Math.floor(this.u(P.id % 65536, 6, 9703) * 5)], n = new Map(), q = [];
-    for (const [bx, bz] of P.blocks) for (let z = bz * B; z < bz * B + B; z++) for (let x = bx * B; x < bx * B + B; x++) {
-      if (!this.inside(x - 2, z - 2) || !this.inside(x + 2, z + 2)) continue;
-      const i = this.at(x, z), y = this.h[i];
-      if (this.mass[i] || this.pool[i] || this.cap[i] === this.cap[i] || this.near[i] < 2 || Math.abs(y / TERRACE - Math.round(y / TERRACE)) > 0.01) continue;
-      n.set(i, 0);
-    }
-    // a tile sinks only where every neighbour is of the same height or a wall
-    const y0 = new Map([...n.keys()].map((i) => [i, this.h[i]]));
-    for (const i of n.keys()) { const rim = [-1, 0, 1].some((c) => [-1, 0, 1].some((a) => { const o = i + a + c * SIZE; return !this.mass[o] && Math.abs(this.h[o] - this.h[i]) > 0.01; })); if (rim) n.delete(i); }
-    for (const i of n.keys()) { this.rim[i] = y0.get(i); this.h[i] = r1(y0.get(i) - deep); this.pool[i] = 1; }
+  fromWall() {
+    const d = new Uint8Array(N).fill(255), q = [];
+    for (let i = 0; i < N; i++) if (this.mass[i]) { d[i] = 0; q.push(i); }
+    for (const i of q) if (d[i] < 40) for (const [dx, dz] of D4) { const x = (i % SIZE) + dx, z = Math.floor(i / SIZE) + dz, o = z * SIZE + x; if (x >= 0 && z >= 0 && x < SIZE && z < SIZE && d[o] === 255) { d[o] = d[i] + 1; q.push(o); } }
+    return d;
   }
 
   // every open piece of ground joins the rest: a passage is cut to it, or, when it is small, it is filled
@@ -317,30 +326,9 @@ export class Field {
     this.spans = new Array(N);   // from here on nothing moves
   }
 
-  // the land is filled to the brim in thought (priority flood), then each basin gets its own depth, or stays dry
+  // each body of water has one level for the whole of it
   pourWater() {
-    const F = new Float32Array(N).fill(Infinity), buckets = new Map(), key = (y) => Math.round(y * 10), put = (y, i) => { const k = key(y); (buckets.get(k) ?? buckets.set(k, []).get(k)).push(i); };
-    // the brim of the world: a point of the lane at its lowest stays the outlet, so that the line never drowns
-    const seen = new Uint8Array(N);
-    let low = -1;
-    for (let i = 0; i < N; i++) if (this.lane[i] && (low < 0 || this.h[i] < this.h[low])) low = i;
-    seen[low] = 1; F[low] = this.h[low]; put(F[low], low);
-    for (let k = key(-20); k < key(30); k++) { const list = buckets.get(k); if (!list) continue; for (const i of list) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (seen[o] || this.mass[o] === 1) continue; seen[o] = 1; F[o] = Math.max(F[i], this.mass[o] ? this.h[o] : this.h[o]); put(F[o], o); } }
-    const done = new Uint8Array(N);
-    this.basins = [];
-    for (let s = 0; s < N; s++) {
-      if (done[s] || !seen[s] || !(F[s] > this.h[s] + 0.05)) continue;
-      const list = [s]; done[s] = 1;
-      let floor = Infinity, pool = 0, lane = 0, min = Infinity;
-      for (const v of list) { if (!this.pool[v]) floor = Math.min(floor, this.h[v]); else pool++; min = Math.min(min, this.h[v]); lane += this.lane[v]; for (const [dx, dz] of D4) { const o = v + dx + dz * SIZE; if (!done[o] && seen[o] && Math.abs(F[o] - F[s]) < 0.01 && F[o] > this.h[o] + 0.05) { done[o] = 1; list.push(o); } } }
-      const only = pool === list.length, v = this.u(s % SIZE, Math.floor(s / SIZE), 9801);
-      if (!only && v < 0.2 && pool === 0) continue;
-      let y = F[s] - 0.12;
-      if (!only) y = Math.min(y, floor + (lane ? [0.28, 0.55][Math.floor(v * 2)] : [0.28, 0.68, 1.08, 1.32][Math.floor(v * 4)]));
-      for (const i of list) if (this.h[i] < y - 0.02) this.wl[i] = r1(y * 10) / 10;
-      this.basins.push({ y, tiles: list.length, only });
-    }
-    // a pool in the bed of a dry basin still holds its own water: one level for the whole of it, below its lowest rim
+    // below its lowest rim
     const seenPool = new Uint8Array(N);
     for (let s = 0; s < N; s++) {
       if (!this.pool[s] || seenPool[s]) continue;
@@ -355,76 +343,12 @@ export class Field {
 
   high(i) { const l = this.floors.get(i); return l ? Math.max(this.h[i], ...l.map((f) => f.y)) : undefined; }
 
-  // wide places are high, narrow ones low; the ceiling keeps to big planes that need not match the ground's
+  // one level ceiling to a reach, and high ones only over the landmarks
   raiseCeiling() {
-    const c = new Float32Array(NC * NC);
-    for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) {
-      const x = i * CELL - HALF, z = j * CELL - HALF;
-      let ground = -Infinity, open = 0, near = 255;
-      for (let q = -8; q < 16; q += 2) for (let p = -8; p < 16; p += 2) if (this.inside(x + p, z + q) && !this.mass[this.at(x + p, z + q)]) open++;
-      for (let q = 0; q < CELL; q++) for (let p = 0; p < CELL; p++) { const k = this.at(x + p, z + q); if (this.mass[k] === 1 || this.cap[k] === this.cap[k]) continue; ground = Math.max(ground, this.high(k) ?? (this.pool[k] ? -99 : this.h[k])); near = Math.min(near, this.near[k]); }
-      if (ground < -90) ground = this.cells[j * NC + i];
-      const wide = open / 144, n = this.noise(9901, x, z, 52);
-      let up = 2.9 + 3.6 * Math.max(0, wide - 0.45) * Math.max(0, n * 1.8 - 0.4) + (n > 0.78 ? 4 : 0);
-      if (near < 6) up = Math.max(up, 3.6);
-      c[j * NC + i] = ground + up;
+    for (let i = 0; i < N; i++) {
+      const R = this.reaches[this.own[i]], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, m = this.marks.find((q) => Math.abs(x - q.x) < 13 && Math.abs(z - q.z) < 13);
+      this.top[i] = Math.max(m ? m.y + 19 : r1(R.y + R.tall), (this.pool[i] ? this.rim[i] : this.high(i) ?? this.h[i]) + 2.8);
     }
-    const lift = (i, j) => { for (const m of this.marks) if (Math.hypot(i * CELL - HALF + 4 - m.x, j * CELL - HALF + 4 - m.z) < 13) return m.y + 19; return 0; };
-    for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) {
-      const y = lift(i, j) || 1.2 * Math.round(c[j * NC + i] / 1.2) + 0.2;
-      for (let q = 0; q < CELL; q++) for (let p = 0; p < CELL; p++) {
-        const k = this.at(i * CELL - HALF + p, j * CELL - HALF + q), base = this.high(k) ?? this.h[k];
-        this.top[k] = Math.max(y, base + 2.8);
-        if (this.mass[k] === 2) { const t = this.h[k] + 2.4 + 2.4 * this.u(this.regions.tileId((k % SIZE) - HALF, Math.floor(k / SIZE) - HALF) % 65536, 7, 9302); this.massTop[k] = TERRACE * Math.round(t / TERRACE) + 0.2; if (this.massTop[k] > this.top[k] - 1) { this.mass[k] = 1; this.massTop[k] = NaN; } }
-      }
-    }
-  }
-
-  // Where two regions meet there is mostly nothing, now and then a row of piers under a beam, and elsewhere a wall one metre
-  // thick with broad arched openings: a place ends there, and one looks through into the next. Never a closed room
-  layEdges() {
-    this.edge = new Uint8Array(N);   // 1 pier, 2 under the beam, 3 wall, 4 under a lintel
-    this.arches = [];
-    const at = (x, z, dx, dz) => {
-      const i = this.at(x, z);
-      if (this.mass[i] || this.cap[i] === this.cap[i] || this.floors.has(i) || this.stairMask[i]) return null;
-      const id = this.regions.tileId(x, z), o = this.regions.tileId(x + dx, z + dz);
-      if (o === id || this.mass[this.at(x + dx, z + dz)]) return null;
-      return hash2(this.seed, Math.min(id, o) % 65536, Math.max(id, o) % 65521, 9951) / 4294967296;
-    };
-    const before = this.flood(), walls = [];
-    for (const [dx, dz] of [[1, 0], [0, 1]]) for (let c = -HALF + 6; c < HALF - 6; c++) {
-      let run = [];
-      const close = () => {
-        const v = run.length ? run[0].v : 1;
-        if (v < 0.13) for (const { x, z, i } of run) { const along = dx ? z : x; if (this.pool[i]) continue; this.edge[i] = ((along % 6) + 6) % 6 === 0 && this.near[i] > 2 ? 1 : 2; if (this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 15)) this.edge[i] = 0; } else if (v < 0.36 && run.length >= 8) {
-          // piers of wall two metres long at the least, openings of three to six between them
-          const w = [3, 4, 4, 5, 6][Math.floor(this.u(run[0].x, run[0].z, 9953) * 5)], bay = w + 2, count = Math.max(1, Math.floor((run.length - 2) / bay)), pad = Math.floor((run.length - count * bay - 2) / 2);
-          const y = Math.max(...run.map((r) => this.pool[r.i] ? r.rim : this.h[r.i])), high = Math.min(3.2, 2.2 + w * 0.25), blind = this.u(run[0].x, run[0].z, 9954);
-          if (run.some((r) => this.marks.some((m) => Math.hypot(r.x - m.x, r.z - m.z) < 16) || Math.hypot(r.x - this.start[0], r.z - this.start[1]) < 9)) { run = []; return; }
-          run.forEach((r, k) => {
-            const q = k - pad - 2, open = q >= 0 && q < count * bay && q % bay < w && (count < 3 || Math.floor(q / bay) !== Math.floor(blind * count * 2));
-            if (open || this.near[r.i] < 2) { this.edge[r.i] = 4; this.cap[r.i] = r1(y + high - this.h[r.i]); r.open = Math.floor(q / bay); } else { this.edge[r.i] = 3; this.mass[r.i] = 1; walls.push(r.i); }
-          });
-          for (let k = 0, a = 0; k <= run.length; k++) if (k === run.length || this.edge[run[k].i] !== 4) { if (k - a >= 3 && k - a <= 7) this.arches.push({ x: run[a].x, z: run[a].z, axis: dx ? 0 : 1, w: k - a, y0: y, y1: r1(y + high), rise: Math.min(1.1, (k - a) * 0.22) }); a = k + 1; }
-        }
-        run = [];
-      };
-      for (let s = -HALF + 6; s < HALF - 6; s++) {
-        const x = dx ? c : s, z = dx ? s : c, v = at(x, z, dx, dz), i = this.at(x, z), rim = v !== null && this.pool[i] ? TERRACE * Math.ceil((this.h[i] - 0.01) / TERRACE) : this.h[i];
-        if (v === null || (run.length && (Math.abs(run[0].v - v) > 1e-9 || Math.abs(run[0].rim - rim) > 0.01))) close();
-        if (v !== null) run.push({ x, z, i, v, rim });
-      }
-      close();
-    }
-    // no wall may cut ground off
-    for (let pass = 0; pass < 8; pass++) {
-      const now = this.flood(), bad = walls.filter((i) => this.mass[i] && D4.some(([a, b]) => before[i + a + b * SIZE] && !now[i + a + b * SIZE] && !this.mass[i + a + b * SIZE]));
-      if (!bad.length) break;
-      for (const i of bad) { this.mass[i] = 0; this.edge[i] = 0; }
-    }
-    this.arches = this.arches.filter((A) => [-1, A.w].every((k) => this.mass[this.at(A.x + (A.axis ? k : 0), A.z + (A.axis ? 0 : k))] === 1));
-    for (let i = 0; i < N; i++) if (this.edge[i] === 2) { const beam = TERRACE * Math.ceil((this.h[i] + 3) / TERRACE) + 0.6; if (beam < this.top[i] - 1) this.cap[i] = beam - this.h[i]; else this.edge[i] = 0; }
   }
 
   // columns keep to one lattice across the whole world, so a grid begun in one region runs on into the next
@@ -435,14 +359,15 @@ export class Field {
     for (let z = -HALF + 5; z < HALF - 5; z++) for (let x = -HALF + 5; x < HALF - 5; x++) {
       const i = this.at(x, z);
       if (this.mass[i]) continue;
-      if (this.edge[i] === 1) { const s = this.column(x, z)[0]; if (s && s.k === 0 && s.far > 2) this.add({ x: x + 0.5, z: z + 0.5, hx: 0.5, hz: 0.5, y0: s.lo, y1: s.hi, kind: 'pier' }); continue; }
-      const P = this.regions.region(this.regions.tileId(x, z));
-      if (!P.pillars || this.cap[i] === this.cap[i]) continue;
-      const g = P.big ? 8 : 6, C = P.pillars, on = (v, s) => ((v % s) + s) % s === 2;
-      if (!on(x, g) || !(C.algo === 'rows' ? on(C.alongX ? z : x, g * (C.alongX ? 2 : 1)) && on(z, g) : on(z, g)) || this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 12)) continue;
-      if (!D4.every(([p, q]) => Math.abs(this.h[this.at(x + p, z + q)] - this.h[i]) < STEP + 0.01 && !this.mass[this.at(x + p, z + q)])) continue;
-      const w = this.u(P.id % 65536, 3, 9961), kind = w < 0.4 ? 'round' : w < 0.7 ? 'square' : 'funnel', r = (kind === 'square' ? 0.35 : 0.4) + 0.35 * this.u(P.id % 65536, 4, 9962);
-      for (const s of this.column(x, z)) if (s.hi - s.lo > 2.2 && s.k !== 3 && s.far > 2) this.add({ x: x + 0.5, z: z + 0.5, ...(kind === 'square' ? { hx: r, hz: r } : { r }), y0: s.lo, y1: s.hi, kind });
+      if (this.cap[i] === this.cap[i] || this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 12)) continue;
+      for (const s of this.column(x, z)) {
+        const R = s.k === 0 ? this.reaches[this.own[i]] : s.k >= 4 ? this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[i]] : null;
+        if (!R || !['round', 'square', 'funnel'].includes(R.motif) || s.hi - s.lo < 2.2 || s.far <= 2) continue;
+        if (s.k === 0 && this.walk[i] && this.pool[i] === 0 && R.water !== 'none') continue;   // a causeway stays clear
+        if (((x % R.gap) + R.gap) % R.gap !== 2 || ((z % R.gap) + R.gap) % R.gap !== 2) continue;
+        if (!D4.every(([p, q]) => this.column(x + p, z + q).some((t) => Math.abs(t.lo - s.lo) < 0.01))) continue;
+        this.add({ x: x + 0.5, z: z + 0.5, ...(R.motif === 'square' ? { hx: R.thick, hz: R.thick } : { r: R.thick + 0.05 }), y0: s.lo, y1: s.hi, kind: R.motif });
+      }
     }
     // one that stands in the only way through goes again
     const free = this.reach(false);
@@ -470,14 +395,14 @@ export class Field {
   // windows in the faces of masses, lamps in ceilings, and the shafts of the landmarks
   light() {
     for (const m of this.marks) this.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: m.y + 19, power: 1 });
-    this.lamps.push({ kind: 'sky', x: this.start[0], z: this.start[1], r: 3, y: this.top[this.at(...this.start)], power: 0.9 });
+    { const { lx, lz } = this.hall, c = this.column(lx, lz)[0]; if (c) this.lamps.push({ kind: 'sky', x: lx, z: lz, r: 2.5, y: c.hi, power: 1 }); }   // what shines in the opening one sees first
     for (const [dx, dz] of D4) for (let c = -HALF + 4; c < HALF - 4; c++) {
       let run = [];
       const close = () => {
         if (run.length >= 5) {
-          const [x, z, y, t] = run[0], v = this.u(x * 2 + dx, z * 2 + dz, 9971), n = run.length;
-          if (v < 0.42) {
-            const tall = Math.min(t - y, 7), slots = v < 0.24;   // a row of tall slots, or one broad pane high up
+          const [x, z, y, t] = run[0], v = this.u(x * 2 + dx, z * 2 + dz, 9971), n = run.length, motif = this.reaches[this.own[this.at(x, z)]].motif;
+          if ((motif === 'slots' && v < 0.7) || (motif === 'pane' && v < 0.5)) {
+            const tall = Math.min(t - y, 7), slots = motif === 'slots';   // a row of tall slots, or one broad pane high up
             if (slots) for (let k = 1; k + 1 < n; k += 2) this.windows.push({ x: run[k][0], z: run[k][1], dx, dz, w: 1, y0: y + 0.8, y1: y + tall - 0.5 });
             else this.windows.push({ x: run[1][0], z: run[1][1], dx, dz, w: Math.min(n - 2, 8), y0: y + Math.max(1.6, tall * 0.45), y1: y + tall - 0.6 });
           }
@@ -497,8 +422,11 @@ export class Field {
       const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4, k = this.at(x, z), v = this.u(i, j, 9981), mood = this.mood(x, z);
       if (this.mass[k] || this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 16)) continue;
       const s = this.column(x, z).at(-1);
-      if (s && v < mood.level * 0.9) this.lamps.push({ kind: v < 0.1 ? 'sky' : 'panel', x, z, r: v < 0.1 ? 1.8 : 0.9, y: s.hi, power: 0.5 + 0.5 * mood.level });
-      for (const q of this.column(x, z).slice(0, -1)) if (v > 0.45) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: q.hi, power: 0.4 });
+      // the lamps of a reach hang in one even grid, or there are none
+      const lit = (k) => ((i + j) % 2 === 0) && this.u(k, 8, 9983) < 0.35 + 0.6 * mood.level, own = this.own[k];
+      if (s && own && s.k < 3 && lit(own)) this.lamps.push({ kind: this.reaches[own].motif === 'bare' ? 'sky' : 'panel', x, z, r: this.reaches[own].motif === 'bare' ? 1.8 : 0.9, y: s.hi, power: 0.5 + 0.5 * mood.level });
+      if (s && s.k >= 4 && lit(200 + s.k)) this.lamps.push({ kind: 'panel', x, z, r: 0.9, y: s.hi, power: 0.5 + 0.5 * mood.level });
+      for (const q of this.column(x, z).slice(0, -1)) if (own && lit(300 + own)) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: q.hi, power: 0.4 });
     }
     for (const c of this.chambers) if (this.u(c.x0, c.z0, 9982) < 0.6 && this.column((c.x0 + c.x1) >> 1, (c.z0 + c.z1) >> 1).length) this.lamps.push({ kind: 'panel', x: (c.x0 + c.x1) >> 1, z: (c.z0 + c.z1) >> 1, r: 0.7, y: this.column((c.x0 + c.x1) >> 1, (c.z0 + c.z1) >> 1)[0].hi, power: 0.45 });
   }

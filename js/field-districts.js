@@ -1,7 +1,7 @@
 // Wide and narrow. There is one open space, and masses press into it from the sides. Where two of them come nearest there is
 // a neck: a few metres wide and only a few metres long, opening out at once on both sides like the waist of an hourglass, so
 // that one sees through it into the next wide part. There are no passages. From any wide part two or three necks lead on.
-import { SIZE, HALF } from './field-size.js';
+import { SIZE, HALF, STEP, TERRACE } from './field-size.js';
 
 const B = 4, NB = SIZE / B, N = SIZE * SIZE;
 
@@ -58,6 +58,38 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
       }
     }
     L.at = L.axis ? [L.l * B + 2 - HALF, waist - HALF] : [waist - HALF, L.l * B + 2 - HALF]; L.w = w;
+    L.from = own[L.axis ? (L.p0 - 1) * NB + L.l : L.l * NB + L.p0 - 1]; L.waist = waist; L.s0 = s0; L.ends = [from, to];
   }
-  return { solid, cap, way, links, sites };
+  return { solid, cap, way, links, sites, own };
+}
+
+export const reachOf = (D, i) => D.own[Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B)];
+
+// One height for the whole of a reach. Where two joined reaches differ, by one terrace at most, the flight of steps lies in the
+// neck between them: one goes through the narrow place and comes out on another level. want(site, k): the height wished for
+export function levelReaches(D, want) {
+  // from the first site outwards each keeps within a terrace of the one it is reached from
+  const wish = D.sites.map(want), level = wish.slice(), q = [], got = new Map(), h = new Float32Array(N);
+  for (let s = 0; s < level.length; s++) {
+    if (got.has(s)) continue;
+    got.set(s, 0); q.push(s);
+    for (let k = q.length - 1; k < q.length; k++) for (const { a, b } of D.links) { const o = a === q[k] ? b : b === q[k] ? a : -1; if (o < 0 || got.has(o)) continue; got.set(o, got.get(q[k]) + 1); level[o] = Math.max(level[q[k]] - TERRACE, Math.min(level[q[k]] + TERRACE, wish[o])); q.push(o); }
+  }
+  for (let pass = 0, bad = true; pass < 60 && bad; pass++) { bad = false; for (const { a, b } of D.links) if (Math.abs(level[a] - level[b]) > TERRACE + 0.01) { const [near, far] = got.get(a) < got.get(b) ? [a, b] : [b, a]; level[far] += Math.sign(level[near] - level[far]) * TERRACE; bad = true; } }
+  for (let pass = 0; pass < D.sites.length; pass++) for (const { a, b } of D.links) { level[a] = Math.min(level[a], level[b] + TERRACE); level[b] = Math.min(level[b], level[a] + TERRACE); }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  for (let i = 0; i < N; i++) h[i] = r1(level[reachOf(D, i)]);
+  for (const L of D.links) {
+    const y0 = level[L.from], y1 = level[L.from === L.a ? L.b : L.a], dir = Math.sign(Math.round((y1 - y0) / STEP));
+    for (let p = L.ends[0]; p < L.ends[1]; p++) {
+      const off = Math.max(0, Math.ceil((Math.abs(p + 0.5 - L.waist) - 2) / 3)) * 3, y = r1(y0 + dir * STEP * Math.max(0, Math.min(Math.round(TERRACE / STEP), p - L.waist + 4)));
+      for (let s = L.s0 - off - 3; s < L.s0 + L.w + off + 3; s++) {
+        const i = L.axis ? p * SIZE + s : s * SIZE + p;
+        if (s < 4 || s >= SIZE - 4 || (!D.way[i] && !D.solid[i])) continue;
+        h[i] = y;
+        if (D.cap[i] === D.cap[i]) D.cap[i] = r1(Math.max(y0, y1) + L.low - y);
+      }
+    }
+  }
+  return { level, h };
 }

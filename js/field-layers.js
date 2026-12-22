@@ -1,18 +1,17 @@
 // The upper lands of js/field.js. Each is the same kind of thing as the ground: one broad continuous floor in the outline of
-// v1's regions, with terraces, water and solid parts of its own, never a set of rooms. Where a land is missing the air of
+// reaches, with water and solid parts of its own, never a set of rooms. Where a land is missing the air of
 // the one below runs on up to its ceiling, and its edge is a balcony: that is how an atrium comes about, not by placing one.
 // Lands are joined by broad stairs through that air, found by searching ways from the lower floor to the upper.
 import { hash2, mulberry32 } from './rng.js';
-import { Regions } from './regions.js';
-import { layDistricts } from './field-districts.js';
-import { layStairs, layPoolSteps, keepWays } from './field-plates.js';
+import { layDistricts, levelReaches, reachOf } from './field-districts.js';
+import { layPoolSteps, keepWays } from './field-plates.js';
 import { SIZE, HALF, STEP, SLAB, TERRACE } from './field-size.js';
 
-const N = SIZE * SIZE, B = 4, CELL = 8, NC = SIZE / CELL;
+const N = SIZE * SIZE, B = 4;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const LEAST = 2.3, VOID = 12;   // headroom kept (m); how far a land's edge looks out into open air (m)
+const LEAST = 2.3, VOID = 10;   // headroom kept (m); how far a land's edge looks out into open air (m)
 // height of each land and how much of it is there
-const LANDS = [{ y: 9.6, share: 0.6 }, { y: 19.2, share: 0.5 }, { y: 28.8, share: 0.32 }];
+const LANDS = [{ y: 9.6, share: 0.62 }, { y: 19.2, share: 0.52 }, { y: 28.8, share: 0.4 }];
 const r1 = (v) => Math.round(v * 10) / 10;
 
 export function raiseLands(F) {
@@ -40,18 +39,22 @@ const surface = (F, i) => { let y = F.mass[i] === 1 ? null : F.mass[i] === 2 ? F
 const openUp = (F, i, a, b) => { (F.air.get(i) ?? F.air.set(i, []).get(i)).push([a, b]); F.spans[i] = undefined; };
 
 function land(F, { y: base, share }, n, shaft) {
-  const regs = new Regions(hash2(F.seed, n, 7, 9210), () => 0, () => false, '', { cleanTerrain: true, noScatterPillars: true }), salt = 9220 + n * 10;
-  const state = new Uint8Array(N), h = new Float32Array(N).fill(NaN), wl = new Float32Array(N).fill(NaN), of = new Map();   // state: 0 missing, 1 floor, 2 solid
-  const kind = (id, x, z) => { let k = of.get(id); if (k === undefined) { const P = regs.region(id), there = F.noise(salt, P.cx, P.cz, 62) * 0.75 + 0.25 * F.u(P.a, P.b, salt + 1), rim = Math.max(Math.abs(x), Math.abs(z)) > HALF - 8; k = rim ? 2 : there < 0.5 + (share - 0.5) * 0.5 ? (id % 2 && F.u(P.a, P.b, salt + 2) < 0.16 ? 2 : 1) : 0; of.set(id, k); } return k; };
+  const salt = 9220 + n * 10;
+  const state = new Uint8Array(N), h = new Float32Array(N).fill(NaN), wl = new Float32Array(N).fill(NaN);   // state: 0 missing, 1 floor, 2 solid
   const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.noise(s, x, z, w), { salt: salt + 400, spacing: 54, extra: 0.15 });
-  const step = (x, z) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 3.6)));
+  const { level, h: flat } = levelReaches(D, ({ x, z }) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 3.6))));
+  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...F.character(k, n + 1) }));
+  // whole reaches are there or missing, the ones nearest the shafts first, so that a land hangs together through its own necks
+  const near = (s) => Math.min(...F.shafts.map((q) => Math.hypot(q.x + q.w / 2 - s.x, q.z + q.w / 2 - s.z)));
+  const order = reaches.map((s, k) => [near(s) / 60 + 1.1 * F.noise(salt, s.x, s.z, 70), k]).sort((a, b) => a[0] - b[0]), there = new Set(order.slice(0, Math.round(order.length * share)).map((e) => e[1]));
+  const stub = new Uint8Array(N);
+  for (const L of D.links) if (there.has(L.a) !== there.has(L.b)) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) if (s >= 0 && s < SIZE && D.way[L.axis ? p * SIZE + s : s * SIZE + p]) stub[L.axis ? p * SIZE + s : s * SIZE + p] = 1;
   for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) {
     const i = F.at(x, z);
     if (shaft[i]) continue;
-    state[i] = D.solid[i] ? 2 : D.way[i] ? 1 : kind(regs.tileId(x, z), x, z);
-    if (state[i] === 1) h[i] = step(Math.floor(x / CELL) * CELL + 4, Math.floor(z / CELL) * CELL + 4);
+    state[i] = D.solid[i] ? 2 : there.has(own[i]) && !stub[i] ? 1 : 0;
+    if (state[i] === 1) h[i] = flat[i];
   }
-  layStairs(h, (i) => state[i] === 1, (k) => F.u(k, n, salt + 9), 0.1);
   // what is under it: where the land below comes close, it comes up to meet this one; where it stands higher, it wins
   const before = F.flood(), was = new Map();
   for (let i = 0; i < N; i++) {
@@ -74,11 +77,11 @@ function land(F, { y: base, share }, n, shaft) {
   const sunk = new Map();
   for (let i = 0; i < N; i++) {
     if (state[i] !== 1) continue;
-    const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, P = regs.region(regs.tileId(x, z)), wet = P.water === 'flooded' || P.water === 'ankle' || (P.big && F.u(P.a, P.b, salt + 4) < 0.85);
-    if (!wet && !(P.water === 'pools' && P.pool.rects?.some(([a, b, c, d]) => x >= a && x <= c && z >= b && z <= d))) continue;
-    let flat = true;
-    for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!((state[o] === 1 || state[o] === 3) && Math.abs(h[o] - h[i]) < 0.01)) { flat = false; break; } }
-    if (flat) sunk.set(i, P.water === 'ankle' ? 0.4 : [0.4, 0.4, 0.4, 1.2, 1.2][Math.floor(F.u(P.a, P.b, salt + 5) * 5)]);
+    const R = reaches[own[i]];
+    if (R.water === 'none' || D.cap[i] === D.cap[i]) continue;
+    let level = true;
+    for (let c = -1; c <= 1 && level; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!((state[o] === 1 || state[o] === 3) && Math.abs(h[o] - h[i]) < 0.01)) { level = false; break; } }
+    if (level) sunk.set(i, R.water === 'basin' ? 1.2 : 0.4);
   }
   // one depth to a basin, no deeper than the air below leaves room for
   const rim = new Float32Array(N), basin = new Set(), done = new Set();
@@ -86,7 +89,7 @@ function land(F, { y: base, share }, n, shaft) {
     if (done.has(first)) continue;
     const list = [first], y = h[first]; done.add(first);
     for (const i of list) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (sunk.has(o) && !done.has(o) && Math.abs(h[o] - y) < 0.01) { done.add(o); list.push(o); } }
-    const deep = list.map((i) => { const s = surface(F, i); return s === null ? sunk.get(i) : Math.min(sunk.get(i), STEP * Math.max(0, Math.floor((y - SLAB - LEAST - s) / STEP + 0.01))); });
+    const deep = list.map((i) => { const s = [0, 1, -1, SIZE, -SIZE].reduce((m, d) => { const v = surface(F, i + d); return v === null ? m : m === null ? v : Math.max(m, v); }, null); return s === null ? sunk.get(i) : Math.min(sunk.get(i), STEP * Math.max(0, Math.floor((y - SLAB - LEAST - s) / STEP + 0.01))); });
     // where only a little of it has no room, that part stays deck
     const sorted = deep.slice().sort((a, b) => a - b), d = sorted[Math.floor(sorted.length * 0.15)];
     if (d > 0.1) list.forEach((i, k) => { if (deep[k] < d - 0.01) return; basin.add(i); rim[i] = y; });
@@ -95,22 +98,22 @@ function land(F, { y: base, share }, n, shaft) {
   keepWays(h, basin, rim, (i) => state[i] === 1 || state[i] === 3);
   layPoolSteps(h, basin, rim, (i) => state[i] === 1 || state[i] === 3, (k) => F.u(Math.round(k * 2), n, salt + 8));
 
-  // its ceiling: planes of 8 m, low here and high there
-  const top = new Float32Array(NC * NC);
-  for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) { const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4, v = F.noise(salt + 6, x, z, 48); top[j * NC + i] = step(x, z) + 1.2 * Math.round((2.9 + 3 * Math.max(0, v * 1.7 - 0.6)) / 1.2) + 0.2; }
-  const topAt = (i) => top[Math.floor(Math.floor(i / SIZE) / CELL) * NC + Math.floor((i % SIZE) / CELL)];
+  // its ceiling: one level to a reach
+  const topAt = (i) => r1(reaches[own[i]].y + Math.min(5.2, reaches[own[i]].tall));
   // how far each missing tile is from the land's edge
   const far = new Uint8Array(N).fill(255), ring = [];
   for (let i = 0; i < N; i++) if (state[i] === 1 || state[i] === 3) { far[i] = 0; ring.push(i); }
   for (const i of ring) if (far[i] < VOID) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (far[o] === 255 && state[o] === 0) { far[o] = far[i] + 1; ring.push(o); } }
+  // only round the shafts does a land look out over open air; elsewhere it ends at a wall
+  const about = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.shafts.some((s) => x >= s.x - VOID && z >= s.z - VOID && x < s.x + s.w + VOID && z < s.z + s.w + VOID); };
   let area = 0;
   for (let i = 0; i < N; i++) {
-    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
+    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && about(i) && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
       const s = surface(F, i);
       if (s !== null && s < base && F.cap[i] !== F.cap[i]) openUp(F, i, s, topAt(i));
     }
   }
-  F.lands.push({ n, y: base, area, regs });
+  F.lands.push({ n, y: base, area, reaches, own });
   F.spans = new Array(N);
 }
 
@@ -135,6 +138,19 @@ function put(F, t, k) {
   if (t.raise) { F.h[t.i] = t.y; F.wl[t.i] = NaN; F.pool[t.i] = 0; openUp(F, t.i, t.y, t.hi); } else F.floor(t.i, { y: t.y, head: r1(t.hi - t.y), k, wl: NaN });
 }
 
+// would the ground, raised to carry these tiles, shut a way?
+function shuts(F, tiles) {
+  const up = tiles.filter((t) => t.raise).map((t) => [t.i, F.h[t.i], t.y]);
+  if (!up.length) return false;
+  const own = new Set(up.map((u) => u[0])), before = F.flood();
+  for (const [i, , b] of up) F.h[i] = b;
+  const now = F.flood();
+  let lost = 0;
+  for (let i = 0; i < N; i++) if (before[i] && !now[i] && !own.has(i)) lost++;
+  for (const [i, a] of up) F.h[i] = a;
+  return lost > 8;
+}
+
 // a gallery winding up inside a shaft; it stops at the shaft's own top
 function wind(F, s) {
   for (let z = s.z; z < s.z + s.w; z++) for (let x = s.x; x < s.x + s.w; x++) { const i = F.at(x, z), y = surface(F, i); if (y !== null) openUp(F, i, y, s.top); }
@@ -150,7 +166,7 @@ function wind(F, s) {
         tiles.push(t);
       }
       const gain = STEP * Math.min(12, side - 2 * w) * rise;
-      if (!ok) break;
+      if (!ok || shuts(F, tiles)) break;
       for (const t of tiles) put(F, t, 3);
       y = r1(y + gain); d = (d + 1) % 4;
     }
@@ -161,7 +177,7 @@ function wind(F, s) {
 // ways up: breadth first from the edge of every piece of floor not yet reached, out through open air and down, a landing
 // every so often, till they stand on something that is reached. Straight ones win; some pieces get several
 function link(F, r) {
-  for (let round = 0; round < 7; round++) {
+  for (let round = 0; round < 6; round++) {
     const got = F.reach(false), seen = new Set(), pieces = [];
     const spanAt = (i, y) => { const c = F.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF), n = c.findIndex((s) => Math.abs(s.lo - y) < 0.05); return n < 0 ? null : { n, s: c[n] }; };
     for (const [i, list] of F.floors) for (const f of list) {
@@ -175,7 +191,7 @@ function link(F, r) {
         if (got[a] >>> me.n & 1) done = true;
         for (const [dx, dz] of D4) for (const o of F.floors.get(a + dx + dz * SIZE) ?? []) if (Math.abs(o.y - y) <= STEP + 0.01) { const k = (a + dx + dz * SIZE) * 64 + Math.round((o.y + 24) * 10) * N * 64; if (!seen.has(k)) { seen.add(k); mine.push([a + dx + dz * SIZE, o.y]); } }
       }
-      if (mine.length > 40) pieces.push({ mine, done });
+      if (mine.length > 250) pieces.push({ mine, done });
     }
     // every land gets more than one way down: the first round for all, later ones for those still cut off
     const todo = pieces.filter((p) => (round === 0 ? true : !p.done));
@@ -183,8 +199,8 @@ function link(F, r) {
     for (const p of todo) {
       const want = round === 0 ? 1 + Math.round(p.mine.length / 2600) : 1;
       let made = 0;
-      for (let t = 0; t < 260 * want && made < want; t++) {
-        const [i, y] = p.mine[Math.floor(r() * p.mine.length)], d = Math.floor(r() * 4), w = 2 + Math.floor(r() * (round ? 2 : 5));
+      for (let t = 0; t < (round ? 700 : 260) * want && made < want; t++) {
+        const [i, y] = p.mine[Math.floor(r() * p.mine.length)], d = Math.floor(r() * 4), w = 3 + Math.floor(r() * (round ? 2 : 4));
         if (stair(F, r, i, y, d, w, round, got)) made++;
       }
     }
@@ -199,8 +215,8 @@ function stair(F, r, i, y, d, w, round, got) {
   while (has(x + dx, z + dz) && k++ < 40) { x += dx; z += dz; }
   if (k >= 40) return false;
   for (let s = 0; s < w; s++) if (!has(x + (dz ? s : 0), z + (dx ? s : 0)) || has(x + dx + (dz ? s : 0), z + dz + (dx ? s : 0))) return false;
-  const tiles = [], used = new Map(), rock = round > 2 ? 60 : round > 0 ? 12 : 3, y0 = y;
-  let blind = 0, flight = 0, land = 0, arrived = 0, most = 9 + Math.floor(r() * 9), turns = round ? 5 : r() < 0.35 ? 2 : 0;
+  const tiles = [], used = new Map(), rock = round > 1 ? 26 : round > 0 ? 12 : 3, y0 = y;
+  let blind = 0, flight = 0, land = 0, arrived = 0, most = 9 + Math.floor(r() * 9), turns = round ? 2 : r() < 0.35 ? 2 : 0;
   const goal = r() < 0.35 && !round ? 14 : 0;   // some go on past the first floor they could reach, two lands down
   for (let n = 0; n < 150; n++) {
     x += dx; z += dz;
@@ -219,16 +235,7 @@ function stair(F, r, i, y, d, w, round, got) {
     if (meet === w) {
       if (arrived < w || y0 - y < goal) { if (y0 - y < 2 || arrived < w) return false; }
       // where it lands the ground comes up to it: not if that shuts a way
-      const up = tiles.filter((t) => t.raise).map((t) => [t.i, F.h[t.i], t.y]);
-      if (up.length) {
-        const own = new Set(up.map((u) => u[0])), before = F.flood();
-        for (const [i, , b] of up) F.h[i] = b;
-        const now = F.flood();
-        let lost = 0;
-        for (let i = 0; i < N; i++) if (before[i] && !now[i] && !own.has(i)) lost++;
-        for (const [i, a] of up) F.h[i] = a;
-        if (lost > 8) return false;
-      }
+      if (shuts(F, tiles)) return false;
       for (const t of tiles) put(F, t, 3);
       F.stairs.push({ rise: r1(y0 - y), w, turns: 0, n: n + 1 });
       return true;
