@@ -11,6 +11,9 @@ import { Input } from '/v1js/input.js';
 import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
+import { Dread } from '/v1js/field-dread.js';
+import { Anomalies } from './field-anomaly.js';
+import { Post } from './field-post.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings } from './field-settings.js';
 import { openGame } from './field-game.js';
@@ -38,6 +41,8 @@ const uniforms = {
   time: { value: 0 }, fogFar: { value: RADIUS * 1.02 }, expo: { value: 1.6 },
   volA: { value: null }, volB: { value: null }, atA: { value: new THREE.Vector3() }, atB: { value: new THREE.Vector3() }, volSize: { value: new THREE.Vector3(1, 1, 1) },
   volMix: { value: 0 }, volHave: { value: 0 },
+  // how badly one sees by now (js/field-dread.js)
+  farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
   paneAt: { value: Array.from({ length: PANES }, () => new THREE.Vector4()) }, paneSize: { value: Array.from({ length: PANES }, () => new THREE.Vector2()) }, paneCount: { value: 0 },
@@ -48,7 +53,9 @@ const LIGHT = `
   precision highp sampler3D;
   uniform sampler3D volA, volB;
   uniform vec3 atA, atB, volSize, camLight;
-  uniform float volMix, volHave, camHaze, expo, fogFar, time;
+  uniform float volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
+  uniform vec4 dead[4];
+  uniform float deadK[4];
   // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
   vec4 box(sampler3D vol, vec3 at, vec3 p) {
     vec3 u = (p - at) / volSize;
@@ -62,10 +69,16 @@ const LIGHT = `
     float l = dot(c, vec3(0.3, 0.55, 0.15));
     return mix(vec3(l), c, 0.72) * pow(clamp(l * 5.0, 0.004, 3.0), 0.38);
   }
+  // the share of the light that is left at p: all of it falls off with the eyes, and round a dead spot it is gone
+  float left(vec3 p) {
+    float k = flicker * (1.0 - 0.92 * dim);
+    for (int i = 0; i < 4; i++) if (deadK[i] > 0.0) k *= 1.0 - deadK[i] * (1.0 - smoothstep(dead[i].w * 0.3, dead[i].w, distance(p, dead[i].xyz)));
+    return k;
+  }
   vec3 lightAt(vec3 p) {
     vec4 s = box(volA, atA, p);
     if (volMix > 0.0) s = mix(s, box(volB, atB, p), volMix);
-    return grade(mix(camLight, s.rgb, s.a * volHave));
+    return grade(mix(camLight, s.rgb, s.a * volHave)) * left(p);
   }
   // exposed, and rolled off softly well below white: that is left to lamps, windows and what mirrors them
   vec3 tone(vec3 c) {
@@ -75,15 +88,15 @@ const LIGHT = `
     return min(c, knee) + over * (most - knee) / (over + most - knee);
   }
   vec3 hazeColour(vec3 there, vec3 dir, float dist) {
-    float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / fogFar));
+    float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / (fogFar * farK)));
     float low = mix(0.6, 1.0, smoothstep(-0.85, 0.12, dir.y));
-    return tone(mix(grade(camLight), there, w) * vec3(0.94, 1.0, 1.03) * low * 0.85);
+    return tone(mix(grade(camLight) * flicker * (1.0 - 0.92 * dim), there, w) * vec3(0.94, 1.0, 1.03) * low * 0.85);
   }
   float hazeAmount(float dist) {
     float h = camHaze;
-    float start = mix(30.0, 8.0, h), end = fogFar * mix(1.0, 0.75, h);
+    float start = mix(30.0, 8.0, h) * nearK, end = max(start + 4.0, fogFar * mix(1.0, 0.75, h) * farK);
     float deep = max(dist - start * 0.4, 0.0);
-    float veil = 0.55 * h * h * deep / (deep + 18.0);
+    float veil = 0.55 * h * h * deep / (deep + 18.0 * farK);
     return 1.0 - (1.0 - smoothstep(start, end, dist)) * (1.0 - veil);
   }
   uniform vec4 lampAt[${LAMPS}], paneAt[${PANES}];
@@ -156,6 +169,7 @@ const solidMaterial = new THREE.ShaderMaterial({
     ${LIGHT}
     varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
     centroid varying vec2 vIn;
+    uniform float crawl;
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
@@ -219,6 +233,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 L = lightAt(vWorld + n * vec3(0.55, 0.45, 0.55));
       // three tiles to a metre, and on walls one to a step's rise; fade out before they shimmer
       vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * vec2(3.0, 2.5);
+      if (crawl > 0.0 && !level) q += crawl * 0.3 * vec2(sin(time * 0.13 + vUv.y * 0.9), sin(time * 0.09 + vUv.x * 0.6));
       vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
       vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
       float fade = clamp(1.35 - max(fw.x, fw.y) * 2.6, 0.0, 1.0);
@@ -1096,9 +1111,37 @@ const keepSeen = () => { try { if (!shot) localStorage.setItem('field-hint', 'se
 
 // ---------- loop ----------
 let last = performance.now(), frames = 0, since = last, slow = 0, lampClock = 0;
+// ---------- failing eyes ----------
+// The longer one is about, the worse one sees, and things begin to be wrong (js/field-dread.js, field-anomaly.js). ?dread=0..1300:
+// as after so many seconds (for checks)
+const view = {}, post = new Post(renderer), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let dread = null, anomalies = null, went = 0;
+function unease(at, wells) {
+  anomalies?.clear();
+  dread = new Dread(seed, { at, wells, calm });
+  const lit = (x, y, z) => Math.min(1, (light.old ? luma(read(light.old, x, y, z)) : 0.5) * uniforms.expo.value) * (1 - 0.92 * (view.dim ?? 0));
+  anomalies = new Anomalies(seed, dread, { light: lit, reach: RADIUS * 0.85 });
+  went = player.distance;
+}
+if (query.has('dread')) unease(Number(query.get('dread')) || 0, 0);
+// nothing strange comes near what shows the way
+const keepOff = () => [...F.line.filter((q) => Math.hypot(q.x - player.x, q.z - player.z) < 40), ...way.parts.flatMap((p) => p.signs.all.map((s) => ({ x: s.x + p.A.ox, y: s.y, z: s.z + p.A.oz })))];
+let keepIn = 0, kept = [];
+function worsen(dt) {
+  if (!dread) return;
+  const moved = Math.max(0, player.distance - went);
+  went = player.distance;
+  if ((keepIn -= dt) <= 0) { keepIn = 0.5; kept = keepOff(); }
+  dread.update(dt, { moved, wells: way.goal });
+  dread.apply(view);
+  anomalies.update(dt, { player, camera, scene, F, view, keep: kept });
+  uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
+  for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
+}
 function draw() {
   aim();
-  renderer.render(scene, camera);
+  if (dread) camera.rotation.z += view.sway ?? 0;
+  post.render(scene, camera, view, performance.now() / 1000);
 }
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -1124,6 +1167,7 @@ function frame(now) {
   listen(dt);
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
+  if (!game || game.playing) worsen(dt);
   draw();
   stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
   stats.triangles = renderer.info.render.triangles;
@@ -1157,7 +1201,7 @@ if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2]
 else if (!game) go(startPlace());
 note.hidden = false;
 fillMenu();
-game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce });
+game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease });
 
-window.__field = { game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { unease, view, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

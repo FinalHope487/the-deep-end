@@ -22,7 +22,7 @@ export async function openGame(asked = null) {
   title.show({ save: card(save) });
   title.progress('正在注水…');
 
-  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), riding(), hint(), touch }
+  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), riding(), hint(), touch, unease(seconds, landmarks) }
   game.attach = (world) => {
     const { player, input, way, F } = world, home = world.view();
     let since = 0, walked = 0, busy = false, ended = false;
@@ -47,6 +47,7 @@ export async function openGame(asked = null) {
       }
       world.go(at ?? world.start());
       if (goal !== undefined) way.goal = goal;
+      world.unease(game.seconds, way.goal);   // one sees as badly as when one left
       walked = player.distance;
       await wait(world.settled);
       game.playing = true; busy = false;
