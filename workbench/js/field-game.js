@@ -1,0 +1,92 @@
+// The game round the world: title, new game and going on, saving, and the way out. field-scene.js draws the world and moves
+// the body; it asks `game.playing` each frame. /field.html without ?seed= is the game; with it one is set down in that world
+// at once, without a title (for checks).
+import { settings } from './field-settings.js';
+import { loadSave, keepSave, dropSave, newSeed } from '/v1js/field-save.js';
+import { PITCH } from '/v1js/field-areas.js';
+
+const AGAIN = 'field-again', EXIT = 3, EVERY = 5;   // seconds between two saves
+const once = { take() { try { const v = sessionStorage.getItem(AGAIN); sessionStorage.removeItem(AGAIN); return v; } catch { return null; } }, set() { try { sessionStorage.setItem(AGAIN, '1'); } catch { /* then the title waits for a click */ } } };
+
+export async function openGame() {
+  const { title } = await import('./field-title.js');
+  const fresh = once.take() !== null, save = fresh ? null : loadSave(), seed = save?.seed ?? newSeed();
+  const game = { title, seed, playing: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
+  const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
+  title.show({ save: card(save) });
+  title.progress('正在注水…');
+
+  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), touch, splash }
+  game.attach = (world) => {
+    const { player, input, way, F } = world, home = world.view();
+    let since = 0, walked = 0, busy = false, ended = false;
+    input.setEnabled(false);
+    world.go(home);
+
+    const tally = () => ({ seed, at: { x: player.x, y: player.floorH, z: player.z, yaw: player.yaw }, goal: way.goal, seconds: Math.round(game.seconds), distance: Math.round(game.distance), slides: game.slides });
+    game.keep = () => { if (game.playing && !world.riding()) keepSave(tally()); };
+    const wait = (test) => new Promise((done) => { const t = setInterval(() => { if (test()) { clearInterval(t); done(); } }, 60); });
+
+    // set down at a place, in the dark
+    async function enter(at, goal) {
+      if (busy) return;
+      busy = true;
+      if (!world.touch) input.requestLock();
+      await title.fade(true);
+      title.hide();
+      if (at) {
+        const i = Math.round(at.x / PITCH), j = Math.round(at.z / PITCH);
+        if (!F.get(i, j)) { await wait(() => !world.making()); if (!F.get(i, j)) world.make(i, j); await wait(() => F.get(i, j)); }
+        if (!F.surfaceNear(at.x, at.z, at.y) || Math.abs(F.surfaceNear(at.x, at.z, at.y).h - at.y) > 1) at = null;   // no such floor
+      }
+      world.go(at ?? world.start());
+      if (goal !== undefined) way.goal = goal;
+      walked = player.distance;
+      await wait(world.settled);
+      game.playing = true; busy = false;
+      if (!settings.open) input.setEnabled(true);
+      game.keep();
+      title.fade(false);
+    }
+    const leave = () => { game.keep(); game.playing = false; input.setEnabled(false); input.exitLock(); };
+    const anew = () => { dropSave(); once.set(); location.reload(); };
+
+    title.on({
+      start: () => enter(null, 0),
+      resume: () => { const s = loadSave(); enter(s?.at ?? null, s?.goal); },
+      fresh: anew, again: anew,
+      menu: () => { if (busy) return; if (ended) { location.reload(); return; } leave(); settings.show(false); title.show({ save: card(loadSave()) }); title.ready(); },
+    });
+
+    async function finish() {
+      leave(); busy = true; dropSave();
+      settings.show(false);
+      await title.white(true);
+      ended = true; busy = false;
+      title.end({ minutes: Math.max(1, Math.round(game.seconds / 60)), distance: Math.round(game.distance), slides: game.slides });
+    }
+
+    // once a frame while one plays
+    game.step = (dt) => {
+      game.seconds += dt;
+      if (player.distance < walked) walked = 0;
+      game.distance += player.distance - walked; walked = player.distance;
+      if ((since += dt) > EVERY) { since = 0; game.keep(); }
+      const m = F.marks.find((q) => q.n === EXIT);
+      if (m && Math.abs(player.floorH - m.y) < 1.2 && Math.hypot(player.x - m.x - 0.5, player.z - m.z - 0.5) < 1.5) finish();
+    };
+    // behind the title the view drifts a little
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let clock = 0;
+    game.idle = (dt) => { if (title.open && !still && !busy) { clock += dt; player.yaw += Math.cos(clock * 0.13) * 0.018 * dt; } };
+    addEventListener('pagehide', game.keep);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) game.keep(); });
+
+    wait(world.settled).then(() => {
+      if (fresh) { enter(null, 0); return; }
+      title.ready();
+      if (save?.at) { const i = Math.round(save.at.x / PITCH), j = Math.round(save.at.z / PITCH); if (!F.get(i, j) && !world.making()) world.make(i, j); }   // ready by the time one goes on
+    });
+  };
+  return game;
+}

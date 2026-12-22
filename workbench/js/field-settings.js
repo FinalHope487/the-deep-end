@@ -30,7 +30,7 @@ const values = {}, watching = [], openers = [];
 for (const [name, [key, kind]] of Object.entries(KINDS)) values[name] = kind.read(store.get(key));
 
 const gear = document.getElementById('gear'), panel = document.getElementById('settings'), box = panel.firstElementChild;
-let open = false, from = null;
+let open = false, from = null, toMenu = null;
 
 export const settings = {
   get: (name) => values[name],
@@ -51,6 +51,12 @@ export const settings = {
     }
   },
   get open() { return open; },
+  // where the panel is opened from: on the title it only goes back; in a game begun there it can also return to it
+  where({ title, menu }) {
+    toMenu = menu;
+    document.getElementById('resume').textContent = title ? '返回' : '繼續';
+    document.getElementById('back-row').hidden = !menu;
+  },
   // fn(open, clicked): clicked is true when a click or tap did it, so the pointer may be taken again
   onOpen(fn) { openers.push(fn); fn(open, false); },
   show(on, clicked = false) {
@@ -58,8 +64,9 @@ export const settings = {
     open = on;
     panel.hidden = !on;
     gear.setAttribute('aria-expanded', String(on));
-    if (on) { from = document.activeElement; box.focus(); } else if (from && from !== document.body) from.focus?.(); else document.activeElement?.blur?.();
-    for (const fn of openers) fn(open, clicked);
+    if (on) from = document.activeElement;
+    for (const fn of openers) fn(open, clicked);   // (first: what was behind has to be reachable again to be given the focus)
+    if (on) box.focus(); else if (from && from !== document.body) from.focus?.(); else document.activeElement?.blur?.();
   },
 };
 
@@ -87,11 +94,14 @@ for (const el of controls) {
 gear.addEventListener('click', () => settings.show(!open, true));
 document.getElementById('resume').addEventListener('click', () => settings.show(false, true));
 document.getElementById('defaults').addEventListener('click', () => settings.reset());
+document.getElementById('to-menu').addEventListener('click', () => { const go = toMenu; settings.show(false); go?.(); });
+// the places to jump to are for whoever asked for a world by its number
+document.getElementById('dev').hidden = !(query.has('seed') || query.has('dev'));
 panel.addEventListener('click', (e) => { if (e.target === panel) settings.show(false, true); });   // beside the box
 // Tab stays in the panel while it is open
 panel.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return;
-  const all = [...box.querySelectorAll('button, input, select, summary')].filter((el) => el.checkVisibility());
+  const all = [...box.querySelectorAll('button, input, select, summary, a')].filter((el) => el.checkVisibility());
   const first = all[0], last = all.at(-1), at = document.activeElement;
   if (e.shiftKey ? at === first || at === box : at === last) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
 });

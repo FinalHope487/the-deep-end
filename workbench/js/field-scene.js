@@ -1,4 +1,4 @@
-// /field.html: walk the continuous pool world of js/field.js. ?seed= &at=x,y,z,yaw,pitch (y: the floor) &shot=1
+// /field.html: the continuous pool world of js/field.js, as a game (field-game.js). With ?seed= straight into that world: &at=x,y,z,yaw,pitch (y: the floor) &shot=1
 // (no mouse hint, one pixel per pixel). The world is built and lit by js/field-worker.js; chunks of 16 x 16 m are
 // meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).
 import * as THREE from 'three';
@@ -12,11 +12,13 @@ import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reach
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
 import { settings } from './field-settings.js';
+import { openGame } from './field-game.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
-const seed = Number(query.get('seed') ?? 28) >>> 0;
 const shot = query.get('shot') === '1';
+const game = query.has('seed') || query.has('at') || shot ? null : await openGame();   // null: no title, one is there at once
+const seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 5, PANES = 4;
 
@@ -404,11 +406,12 @@ function fail(why) {
   clearInterval(ticking);
   note.hidden = false;
   note.textContent = '載入失敗，詳見主控台';
+  game?.title.progress('載入失敗，請重新整理');
   console.error('field:', why);
 }
 worker.onerror = (e) => fail(e.message || 'worker error');
 // ?areas=...: the world without end, one area after another, each made when one comes near it; else one closed square
-const ENDLESS = query.has('areas');
+const ENDLESS = Boolean(game) || query.has('areas');
 const data = await new Promise((resolve) => {
   worker.onmessage = ({ data: m }) => { if (m.data) resolve(m); else fail(m.error); };
   worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, keep: true });
@@ -763,6 +766,7 @@ function glide(dt, lx, ly) {
   ride = null;
   player.teleport(F, land.x, land.z, player.yaw, land.y); player.y = y;
   if (land.wl > land.y) audio.splash();
+  if (game) game.slides++;
 }
 
 // the body climbs by whole steps; the eye goes by the finer ones it sees
@@ -997,14 +1001,16 @@ const input = new Input(canvas, {
   },
   onTap() {}, onInteract() {},
   // Esc opens and shuts the settings; while the pointer is held, the browser's Esc only lets it go: that opens them too
-  onPauseKey() { if (performance.now() - letGoAt > 300) settings.show(!settings.open); },
-  onLockLost() { letGoAt = performance.now(); settings.show(true); },
+  onPauseKey() { if (game && !game.playing && !settings.open) return; if (performance.now() - letGoAt > 300) settings.show(!settings.open); },
+  onLockLost() { if (game && !game.playing) return; letGoAt = performance.now(); settings.show(true); },
   onClickCanvas: () => input.requestLock(),
 });
+if (navigator.webdriver) input.requestLock = () => {};   // a test never takes the mouse of whoever sits at the machine
 let letGoAt = -1e9, held = false;
 // while the settings are open nothing moves, and the mouse is free
 settings.onOpen((open, clicked) => {
   if (open) { held = held || Boolean(document.pointerLockElement) || performance.now() - letGoAt < 100; input.setEnabled(false); input.exitLock(); input.consumeLook(); return; }
+  if (game && !game.playing) { held = false; return; }   // (the title is behind it)
   input.setEnabled(true);
   if (held && clicked) input.requestLock();
   held = false;
@@ -1050,13 +1056,12 @@ function frame(now) {
   const started = performance.now();
   const [lx, ly] = input.consumeLook();
   const move = input.move();
-  if (ride) glide(dt, lx, ly); else {
+  if (game && !game.playing) { game.idle(dt); player.settle(F, dt); } else if (ride) glide(dt, lx, ly); else {
     player.look(lx, ly);
     if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
     board(move);
   }
-  lead();
-  areasAbout();
+  if (!game || game.playing) { lead(); areasAbout(); game?.step(dt); }
   signpost();
   climbSmoothly(dt);
   stream(false);
@@ -1098,9 +1103,10 @@ settings.watch('info', (v) => { hud.hidden = !v || shot; if (v) report(); });
 stats.buildSeconds = (performance.now() - began) / 1000;
 const at = query.get('at')?.split(',').map(Number);
 if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2], at[3] ?? 0, at[4] ?? 0);
-else go(startPlace());
+else if (!game) go(startPlace());
 note.hidden = false;
 fillMenu();
+game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch });
 
-window.__field = { audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

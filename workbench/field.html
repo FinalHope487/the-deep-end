@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>泳池連續世界</title>
+<title>深水區 The Deep End</title>
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -54,6 +54,52 @@
   .btn { flex: 1; min-height: 44px; font: inherit; letter-spacing: 0.1em; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   :is(#gear, .btn, input, select, summary):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* the title and the end: over the scene, which shows through */
+  body.titled :is(#gear, #note, #hud, .joy) { display: none !important; }
+  .screen { position: fixed; inset: 0; z-index: 6; display: grid; overflow: auto; color: #eef7f9; font: 15px/1.6 var(--font); user-select: none; -webkit-user-select: none;
+    padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+  #title { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; justify-items: center; column-gap: 32px; isolation: isolate;
+    background: linear-gradient(90deg, rgba(3, 14, 18, 0.72), rgba(3, 14, 18, 0.38) 50%, rgba(3, 14, 18, 0.7)); }
+  /* until there is a world behind it: deep water */
+  #title::before { content: ""; position: fixed; inset: 0; z-index: -1; opacity: 0; transition: opacity 0.9s ease; pointer-events: none;
+    background: radial-gradient(120% 80% at 50% -10%, #2b6473, #123440 45%, #071a21 100%); }
+  #title.loading::before { opacity: 1; }
+  #title h1 { margin: 0; font-weight: 200; font-size: clamp(36px, min(9vw, 16vh), 104px); letter-spacing: 0.3em; text-indent: 0.3em; white-space: nowrap; text-align: center;
+    text-shadow: 0 2px 30px rgba(0, 0, 0, 0.55); }
+  #title .en { margin-top: 6px; font-weight: 300; letter-spacing: 0.6em; text-indent: 0.6em; font-size: 13px; text-align: center; color: #b9d3da; }
+  .stack { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: min(260px, 100%); text-align: center; }
+  .screen .btn { flex: none; min-height: 44px; padding: 10px 20px; font-size: 16px; letter-spacing: 0.2em; text-indent: 0.2em; color: #eef7f9;
+    background: rgba(8, 30, 38, 0.5); border-color: rgba(220, 240, 245, 0.35); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .screen .btn:hover { background: rgba(30, 70, 84, 0.7); }
+  .screen .btn.primary { background: #2a7f9f; border-color: #6fc0da; color: #fff; }
+  .screen .btn:disabled { opacity: 0.6; cursor: progress; }
+  .screen .btn:focus-visible { outline: 3px solid #8fe0fa; outline-offset: 3px; }
+  .screen small, .screen p { margin: 0; font-size: 13px; color: #b9d3da; }
+  @media (orientation: portrait) {
+    #title { grid-template-columns: minmax(0, 1fr); align-content: center; row-gap: 48px;
+      background: linear-gradient(180deg, rgba(3, 14, 18, 0.72), rgba(3, 14, 18, 0.34) 50%, rgba(3, 14, 18, 0.75)); }
+  }
+  #end { place-items: center; background: #f1f8fa; color: #24414c; text-align: center; animation: come 0.8s ease; }
+  @keyframes come { from { opacity: 0; } }
+  #end .box { width: min(340px, 100%); margin: auto; display: flex; flex-direction: column; gap: 10px; }
+  #end h2 { margin: 0; font-weight: 200; font-size: 34px; letter-spacing: 0.3em; text-indent: 0.3em; }
+  #end p { color: #4f6a74; font-size: 15px; }
+  #end dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0; padding: 14px 4px; text-align: left; border-block: 1px solid rgba(36, 65, 76, 0.16); }
+  #end dt { color: #4f6a74; } #end dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #end .btn { color: #24414c; background: transparent; border-color: rgba(36, 65, 76, 0.3); }
+  #end .btn:hover { background: rgba(36, 65, 76, 0.08); }
+  #end .btn.primary { background: #2a7f9f; border-color: #2a7f9f; color: #fff; }
+  #end .btn:focus-visible { outline-color: #2a7f9f; }
+  #fade, #white { position: fixed; inset: 0; opacity: 0; pointer-events: none; }
+  #fade { z-index: 8; background: #061318; transition: opacity 0.6s ease; }
+  #white { z-index: 5; background: #f1f8fa; transition: opacity 2s ease; }
+  #fade.on, #white.on { opacity: 1; pointer-events: auto; }
+  details a { color: var(--accent); display: inline-block; }
+  @media (prefers-reduced-motion: reduce) {
+    #fade, #white, #title::before { transition-duration: 0.01s; }
+    #end { animation: none; }
+  }
 </style>
 <script type="importmap">{"imports":{"three":"/vendor/three-0.170.0.module.min.js"}}</script>
 </head>
@@ -82,12 +128,59 @@
       </ul>
     </details>
     <details>
+      <summary>關於</summary>
+      <ul>
+        <li>深水區 The Deep End：課程作業「用 Vibe Coding 做出一個互動網頁」</li>
+        <li>作者 <a href="https://github.com/FinalHope487" target="_blank" rel="noopener noreferrer">FinalHope487</a>・<a href="https://github.com/FinalHope487/the-deep-end" target="_blank" rel="noopener noreferrer">GitHub 原始碼</a></li>
+        <li>3D：<a href="https://threejs.org/" target="_blank" rel="noopener noreferrer">three.js</a>（MIT）</li>
+        <li>音效皆為 CC0 授權：
+          <a href="https://opengameart.org/content/dripping-water-loop" target="_blank" rel="noopener noreferrer">Dripping water loop</a>（Independent.nu）、
+          <a href="https://opengameart.org/node/29778" target="_blank" rel="noopener noreferrer">Loopable Dungeon Ambience</a>（JaggedStone）、
+          <a href="https://opengameart.org/node/136996" target="_blank" rel="noopener noreferrer">4 Music Box Tracks</a>（Aureolus_Omicron）、
+          <a href="https://opengameart.org/content/water-waves" target="_blank" rel="noopener noreferrer">Water Waves</a>（transitking）、
+          <a href="https://opengameart.org/content/6-short-water-splashes" target="_blank" rel="noopener noreferrer">6 Short water splashes</a>（ezwa）、
+          <a href="https://kenney.nl/assets/impact-sounds" target="_blank" rel="noopener noreferrer">Impact Sounds</a> 與
+          <a href="https://kenney.nl/assets/interface-sounds" target="_blank" rel="noopener noreferrer">Interface Sounds</a>（Kenney）</li>
+      </ul>
+    </details>
+    <details id="dev">
       <summary>開發用</summary>
       <select id="jump" aria-label="跳到某處"></select>
     </details>
+    <div class="row" id="back-row" hidden><button id="to-menu" class="btn" type="button">回主畫面</button></div>
     <div class="row"><button id="defaults" class="btn" type="button">恢復預設</button><button id="resume" class="btn primary" type="button">繼續</button></div>
   </div>
 </div>
+<section id="title" class="screen" aria-label="主畫面" hidden>
+  <div>
+    <h1>深水區</h1>
+    <div class="en">THE DEEP END</div>
+  </div>
+  <div class="stack">
+    <div id="title-actions" class="stack">
+      <button id="title-go" class="btn primary" type="button">開始</button>
+      <small id="title-save" hidden></small>
+      <button id="title-fresh" class="btn" type="button" hidden>重新開始</button>
+      <button id="title-settings" class="btn" type="button">設定</button>
+    </div>
+    <div id="title-confirm" class="stack" role="alertdialog" aria-labelledby="title-ask" hidden>
+      <p id="title-ask">重新開始會蓋掉目前的進度。</p>
+      <button id="title-yes" class="btn primary" type="button">確定重新開始</button>
+      <button id="title-no" class="btn" type="button">取消</button>
+    </div>
+  </div>
+</section>
+<section id="end" class="screen" aria-label="結束" hidden>
+  <div class="box">
+    <h2>你走出去了</h2>
+    <p>水聲在身後慢慢遠去。</p>
+    <dl><dt>用時</dt><dd id="end-time"></dd><dt>走了</dt><dd id="end-distance"></dd><dt>滑過滑梯</dt><dd id="end-slides"></dd></dl>
+    <button id="end-again" class="btn primary" type="button">再走一次</button>
+    <button id="end-menu" class="btn" type="button">回主畫面</button>
+  </div>
+</section>
+<div id="white"></div>
+<div id="fade"></div>
 <div id="note" class="loading" role="status">載入中…</div>
 <div id="joy" class="joy" hidden><i></i></div>
 <script type="module" src="/js/field-scene.js"></script>
