@@ -44,9 +44,10 @@ export function stamp(F, name, patch, X, Z, turn = 0, Y = 0) {
   for (const list of ['columns', 'windows', 'lamps', 'arches']) F[list] = F[list].filter(outside);
   for (const [k, list] of F.by) { const left = list.filter((c) => outside(c)); if (left.length) F.by.set(k, left); else F.by.delete(k); }
   const at = (c) => { const [x, z] = T.point(c.x, c.z); return { ...c, x, z }; };
+  const whole = (l) => (l.kind === 'wall' ? l : { ...l, x: Math.round(l.x), z: Math.round(l.z) });   // the world's lamps hang over whole tiles
   for (const c of patch.columns ?? []) F.add({ ...at(c), ...(c.r === undefined ? { hx: odd ? c.hz ?? c.hx : c.hx, hz: odd ? c.hx : c.hz ?? c.hx } : {}), y0: r1(c.y0 + Y), y1: r1(c.y1 + Y) });
   for (const w of patch.windows ?? []) { const [x, z] = T.tile(w.x, w.z), [dx, dz] = T.way(w.dx, w.dz); F.windows.push({ w: 1, ...w, x, z, dx, dz, y0: w.y0 + Y, y1: w.y1 + Y }); }
-  for (const l of patch.lamps ?? []) { const [nx, nz] = l.nx === undefined ? [] : T.way(l.nx, l.nz); F.lamps.push({ power: 1, r: 0.9, ...at(l), y: r1(l.y + Y), ...(nx === undefined ? {} : { nx, nz }) }); }
+  for (const l of patch.lamps ?? []) { const [nx, nz] = l.nx === undefined ? [] : T.way(l.nx, l.nz); F.lamps.push({ power: 1, r: 0.9, ...whole(at(l)), y: r1(l.y + Y), ...(nx === undefined ? {} : { nx, nz }) }); }
   for (const a of patch.arches ?? []) F.arches.push({ ...at(a), axis: odd ? 1 - a.axis : a.axis, y: r1(a.y + Y), top: r1(a.top + Y) });
   const end = (e) => { if (!e) return null; const [dx, dz] = T.way(e.dx ?? 0, e.dz ?? 0); return { ...at(e), ...(e.y === undefined ? {} : { y: r1(e.y + Y) }), ...(e.dx === undefined ? {} : { dx, dz }) }; };
   for (const s of patch.slides ?? []) F.slides.push({ ...at(s), pts: s.pts.map(([x, y, z]) => { const [a, c] = T.point(x, z); return [a, y + Y, c]; }), entry: end(s.entry), land: end(s.land), posts: s.posts.map(([x, z, a, b]) => [...T.point(x, z), a + Y, b + Y]) });

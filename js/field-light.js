@@ -35,7 +35,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     if (l.kind === 'wall') { give(l.x, l.y, l.z, l.power, mix(tintOf(F.mood(l.x, l.z, l.y).tint), SUN, 0.35), 0, 1, 0); continue; }
     const t = tintOf(F.mood(l.x, l.z, l.y).tint), sky = l.kind === 'sky', R = Math.round(l.r);
     // daylight falls as far as the air goes: a shaft of light seen from every floor about it
-    const s = F.column(l.x, l.z).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 6;
+    const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 6;
     // a panel throws a weaker one, and leaves a pool of light on the floor under it
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2.4 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.5 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
