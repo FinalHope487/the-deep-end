@@ -10,11 +10,12 @@
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
+import { tuckCeilings } from './field-lids.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB } from './field-size.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
-import { layStairs, layPoolSteps, keepWays } from './field-plates.js';
+import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
 import { raiseLands } from './field-layers.js';
 import { sitesOf, PITCH } from './field-areas.js';
 
@@ -51,7 +52,8 @@ export class Field {
     // a hall that cuts the area apart is no good: the next best place for it, and after a few none at all
     if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1); }
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings(); this.fillSlits();   // (again: each moves what the other looks at)
-     layLine(this); this.standColumns(); laySlides(this); this.light(); wallLamps(this);
+    tuckCeilings(this);
+    layLine(this); this.standColumns(); laySlides(this); this.light(); wallLamps(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
@@ -353,6 +355,7 @@ export class Field {
       for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!this.mass[o] && (Math.abs(this.h[o] - this.h[i]) > 0.01 || this.own[o] !== this.own[i])) { flat = false; break; } }
       if (flat) ok[i] = 1;
     }
+    trimPools(ok, SIZE);
     const tiles = new Set(), seen = new Uint8Array(N);
     for (let s = 0; s < N; s++) {
       if (!ok[s] || seen[s]) continue;

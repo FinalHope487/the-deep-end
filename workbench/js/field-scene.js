@@ -236,7 +236,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         // mosaic: four small stones to a tile, each of its own depth
         vec2 m = floor(q * 2.0);
         float own = fract(sin(dot(m, vec2(27.17, 61.71))) * 15731.743) - 0.5;
-        surface *= 1.0 + (band > 0.0 ? 0.7 : 0.26) * own * clamp(1.3 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
+        surface *= 1.0 + 0.26 * own * clamp(1.3 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
         if (band > 0.0) tile = vec3(0.07, 0.36, 0.33);
       }
       // (joints and shadows after the exposure: they must not drown where it is bright)

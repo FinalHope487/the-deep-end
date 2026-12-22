@@ -506,14 +506,14 @@ export function meshSigns(signs, rectOf, exit) {
 // The world is made of square tiles, so a slanting wall or pool edge comes as stairs. Here the points the tiles meet in are moved
 // onto the line those stairs mean: walls, floors, ceilings and water all ask for the same points, so nothing comes apart. The
 // body still meets the square tiles; no point moves further than SHIFT
-const SHIFT = 0.28, LOOK = 3, WEIGHT = [4, 3, 2, 1], STILL = { x: 0, z: 0, moved: false };
+const SHIFT = 0.36, LOOK = 3, RUN = 3, WEIGHT = [[1], [2, 1], [2, 2, 1], [4, 3, 2, 1]], STILL = { x: 0, z: 0, moved: false };
 const TURN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-function outlines(F, windows) {
+export function outlines(F, windows) {
   const air = new Map(), done = new Map(), corners = new Map();
   const open = (x, z, y) => { const k = `${x},${z},${y}`; let v = air.get(k); if (v === undefined) air.set(k, v = F.look(x, z).some((s) => s.lo < y && s.hi > y)); return v; };
   // the ways an outline goes on from point (x, z) at height y: 0-3 as in TURN
   const ends = (x, z, y) => { const a = open(x, z - 1, y), b = open(x, z, y), c = open(x - 1, z, y), d = open(x - 1, z - 1, y), out = []; if (a !== b) out.push(0); if (b !== c) out.push(1); if (c !== d) out.push(2); if (d !== a) out.push(3); return out; };
-  const straight = (x, z, y, d) => { for (let n = 0; n < LOOK; n++) { x += TURN[d][0]; z += TURN[d][1]; const e = ends(x, z, y); if (e.length !== 2) return true; if (n < LOOK - 1 && !e.includes(d)) return false; } return true; };
+  const straight = (x, z, y, d) => { for (let n = 0; n < RUN; n++) { x += TURN[d][0]; z += TURN[d][1]; const e = ends(x, z, y); if (e.length !== 2) return true; if (n < RUN - 1 && !e.includes(d)) return false; } return true; };
   // a true corner has a good piece of straight wall on both sides: it is not smoothed but rounded (below)
   const corner = (x, z, y) => { const k = `${x},${z},${y}`; let v = corners.get(k); if (v === undefined) { const e = ends(x, z, y); corners.set(k, v = e.length === 2 && (e[0] ^ e[1]) !== 2 && e.every((d) => straight(x, z, y, d))); } return v; };
   const at = (x, z, y) => {
@@ -523,8 +523,9 @@ function outlines(F, windows) {
     const arms = e.map((d) => { const out = []; let X = x, Z = z, go = d; while (out.length < LOOK) { X += TURN[go][0]; Z += TURN[go][1]; const f = ends(X, Z, y); if (f.length !== 2) break; out.push([X - x, Z - z]); if (corner(X, Z, y)) break; const to = f.find((q) => q !== (go ^ 2)); if (to === undefined) break; go = to; } return out; });
     const n = Math.min(arms[0].length, arms[1].length);
     if (!n) return null;
-    let sum = WEIGHT[0], dx = 0, dz = 0;
-    for (let k = 0; k < n; k++) for (const arm of arms) { dx += arm[k][0] * WEIGHT[k + 1]; dz += arm[k][1] * WEIGHT[k + 1]; sum += WEIGHT[k + 1]; }
+    const share = WEIGHT[n];   // (for each length such that even stairs come out as one line)
+    let sum = share[0], dx = 0, dz = 0;
+    for (let k = 0; k < n; k++) for (const arm of arms) { dx += arm[k][0] * share[k + 1]; dz += arm[k][1] * share[k + 1]; sum += share[k + 1]; }
     dx /= sum; dz /= sum;
     const far = Math.hypot(dx, dz), tx = arms[1][n - 1][0] - arms[0][n - 1][0], tz = arms[1][n - 1][1] - arms[0][n - 1][1], l = Math.hypot(tx, tz) || 1;
     if (far < 0.01) return null;
@@ -758,7 +759,8 @@ export function meshChunk(F, cx, cz) {
           const e = up.find((q) => (q & 1) !== (d & 1));
           if (e !== undefined && [0.2, 1, 1.7].every((q) => !airAt(F, x + dx, z + dz, lo + q))) {
             const rise = SIDES[e][0] + SIDES[e][1] > 0, y0 = lo + (rise ? 0 : 0.4), y1 = lo + (rise ? 0.4 : 0), at = c + look * 0.006, p = (q, h) => (axis === 0 ? [at, h, q] : [q, h, at]);
-            face(B, [p(a, y0 - 0.1), p(a + 1, y1 - 0.1), p(a + 1, y1 + 0.75), p(a, y0 + 0.75)], axis === 0 ? [look, 0, 0] : [0, 0, look], [[a, y0 - 0.1], [a + 1, y1 - 0.1], [a + 1, y1 + 0.75], [a, y0 + 0.75]], KIND.wall, FREE, [0, 2, 0, 0]);
+            // (its tiles lie along the slope: v counts from the line of the noses, and what is under that is behind the steps)
+            face(B, [p(a, y0 - 0.4), p(a + 1, y1 - 0.4), p(a + 1, y1 + 0.4), p(a, y0 + 0.4)], axis === 0 ? [look, 0, 0] : [0, 0, look], [[a, -0.4], [a + 1, -0.4], [a + 1, 0.4], [a, 0.4]], KIND.wall, FREE, [0, 2, 0, 0]);
             handrail(B, axis, c + look * 0.1, a, y0, y1, mod(a, 2) === 0 ? [0.5] : [], -look);
           }
         }

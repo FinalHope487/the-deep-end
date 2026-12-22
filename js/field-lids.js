@@ -1,0 +1,129 @@
+// Ceilings are put together from many parts: each reach, neck, flight and land brings its own. Where two of them meet, a metre
+// or two of low ceiling may be left hanging off a wall, or a slot of high ceiling between low ones. This is the last word on
+// ceilings, whatever they came from: such a rest takes the height of the air beside it. A lintel (wall on both sides), a
+// passage, and what is wider than a few metres stay. It works on the finished spans, so nothing may lay floors after it
+import { SIZE, HALF, SLAB } from './field-size.js';
+
+const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], AXES = [[0, 2, 1, 3], [2, 0, 1, 3], [1, 3, 0, 2], [3, 1, 0, 2]];
+const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 40;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch
+
+export function tuckCeilings(F) {
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const own = (x, z) => { const i = F.at(x, z); return Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !F.vista?.[i] && !F.agreed?.[i] && !F.foreign[i] && !F.sill?.has(i); };
+  // the same air one tile on
+  const next = (s, x, z) => F.column(x, z).find((t) => Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= 1.5 && Math.abs(t.lo - s.lo) < 2.5);
+  // is this one tile of the smooth underside of a flight: a step up on one side, a step down on the other?
+  const slopes = (s, x, z) => [0, 1].some((d) => {
+    const [a, b] = [d, d + 2].map((k) => next(s, x + D4[k][0], z + D4[k][1]));
+    return a && b && Math.abs(Math.abs(a.hi - s.hi) - 0.4) < 0.06 && Math.abs(a.hi + b.hi - 2 * s.hi) < 0.06;
+  });
+  // what ends the run of this ceiling in direction d, and after how many tiles (a slope is one run)
+  const end = (x, z, s, d) => {
+    for (let n = 1, at = s; n <= DEEP + 1; n++) {
+      const t = next(at, x + D4[d][0] * n, z + D4[d][1] * n);
+      if (!t) return { what: 'wall', n };
+      const by = Math.abs(t.hi - at.hi);
+      if (by > JUMP || (by > LEDGE && !slopes(t, x + D4[d][0] * n, z + D4[d][1] * n) && !slopes(at, x + D4[d][0] * (n - 1), z + D4[d][1] * (n - 1)))) return { what: t.hi > at.hi ? 'high' : 'low', n, t };
+      at = t;
+    }
+    return { what: 'far', n: DEEP + 2 };
+  };
+  const all = [];
+  for (let z = -HALF + 4; z < HALF - 4; z++) for (let x = -HALF + 4; x < HALF - 4; x++) if (own(x, z)) all.push([x, z]);
+
+  // slots first: they come down
+  const down = [];
+  for (const [x, z] of all) for (const s of F.column(x, z)) {
+    if (s.hi - s.lo < ROOM + LEDGE) continue;
+    for (const [p, q] of AXES.filter((_, k) => k % 2 === 0)) {
+      const a = end(x, z, s, p), b = end(x, z, s, q), low = [a, b].filter((e) => e.what === 'low');
+      if (a.n + b.n - 1 > SLOT || !low.length || [a, b].some((e) => e.what === 'high')) continue;
+      const y = Math.max(...low.map((e) => e.t.hi)), floor = Math.max(s.lo, s.wl > s.lo ? s.wl : s.lo, ...low.map((e) => e.t.lo));
+      if (y - floor >= ROOM - 0.01) { down.push([s, y]); break; }
+    }
+  }
+  for (const [s, y] of down) s.hi = Math.min(s.hi, y);
+
+  // how high the air s of tile (x, z), the n-th from below, may go when y is wanted: not into the floor above it, nor past the
+  // floor of air beside it that it does not touch yet (that would break a hole in the side of an upper storey, or of its pool)
+  const got = F.reach(false);
+  const lift = (x, z, s, y) => {
+    const i = F.at(x, z), col = F.column(x, z), n = col.indexOf(s), over = col[n + 1];
+    let top = y;
+    // (a floor above that nobody can get to goes)
+    const bare = over && over.lo - SLAB < y && !(got[i] >>> (n + 1) & 1) && over.hi >= y - 0.05 && over.k >= 3 && !(over.wl > over.lo);
+    if (over && !bare) top = Math.min(top, over.lo - SLAB);
+    for (const [dx, dz] of D4) for (const t of F.column(x + dx, z + dz)) if (t.lo >= s.hi - 0.01) top = Math.min(top, t.lo - SLAB);
+    return { top: r1(top), bare: bare && top > over.lo - SLAB };
+  };
+  const raise = (x, z, s, y) => {
+    const { top, bare } = lift(x, z, s, y);
+    if (top < s.hi + LEDGE) return false;
+    if (bare) { const i = F.at(x, z), col = F.column(x, z), n = col.indexOf(s); col.splice(n + 1, 1); got[i] = (got[i] & ((2 << n) - 1)) | ((got[i] >>> (n + 2)) << (n + 1)); }
+    s.hi = top;
+    return true;
+  };
+  // may the ceiling over s come down to y? Whoever comes over from the tiles beside it needs the room too
+  const lowers = (x, z, s, y) => y - (s.wl > s.lo ? s.wl : s.lo) >= ROOM - 0.01 && D4.every(([dx, dz]) => { const t = next(s, x + dx, z + dz); return !t || y - t.lo >= 2.4; });
+
+  let count = 0;
+  const hanging = () => {
+    let todo = all;
+    for (let pass = 0; pass < 8 && todo.length; pass++) {
+      const up = [], again = new Map();
+      for (const [x, z] of todo) for (const s of F.column(x, z)) {
+        if (s.hi - s.lo < 1.2) continue;
+        const e = [0, 1, 2, 3].map((d) => end(x, z, s, d));
+        const loose = AXES.find(([p, q, a, b]) => e[p].what === 'wall' && e[q].what === 'high' && e[p].n + e[q].n - 1 <= DEEP && !(e[a].what === 'wall' && e[b].what === 'wall'));
+        const free = !loose && e.every((o) => o.what === 'high') && Math.min(e[0].n + e[2].n, e[1].n + e[3].n) - 1 <= DEEP;   // hangs in the middle of the air
+        if (loose || free) up.push([x, z, s, loose ? e[loose[1]].t.hi : Math.min(...e.map((o) => o.t.hi))]);
+      }
+      for (const [x, z, s, y] of up) {
+        if (!raise(x, z, s, y)) continue;
+        count++;
+        for (let c = -DEEP - 1; c <= DEEP + 1; c++) for (let a = -DEEP - 1; a <= DEEP + 1; a++) if (Math.max(Math.abs(x + a), Math.abs(z + c)) < HALF - 4 && own(x + a, z + c)) again.set((z + c + HALF) * SIZE + x + a, [x + a, z + c]);
+      }
+      todo = [...again.values()];
+    }
+  };
+  hanging();
+
+  // then the patches: a small piece of level ceiling is given the height of the piece it has most of its edge with, up or down,
+  // if the whole of it can take that. What spans a way from wall to wall stays: that is where a space is meant to draw in
+  let merged = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    const of = new Map(), plates = [];
+    for (const [x, z] of all) for (const s of F.column(x, z)) {
+      if (of.has(s) || s.hi - s.lo < 1.9 || slopes(s, x, z)) continue;
+      const P = { hi: s.hi, tiles: [[x, z, s]] };
+      of.set(s, P);
+      for (const [a, c, q] of P.tiles) for (const [dx, dz] of D4) {
+        const X = a + dx, Z = c + dz, t = next(q, X, Z);
+        if (t && !of.has(t) && Math.abs(t.hi - s.hi) < LEDGE && !slopes(t, X, Z)) { of.set(t, P); P.tiles.push([X, Z, t]); }
+      }
+      plates.push(P);
+    }
+    let changed = 0;
+    for (const P of plates.filter((q) => q.tiles.length < PATCH).sort((a, b) => a.tiles.length - b.tiles.length)) {
+      if (P.gone || !P.tiles.every(([x, z]) => own(x, z))) continue;
+      const edge = new Map();
+      let across = 0;
+      for (const [x, z, s] of P.tiles) {
+        if ([0, 1].some((d) => [d, d + 2].every((k) => { for (let n = 1, at = s; n <= 7; n++) { const t = next(at, x + D4[k][0] * n, z + D4[k][1] * n); if (!t) return true; if (Math.abs(t.hi - at.hi) > LEDGE) return false; at = t; } return false; }))) across++;
+        for (const [dx, dz] of D4) { const t = next(s, x + dx, z + dz), Q = t && of.get(t); if (Q && Q !== P && !Q.gone && Q.tiles.length > P.tiles.length) edge.set(Q, (edge.get(Q) ?? 0) + 1); }
+      }
+      if (across > P.tiles.length * 0.6) continue;
+      for (const [Q] of [...edge].sort((a, b) => b[1] - a[1])) {
+        const y = Q.hi;
+        if (Math.abs(y - P.hi) > 3.2 || !P.tiles.every(([x, z, s]) => (y > s.hi ? lift(x, z, s, y).top >= y - 0.01 : lowers(x, z, s, y)))) continue;
+        for (const [x, z, s] of P.tiles) if (y > s.hi) raise(x, z, s, y); else s.hi = y;
+        P.gone = Q.gone = true; changed++;   // (each piece once a pass: the next pass sees the new ones)
+        break;
+      }
+    }
+    merged += changed;
+    if (!changed) break;
+  }
+  hanging();
+  F.tucked = { down: down.length, up: count, merged };
+}

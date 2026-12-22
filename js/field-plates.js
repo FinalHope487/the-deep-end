@@ -103,3 +103,51 @@ export function layPoolSteps(h, tiles, rim, open, u) {
     }
   }
 }
+
+// The outline of a pool is made of whole pieces: no arms under four metres wide, no nicks and knobs a metre or two deep where
+// two long sides meet. Tiles are only taken away. A long run of short steps is a slanting side and stays: the drawing makes
+// one line of it
+export function trimPools(ok, size) {
+  const D = [1, size, -1, -size], LEAST = 4, SHORT = 2, SLANT = 6;
+  const slot = (i, d) => { let n = 1; for (let o = i + d; ok[o] && n < LEAST; o += d) n++; for (let o = i - d; ok[o] && n < LEAST; o -= d) n++; return n < LEAST; };
+  for (let pass = 0; pass < 60; pass++) {
+    const off = new Set(), seen = new Set();
+    let narrow = [];
+    for (let i = 0; i < ok.length; i++) if (ok[i] && (slot(i, 1) || slot(i, size))) narrow.push(i);
+    while (narrow.length) {
+      for (const i of narrow) ok[i] = 0;
+      const by = new Set();
+      for (const i of narrow) for (const d of D) for (let n = 1; n < LEAST; n++) if (ok[i + d * n]) by.add(i + d * n);
+      narrow = [...by].filter((i) => slot(i, 1) || slot(i, size));
+    }
+    for (let first = 0; first < ok.length; first++) for (let side = 0; side < 4; side++) {
+      if (!ok[first] || ok[first + D[side]] || seen.has(first * 4 + side)) continue;
+      // once round, in straight pieces: { i, k, n, before, after }  n tiles with their side k open, from tile i on; the turns: 1 the pool ends, -1 it widens
+      const parts = [];
+      let i = first, k = side, part = { i, k, n: 0, before: 0, after: 0 };
+      do {
+        seen.add(i * 4 + k); part.n++;
+        const e = D[(k + 1) % 4];
+        if (ok[i + e] && !ok[i + e + D[k]]) { i += e; continue; }
+        const turn = ok[i + e] ? -1 : 1;
+        if (turn < 0) { i += e + D[k]; k = (k + 3) % 4; } else k = (k + 1) % 4;
+        part.after = turn; parts.push(part); part = { i, k, n: 0, before: turn, after: 0 };
+      } while (i !== first || k !== side);
+      if (part.n) { if (parts.length) { parts[0].i = part.i; parts[0].n += part.n; parts[0].before = part.before; } }
+      const M = parts.length, short = (n) => parts[(n + M) % M].n <= SHORT;
+      for (let n = 0; n < M; n++) {
+        const p = parts[n];
+        if (!short(n) || p.before === p.after) continue;
+        let chain = 1;
+        for (let a = n + 1; short(a) && chain < SLANT; a++) chain++;
+        for (let a = n - 1; short(a) && chain < SLANT; a--) chain++;
+        if (chain >= SLANT || (short(n - 1) && short(n + 1))) continue;   // (from the ends of a short run inwards)
+        // the layer that stands out beyond the further of the two sides it joins
+        const e = D[(p.k + 1) % 4], out = p.after > 0 ? e : -e, top = p.after > 0 ? p.i + e * (p.n - 1) : p.i;
+        for (let q = top; ok[q] && !ok[q + out]; q -= D[p.k]) for (let t = 0; t < p.n; t++) off.add(q - out * t);
+      }
+    }
+    if (!off.size) break;
+    for (const i of off) ok[i] = 0;
+  }
+}
