@@ -60,11 +60,16 @@ function* places(F, p, vx, vz) {
   if (!s) return;
   const facing = D4.map(([x, z]) => [x, z, (x * (vx - p.x) + z * (vz - p.z)) / (Math.hypot(vx - p.x, vz - p.z) || 1)]).filter((d) => d[2] > 0.35).sort((a, b) => b[2] - a[2]);
   const base = { goal: 0, floor: p.y, px: p.x + 0.5, pz: p.z + 0.5 };
-  for (const [nx, nz] of facing) for (let k = 0; k <= 8; k++) {
-    const x = p.x - nx * k, z = p.z - nz * k, y = p.y + 1.95;
-    if (!spanAt(F, x, z, y)) break;
-    if (wallFor(F, x, z, y, nx, nz)) { yield { ...base, how: 'wall', nx, nz, y, x: nx ? x + (nx > 0 ? 0 : 1) : x + 0.5, z: nz ? z + (nz > 0 ? 0 : 1) : z + 0.5, gain: 8 - k }; break; }
-  }
+  const before = (nx, nz, side, most, gain) => {
+    for (let k = 0; k <= most; k++) {
+      const x = p.x + (nz ? side : 0) - nx * k, z = p.z + (nx ? side : 0) - nz * k, y = p.y + 1.95;
+      if (!spanAt(F, x, z, y)) return null;
+      if (wallFor(F, x, z, y, nx, nz)) return { ...base, how: 'wall', nx, nz, y, x: nx ? x + (nx > 0 ? 0 : 1) : x + 0.5, z: nz ? z + (nz > 0 ? 0 : 1) : z + 0.5, gain: gain - k };
+    }
+    return null;
+  };
+  let any = false;
+  for (const [nx, nz] of facing) { const at = before(nx, nz, 0, 8, 8); if (at) { yield at; any = true; } }
   const [nx, nz] = facing[0] ?? [];
   if (nx === undefined) return;
   // over the way itself if the ceiling is low enough there, else over the floor beside it, or a little before or behind that
@@ -75,7 +80,9 @@ function* places(F, p, vx, vz) {
     if (F.columns.some((c) => { const e = (c.r ?? c.hx) + 0.1, along = Math.abs(nz ? c.x - x - 0.5 : c.z - z - 0.5), off = Math.abs(nz ? c.z - z - 0.5 : c.x - x - 0.5); return along < EXIT_W / 2 + e && off < 0.15 + e && c.y0 < p.y + 3.1 && c.y1 > p.y + 2.1; })) return null;
     return { ...base, how: 'hung', nx, nz, y: p.y + 2.62, x: x + 0.5, z: z + 0.5, roof: q.hi, gain: side || fore ? 1 : 3 };
   };
-  seek: for (const fore of [0, 2, -2, 3, -3]) for (const side of [0, 2, -2, 4, -4, 5, -5]) { const at = hang(side, fore); if (at) { yield at; break seek; } }
+  seek: for (const fore of [0, 2, -2, 3, -3]) for (const side of [0, 2, -2, 4, -4, 5, -5]) { const at = hang(side, fore); if (at) { yield at; any = true; break seek; } }
+  // a wall beside the way
+  if (!any) beside: for (const [a, b] of facing) for (const side of [1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) { const at = before(a, b, side, 6, 0); if (at && floorAt(F, Math.floor(at.x + a * 0.5), Math.floor(at.z + b * 0.5), p.y)) { yield at; break beside; } }
   // a post, well beside the way: only where there is neither wall nor ceiling for one (js next)
   for (const side of [4, -4, 3, -3]) {
     const x = p.x + (nz ? side : 0), z = p.z + (nx ? side : 0), q = floorAt(F, x, z, p.y);
@@ -181,7 +188,8 @@ export class Signs {
   }
   // is there a sign to the goal that one reads on these steps?
   met(ids) { const now = this.all.filter((s) => s.goal === this.goal); return now.length > 0 && ids.some((a, k) => { if (k % 4) return false; const p = this.at(a); return now.some((s) => readsSign(this.F, p.x + 0.5, p.z + 0.5, p.y, s, 30)); }); }
-  near(s) { return this.all.some((q) => q.goal === this.goal ? Math.hypot(q.x - s.x, q.z - s.z) < APART && Math.abs(q.y - s.y) < 2.4 : Math.hypot(q.x - s.x, q.z - s.z) < 3 && Math.abs(q.y - s.y) < 1.5); }
+  // (or three to this goal about there already: that is enough, however often one comes by)
+  near(s) { return this.all.filter((q) => q.goal === this.goal && Math.hypot(q.x - s.x, q.z - s.z) < 20 && Math.abs(q.y - s.y) < 2.4).length > 2 || this.all.some((q) => q.goal === this.goal ? Math.hypot(q.x - s.x, q.z - s.z) < APART && Math.abs(q.y - s.y) < 2.4 : Math.hypot(q.x - s.x, q.z - s.z) < 3 && Math.abs(q.y - s.y) < 1.5); }
   at(a) { const i = this.net.tile[a], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return { x, z, y: this.F.column(x, z)[a - this.net.first[i]].lo }; }
   // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it
   point(s, a, to) {

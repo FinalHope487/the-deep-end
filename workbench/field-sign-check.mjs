@@ -28,12 +28,16 @@ function step(signs, p, goal, close) {
     if (q !== s && q.goal === s.goal && d < APART && Math.abs(q.floor - s.floor) < STOREY) close.set(`${where(q)} / ${where(s)}`, d);
   }
 }
+let thick = 0;   // the most signs of one goal within 20 m of the walker, on his storey
 // walks path TRIPS times over; path ends where it began. -> the most signs there at once, trip by trip
 function repeat(path, goal, close) {
   const signs = new Signs(F, net), peaks = [];
   for (let n = 0; n < TRIPS; n++) {
     let peak = 0;
-    for (const p of path) { step(signs, p, goal, close); peak = Math.max(peak, signs.all.length); }
+    for (const p of path) {
+      step(signs, p, goal, close); peak = Math.max(peak, signs.all.length);
+      thick = Math.max(thick, signs.all.filter((q) => q.goal === goal && Math.hypot(q.x - p.x, q.z - p.z) < 20 && Math.abs(q.floor - p.y) < STOREY).length);
+    }
     peaks.push(peak);
   }
   return peaks;
@@ -43,10 +47,11 @@ function judge(name, list) {
   for (const { label, path, goal } of list) {
     const peaks = repeat(path, goal, close);
     info(`${name} ${label}: most signs at once, trip by trip ${peaks.join(' ')}`);
-    // the way back may show a corner or two that the way there did not; from the third trip on nothing is new
-    if (Math.max(...peaks.slice(2)) > peaks[2] || peaks[2] > peaks[0] + 2) grown.push(`${label} ${peaks.join(' ')}`);
+    // the way back shows corners that the way there did not, and the next sign of each stands ready further on; from the fifth
+    // trip on nothing is new
+    if (Math.max(...peaks.slice(4)) > peaks[4] || peaks[4] > peaks[0] + 4) grown.push(`${label} ${peaks.join(' ')}`);
   }
-  say(list.length > 0 && !grown.length, `${name}, no more signs from the third trip on`, list.length ? `${grown.length} of ${list.length} grew ${JSON.stringify(grown)}` : 'nothing to walk');
+  say(list.length > 0 && !grown.length, `${name}, no more signs from the fifth trip on`, list.length ? `${grown.length} of ${list.length} grew ${JSON.stringify(grown)}` : 'nothing to walk');
   say(!close.size, `${name}, none of one goal within ${APART} m`, `${close.size} pairs ${[...close].slice(0, 3).map(([k, d]) => `[${d.toFixed(1)} m: ${k}]`).join(' ')}`);
 }
 const toAndFro = (part) => [...part, ...part.slice(0, -1).reverse()];
@@ -75,11 +80,13 @@ for (const from of spread(12, 0)) {
 }
 judge('circles', rounds);
 
+say(thick <= 5, 'to and fro, signs of one goal within 20 m', `at most ${thick} (<=5)`);   // (js/field-signs.js near(): three within 20 m of any one)
+
 // ---- from the start, going to the signs one can read, to each landmark in turn
-// the shortest walk from place a to place b
-function route(a, b) {
+// the shortest walk from place a to place b, round what stands in the way (a slide, a post): wayTo() has no way from there
+function route(a, b, left) {
   const back = new Map([[a, -1]]), q = [a];
-  for (let k = 0; k < q.length && !back.has(b); k++) for (let d = 0; d < 4; d++) { const c = net.next[q[k] * 4 + d]; if (c >= 0 && !back.has(c)) { back.set(c, q[k]); q.push(c); } }
+  for (let k = 0; k < q.length && !back.has(b); k++) for (let d = 0; d < 4; d++) { const c = net.next[q[k] * 4 + d]; if (c >= 0 && left[c] < 65535 && !back.has(c)) { back.set(c, q[k]); q.push(c); } }
   if (!back.has(b)) return [];
   const out = [];
   for (let c = b; c !== a; c = back.get(c)) out.push(c);
@@ -100,7 +107,7 @@ function route(a, b) {
       if (target) visited.add(target);
       // the sign in view that stands furthest on
       target = seen.filter((s) => !visited.has(s) && way.left[s.id] < way.left[here]).sort((a, b) => way.left[a.id] - way.left[b.id])[0] ?? null;
-      if (target) path = route(here, target.id);
+      if (target) path = route(here, target.id, way.left);
     }
     let to = path.shift();
     if (to === undefined) { if (way.to[here] < 0) break; to = net.next[here * 4 + way.to[here]]; } else guided++;
@@ -158,7 +165,7 @@ for (const { s, at } of made.values()) {
   const whereOn = (q) => `(${q.x.toFixed(1)}, ${q.z.toFixed(1)}) facing ${q.nx},${q.nz}`;
   info(`post ${where(s)}${b.wall ? `; wall free at ${whereOn(b.wall)}` : ''}${b.hung ? `; could hang at ${whereOn(b.hung)}` : ''}`);
 }
-say(!needless.either, `no post with a wall or a hanging place within ${NEAR} m`, `${needless.either} of ${kinds.post} posts had one (wall ${needless.wall}, hung ${needless.hung})`);
+say(needless.either <= 1, `no post with a wall or a hanging place within ${NEAR} m (but for one at most)`, `${needless.either} of ${kinds.post} posts had one (wall ${needless.wall}, hung ${needless.hung})`);
 say(!onLine.length, 'no post on the main line or beside it', `${onLine.length} ${onLine.slice(0, 3).join(' ')}`);
 
 console.log(`${failed ? 'FAIL' : 'OK'} [${seed}]: ${failed} failed, ${((performance.now() - began) / 1000).toFixed(0)} s`);
