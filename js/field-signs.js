@@ -68,13 +68,14 @@ function* places(F, p, vx, vz) {
 // Which way to go from every place to a goal. net: js/field-line.js network(F). -> for every span the step to take (0-3 as in
 // D4), -1 at the goal and where no way leads there, and how many steps are left. Broad dry ground is cheap, and the main line
 // cheaper still
+// goal: the number of a landmark of F, or 'gate' for the borders to the areas beyond
 export function wayTo(F, net, goal) {
-  const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = goal === F.marks.length - 1, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
+  const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = m?.n === 3, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
   const X = (a) => (tile[a] % SIZE) - HALF, Z = (a) => Math.floor(tile[a] / SIZE) - HALF, stuck = new Uint8Array(M);
   for (let a = 0; a < M; a++) stuck[a] = F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;
   const cost = (a) => { if (spans[a].line) return 2; let c = 3; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0); };
   const put = (a, c) => { best[a] = c; (buckets[c] ??= []).push(a); };
-  for (let a = 0; a < M; a++) if (!stuck[a] && (last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
+  for (let a = 0; a < M; a++) if (!stuck[a] && (!m ? F.foreign[tile[a]] && F.gates.some((g) => Math.hypot(X(a) - g.x, Z(a) - g.z) < 24) : last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
   for (let c = 0; c < buckets.length; c++) for (const a of buckets[c] ?? []) {
     if (best[a] !== c) continue;
     for (let d = 0; d < 4; d++) {
@@ -123,6 +124,14 @@ export class Signs {
     }
     if (made) this.all.push(made);
     return { made, gone };
+  }
+  // the first sign from a place he is still to come to
+  seed(x, z, y, goal, { to }) {
+    if (this.all.some((s) => s.goal === goal)) return null;
+    this.goal = goal;
+    const v = spanId(this.F, this.net, x, z, y), s = v < 0 ? null : this.next(v, to);
+    if (s) this.all.push(s);
+    return s;
   }
   // on along his heading, and round the corner where that ends: the first place he does not see yet but will read on coming near
   turnBack(here, d, to, seen) {

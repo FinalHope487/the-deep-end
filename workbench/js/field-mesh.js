@@ -502,8 +502,10 @@ function pack(B) {
 }
 
 // ---------- the four landmarks ----------
-export function meshMarks(F) {
-  return F.marks.map((m, n) => {
+export const forgetIndex = (F) => indexes.delete(F);
+export function meshMarks(F, marks = F.marks) {
+  return marks.map((m) => {
+    const n = m.n;
     const B = buffer(), x = m.x, z = m.z, col = F.column(x, z);
     const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = cm(s.lo), top = cm(s.hi);
     if (n === 0) {

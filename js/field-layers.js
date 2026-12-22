@@ -24,7 +24,7 @@ export function raiseLands(F) {
     if (F.shafts.some((s) => Math.hypot(x - s.x, z - s.z) < 52)) continue;
     let same = 0, all = 0;
     for (let c = 0; c < w; c += 3) for (let a = 0; a < w; a += 3) { const i = F.at(x + a, z + c); all++; if (!F.mass[i] && Math.abs(F.h[i] - y) < 0.01) same++; }
-    if (same < all * 0.75) continue;
+    if (same < all * 0.75 || holds(F, x - 1, z - 1, w + 2)) continue;
     F.shafts.push({ x, z, w, y, top: y + 16 + 4.8 * Math.floor(r() * 4) }); n++;
   }
   const shaft = new Uint8Array(N);
@@ -35,6 +35,8 @@ export function raiseLands(F) {
   link(F, r);
 }
 
+// does the square hold ground that is agreed on with a neighbouring area?
+const holds = (F, x, z, w) => { for (let c = 0; c < w; c++) for (let a = 0; a < w; a++) if (F.inside(x + a, z + c) && F.keep[F.at(x + a, z + c)]) return true; return false; };
 const surface = (F, i) => { let y = F.mass[i] === 1 ? null : F.mass[i] === 2 ? F.massTop[i] : F.h[i]; for (const f of F.floors.get(i) ?? []) if (y === null || f.y > y) y = f.y; return y; };
 const openUp = (F, i, a, b) => { (F.air.get(i) ?? F.air.set(i, []).get(i)).push([a, b]); F.spans[i] = undefined; };
 
@@ -51,7 +53,7 @@ function land(F, { y: base, share }, n, shaft) {
   for (const L of D.links) if (there.has(L.a) !== there.has(L.b)) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) if (s >= 0 && s < SIZE && D.way[L.axis ? p * SIZE + s : s * SIZE + p]) stub[L.axis ? p * SIZE + s : s * SIZE + p] = 1;
   for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) {
     const i = F.at(x, z);
-    if (shaft[i]) continue;
+    if (shaft[i] || F.keep[i]) continue;
     state[i] = D.solid[i] ? 2 : there.has(own[i]) && !stub[i] ? 1 : 0;
     if (state[i] === 1) h[i] = flat[i];
   }
@@ -108,7 +110,7 @@ function land(F, { y: base, share }, n, shaft) {
   const about = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.shafts.some((s) => x >= s.x - VOID && z >= s.z - VOID && x < s.x + s.w + VOID && z < s.z + s.w + VOID); };
   let area = 0;
   for (let i = 0; i < N; i++) {
-    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && about(i) && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
+    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && !F.keep[i] && about(i) && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
       const s = surface(F, i);
       if (s !== null && s < base && F.cap[i] !== F.cap[i]) openUp(F, i, s, topAt(i));
     }
@@ -121,7 +123,9 @@ function land(F, { y: base, share }, n, shaft) {
 function fit(F, x, z, y, head, rock) {
   if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 6) return null;
   if (F.marks.some((m) => Math.hypot(x + 0.5 - m.x, z + 0.5 - m.z) < 6)) return null;   // the middle of a landmark's shaft stays open to the sky
-  const i = F.at(x, z), spans = F.column(x, z), out = { i, y, hi: y + head };
+  const i = F.at(x, z);
+  if (F.keep[i]) return null;
+  const spans = F.column(x, z), out = { i, y, hi: y + head };
   for (const s of spans) {
     if (Math.abs(s.lo - y) < 0.05) return s.wl === s.wl ? null : { i, y, meet: true };
     if (y > s.lo) {

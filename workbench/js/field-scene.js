@@ -3,12 +3,13 @@
 // meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).
 import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
+import { World, SAMPLE, BORDER } from '/v1js/field-world.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
 import { Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
-import { meshChunk, meshMarks, meshSigns, indexOf, CHUNK, KIND } from './field-mesh.js';
+import { meshChunk, meshMarks, meshSigns, indexOf, forgetIndex, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
 const seed = Number(query.get('seed') ?? 28) >>> 0;
@@ -357,13 +358,16 @@ function fail(why) {
   console.error('field:', why);
 }
 worker.onerror = (e) => fail(e.message || 'worker error');
+// ?areas=2: the sample of one area after another; the second is made when one comes near it
+const AREAS = query.get('areas') === '2' ? SAMPLE : [null];
 const data = await new Promise((resolve) => {
-  worker.onmessage = ({ data: m }) => { if (m.data) resolve(m.data); else fail(m.error); };
-  worker.postMessage({ seed });
+  worker.onmessage = ({ data: m }) => { if (m.data) resolve(m); else fail(m.error); };
+  worker.postMessage({ seed, area: AREAS[0] });
 });
 clearInterval(ticking);
 note.textContent = '鋪設磁磚中…';
-const F = Field.from(data);
+const F = new World();
+F.add(Field.from(data.data));
 indexOf(F);
 
 // ---------- the box of light ----------
@@ -397,14 +401,14 @@ function receive(box) {
   show('next', null); show('old', b);
   light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
 }
-worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else if (m.net) { way.net = m.net; } else if (m.way) way.to[m.goal] = m.way; else fail(m.error); };
+worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else fail(m.error); };
 function ask() {
   const p = camera.position;
   if (light.pending || light.next) return;
-  if (light.old && covers(light.old, p)) { const [h, v] = off(light.old, p); if (h <= 10 && v <= 4) return; }
+  if (light.old && !light.stale && covers(light.old, p)) { const [h, v] = off(light.old, p); if (h <= 10 && v <= 4) return; }
   const box = boxAt(p.x, p.y, p.z, VN, VY);
-  if (light.old && box.x === light.old.x && box.y === light.old.y && box.z === light.old.z) return;
-  light.pending = true;
+  if (light.old && !light.stale && box.x === light.old.x && box.y === light.old.y && box.z === light.old.z) return;
+  light.pending = true; light.stale = false;
   worker.postMessage({ box, n: VN, ny: VY });
 }
 
@@ -487,8 +491,11 @@ for (const B of meshMarks(F)) addSolid(B);
 // ---------- the signs ----------
 // painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
 // They grow ahead of the player (js/field-signs.js)
-const EXIT = F.marks.length - 1, way = { net: null, to: [], goal: 0, signs: null, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
-for (let goal = 0; goal <= EXIT; goal++) worker.postMessage({ goal });
+// parts: for each area { A, net, ways, signs }
+const EXIT = 3, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
+const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: new Signs(A, net) });
+partOf(data, F.areas[0]);
+const wayOf = (p) => p.ways[way.goal] ?? p.ways.gate;
 const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
 function signSheet() {
   const c = document.createElement('canvas'), g = c.getContext('2d'), W = PIC, H = PIC_H;
@@ -534,22 +541,29 @@ const signMaterial = new THREE.ShaderMaterial({
 const postOf = (s) => { const i = F.at(Math.floor(s.x), Math.floor(s.z)); return F.by.get(i) ?? F.by.set(i, []).get(i); };
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
-function signpost() {
-  const to = way.to[way.goal];
-  if (!way.net || !to) return;
-  way.signs ??= new Signs(F, way.net);
-  const { made, gone } = way.signs.update({ x: player.x, z: player.z, y: player.floorH }, way.goal, to, ready && !way.fresh ? inView : undefined);
-  for (const s of gone) {
-    for (const m of way.shown.get(s).meshes) { scene.remove(m); m.geometry.dispose(); }
-    if (s.body) postOf(s).splice(postOf(s).indexOf(s.body), 1);
-    way.shown.delete(s);
-  }
-  if (!made) return;
-  way.fresh = false;
-  const [casing, faces] = meshSigns([made], pictureOf, EXIT), g = new THREE.BufferGeometry();
+function plant(s, A) {
+  const w = { ...s, x: s.x + A.ox, z: s.z + A.oz }, [casing, faces] = meshSigns([w], pictureOf, EXIT), g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(faces.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(faces.uv, 2)); g.setIndex(faces.idx); g.computeBoundingSphere();
-  way.shown.set(made, { meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
-  if (made.how === 'post') postOf(made).push(made.body = { x: made.x, z: made.z, r: 0.04, y0: made.foot, y1: made.y });
+  way.shown.set(s, { w, meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
+  if (s.how === 'post') postOf(w).push(w.body = { x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y });
+}
+function pull(s) {
+  const { w, meshes } = way.shown.get(s);
+  for (const m of meshes) { scene.remove(m); m.geometry.dispose(); }
+  if (w.body) postOf(w).splice(postOf(w).indexOf(w.body), 1);
+  way.shown.delete(s);
+}
+function signpost() {
+  for (const p of way.parts) {
+    const { A, signs } = p, local = (s) => ({ ...s, x: s.x + A.ox, z: s.z + A.oz }), to = wayOf(p);
+    if (!to) continue;
+    const { made, gone } = signs.update({ x: player.x - A.ox, z: player.z - A.oz, y: player.floorH }, way.goal, to, ready && !way.fresh ? (s) => inView(local(s)) : undefined);
+    gone.forEach(pull);
+    if (made) { way.fresh = false; plant(made, A); }
+    // beyond the border too the first one is there before one gets to it
+    const G = A.from;
+    if (G && p.ways[way.goal] && !signs.all.length && F.areaAt(Math.floor(player.x), Math.floor(player.z)) !== A && Math.hypot(player.x - A.ox - G.x, player.z - A.oz - G.z) < 45) { const s = signs.seed(...A.start, A.column(...A.start)[0].lo, way.goal, to); if (s) plant(s, A); }
+  }
 }
 
 // ---------- sound ----------
@@ -562,16 +576,39 @@ if (!shot) for (const e of ['pointerup', 'touchend', 'keydown']) addEventListene
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
   if (!audio.ready) return;
-  const { net, goal } = way, to = way.to[goal]?.to, a = net && to ? spanId(F, net, Math.floor(player.x), Math.floor(player.z), player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
-  if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 }; }
+  const { goal } = way, A = F.areaAt(Math.floor(player.x), Math.floor(player.z)), part = way.parts.find((q) => q.A === A), net = part?.net, to = part && wayOf(part)?.to;
+  const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
+  if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5 + A.ox, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 + A.oz }; }
   const l = way.sound;
   audio.setGuide(l ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
   // four times as far off as it is, so that it is not at one's ear
   audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
 }
 // who has got to a landmark is led to the next
-function lead() { const m = F.marks[way.goal]; if (way.goal < EXIT && reached(m, player.x, player.z)) way.goal++; }
-function leadFrom(share) { way.goal = F.marks.findIndex((m) => m.step > share * (F.line.length - 1) + 3); if (way.goal < 0) way.goal = EXIT; if (way.signs) way.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
+function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reached(m, player.x, player.z)) way.goal++; }
+function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, F.marks.length); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
+
+// ---------- the next area ----------
+// made beside the page once one is this near to its border; what was built along the border before is built again
+const COME = RADIUS + 15, next = { state: AREAS.length > 1 ? 'none' : 'all', began: 0 };
+function comeNear() {
+  if (next.state !== 'none' || player.x < BORDER - COME) return;
+  next.state = 'making'; next.began = performance.now();
+  const maker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), link = new MessageChannel();
+  worker.postMessage({ port: link.port1 }, [link.port1]);
+  maker.onerror = (e) => fail(e.message || 'worker error');
+  maker.onmessage = ({ data: m }) => {
+    if (!m.data) { fail(m.error); return; }
+    const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
+    F.add(A); forgetIndex(F); indexOf(F); partOf(m, A);
+    for (const B of meshMarks(F, F.marks.slice(marks))) addSolid(B);
+    for (const [key, b] of built) if ((b.cx + 1) * CHUNK > BORDER - 40) { for (const q of b.meshes) { scene.remove(q); q.geometry.dispose(); } built.delete(key); }
+    streamedAt = null; stream(true); light.stale = true; fillMenu();
+    next.state = 'there'; next.seconds = (t - next.began) / 1000; next.hitch = performance.now() - t;
+    maker.terminate();
+  };
+  maker.postMessage({ seed, area: AREAS[1], port: link.port2 }, [link.port2]);
+}
 
 function build(cx, cz) {
   const t = performance.now(), made = meshChunk(F, cx, cz), meshes = [];
@@ -586,8 +623,8 @@ const chunkDistance = (cx, cz, x, z) => Math.hypot(Math.max(cx * CHUNK - x, 0, x
 function stream(force) {
   if (!force && streamedAt && Math.hypot(player.x - streamedAt[0], player.z - streamedAt[1]) < 4) return;
   streamedAt = [player.x, player.z];
-  const n = HALF / CHUNK, list = [];
-  for (let cz = -n; cz < n; cz++) for (let cx = -n; cx < n; cx++) {
+  const n = Math.ceil(RADIUS / CHUNK) + 1, px = Math.floor(player.x / CHUNK), pz = Math.floor(player.z / CHUNK), list = [];
+  for (let cz = pz - n; cz <= pz + n; cz++) for (let cx = px - n; cx <= px + n; cx++) {
     const d = chunkDistance(cx, cz, player.x, player.z);
     if (d <= RADIUS) list.push([d, cx, cz]);
   }
@@ -703,7 +740,7 @@ function atria() {
         if (open > 2 && (!edge || score > edge.score)) edge = { x, z, s, e, score };
       }
     }
-    if (foot && n === F.marks.length - 1) atrium = { ...foot, yaw: yawTo(cx - foot.x - 0.5, cz - foot.z - 0.5) };
+    if (foot && n === F.marks.length - 1 && F.marks[n].n === EXIT) atrium = { ...foot, yaw: yawTo(cx - foot.x - 0.5, cz - foot.z - 0.5) };
     if (edge && (!balcony || edge.score > balcony.score)) balcony = edge;
   });
   return { atrium, balcony };
@@ -795,16 +832,26 @@ function markPlace(n) {
   const pitch = Math.max(-0.22, Math.min(0.42, Math.atan2(foot + 7 - (y + 1.6), Math.hypot(m.x - px, m.z - pz))));
   return { x: px + 0.5, y, z: pz + 0.5, yaw: yawTo(m.x - px, m.z - pz), pitch };
 }
+// before a gate to the next area, some way off, looking through it
+function gatePlace(n, back = false) {
+  const A = F.areas[back ? 1 : 0], net = way.parts[back ? 1 : 0].net, g = A.gates.reduce((m, q) => (Math.abs(q.z - F.areas[0].gates[n].z) < Math.abs(m.z - F.areas[0].gates[n].z) ? q : m)), d = back ? -1 : 1;
+  let best = null;
+  for (let q = 0; q < net.tile.length; q++) { const i = net.tile[q], x = (i % (HALF * 2)) - HALF, z = Math.floor(i / (HALF * 2)) - HALF, far = Math.hypot(x - g.x, z - g.z); if (far < 9 || far > 26 || A.foreign[i]) continue; const s = A.column(x, z)[q - net.first[i]], y = A.column(g.x, g.z)[0].lo; if (s.k !== 0 || s.wl - s.lo > 0.5 || Math.abs(s.lo - y) > 2.6 || !clear(A, x + 0.5, s.lo + 1.6, z + 0.5, g.x + 0.5, y + 1.4, g.z + 0.5) || A.blockedBy(x + 0.5, z + 0.5, s.lo)) continue; const v = -Math.abs(far - 16); if (!best || v > best.v) best = { v, x, z, s }; }
+  if (!best) best = { x: g.x, z: g.z, s: A.column(g.x, g.z)[0] };
+  return { x: best.x + A.ox + 0.5, y: best.s.lo, z: best.z + A.oz + 0.5, yaw: best.x === g.x && best.z === g.z ? yawTo(d, 0) : yawTo(g.x - best.x, g.z - best.z), pitch: 0 };
+}
 const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
 // ---------- interface ----------
 const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：柱環', '地標四：出口'];
 function fillMenu() {
-  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+  jump.replaceChildren();
+  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...(F.areas[0].gates.map((_, n) => [`gate:${n}`, `兩區交界 ${n + 1}`])), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }
 jump.addEventListener('change', () => {
   const [kind, arg] = jump.value.split(':');
   if (kind === 'start') go(startPlace());
+  else if (kind === 'gate') go(gatePlace(Number(arg)));
   else if (kind === 'mark') go(markPlace(Number(arg)));
   else if (kind === 'place') go(places().find((p) => p.id === arg));
   jump.value = '';
@@ -832,7 +879,7 @@ function progress() {
 }
 const stats = { fps: 0, frameMs: 0, triangles: 0, chunks: 0, radius: RADIUS, buildTimes, buildSeconds: 0 };
 function report() {
-  hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)`;
+  hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)${{ all: '', none: '\n第二區：還沒生成', making: `\n第二區：背景生成中 ${((performance.now() - next.began) / 1000).toFixed(0)} 秒`, there: `\n第二區：已接上（${next.seconds?.toFixed(1)} 秒）` }[next.state]}`;
 }
 
 // ---------- loop ----------
@@ -850,6 +897,7 @@ function frame(now) {
   const move = input.move();
   if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
   lead();
+  comeNear();
   signpost();
   climbSmoothly(dt);
   stream(false);
@@ -895,5 +943,5 @@ else go(startPlace());
 note.hidden = false;
 fillMenu();
 
-window.__field = { audio, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { audio, next, gatePlace, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

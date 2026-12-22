@@ -52,7 +52,7 @@ export function layLine(F) {
     // the first and third landmark are reached at the top of their gallery, the others at the foot
     let to = -1;
     const S = F.shafts[n];
-    if (n % 2 === 0) for (let z = S.z; z < S.z + S.w; z++) for (let x = S.x; x < S.x + S.w; x++) { const i = F.at(x, z); for (let a = first[i]; a < first[i + 1]; a++) if (got[a] && spans[a].k === 3 && next[a * 4] >= 0 && next[a * 4 + 1] >= 0 && next[a * 4 + 2] >= 0 && next[a * 4 + 3] >= 0 && (to < 0 || spans[a].lo > spans[to].lo)) to = a; }
+    if (m.n % 2 === 0) for (let z = S.z; z < S.z + S.w; z++) for (let x = S.x; x < S.x + S.w; x++) { const i = F.at(x, z); for (let a = first[i]; a < first[i + 1]; a++) if (got[a] && spans[a].k === 3 && next[a * 4] >= 0 && next[a * 4 + 1] >= 0 && next[a * 4 + 2] >= 0 && next[a * 4 + 3] >= 0 && (to < 0 || spans[a].lo > spans[to].lo)) to = a; }
     if (to < 0) to = idAt(m.x, m.z, (a, b) => a.lo < b.lo);
     const leg = route(at, to);
     // where it comes back it runs in its own track, not beside it
@@ -61,6 +61,7 @@ export function layLine(F) {
     if (leg.length) { F.line.push(...(F.line.length ? leg.slice(1) : leg)); at = to; }
     m.step = F.line.length - 1; m.at = [(tile[to] % SIZE) - HALF, spans[to].lo, Math.floor(tile[to] / SIZE) - HALF];
   });
+  if (F.to) { const leg = route(at, idAt(F.to.x, F.to.z, (a, b) => a.lo < b.lo)); if (leg.length) F.line.push(...leg.slice(1)); }
   // how far everything is from the line, and the direction home
   const ring = [...new Set(F.line)];
   for (const s of spans) { s.far = FAR; s.home = -1; s.line = false; }

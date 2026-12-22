@@ -2,15 +2,17 @@
 // a neck: a few metres wide and only a few metres long, opening out at once on both sides like the waist of an hourglass, so
 // that one sees through it into the next wide part. There are no passages. From any wide part two or three necks lead on.
 import { SIZE, HALF, STEP, TERRACE } from './field-size.js';
+import { gatesOf, nearBorder, PITCH } from './field-areas.js';
 
 const B = 4, NB = SIZE / B, N = SIZE * SIZE;
 
 // u(a, b, salt) 0..1, noise(salt, x, z, wave) 0..1; fixed: [[x, z]] places that lie in the middle of a reach
-export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze = 0.66, extra = 0.2 }) {
-  const sites = fixed.map(([x, z]) => ({ x, z })), n = Math.ceil(SIZE / spacing);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+// grid: for one area of several (js/field-areas.js) { seed, sites, here: [i, j], open: [[di, dj]] borders with an area beyond }
+export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze = 0.66, extra = 0.2, grid = null }) {
+  const sites = fixed.map(([x, z]) => ({ x, z, mine: true })), n = Math.ceil(SIZE / spacing);
+  if (grid) { for (const q of grid.sites) if (fixed.every(([a, b]) => Math.hypot(a - q.x, b - q.z) > spacing * 0.72)) sites.push({ ...q, mine: q.area[0] === grid.here[0] && q.area[1] === grid.here[1] }); } else for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5 + (u(i, j, salt) - 0.5) * 0.7) * (SIZE / n) - HALF, z = (j + 0.5 + (u(i, j, salt + 1) - 0.5) * 0.7) * (SIZE / n) - HALF;
-    if (fixed.every(([a, b]) => Math.hypot(a - x, b - z) > spacing * 0.72)) sites.push({ x, z });
+    if (fixed.every(([a, b]) => Math.hypot(a - x, b - z) > spacing * 0.72)) sites.push({ x, z, mine: true });
   }
   const own = new Int16Array(NB * NB), pair = new Int32Array(NB * NB), thick = new Uint8Array(NB * NB);
   for (let j = 0; j < NB; j++) for (let i = 0; i < NB; i++) {
@@ -33,15 +35,35 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
     from = p;
   }
   const up = sites.map((_, k) => k), root = (a) => { while (up[a] !== a) a = up[a]; return a; }, degree = new Uint8Array(sites.length), links = [];
-  for (const [k, list] of [...ways].map((e) => [e[0], e[1], u(e[0] % 65536, 7, salt + 5)]).sort((p, q) => p[2] - q[2] || p[0] - q[0])) {
-    const a = Math.floor(k / 1000), b = k % 1000, joined = root(a) === root(b);
-    if (joined && (u(k % 65536, 8, salt + 5) > extra || degree[a] > 2 || degree[b] > 2)) continue;
+  // the borders first: both sides come to the same gates
+  const best = (list) => {
     const mid = list.reduce((s, w) => s + (w.axis ? w.l : (w.p0 + w.p1) / 2), 0) / list.length, mz = list.reduce((s, w) => s + (w.axis ? (w.p0 + w.p1) / 2 : w.l), 0) / list.length;
     const far = (w) => Math.hypot((w.axis ? w.l : (w.p0 + w.p1) / 2) - mid, (w.axis ? (w.p0 + w.p1) / 2 : w.l) - mz) + (w.p1 - w.p0) * 1.2;
-    const w = list.reduce((s, q) => (far(q) < far(s) ? q : s));
+    return list.reduce((s, q) => (far(q) < far(s) ? q : s));
+  };
+  const gates = [];
+  for (const [di, dj] of grid?.open ?? []) {
+    const axis = di ? 0 : 1, at = ((di || dj) * PITCH) / 2, there = [grid.here[0] + di, grid.here[1] + dj], pairs = [];
+    for (const [k, list] of ways) {
+      const P = [sites[Math.floor(k / 1000)], sites[k % 1000]], out = P.find((q) => !q.mine), mine = P.find((q) => q.mine);
+      if (!out || !mine?.key || out.area[0] !== there[0] || out.area[1] !== there[1]) continue;
+      // blocks are counted from the middle of the border, so that both sides count alike
+      const seen = list.filter((w) => [w.p0 - 1, w.p1 + 1].every((v) => nearBorder((w.axis ? [w.l, v] : [v, w.l]).map((c) => c * B - HALF + 2), axis, at)));
+      if (!seen.length) continue;
+      const w = best(seen), first = di + dj > 0 ? mine : out;
+      pairs.push({ a: first, b: first === mine ? out : mine, w: { ...w, ...(w.axis === axis ? { p0: w.p0, p1: w.p1 } : {}) }, k });
+    }
+    for (const g of gatesOf(grid.seed, pairs, axis, HALF)) gates.push({ ...g, dir: [di, dj] });
+  }
+  for (const [k, list] of [...ways].map((e) => [e[0], e[1], u(e[0] % 65536, 7, salt + 5)]).sort((p, q) => p[2] - q[2] || p[0] - q[0])) {
+    const a = Math.floor(k / 1000), b = k % 1000, joined = root(a) === root(b);
+    if (!sites[a].mine || !sites[b].mine) continue;
+    if (joined && (u(k % 65536, 8, salt + 5) > extra || degree[a] > 2 || degree[b] > 2)) continue;
+    const w = best(list);
     up[root(a)] = root(b); degree[a]++; degree[b]++;
     links.push({ ...w, a, b, narrow: u(k % 65536, 9, salt + 5) < squeeze, v: u(k % 65536, 10, salt + 5), low: 2.3 + 0.8 * u(k % 65536, 11, salt + 5) });
   }
+  for (const g of gates) links.push({ ...g.w, a: Math.floor(g.k / 1000), b: g.k % 1000, narrow: g.narrow, v: g.v, low: g.low, gate: g });
   const solid = new Uint8Array(N), cap = new Float32Array(N).fill(NaN), way = new Uint8Array(N);
   for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) solid[z * SIZE + x] = thick[Math.floor(z / B) * NB + Math.floor(x / B)];
   for (const L of links) {
@@ -60,7 +82,9 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
     L.at = L.axis ? [L.l * B + 2 - HALF, waist - HALF] : [waist - HALF, L.l * B + 2 - HALF]; L.w = w;
     L.from = own[L.axis ? (L.p0 - 1) * NB + L.l : L.l * NB + L.p0 - 1]; L.waist = waist; L.s0 = s0; L.ends = [from, to];
   }
-  return { solid, cap, way, links, sites, own };
+  const pins = new Map();
+  for (const L of links) if (L.gate) for (const k of [L.a, L.b]) pins.set(k, sites[k].key === L.gate.a.key ? L.gate.ya : L.gate.yb);
+  return { solid, cap, way, links, sites, own, pins };
 }
 
 export const reachOf = (D, i) => D.own[Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B)];
@@ -77,6 +101,12 @@ export function levelReaches(D, want) {
   }
   for (let pass = 0, bad = true; pass < 60 && bad; pass++) { bad = false; for (const { a, b } of D.links) if (Math.abs(level[a] - level[b]) > TERRACE + 0.01) { const [near, far] = got.get(a) < got.get(b) ? [a, b] : [b, a]; level[far] += Math.sign(level[near] - level[far]) * TERRACE; bad = true; } }
   for (let pass = 0; pass < D.sites.length; pass++) for (const { a, b } of D.links) { level[a] = Math.min(level[a], level[b] + TERRACE); level[b] = Math.min(level[b], level[a] + TERRACE); }
+  if (D.pins.size) {
+    // the heights at the gates are fixed; the rest keeps within a terrace a link of them, and of each other
+    const n = level.length, dist = Array.from({ length: n }, (_, s) => { const d = new Float64Array(n).fill(Infinity), w = [s]; d[s] = 0; for (const k of w) for (const { a, b } of D.links) { const o = a === k ? b : b === k ? a : -1; if (o >= 0 && d[o] === Infinity) { d[o] = d[k] + 1; w.push(o); } } return d; });
+    const held = wish.map((v, k) => { let y = v; for (const [q, at] of D.pins) y = Math.max(at - TERRACE * dist[q][k], Math.min(at + TERRACE * dist[q][k], y)); return y; });
+    for (let k = 0; k < n; k++) { level[k] = held[k]; for (let o = 0; o < n; o++) level[k] = Math.min(level[k], held[o] + TERRACE * dist[o][k]); }
+  }
   const r1 = (v) => Math.round(v * 10) / 10;
   for (let i = 0; i < N; i++) h[i] = r1(level[reachOf(D, i)]);
   for (const L of D.links) {
