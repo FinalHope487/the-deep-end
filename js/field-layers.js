@@ -4,11 +4,13 @@
 // Lands are joined by broad stairs through that air, found by searching ways from the lower floor to the upper.
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
+import { layDistricts } from './field-districts.js';
+import { layStairs, layPoolSteps } from './field-plates.js';
 import { SIZE, HALF, STEP, SLAB, TERRACE } from './field-size.js';
 
 const N = SIZE * SIZE, B = 4, CELL = 8, NC = SIZE / CELL;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const LEAST = 2.3, VOID = 18;   // headroom kept (m); how far a land's edge looks out into open air (m)
+const LEAST = 2.3, VOID = 12;   // headroom kept (m); how far a land's edge looks out into open air (m)
 // height of each land and how much of it is there
 const LANDS = [{ y: 9.6, share: 0.6 }, { y: 19.2, share: 0.5 }, { y: 28.8, share: 0.32 }];
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -41,18 +43,15 @@ function land(F, { y: base, share }, n, shaft) {
   const regs = new Regions(hash2(F.seed, n, 7, 9210), () => 0, () => false, '', { cleanTerrain: true, noScatterPillars: true }), salt = 9220 + n * 10;
   const state = new Uint8Array(N), h = new Float32Array(N).fill(NaN), wl = new Float32Array(N).fill(NaN), of = new Map();   // state: 0 missing, 1 floor, 2 solid
   const kind = (id, x, z) => { let k = of.get(id); if (k === undefined) { const P = regs.region(id), there = F.noise(salt, P.cx, P.cz, 62) * 0.75 + 0.25 * F.u(P.a, P.b, salt + 1), rim = Math.max(Math.abs(x), Math.abs(z)) > HALF - 8; k = rim ? 2 : there < 0.5 + (share - 0.5) * 0.5 ? (id % 2 && F.u(P.a, P.b, salt + 2) < 0.16 ? 2 : 1) : 0; of.set(id, k); } return k; };
-  const step = (x, z) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 5)));
+  const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.noise(s, x, z, w), { salt: salt + 400, spacing: 54, extra: 0.15 });
+  const step = (x, z) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 3.6)));
   for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) {
     const i = F.at(x, z);
     if (shaft[i]) continue;
-    state[i] = kind(regs.tileId(x, z), x, z);
+    state[i] = D.solid[i] ? 2 : D.way[i] ? 1 : kind(regs.tileId(x, z), x, z);
     if (state[i] === 1) h[i] = step(Math.floor(x / CELL) * CELL + 4, Math.floor(z / CELL) * CELL + 4);
   }
-  // the terraces of one land are joined by steps over their whole width, as the ground's are
-  for (let pass = 0, moved = true; moved && pass < 30; pass++) {
-    moved = false;
-    for (const s of [1, -1]) for (let k = 0; k < N; k++) { const i = s > 0 ? k : N - 1 - k; if (state[i] !== 1) continue; for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (state[o] === 1 && h[i] > h[o] + STEP + 1e-3) { h[i] = r1(h[o] + STEP); moved = true; } } }
-  }
+  layStairs(h, (i) => state[i] === 1, (k) => F.u(k, n, salt + 9), 0.1);
   // what is under it: where the land below comes close, it comes up to meet this one; where it stands higher, it wins
   const before = F.flood(), was = new Map();
   for (let i = 0; i < N; i++) {
@@ -75,24 +74,29 @@ function land(F, { y: base, share }, n, shaft) {
   const sunk = new Map();
   for (let i = 0; i < N; i++) {
     if (state[i] !== 1) continue;
-    const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, P = regs.region(regs.tileId(x, z)), wet = P.water === 'flooded' || P.water === 'ankle' || (P.big && F.u(P.a, P.b, salt + 4) < 0.35);
+    const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, P = regs.region(regs.tileId(x, z)), wet = P.water === 'flooded' || P.water === 'ankle' || (P.big && F.u(P.a, P.b, salt + 4) < 0.7);
     if (!wet && !(P.water === 'pools' && P.pool.rects?.some(([a, b, c, d]) => x >= a && x <= c && z >= b && z <= d))) continue;
     let flat = true;
     for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!((state[o] === 1 || state[o] === 3) && Math.abs(h[o] - h[i]) < 0.01)) { flat = false; break; } }
     if (flat) sunk.set(i, P.water === 'ankle' ? 0.4 : [0.4, 0.8, 1.2][Math.floor(F.u(P.a, P.b, salt + 5) * 3)]);
   }
-  // it gets deeper by one step a metre at the most, and no deeper than the air below leaves room for
-  const depth = new Map();
-  for (const [i, deep] of sunk) { const s = surface(F, i); depth.set(i, s === null ? deep : Math.min(deep, STEP * Math.max(0, Math.floor((h[i] - SLAB - LEAST - s) / STEP + 0.01)))); }
-  for (let moved = true; moved;) {
-    moved = false;
-    for (const [i, d] of depth) { const most = r1(Math.min(...D4.map(([dx, dz]) => depth.get(i + dx + dz * SIZE) ?? 0)) + STEP); if (d > most + 0.01) { depth.set(i, most); moved = true; } }
+  // one depth to a basin, no deeper than the air below leaves room for
+  const rim = new Float32Array(N), basin = new Set(), done = new Set();
+  for (const first of sunk.keys()) {
+    if (done.has(first)) continue;
+    const list = [first], y = h[first]; done.add(first);
+    for (const i of list) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (sunk.has(o) && !done.has(o) && Math.abs(h[o] - y) < 0.01) { done.add(o); list.push(o); } }
+    const deep = list.map((i) => { const s = surface(F, i); return s === null ? sunk.get(i) : Math.min(sunk.get(i), STEP * Math.max(0, Math.floor((y - SLAB - LEAST - s) / STEP + 0.01))); });
+    // where only a little of it has no room, that part stays deck
+    const sorted = deep.slice().sort((a, b) => a - b), d = sorted[Math.floor(sorted.length * 0.15)];
+    if (d > 0.1) list.forEach((i, k) => { if (deep[k] < d - 0.01) return; basin.add(i); rim[i] = y; });
+    for (const i of list) if (basin.has(i)) { wl[i] = r1((y - 0.12) * 100) / 100; h[i] = r1(y - d); }
   }
-  for (const [i, d] of depth) if (d > 0.1) { wl[i] = r1((h[i] - 0.12) * 100) / 100; h[i] = r1(h[i] - d); }
+  layPoolSteps(h, basin, rim, (i) => state[i] === 1 || state[i] === 3, (k) => F.u(Math.round(k * 2), n, salt + 8));
 
   // its ceiling: planes of 8 m, low here and high there
   const top = new Float32Array(NC * NC);
-  for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) { const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4, v = F.noise(salt + 6, x, z, 48); top[j * NC + i] = step(x, z) + 1.2 * Math.round((2.9 + 7 * Math.max(0, v * 1.6 - 0.4)) / 1.2) + 0.2; }
+  for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) { const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4, v = F.noise(salt + 6, x, z, 48); top[j * NC + i] = step(x, z) + 1.2 * Math.round((2.9 + 3 * Math.max(0, v * 1.7 - 0.6)) / 1.2) + 0.2; }
   const topAt = (i) => top[Math.floor(Math.floor(i / SIZE) / CELL) * NC + Math.floor((i % SIZE) / CELL)];
   // how far each missing tile is from the land's edge
   const far = new Uint8Array(N).fill(255), ring = [];
@@ -100,7 +104,7 @@ function land(F, { y: base, share }, n, shaft) {
   for (const i of ring) if (far[i] < VOID) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (far[o] === 255 && state[o] === 0) { far[o] = far[i] + 1; ring.push(o); } }
   let area = 0;
   for (let i = 0; i < N; i++) {
-    if (state[i] === 1) { F.floor(i, { y: h[i], head: r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i] }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.36) {
+    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i] }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
       const s = surface(F, i);
       if (s !== null && s < base && F.cap[i] !== F.cap[i]) openUp(F, i, s, topAt(i));
     }
@@ -176,7 +180,7 @@ function link(F, r) {
     const todo = pieces.filter((p) => (round === 0 ? true : !p.done));
     if (!todo.length) break;
     for (const p of todo) {
-      const want = round === 0 ? 1 + Math.round(p.mine.length / 1100) : 1;
+      const want = round === 0 ? 1 + Math.round(p.mine.length / 2600) : 1;
       let made = 0;
       for (let t = 0; t < 260 * want && made < want; t++) {
         const [i, y] = p.mine[Math.floor(r() * p.mine.length)], d = Math.floor(r() * 4), w = 2 + Math.floor(r() * (round ? 2 : 5));
