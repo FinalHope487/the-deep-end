@@ -39,7 +39,7 @@ export class Field {
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back
-  pack() { const o = { ...this }; delete o.regions; o.lands = this.lands.map(({ n, y, area }) => ({ n, y, area })); return o; }
+  pack() { const o = { ...this }; delete o.regions; delete o.sheer; o.lands = this.lands.map(({ n, y, area }) => ({ n, y, area })); return o; }
   static from(data) { return Object.assign(Object.create(Field.prototype), data); }
 
   u(a, b, salt) { return hash2(this.seed, a, b, salt) / 4294967296; }
