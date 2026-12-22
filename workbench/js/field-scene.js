@@ -11,6 +11,8 @@ import { Input } from '/v1js/input.js';
 import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
+import { muralMesh } from './field-murals-mesh.js';
+import { floatsMesh } from './field-floats-mesh.js';
 import { Dread } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
 import { Post } from './field-post.js';
@@ -631,9 +633,11 @@ const signMaterial = new THREE.ShaderMaterial({
 const postOf = (s) => { const i = F.at(Math.floor(s.x), Math.floor(s.z)); return F.by.get(i) ?? F.by.set(i, []).get(i); };
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
+const dressed = new Map();   // area -> { murals, floats }
 function plant(s, A) {
   const w = { ...s, x: s.x + A.ox, z: s.z + A.oz }, [casing, faces] = meshSigns([w], pictureOf, EXIT), g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(faces.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(faces.uv, 2)); g.setIndex(faces.idx); g.computeBoundingSphere();
+  for (const d of dressed.values()) d.murals.hideNear(w.x, w.z, 6);   // nothing else hangs beside a sign
   way.shown.set(s, { w, meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
   if (s.how === 'post') postOf(w).push(w.body = { x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y });
 }
@@ -725,9 +729,22 @@ function make(i, j) {
   next.maker.postMessage({ seed, area: areaPlan(i, j) });
 }
 const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUNK - area.i * PITCH) - (PITCH + CHUNK) / 2), Math.max(0, Math.abs((b.cz + 0.5) * CHUNK - area.j * PITCH) - (PITCH + CHUNK) / 2));
+// what hangs on the walls and floats on the water of an area (field-worker.js works out what and where)
+function dress(A, what) {
+  if (!what) return;
+  const d = { what, murals: muralMesh(what.murals, uniforms, LIGHT, A.ox, A.oz), floats: floatsMesh(what.floats, uniforms, LIGHT, A.ox, A.oz) };
+  scene.add(d.murals.mesh, d.floats.group); dressed.set(A, d);
+  for (const { w } of way.shown.values()) d.murals.hideNear(w.x, w.z, 6);
+}
+function undress(A) {
+  const d = dressed.get(A);
+  if (!d) return;
+  scene.remove(d.murals.mesh, d.floats.group); d.murals.dispose(); d.floats.dispose(); dressed.delete(A);
+}
+dress(F.areas[0], data.dress);
 function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
-  F.add(A); partOf(m, A);
+  F.add(A); partOf(m, A); dress(A, m.dress);
   if (F.marks.length > marks) { for (const B of meshMarks(F, F.marks.slice(marks))) addMark(B); fillMenu(); }
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
@@ -736,7 +753,7 @@ function takeIn(m) {
 }
 function letGo(A) {
   const k = way.parts.findIndex((p) => p.A === A), [part] = way.parts.splice(k, 1);
-  part.signs.all.forEach(pull);
+  part.signs.all.forEach(pull); undress(A);
   F.drop(A);
   worker.postMessage({ drop: [A.area.i, A.area.j] });
   for (const [key, b] of built) if (gap(b, A) === 0) { remove(b); built.delete(key); }
@@ -1168,6 +1185,7 @@ function frame(now) {
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
   if (!game || game.playing) worsen(dt);
+  for (const d of dressed.values()) d.floats.update(dt, now / 1000, player.x, player.floorH, player.z);
   draw();
   stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
   stats.triangles = renderer.info.render.triangles;
@@ -1203,5 +1221,5 @@ note.hidden = false;
 fillMenu();
 game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease });
 
-window.__field = { unease, view, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { dressed, unease, view, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);
