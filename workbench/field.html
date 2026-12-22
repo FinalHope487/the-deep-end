@@ -6,29 +6,88 @@
 <title>泳池連續世界</title>
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1719; }
+  :root {
+    --ink: #1d2a30; --ink-soft: #5d7079; --paper: rgba(244, 250, 252, 0.9); --line: rgba(29, 42, 48, 0.14);
+    --accent: #2f8fb3; --accent-ink: #fff; --shadow: 0 10px 40px rgba(20, 50, 60, 0.18);
+    --font: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e3eef2; --ink-soft: #9fb3bb; --paper: rgba(14, 26, 31, 0.9); --line: rgba(227, 238, 242, 0.16); --accent: #5fc0e0; --accent-ink: #062029; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1719; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-  #hud, #jump, #glow, #note { position: fixed; z-index: 2; font: 13px/1.4 system-ui, sans-serif; color: #fff; background: #0008; border: 0; border-radius: 6px; }
-  #hud { left: 8px; top: 8px; padding: 6px 10px; white-space: pre; pointer-events: none; }
-  #jump { right: 8px; top: 8px; padding: 6px; max-width: 46vw; }
-  #glow { right: 8px; top: 46px; padding: 4px 8px; display: flex; align-items: center; gap: 6px; }
-  #glow input { width: 80px; height: 24px; }
-  #glow #sound, #glow #music { width: 20px; }
-  #jump option { color: #000; }
-  #note { left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 14px; white-space: nowrap; pointer-events: none; }
+  [hidden], body.shot #gear, body.shot #hud { display: none !important; }
+  #hud, #note { position: fixed; z-index: 2; font: 13px/1.4 system-ui, sans-serif; color: #fff; background: #0008; border-radius: 6px; pointer-events: none; }
+  #hud { left: max(8px, env(safe-area-inset-left)); top: max(8px, env(safe-area-inset-top)); padding: 6px 10px; white-space: pre; max-width: calc(100vw - 76px); overflow: hidden; }
+  #note { left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 8px 14px; width: max-content; max-width: calc(100vw - 24px); text-align: center; }
   #note.loading { bottom: 50%; }
+  body.nohint #note:not(.loading) { display: none; }
   .joy { position: fixed; z-index: 2; width: 112px; height: 112px; margin: -56px 0 0 -56px; border: 2px solid #fff9; border-radius: 50%; pointer-events: none; }
   .joy i { position: absolute; left: 36px; top: 36px; width: 40px; height: 40px; border-radius: 50%; background: #fffa; }
-  @media (max-width: 600px) { #jump { top: 62px; } #glow { top: 100px; } }
-  [hidden] { display: none !important; }
+
+  /* all that is there while one plays */
+  #gear { position: fixed; z-index: 4; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 44px; height: 44px; padding: 0;
+    display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 50%; background: rgba(20, 40, 48, 0.35); color: #fff; cursor: pointer;
+    backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  #gear svg { width: 22px; height: 22px; }
+
+  #settings { position: fixed; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; background: rgba(6, 18, 22, 0.28);
+    padding: max(64px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .panel { width: min(440px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--font);
+    border-radius: 18px; padding: 18px 22px 16px; box-shadow: var(--shadow); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .panel:focus { outline: none; }
+  .panel h2 { margin: 0 0 10px; font-weight: 300; letter-spacing: 0.3em; font-size: 22px; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .opt > span:first-child { flex: none; }
+  .opt .slide { display: flex; align-items: center; gap: 10px; width: 62%; }
+  .opt output { width: 3.2em; flex: none; text-align: right; color: var(--ink-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .opt input[type=range] { flex: 1; min-width: 0; height: 32px; accent-color: var(--accent); }
+  .opt input[type=checkbox] { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+  select { font: inherit; min-height: 36px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  select option { color: #000; background: #fff; }
+  details { border-top: 1px solid var(--line); padding: 10px 0; }
+  summary { cursor: pointer; min-height: 28px; }
+  details ul { margin: 8px 0 0; padding-left: 1.2em; color: var(--ink-soft); font-size: 14px; }
+  #jump { width: 100%; margin-top: 8px; }
+  .row { display: flex; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .btn { flex: 1; min-height: 44px; font: inherit; letter-spacing: 0.1em; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  :is(#gear, .btn, input, select, summary):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 </style>
 <script type="importmap">{"imports":{"three":"/vendor/three-0.170.0.module.min.js"}}</script>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="hud" hidden></div>
-<select id="jump" aria-label="跳到" hidden></select>
-<label id="glow" hidden>亮度 <input id="bright" type="range" min="0.6" max="3" step="0.1"> <input id="sound" type="checkbox" aria-label="聲音">聲音 <input id="music" type="checkbox" aria-label="音樂">音樂</label>
+<button id="gear" type="button" aria-label="設定" aria-haspopup="dialog" aria-expanded="false">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h3M12 17h8"/><circle cx="15.5" cy="7" r="2.4"/><circle cx="9.5" cy="17" r="2.4"/></svg>
+</button>
+<div id="settings" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+    <h2 id="settings-title">設定</h2>
+    <label class="opt"><span>亮度</span><span class="slide"><input id="bright" data-setting="bright" type="range" min="0.6" max="3" step="0.1"><output data-read="bright"></output></span></label>
+    <label class="opt"><span>音量</span><span class="slide"><input id="volume" data-setting="volume" type="range" min="0" max="1" step="0.05"><output data-read="volume"></output></span></label>
+    <label class="opt"><span>音效</span><input id="sound" data-setting="sound" type="checkbox"></label>
+    <label class="opt"><span>背景音樂</span><input id="music" data-setting="music" type="checkbox"></label>
+    <label class="opt"><span>畫質</span><select id="quality" data-setting="quality"><option value="auto">自動</option><option value="high">高</option><option value="mid">中</option><option value="low">低</option></select></label>
+    <label class="opt"><span>視角靈敏度</span><span class="slide"><input id="sense" data-setting="sense" type="range" min="0.3" max="2.5" step="0.1"><output data-read="sense"></output></span></label>
+    <label class="opt"><span>顯示畫面資訊</span><input id="info" data-setting="info" type="checkbox"></label>
+    <label class="opt"><span>每次顯示操作提示</span><input id="hint" data-setting="hint" type="checkbox"></label>
+    <details>
+      <summary>操作說明</summary>
+      <ul>
+        <li>手機／平板：左半邊按住拖曳移動，推到底跑步；右半邊拖曳轉視角</li>
+        <li>電腦：WASD 或方向鍵移動、Shift 跑步；點畫面鎖定滑鼠轉視角；Esc 開關設定；H 切換畫面資訊</li>
+      </ul>
+    </details>
+    <details>
+      <summary>開發用</summary>
+      <select id="jump" aria-label="跳到某處"></select>
+    </details>
+    <div class="row"><button id="defaults" class="btn" type="button">恢復預設</button><button id="resume" class="btn primary" type="button">繼續</button></div>
+  </div>
+</div>
 <div id="note" class="loading" role="status">載入中…</div>
 <div id="joy" class="joy" hidden><i></i></div>
 <script type="module" src="/js/field-scene.js"></script>

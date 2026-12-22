@@ -5,11 +5,13 @@ import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { areaPlan, awayFrom, sideTo, PITCH } from '/v1js/field-areas.js';
+import { Ride, mouthAt } from '/v1js/field-slides.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
 import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
+import { settings } from './field-settings.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
@@ -275,6 +277,31 @@ const solidMaterial = new THREE.ShaderMaterial({
         colour = tone(vec3(0.95) * (0.7 + 0.3 * n.y) * (L * 1.3 + 0.16)) + 0.16 * rim * rim;
         haze *= 0.6;
       }
+      if (kind == ${KIND.slide}) {
+        // moulded plastic: deep in colour, a clear skin over it, and thin enough for light to come through
+        bool within = vEx.w > 0.5;
+        vec3 gel = vEx.rgb, look = ray / dist;
+        // (never quite even, as moulded things are)
+        vec3 bump = normalize(n + 0.028 * vec3(sin(vUv.x * 5.1 + vUv.y * 7.0), sin(vUv.x * 3.7 - vUv.y * 4.0), sin(vUv.x * 6.3 + vUv.y * 3.0)));
+        vec3 air = lightAt(vWorld + n * (within ? -0.55 : 0.5));
+        float joint = abs(fract(vUv.x / 1.4 + 0.5) - 0.5) * 1.4, seam = 1.0 - 0.5 * (1.0 - smoothstep(0.012, 0.012 + fwidth(vUv.x) * 1.5 + 0.004, joint));
+        float under = 1.0 - smoothstep(0.10, 0.30, abs(vUv.y));   // where the water runs
+        if (within) {
+          float glow = 0.55 + 0.45 * max(-n.y, 0.0);   // what comes through from above
+          colour = tone(gel * (air * glow * 0.85 + sight * 1.5 + 0.004)) * seam;
+          // the skin and the film of water mirror the way ahead
+          float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), run = 0.5 + 0.25 * sin(vUv.y * 46.0 + 1.1 * sin(vUv.x * 0.9 - time * 1.6)) + 0.25 * sin(vUv.y * 83.0 + 1.7 * sin(vUv.x * 1.7 - time * 2.9 + 1.3));
+          vec3 ahead = tone(lightAt(vWorld + reflect(look, bump) * 1.2) * mix(vec3(1.0), gel * 2.0, 0.5));
+          colour = mix(colour, ahead, min(0.75, 0.05 + 0.6 * pow(edge, 4.0) + under * 0.16 * run));
+          colour += ahead * under * 0.16 * smoothstep(0.62, 0.98, run) * (0.6 + 0.4 * sin(vUv.x * 2.3 - time * 5.0 + vUv.y * 21.0)) * clamp(1.4 - fwidth(vUv.y) * 60.0, 0.0, 1.0);
+        } else {
+          vec3 thrown = reflect(look, bump);
+          float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.045 + 0.7 * pow(edge, 5.0), round = 0.62 + 0.38 * n.y;
+          colour = tone(gel * (air * mix(round, 1.0, 0.35) * 1.15 + sight)) * seam;
+          colour = mix(colour, tone(lightAlong(vWorld + n * 0.3, thrown, 2.6)), f);
+          colour += (vec3(1.0, 0.99, 0.95) - colour) * min(0.95, glints(vWorld + n * 0.03, thrown, 0.02) * 1.0 + 0.35 * glints(vWorld + n * 0.03, thrown, 0.16)) * min(1.0, 0.25 + dot(air, vec3(1.3, 2.4, 0.6)));
+        }
+      }
       if (glazed && dist < 30.0) {
         // what the glaze throws back: the room's light, and lamps and windows broken up tile by tile
         float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.05 + 0.6 * edge * edge * edge * edge * edge;
@@ -451,10 +478,8 @@ function read(b, x, y, z) {
 }
 
 // how bright the picture is, as the player likes it: a phone starts brighter
-let bright = Number(localStorage.getItem('field-bright')) || (touch ? 1.3 : 1);
-const knob = document.getElementById('bright');
-knob.value = bright;
-knob.addEventListener('input', () => { bright = Number(knob.value); localStorage.setItem('field-bright', bright); });
+let bright;
+settings.watch('bright', (v) => { bright = v; });
 // the light where the eye is: the haze follows it quickly, the eye's opening slowly
 const luma = (c) => 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
 const follow = (from, to, dt, tau) => from + (to - from) * (1 - Math.exp(-dt / tau));
@@ -595,13 +620,10 @@ function signpost() {
 
 // ---------- sound ----------
 // the original's: drips, steps, and a music box heard from the way that leads on. A browser wants a touch first
-const audio = new AudioSys(), sound = document.getElementById('sound');
-sound.checked = localStorage.getItem('field-sound') !== 'off';
-const music = document.getElementById('music');
-music.checked = localStorage.getItem('field-music') === 'on';   // off unless asked for: it does not suit the place yet
-music.addEventListener('change', () => localStorage.setItem('field-music', music.checked ? 'on' : 'off'));
-const hear = () => { audio.volume = sound.checked ? 0.6 : 0; if (audio.master) audio.master.gain.value = audio.volume * 0.7; };
-sound.addEventListener('change', () => { localStorage.setItem('field-sound', sound.checked ? 'on' : 'off'); hear(); });
+const audio = new AudioSys();
+const hear = () => { const v = settings.get('sound') ? settings.get('volume') : 0; if (audio.master) audio.setVolume(v); else audio.volume = v; };
+settings.watch('sound', hear);
+settings.watch('volume', hear);
 if (!shot) for (const e of ['pointerup', 'touchend', 'keydown']) addEventListener(e, () => { hear(); audio.unlock(); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
@@ -610,7 +632,7 @@ function listen(dt) {
   const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
   if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5 + A.ox, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 + A.oz }; }
   const l = way.sound;
-  audio.setGuide(l && music.checked ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
+  audio.setGuide(l && settings.get('music') ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
   // four times as far off as it is, so that it is not at one's ear
   audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
 }
@@ -717,6 +739,32 @@ function work(budget) {
 // ---------- the player ----------
 const player = new Player();
 
+// ---------- the slides ----------
+let ride = null;
+const aside = [0, 0];   // how far one looks away from where the slide leads
+// walking into the mouth of a slide is enough to go down it, by key or by thumb alike
+function board(move) {
+  if (!move.x && !move.z) return;
+  const s = Math.sin(player.yaw), c = Math.cos(player.yaw), l = Math.hypot(move.x, move.z), on = mouthAt(F.slides, player.x, player.z, player.floorH, (-s * move.z + c * move.x) / l, (-c * move.z - s * move.x) / l);
+  if (!on) return;
+  ride = new Ride(on, player.yaw, player.pitch); aside[0] = aside[1] = 0;
+  ride.from = [player.x, player.y, player.z];
+}
+function glide(dt, lx, ly) {
+  aside[0] = Math.max(-1.5, Math.min(1.5, (aside[0] - lx) * Math.exp(-dt * 0.7))); aside[1] = Math.max(-0.9, Math.min(0.9, (aside[1] - ly) * Math.exp(-dt * 0.7)));
+  ride.step(dt);
+  // from standing at the mouth to lying in it
+  const k = Math.min(1, ride.s / 1.3), w = k * k * (3 - 2 * k);
+  [player.x, player.y, player.z] = ride.at.map((v, i) => ride.from[i] + (v - ride.from[i]) * w);
+  player.yaw = ride.yaw + aside[0]; player.pitch = Math.max(-1.3, Math.min(1.3, ride.pitch + aside[1])); player.floorH = ride.at[1] - ride.slide.r; lift = 0;
+  player.moving = false; player.inWater = false;
+  if (!ride.done) return;
+  const { land } = ride.slide, y = player.y;
+  ride = null;
+  player.teleport(F, land.x, land.z, player.yaw, land.y); player.y = y;
+  if (land.wl > land.y) audio.splash();
+}
+
 // the body climbs by whole steps; the eye goes by the finer ones it sees
 let lift = 0;
 function climbSmoothly(dt) {
@@ -727,7 +775,7 @@ function climbSmoothly(dt) {
 }
 function aim() {
   camera.position.set(player.x, player.y + lift, player.z);
-  camera.rotation.set(player.pitch, player.yaw, 0);
+  camera.rotation.set(player.pitch, player.yaw, ride ? ride.roll : 0);
 }
 // the lamps the water may mirror: those whose air reaches down to the eye's level
 // is the air clear between the eye and the plumb line under a lamp? (what a wall hides must not shine in the water)
@@ -820,7 +868,7 @@ function places() {
   if (found) return found;
   let stair = null, deep = null, high = null, hall = null;   // stair: the longest climb, the darker ones counted short
   for (const [x, z, s] of everySpan()) {
-    if (s.wl === s.wl && s.hi - s.lo > 1.9 && (!deep || s.wl - s.lo > deep.depth)) deep = { x, z, s, depth: s.wl - s.lo };
+    if (s.wl === s.wl && s.hi - s.lo > 1.9 && s.wl !== F.areas[0].vast?.wl && (!deep || s.wl - s.lo > deep.depth)) deep = { x, z, s, depth: s.wl - s.lo };
     if (!reachable(s)) continue;
     if (!high || s.lo > high.s.lo + 0.01 || (Math.abs(s.lo - high.s.lo) < 0.01 && s.far < high.s.far)) high = { x, z, s };
     // a straight flight: from a foot, up while each tile is no lower than the last
@@ -915,20 +963,29 @@ const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
 // ---------- interface ----------
 const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：柱環', '地標四：出口'];
+const facing = (dx, dz) => Math.atan2(-dx, -dz);
+function slidePlace(n) { const e = F.slides[n].entry; return { x: e.x - e.dx * 2, z: e.z - e.dz * 2, y: e.y, yaw: facing(e.dx, e.dz), pitch: -0.1 }; }
+// before the widest opening of the hall
+function hallPlace() {
+  const S = F.areas[0].vast.sills.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)), m = S.from + ((S.to - S.from) % 4 >> 1) + 2.5 + 4 * Math.floor((S.to - S.from) / 8), d = S.axis ? [0, S.dir] : [S.dir, 0], { ox, oz } = F.areas[0];
+  return { x: (S.axis ? m : S.p + 0.5) - d[0] * 1.6 + ox, z: (S.axis ? S.p + 0.5 : m) - d[1] * 1.6 + oz, y: S.y, yaw: facing(...d), pitch: -0.05 };
+}
 function fillMenu() {
   jump.replaceChildren();
-  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }
 jump.addEventListener('change', () => {
   const [kind, arg] = jump.value.split(':');
   if (kind === 'start') go(startPlace());
+  else if (kind === 'slide') go(slidePlace(Number(arg)));
+  else if (kind === 'hall') go(hallPlace());
   else if (kind === 'gate') go(gatePlace(Number(arg)));
   else if (kind === 'mark') go(markPlace(Number(arg)));
   else if (kind === 'place') go(places().find((p) => p.id === arg));
   jump.value = '';
-  jump.blur();
+  settings.show(false);
 });
-addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat) { hud.hidden = !hud.hidden; jump.hidden = knob.parentElement.hidden = hud.hidden; } });
+addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat) settings.set('info', !settings.get('info')); });
 
 const canvas = renderer.domElement;
 const input = new Input(canvas, {
@@ -938,10 +995,35 @@ const input = new Input(canvas, {
     joyEl.style.left = `${joy.ox}px`; joyEl.style.top = `${joy.oy}px`;
     joyEl.firstElementChild.style.transform = `translate(${joy.x * 40}px, ${joy.y * 40}px)`;
   },
-  onTap() {}, onInteract() {}, onPauseKey() {}, onLockLost() {},
+  onTap() {}, onInteract() {},
+  // Esc opens and shuts the settings; while the pointer is held, the browser's Esc only lets it go: that opens them too
+  onPauseKey() { if (performance.now() - letGoAt > 300) settings.show(!settings.open); },
+  onLockLost() { letGoAt = performance.now(); settings.show(true); },
   onClickCanvas: () => input.requestLock(),
 });
-input.setEnabled(true);
+let letGoAt = -1e9, held = false;
+// while the settings are open nothing moves, and the mouse is free
+settings.onOpen((open, clicked) => {
+  if (open) { held = held || Boolean(document.pointerLockElement) || performance.now() - letGoAt < 100; input.setEnabled(false); input.exitLock(); input.consumeLook(); return; }
+  input.setEnabled(true);
+  if (held && clicked) input.requestLock();
+  held = false;
+});
+// (both outside the frame loop: it asks the input how far one looked, and lowers the resolution of a slow machine)
+const looked = input.consumeLook.bind(input);
+input.consumeLook = () => looked().map((v) => v * settings.get('sense'));
+const sharpen = renderer.setPixelRatio.bind(renderer);
+renderer.setPixelRatio = (r) => { if (settings.get('quality') === 'auto') sharpen(r); };   // a chosen quality stays
+if (!shot) settings.watch('quality', (q) => { sharpen(Math.min(devicePixelRatio, { auto: touch ? 1.25 : 1.5, high: 1.5, mid: 1, low: 0.7 }[q])); resize(); });
+
+// the hint comes by itself the first time only; ticked, it comes every time
+const HINT = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步 · Esc 設定';
+let hintOff = 0, hinted = false;
+settings.watch('hint', (v) => {
+  document.body.classList.toggle('nohint', v === 'off' || v === 'seen');
+  if (v === 'on' && hinted && ready) { note.textContent = HINT; note.hidden = false; clearTimeout(hintOff); hintOff = setTimeout(() => { note.hidden = true; }, 6000); }
+  hinted = true;
+});
 
 function progress() {
   let best = 0, bd = Infinity;
@@ -952,6 +1034,9 @@ const stats = { fps: 0, frameMs: 0, triangles: 0, chunks: 0, radius: RADIUS, bui
 function report() {
   hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)${ENDLESS ? `\n${F.areas.length} 區在記憶體 · 釋放過 ${next.gone}${next.making ? ` · 背景生成中 ${((performance.now() - next.began) / 1000).toFixed(0)} 秒` : ''}` : ''}`;
 }
+
+// the hint has had its one time: the next visit is without it (this one keeps it until it fades)
+const keepSeen = () => { try { if (!shot) localStorage.setItem('field-hint', 'seen'); } catch { /* nothing is kept */ } };
 
 // ---------- loop ----------
 let last = performance.now(), frames = 0, since = last, slow = 0, lampClock = 0;
@@ -964,9 +1049,12 @@ function frame(now) {
   last = now;
   const started = performance.now();
   const [lx, ly] = input.consumeLook();
-  player.look(lx, ly);
   const move = input.move();
-  if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
+  if (ride) glide(dt, lx, ly); else {
+    player.look(lx, ly);
+    if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
+    board(move);
+  }
   lead();
   areasAbout();
   signpost();
@@ -974,7 +1062,7 @@ function frame(now) {
   stream(false);
   // while something is missing from the view it may take more of the frame
   const whole = work(ready ? BUDGET : 14);
-  if (whole && !ready) { ready = true; note.classList.remove('loading'); note.textContent = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步'; note.hidden = shot; setTimeout(() => { note.hidden = true; }, 6000); }
+  if (whole && !ready) { ready = true; note.classList.remove('loading'); note.textContent = HINT; note.hidden = shot; setTimeout(() => { note.hidden = true; }, 6000); if (settings.get('hint') === 'first') keepSeen(); }
   uniforms.time.value = now / 1000;
   aim();
   listen(dt);
@@ -1006,7 +1094,7 @@ function bench(n = 60) {
   return (performance.now() - t) / n;
 }
 
-hud.hidden = jump.hidden = knob.parentElement.hidden = false;
+settings.watch('info', (v) => { hud.hidden = !v || shot; if (v) report(); });
 stats.buildSeconds = (performance.now() - began) / 1000;
 const at = query.get('at')?.split(',').map(Number);
 if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2], at[3] ?? 0, at[4] ?? 0);
@@ -1014,5 +1102,5 @@ else go(startPlace());
 note.hidden = false;
 fillMenu();
 
-window.__field = { audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

@@ -279,7 +279,7 @@ function checkSolid(S, solid) {
     if (!s || s.hi - s.lo < HEADROOM - 1e-4) bad.headroom.push(`(${p.x},${p.z}) y ${f1(p.y)} headroom ${s ? (s.hi - s.lo).toFixed(2) : 'no floor'}`);
     if (solid.body(p.x + 0.5, p.z + 0.5, p.y)) {
       const c = F.columns.find((q) => q.y0 < p.y + BODY && q.y1 > p.y + 0.05 && Math.abs(q.x - p.x - 0.5) < (q.r ?? q.hx) + RADIUS && Math.abs(q.z - p.z - 0.5) < (q.r ?? q.hz) + RADIUS);
-      const edge = ['', ' edge=pier', ' edge=beam', ' edge=wall'][F.edge[(p.z + HALF) * SIZE + p.x + HALF]];
+      const edge = ['', ' edge=pier', ' edge=beam', ' edge=wall'][F.edge?.[(p.z + HALF) * SIZE + p.x + HALF] ?? 0];
       bad.column.push(`(${p.x},${p.z}) y ${f1(p.y)}: ${c.kind} at (${c.x},${c.z}) y ${f1(c.y0)}..${f1(c.y1)}${edge}`);
     }
   }

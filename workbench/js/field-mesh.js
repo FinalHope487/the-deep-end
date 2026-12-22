@@ -7,9 +7,10 @@
 //     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight)
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
+import { COLOURS } from '/v1js/field-slides.js';
 import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-signs.js';
 export const CHUNK = 16;
-export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11 };
+export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11, slide: 12 };
 export const NONE = -10000;
 const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7, HALF = 192;
 const LAP = 0.004;   // LAP: faces reach a little past their edge, or light shows through the seams
@@ -208,6 +209,90 @@ export function indexDrop(F, A) {
   return I;
 }
 
+// ---------- slides ----------
+// is side d of tile (x, z) at height y where a slide begins? There the railing leaves a gap two tiles wide
+const mouth = (F, x, z, y, d) => (F.slides ?? []).some(({ entry: e }) => e && e.dx === SIDES[d][0] && e.dz === SIDES[d][1] && Math.abs(e.y - y) < 0.1 && Math.abs(x + 0.5 + e.dx * 0.5 - e.x) < 0.6 && Math.abs(z + 0.5 + e.dz * 0.5 - e.z) < 0.6);
+const WALL = 0.035, ROUND = 28, OPEN = 1.7, JOINT = 1.4;   // of the tube: how thick, its sides, how much of its end is cut open (m), from flange to flange (m)
+
+// uv: metres along, and the angle from the underside (-1..1); ex: its colour, then 1 inside
+function slide(B, s) {
+  const P = s.pts, along = [0], tint = COLOURS[s.colour], frames = [];
+  for (let k = 1; k < P.length; k++) along.push(along[k - 1] + Math.hypot(...[0, 1, 2].map((c) => P[k][c] - P[k - 1][c])));
+  const long = along.at(-1);
+  let side = [1, 0, 0];
+  for (let k = 0; k < P.length; k++) {
+    const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...t) || 1, f = Math.hypot(t[0], t[2]);
+    if (f > 1e-3) side = [-t[2] / f, 0, t[0] / f];
+    const [x, y, z] = t.map((v) => v / l);
+    frames.push({ o: P[k], t: [x, y, z], side, up: [side[1] * z - side[2] * y, side[2] * x - side[0] * z, side[0] * y - side[1] * x].map((v, _, q) => (q[1] < 0 ? -v : v)) });
+  }
+  // the end is cut open aslant, down to a trough
+  const half = (d) => { const q = Math.min(1, Math.max(0, (d - (long - OPEN)) / OPEN)); return Math.PI * (1 - 0.52 * Math.sqrt(q * (2 - q)) ** 1.3); };
+  const at = (f, a, r) => { const c = -Math.cos(a), n = Math.sin(a), d = [0, 1, 2].map((k) => f.up[k] * c + f.side[k] * n); return [f.o.map((v, k) => v + d[k] * r), d]; };
+  // (a frame anywhere between two of them)
+  const frame = (d) => { let k = 0; while (k < along.length - 2 && along[k + 1] < d) k++; const w = (d - along[k]) / (along[k + 1] - along[k]), a = frames[k], b = frames[k + 1], mix = (p, q) => p.map((v, i) => v + (q[i] - v) * w); return { o: mix(a.o, b.o), t: mix(a.t, b.t), side: mix(a.side, b.side), up: mix(a.up, b.up) }; };
+  const skin = (list, r, out, inside) => {
+    const rows = list.map(([f, d]) => { const h = half(d), row = []; for (let j = 0; j <= ROUND; j++) { const a = h * (2 * j / ROUND - 1), [p, n] = at(f, a, r); row.push(vert(B, p, n.map((v) => v * out), [d, a / Math.PI], KIND.slide, FREE, [...tint, inside])); } return row; });
+    for (let k = 0; k + 1 < rows.length; k++) for (let j = 0; j < ROUND; j++) {
+      const a = rows[k][j], b = rows[k][j + 1], c = rows[k + 1][j + 1], d = rows[k + 1][j];
+      if (out > 0) B.idx.push(a, c, b, a, d, c); else B.idx.push(a, b, c, a, c, d);
+    }
+  };
+  const all = frames.map((f, k) => [f, along[k]]).filter(([, d]) => d < long - OPEN - 0.02), R = s.r + WALL;
+  for (let k = 0; k <= 26; k++) { const d = long - OPEN * (1 - (k / 26) ** 1.6); all.push([frame(d), d]); }   // (finely, where it is cut)
+  skin(all, R, 1, 0); skin(all, s.r, -1, 1);
+  const quad = (p, n) => face(B, p, n, p.map(() => [0.7, 0.5]), KIND.slide, FREE, [...tint, 0]);
+  // the thickness one sees where it is cut
+  for (let k = 0; k + 1 < all.length; k++) if (half(all[k + 1][1]) < Math.PI - 1e-3) for (const e of [-1, 1]) {
+    const [f, d] = all[k], [g, c] = all[k + 1], n = at(f, e * half(d), 1)[1], up = f.up.map((v, i) => v * 0.8 + n[i] * 0.2);
+    quad([at(f, e * half(d), s.r)[0], at(f, e * half(d), R)[0], at(g, e * half(c), R)[0], at(g, e * half(c), s.r)[0]], up);
+  }
+  const band = (d, w, r, both) => {   // a flange round it
+    const f = frame(d - w / 2), g = frame(d + w / 2), h = Math.min(half(d - w / 2), half(d + w / 2));
+    for (let j = 0; j < ROUND; j++) {
+      const a = h * (2 * j / ROUND - 1), b = h * (2 * (j + 1) / ROUND - 1), m = at(f, (a + b) / 2, 1)[1];
+      quad([at(f, a, r)[0], at(f, b, r)[0], at(g, b, r)[0], at(g, a, r)[0]], m);
+      quad([at(f, a, both)[0], at(f, b, both)[0], at(f, b, r)[0], at(f, a, r)[0]], f.t.map((v) => -v));
+      quad([at(g, a, both)[0], at(g, b, both)[0], at(g, b, r)[0], at(g, a, r)[0]], g.t);
+    }
+  };
+  for (let d = JOINT; d < long - OPEN - 0.3; d += JOINT) band(d, 0.1, R + 0.045, R);
+  band(long - 0.05, 0.09, R + 0.03, s.r);
+  const f = frames[0], ux = f.t[0], uz = f.t[2], sx = f.side[0], sz = f.side[2], [ox, oy, oz] = f.o, spot = (a, b, c) => [ox + ux * a + sx * b, oy + c, oz + uz * a + sz * b];
+  if (s.wall) {
+    // out of the wall: a collar, and dark behind it
+    band(0.1, 0.2, R + 0.13, R);
+    for (let j = 0; j < ROUND; j++) { const a = (j / ROUND) * Math.PI * 2, b = ((j + 1) / ROUND) * Math.PI * 2; face(B, [spot(0.02, 0, 0), spot(0.02, Math.sin(a) * s.r, Math.cos(a) * s.r), spot(0.02, Math.sin(b) * s.r, Math.cos(b) * s.r)], [ux, 0, uz], [[0, 0], [0, 0], [0, 0]], KIND.slide, FREE, [0.004, 0.004, 0.004, 0]); }
+  } else {
+    // the mouth: a panel across the gap in the railing with the round opening in it
+    const low = s.entry.y - oy, high = low + 1.86, white = [0.62, 0.64, 0.61, 0], edge = (a) => { const u = Math.sin(a), v = Math.cos(a), t = Math.min(1 / Math.max(1e-6, Math.abs(u)), (v > 0 ? high : low) / (v || 1e-6)); return [u * t, v * t]; };
+    const cuts = [...Array(48).keys()].map((k) => (k / 48) * Math.PI * 2).concat([Math.atan2(1, high), -Math.atan2(1, high) + Math.PI * 2, Math.atan2(1, low), Math.PI * 2 - Math.atan2(1, low)]).sort((p, q) => p - q);
+    for (const [d, n] of [[-0.05, -1], [0.05, 1]]) cuts.forEach((a, j) => { const b = cuts[(j + 1) % cuts.length] + (j + 1 === cuts.length ? Math.PI * 2 : 0), [p, q] = edge(a), [v, w] = edge(b); face(B, [spot(d, Math.sin(a) * s.r, Math.cos(a) * s.r), spot(d, p, q), spot(d, v, w), spot(d, Math.sin(b) * s.r, Math.cos(b) * s.r)], [ux * n, 0, uz * n], [[0.7, 0.5], [0.7, 0.5], [0.7, 0.5], [0.7, 0.5]], KIND.slide, FREE, white); });
+    for (const e of [-1, 1]) face(B, [spot(-0.05, e, low), spot(0.05, e, low), spot(0.05, e, high), spot(-0.05, e, high)], [sx * e, 0, sz * e], [[0.7, 0.5], [0.7, 0.5], [0.7, 0.5], [0.7, 0.5]], KIND.slide, FREE, white);
+    face(B, [spot(-0.05, -1, high), spot(0.05, -1, high), spot(0.05, 1, high), spot(-0.05, 1, high)], [0, 1, 0], [[0.7, 0.5], [0.7, 0.5], [0.7, 0.5], [0.7, 0.5]], KIND.slide, FREE, white);
+    // a rolled rim in the slide's colour, to take hold of
+    for (let j = 0; j < 40; j++) for (let i = 0; i < 8; i++) {
+      const g = (a, b) => { const c = s.r + 0.02 + 0.055 * Math.cos(b), h = -0.06 - 0.055 * Math.sin(b); return spot(h, Math.sin(a) * c, Math.cos(a) * c); }, a = (j / 40) * Math.PI * 2, b = ((j + 1) / 40) * Math.PI * 2, u = (i / 8) * Math.PI * 2, v = ((i + 1) / 8) * Math.PI * 2, m = (a + b) / 2, w = (u + v) / 2;
+      quad([g(a, u), g(b, u), g(b, v), g(a, v)], [sx * Math.sin(m) * Math.cos(w) - ux * Math.sin(w), Math.cos(m) * Math.cos(w), sz * Math.sin(m) * Math.cos(w) - uz * Math.sin(w)]);
+    }
+  }
+  for (const [x, z, y0, y1] of s.posts) {
+    turned(B, x, z, [[0.075, y0], [0.075, y1]], 1, KIND.trim, [y0, -NONE, NONE, NONE], 16);
+    turned(B, x, z, [[0.16, y0], [0.16, y0 + 0.05]], 1, KIND.trim, FREE, 16); disc(B, x, z, 0.075, 0.16, y0 + 0.05, 1, KIND.trim, 16);
+  }
+}
+
+// a round arch between two piers: its two faces from the curve up to the ceiling, and the underside
+function arch(B, a) {
+  const n = 16, rise = Math.min(1.3, a.top - a.y - 2.2), foot = a.top - rise - 0.2, p = (k) => { const t = Math.PI * (1 - k / n); return [Math.cos(t) * a.half, foot + Math.sin(t) * rise]; }, spot = (u, y, d) => (a.axis ? [a.x + u, y, a.z + d] : [a.x + d, y, a.z + u]), out = (d) => (a.axis ? [0, 0, d] : [d, 0, 0]);
+  const put = (u, y) => [(a.axis ? a.x : a.z) + u, y];
+  for (let k = 0; k < n; k++) {
+    const [u, y] = p(k), [v, w] = p(k + 1), m = Math.PI * (1 - (k + 0.5) / n), inn = [-Math.cos(m), -Math.sin(m) * 1.1];
+    for (const d of [-1, 1]) face(B, [spot(u, y, d * a.thick), spot(v, w, d * a.thick), spot(v, a.top, d * a.thick), spot(u, a.top, d * a.thick)], out(d), [put(u, y), put(v, w), put(v, a.top), put(u, a.top)], KIND.wall, [NONE, a.top, NONE, NONE]);
+    face(B, [spot(u, y, -a.thick), spot(u, y, a.thick), spot(v, w, a.thick), spot(v, w, -a.thick)], a.axis ? [inn[0], inn[1], 0] : [0, inn[1], inn[0]], [[0, k * 0.24], [0.9, k * 0.24], [0.9, k * 0.24 + 0.24], [0, k * 0.24 + 0.24]], KIND.round, FREE);
+  }
+}
+
 // ---------- railings ----------
 const CLIFF = 1.2;   // a drop from here on gets a railing
 // bits of the sides of span s of column (x, z) that fall away and cannot be stepped over; a pool's edge counts by its water, not by its bed
@@ -220,7 +305,7 @@ function rails(F, x, z, s) {
       if (t.lo - s.lo <= STEP_UP + 0.01 && s.lo - t.lo <= STEP_DOWN + 0.01 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) step = true;
       else if (!t.ghost && t.lo < s.lo - STEP_DOWN - 0.01 && t.hi > s.lo + 0.25 && s.lo - (t.wl > t.lo ? t.wl : t.lo) > CLIFF - 0.01) fall = true;
     }
-    if (fall && !step) bits |= 1 << d;
+    if (fall && !step && !mouth(F, x, z, s.lo, d)) bits |= 1 << d;
   }
   return bits;
 }
@@ -293,7 +378,7 @@ function flareOf(F, c) {
 const solidPost = (F, c, x, z) => F.by.get(F.at(x, z))?.some((o) => o !== c && o.hx === 0.5 && o.x === x + 0.5 && o.z === z + 0.5 && o.y0 <= c.y0 + 0.01 && o.y1 >= c.y1 - 0.01);
 
 function column(F, B, c) {
-  if (c.kind === 'core') return;   // drawn with the landmarks
+  if (c.kind === 'core' || c.kind === 'slide') return;   // drawn with the landmarks, and with the slides
   const y0 = cm(c.y0), y1 = cm(c.y1), x = Math.floor(c.x), z = Math.floor(c.z);
   // air goes on above its head: it needs a top
   const open = F.look(x, z).some((s) => s.lo < y1 - 0.05 && s.hi > y1 + 0.05);
@@ -720,6 +805,8 @@ export function meshChunk(F, cx, cz) {
   });
   for (const g of wet.values()) rects(g.cells, (a, b, c, d) => waterQuad(W, a, b, c, d, g.y, g.depth));
 
+  for (const q of F.slides ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) slide(B, q);
+  for (const q of F.arches ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) arch(B, q);
   if (mine) {
     for (const c of mine.columns) column(F, B, c);
     for (const w of mine.windows) window_(B, w, G);

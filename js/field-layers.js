@@ -23,7 +23,7 @@ export function raiseLands(F) {
     const w = 16 + 2 * Math.floor(r() * 6), x = Math.floor((r() - 0.5) * (SIZE - 60)), z = Math.floor((r() - 0.5) * (SIZE - 60)), y = F.h[F.at(x, z)];
     if (F.shafts.some((s) => Math.hypot(x - s.x, z - s.z) < 52)) continue;
     let same = 0, all = 0;
-    for (let c = 0; c < w; c += 3) for (let a = 0; a < w; a += 3) { const i = F.at(x + a, z + c); all++; if (!F.mass[i] && Math.abs(F.h[i] - y) < 0.01) same++; }
+    for (let c = 0; c < w; c += 3) for (let a = 0; a < w; a += 3) { const i = F.at(x + a, z + c); all++; if (!F.mass[i] && !F.vista?.[i] && Math.abs(F.h[i] - y) < 0.01) same++; }
     if (same < all * 0.75 || holds(F, x - 1, z - 1, w + 2)) continue;
     F.shafts.push({ x, z, w, y, top: y + 16 + 4.8 * Math.floor(r() * 4) }); n++;
   }
@@ -36,7 +36,7 @@ export function raiseLands(F) {
 }
 
 // does the square hold ground that is agreed on with a neighbouring area?
-const holds = (F, x, z, w) => { for (let c = 0; c < w; c++) for (let a = 0; a < w; a++) if (F.inside(x + a, z + c) && F.keep[F.at(x + a, z + c)]) return true; return false; };
+const holds = (F, x, z, w) => { for (let c = 0; c < w; c++) for (let a = 0; a < w; a++) if (F.inside(x + a, z + c) && (F.keep[F.at(x + a, z + c)] || F.vista?.[F.at(x + a, z + c)])) return true; return false; };
 const surface = (F, i) => { let y = F.mass[i] === 1 ? null : F.mass[i] === 2 ? F.massTop[i] : F.h[i]; for (const f of F.floors.get(i) ?? []) if (y === null || f.y > y) y = f.y; return y; };
 const openUp = (F, i, a, b) => { (F.air.get(i) ?? F.air.set(i, []).get(i)).push([a, b]); F.spans[i] = undefined; };
 
@@ -53,7 +53,7 @@ function land(F, { y: base, share }, n, shaft) {
   for (const L of D.links) if (there.has(L.a) !== there.has(L.b)) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) if (s >= 0 && s < SIZE && D.way[L.axis ? p * SIZE + s : s * SIZE + p]) stub[L.axis ? p * SIZE + s : s * SIZE + p] = 1;
   for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) {
     const i = F.at(x, z);
-    if (shaft[i] || F.keep[i]) continue;
+    if (shaft[i] || F.keep[i] || F.vista?.[i]) continue;
     state[i] = D.solid[i] ? 2 : there.has(own[i]) && !stub[i] ? 1 : 0;
     if (state[i] === 1) h[i] = flat[i];
   }

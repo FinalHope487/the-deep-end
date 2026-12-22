@@ -53,6 +53,8 @@ export function layLine(F) {
     let to = -1;
     const S = F.shafts[n];
     if (m.n % 2 === 0) for (let z = S.z; z < S.z + S.w; z++) for (let x = S.x; x < S.x + S.w; x++) { const i = F.at(x, z); for (let a = first[i]; a < first[i + 1]; a++) if (got[a] && spans[a].k === 3 && next[a * 4] >= 0 && next[a * 4 + 1] >= 0 && next[a * 4 + 2] >= 0 && next[a * 4 + 3] >= 0 && (to < 0 || spans[a].lo > spans[to].lo)) to = a; }
+    // (where no gallery has come about: at the foot, and beside the thick core, not in it)
+    if (to < 0) for (const [a, c] of m.n === 0 ? [[5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [-4, 4], [4, -4], [-4, -4]] : []) { const id = idAt(m.x + a, m.z + c, (p, q) => p.lo < q.lo); if (id >= 0 && got[id]) { to = id; break; } }
     if (to < 0) to = idAt(m.x, m.z, (a, b) => a.lo < b.lo);
     const leg = route(at, to);
     // where it comes back it runs in its own track, not beside it

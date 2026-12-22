@@ -7,8 +7,9 @@ import { gatesOf, nearBorder, PITCH } from './field-areas.js';
 const B = 4, NB = SIZE / B, N = SIZE * SIZE;
 
 // u(a, b, salt) 0..1, noise(salt, x, z, wave) 0..1; fixed: [[x, z]] places that lie in the middle of a reach
+// view: 0, 1, 2...: one or two of the reaches become a hall that is only looked into, in the best place for it, the next best... (see pickHall)
 // grid: for one area of several (js/field-areas.js) { seed, sites, here: [i, j], open: [[di, dj]] borders with an area beyond }
-export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze = 0.66, extra = 0.2, grid = null }) {
+export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze = 0.66, extra = 0.2, grid = null, view = null }) {
   const sites = fixed.map(([x, z]) => ({ x, z, mine: true })), n = Math.ceil(SIZE / spacing);
   if (grid) { for (const q of grid.sites) if (fixed.every(([a, b]) => Math.hypot(a - q.x, b - q.z) > spacing * 0.72)) sites.push({ ...q, mine: q.area[0] === grid.here[0] && q.area[1] === grid.here[1] }); } else for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5 + (u(i, j, salt) - 0.5) * 0.7) * (SIZE / n) - HALF, z = (j + 0.5 + (u(i, j, salt + 1) - 0.5) * 0.7) * (SIZE / n) - HALF;
@@ -55,9 +56,11 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
     }
     for (const g of gatesOf(grid.seed, pairs, axis, HALF)) gates.push({ ...g, dir: [di, dj] });
   }
+  const hall = view !== null ? pickHall({ nth: view, sites, own, pair, thick, ways, gates, fixed: fixed.length, u, salt }) : null;
+  if (hall) for (const { k, list, out } of hall.views) links.push({ ...best(list), a: Math.floor(k / 1000), b: k % 1000, narrow: false, v: 0.3 + 0.7 * u(k % 65536, 10, salt + 5), low: 3, view: out });
   for (const [k, list] of [...ways].map((e) => [e[0], e[1], u(e[0] % 65536, 7, salt + 5)]).sort((p, q) => p[2] - q[2] || p[0] - q[0])) {
     const a = Math.floor(k / 1000), b = k % 1000, joined = root(a) === root(b);
-    if (!sites[a].mine || !sites[b].mine) continue;
+    if (!sites[a].mine || !sites[b].mine || hall?.of.includes(a) || hall?.of.includes(b)) continue;
     if (joined && (u(k % 65536, 8, salt + 5) > extra || degree[a] > 2 || degree[b] > 2)) continue;
     const w = best(list);
     up[root(a)] = root(b); degree[a]++; degree[b]++;
@@ -87,14 +90,38 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
   }
   const pins = new Map();
   for (const L of links) if (L.gate) for (const k of [L.a, L.b]) pins.set(k, sites[k].key === L.gate.a.key ? L.gate.ya : L.gate.yb);
-  return { solid, cap, way, links, sites, own, pins };
+  return { solid, cap, way, links, sites, own, pins, hall: hall?.of ?? null };
+}
+
+// A hall to look into and never to walk in: one reach, or two that touch and lose the solid between them, that no way needs.
+// The places round it look in through wide openings. of: its reaches; views: { k, list, out } the ways to it, out the reach outside
+function pickHall({ nth, sites, own, pair, thick, ways, gates, fixed, u, salt }) {
+  const held = new Set(gates.flatMap((g) => [Math.floor(g.k / 1000), g.k % 1000])), size = new Uint16Array(sites.length), rim = new Uint8Array(sites.length), next = sites.map(() => new Set());
+  for (let c = 0; c < NB * NB; c++) {
+    const i = c % NB, j = Math.floor(c / NB), k = own[c];
+    size[k]++;
+    if (i < 3 || j < 3 || i > NB - 4 || j > NB - 4 || [1, -1, NB, -NB].some((d) => !sites[own[c + d]].mine)) rim[k] = 1;
+  }
+  for (const k of ways.keys()) { const a = Math.floor(k / 1000), b = k % 1000; if (sites[a].mine && sites[b].mine) { next[a].add(b); next[b].add(a); } }
+  const parts = (gone) => { const seen = new Set(gone); let n = 0; sites.forEach((s, k) => { if (!s.mine || seen.has(k)) return; n++; const q = [k]; seen.add(k); for (const a of q) for (const b of next[a]) if (!seen.has(b)) { seen.add(b); q.push(b); } }); return n; };
+  const whole = parts([]), free = (k) => k >= fixed && sites[k].mine && !rim[k] && !held.has(k), out = [];
+  sites.forEach((_, a) => { if (!free(a)) return; for (const of of [[a], ...[...next[a]].filter((b) => b > a && free(b)).map((b) => [a, b])]) {
+    const round = new Set(of.flatMap((k) => [...next[k]]).filter((k) => !of.includes(k)));
+    if (round.size >= 2 && parts(of) <= whole) out.push({ of, worth: of.reduce((s, k) => s + size[k], 0) + 40 * u(of[0], of[1] ?? 99, salt + 6) });
+  } });
+  if (out.length <= nth) return null;
+  const { of } = out.sort((p, q) => q.worth - p.worth)[nth], views = [];
+  if (of.length > 1) for (let c = 0; c < NB * NB; c++) if (thick[c] && pair[c] === of[0] * 1000 + of[1]) thick[c] = 0;
+  for (const [k, list] of ways) { const a = Math.floor(k / 1000), b = k % 1000; if (of.includes(a) !== of.includes(b)) { const o = of.includes(a) ? b : a; if (sites[o].mine) views.push({ k, list, out: o }); } }
+  return { of, views: views.sort((p, q) => p.k - q.k) };
 }
 
 export const reachOf = (D, i) => D.own[Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B)];
 
 // One height for the whole of a reach. Where two joined reaches differ, by one terrace at most, the flight of steps lies in the
 // neck between them: one goes through the narrow place and comes out on another level. want(site, k): the height wished for
-export function levelReaches(D, want) {
+export function levelReaches(whole, want) {
+  const D = { ...whole, links: whole.links.filter((L) => L.view === undefined) };   // (nobody walks into the hall)
   // from the first site outwards each keeps within a terrace of the one it is reached from
   const wish = D.sites.map(want), level = wish.slice(), q = [], got = new Map(), h = new Float32Array(N);
   for (let s = 0; s < level.length; s++) {
