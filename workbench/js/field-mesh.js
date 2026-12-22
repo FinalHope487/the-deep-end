@@ -11,7 +11,7 @@ export const CHUNK = 16;
 export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10 };
 export const NONE = -10000;
 const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7, HALF = 192;
-const RAIL_H = 1.0, RAIL_T = 0.15, STRIPE = 0.35, LIFT = 0.012;
+const RAIL_H = 1.0, RAIL_T = 0.15, STRIPE = 0.35, LIFT = 0.012, LAP = 0.004;   // LAP: faces reach a little past their edge, or light shows through the seams
 // 0:+x 1:+z 2:-x 3:-z, then the diagonals
 const SIDES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const AROUND = [...SIDES, [1, 1], [-1, 1], [-1, -1], [1, -1]];
@@ -45,9 +45,9 @@ function flat(B, x0, z0, x1, z1, y, up, kind, ao = ZERO, ex = ZERO) {
 }
 
 // upright rectangle on the plane x = c (axis 0) or z = c (axis 1), from a0 to a1 along it, looking s along the axis
-function wall(B, axis, c, a0, a1, y0, y1, s, kind, ao = FREE) {
+function wall(B, axis, c, a0, a1, y0, y1, s, kind, ao = FREE, ex = ZERO) {
   const p = (a, y) => (axis === 0 ? [c, y, a] : [a, y, c]);
-  face(B, [p(a0, y0), p(a1, y0), p(a1, y1), p(a0, y1)], axis === 0 ? [s, 0, 0] : [0, 0, s], [[a0, y0], [a1, y0], [a1, y1], [a0, y1]], kind, ao);
+  face(B, [p(a0, y0), p(a1, y0), p(a1, y1), p(a0, y1)], axis === 0 ? [s, 0, 0] : [0, 0, s], [[a0, y0], [a1, y0], [a1, y1], [a0, y1]], kind, ao, ex);
 }
 
 // a box; `skip` names faces left out: 'x0', 'x1', 'z0', 'z1', 'y0', 'y1'
@@ -346,6 +346,8 @@ export function meshChunk(F, cx, cz) {
     for (const s of F.column(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 ? cm(s.wl) : null;
       const rb = rails(F, x, z, s);
+      // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
+      const rim = wl === null ? null : cm(Math.ceil((wl - 0.01) / 0.4) * 0.4);
       let low = 0, high = 0, nose = 0;
       for (let d = 0; d < 8; d++) {
         const X = x + AROUND[d][0], Z = z + AROUND[d][1], col = F.column(X, Z);
@@ -368,7 +370,7 @@ export function meshChunk(F, cx, cz) {
           // a short riser is dark under the lip of the step above
           const bot = Math.abs(ya - lo) < 0.02 ? lo : NONE, top = Math.abs(yb - hi) < 0.02 ? hi : riser ? yb + 0.22 : -NONE;
           const ca = !airAt(F, x - (dz ? 1 : 0), z - (dx ? 1 : 0), mid), cb = !airAt(F, x + (dz ? 1 : 0), z + (dx ? 1 : 0), mid);
-          cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}`, { axis, c, y0: ya, y1: yb, look, bot, top }).set(a, [ca, cb]);
+          cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}|${rim}`, { axis, c, y0: ya, y1: yb, look, bot, top, rim }).set(a, [ca, cb]);
         };
         for (const t of open) {
           const ta = cm(t.lo), tb = cm(t.hi);
@@ -410,7 +412,7 @@ export function meshChunk(F, cx, cz) {
     for (let i = 0, j = 1; i < at.length; j++) if (j >= at.length || at[j] !== at[j - 1] + 1) { fn(at[i], at[j - 1] + 1, cells.get(at[i]), cells.get(at[j - 1])); i = j; }
   };
   for (const g of walls.values()) runs(g.cells, (a0, a1, first, lastBits) => {
-    wall(B, g.axis, g.c, a0, a1, g.y0, g.y1, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE]);
+    wall(B, g.axis, g.c, a0 - LAP, a1 + LAP, g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE], g.rim === null ? ZERO : [g.rim, 1, 0, 0]);
   });
   for (const g of rail.values()) runs(g.cells, (a0, a1, first, lastTile) => {
     // the runs along x give way to those along z at a corner, so that their tops never lie on one another
@@ -441,7 +443,11 @@ export function meshChunk(F, cx, cz) {
       fn(x0 + i, z0 + j, x0 + i + w, z0 + j + h);
     }
   };
-  for (const g of flats.values()) rects(g.cells, (a, b, c, d) => flat(B, a, b, c, d, g.y, g.up, g.kind, g.ao, g.ex));
+  for (const g of flats.values()) rects(g.cells, (a, b, c, d) => {
+    // the uv stays just inside the tiles: the contact shadow is read from it and must not take a neighbour's side
+    const e = 0.001, x0 = a - LAP, z0 = b - LAP, x1 = c + LAP, z1 = d + LAP;
+    face(B, [[x0, g.y, z0], [x1, g.y, z0], [x1, g.y, z1], [x0, g.y, z1]], [0, g.up, 0], [[a + e, b + e], [c - e, b + e], [c - e, d - e], [a + e, d - e]], g.kind, g.ao, g.ex);
+  });
   for (const g of wet.values()) rects(g.cells, (a, b, c, d) => waterQuad(W, a, b, c, d, g.y, g.depth));
 
   if (mine) {

@@ -12,7 +12,7 @@ const query = new URLSearchParams(location.search);
 const seed = Number(query.get('seed') ?? 28) >>> 0;
 const shot = query.get('shot') === '1';
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
-const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 12;
+const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 5, PANES = 4;
 
 const note = document.getElementById('note'), hud = document.getElementById('hud'), jump = document.getElementById('jump'), joyEl = document.getElementById('joy');
 
@@ -30,6 +30,7 @@ const uniforms = {
   volMix: { value: 0 }, volHave: { value: 0 },
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
+  paneAt: { value: Array.from({ length: PANES }, () => new THREE.Vector4()) }, paneSize: { value: Array.from({ length: PANES }, () => new THREE.Vector2()) }, paneCount: { value: 0 },
 };
 
 // one light and one haze for walls, water and the background
@@ -49,7 +50,7 @@ const LIGHT = `
   // what is lit is lit and what is not falls away; the tint of the light is held back, so that white tiles stay white in it
   vec3 grade(vec3 c) {
     float l = dot(c, vec3(0.3, 0.55, 0.15));
-    return mix(vec3(l), c, 0.72) * pow(clamp(l / 0.2, 0.02, 3.0), 0.5);
+    return mix(vec3(l), c, 0.72) * sqrt(clamp(l * 5.0, 0.02, 3.0));
   }
   vec3 lightAt(vec3 p) {
     vec4 s = box(volA, atA, p);
@@ -75,6 +76,36 @@ const LIGHT = `
     float veil = 0.55 * h * h * deep / (deep + 18.0);
     return 1.0 - (1.0 - smoothstep(start, end, dist)) * (1.0 - veil);
   }
+  uniform vec4 lampAt[${LAMPS}], paneAt[${PANES}];
+  uniform vec2 paneSize[${PANES}];
+  uniform int lampCount, paneCount;
+  // how much of a lamp or a window is met by a look from p along r; blur widens its edge with the way there
+  float glints(vec3 p, vec3 r, float blur) {
+    float g = 0.0;
+    if (r.y > 0.03) {
+      float k = 1.0 / r.y;
+      vec2 go = r.xz * k;
+      for (int i = 0; i < ${LAMPS}; i++) {
+        if (i >= lampCount) break;
+        float up = lampAt[i].y - p.y;
+        vec2 o = p.xz + go * up - lampAt[i].xz;
+        float size = abs(lampAt[i].w), soft = 0.1 + 2.0 * blur * up * k;
+        if (up > 0.0) g = max(g, clamp((size - sqrt(dot(o, o)) * 0.9) / soft + 0.5, 0.0, 1.0) * size / (size + 0.5 * soft));
+      }
+    }
+    for (int i = 0; i < ${PANES}; i++) {
+      if (i >= paneCount) break;
+      vec4 w = paneAt[i];
+      vec3 d = p - w.xyz;
+      bool alongX = abs(w.w) > 1.5;   // w: 1 a pane facing along x, 2 along z, its sign the way it faces
+      float to = alongX ? r.z : r.x, t = -(alongX ? d.z : d.x) / to;
+      if (t < 0.03 || to * w.w > 0.0) continue;
+      vec3 h = d + r * t;
+      vec2 m = clamp((paneSize[i] - abs(vec2(alongX ? h.x : h.z, h.y))) / (0.1 + 2.0 * blur * t) + 0.5, 0.0, 1.0);
+      g = max(g, m.x * m.y / (1.0 + blur * t));
+    }
+    return g * g * (3.0 - 2.0 * g);
+  }
   vec3 dither(vec3 c) { return c + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; }`;
 
 const VERTEX = `
@@ -96,7 +127,7 @@ const solidMaterial = new THREE.ShaderMaterial({
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, parapets on it, column feet
     float flatShade(bool floorFace) {
-      vec2 f = fract(vWorld.xz);
+      vec2 f = fract(vUv);
       int walls = int(vAO.x + 0.5), rails = int(vAO.y + 0.5), nose = int(vAO.z + 0.5);
       float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
@@ -143,8 +174,24 @@ const solidMaterial = new THREE.ShaderMaterial({
       // a joint thinner than a pixel is only as dark as its share of that pixel: far walls close into calm planes
       float share = min(1.0, 0.045 / max(fw.x, fw.y));
       float grout = fade * share * (1.0 - min(line.x, line.y));
-      float speck = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      vec2 cell = floor(q);
+      float speck = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      float speck2 = fract(sin(dot(cell, vec2(39.346, 11.135))) * 24634.6345) - 0.5;
       float surface = 1.0 - 0.17 * grout + fade * 0.045 * speck;
+
+      // the ceiling is plaster, not tile
+      if (kind == ${KIND.ceiling}) {
+        vec2 c = vWorld.xz * 1.7;
+        surface = 0.95 + 0.012 * (sin(c.x + 1.7 * sin(c.y * 0.7)) + sin(c.y * 1.3 + 2.1 * sin(c.x * 0.6)));
+        grout = 0.0;
+      }
+      // glaze: no two tiles are set quite alike, and each is rounded off at its edge
+      vec3 along = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x)), up = level ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+      vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fade * share;
+      vec3 look = ray / dist, bump = normalize(n + along * bent.x + up * bent.y), thrown = reflect(look, bump);
+      bool glazed = kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint};
+      float band = 0.0;
+      if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
 
       float shade = facing;
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
@@ -153,13 +200,16 @@ const solidMaterial = new THREE.ShaderMaterial({
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.028, 0.034, 0.037) * (1.0 - smoothstep(2.0, 14.0, dist));
       vec3 tile = vec3(0.90, 0.92, 0.90);
+      if (band > 0.0 || kind == ${KIND.paint}) {
+        // mosaic: four small stones to a tile, each of its own depth
+        vec2 m = floor(q * 2.0);
+        float own = fract(sin(dot(m, vec2(27.17, 61.71))) * 15731.743) - 0.5;
+        surface *= 1.0 + (band > 0.0 ? 0.7 : 0.26) * own * clamp(1.3 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
+        if (band > 0.0) tile = vec3(0.07, 0.36, 0.33);
+      }
       vec3 colour = tone(tile * surface * shade * (L + sight + 0.042));
       float haze = hazeAmount(dist);
       if (kind == ${KIND.floor}) {
-        // glazed tiles throw back a little of the light above at a grazing look
-        float graze = 1.0 - abs(dot(n, ray / dist));
-        graze *= graze; graze *= graze;
-        if (graze > 0.06) colour += graze * (1.0 - grout) * 0.14 * tone(lightAt(vWorld + vec3(0.0, 1.6, 0.0)));
       } else if (kind == ${KIND.paint}) {
         // the way keeps a glow of its own whatever the light does
         vec3 clay = vec3(0.70, 0.31, 0.21) * surface;
@@ -187,7 +237,22 @@ const solidMaterial = new THREE.ShaderMaterial({
         colour = tone(vec3(0.95) * (0.7 + 0.3 * n.y) * (L * 1.3 + 0.16)) + 0.16 * rim * rim;
         haze *= 0.6;
       }
-      colour = mix(colour, hazeColour(L, ray / dist, dist), haze);
+      if (glazed && dist < 30.0) {
+        // what the glaze throws back: the room's light, and lamps and windows broken up tile by tile
+        float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.05 + 0.6 * edge * edge * edge * edge * edge;
+        if (f > 0.1 && dist < 30.0) colour = mix(colour, tone(lightAt(vWorld + n * 0.6 + thrown * 2.2)), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
+        // floors are the duller glaze; out of reach of the eye the sparkle goes
+        float reach = 1.0 - smoothstep(20.0, 30.0, dist);
+        if (reach > 0.0) {
+          float here = min(1.0, 0.25 + dot(L, vec3(1.3, 2.4, 0.6))), dull = kind == ${KIND.floor} ? 0.11 : 0.055;
+          colour += (vec3(0.97, 0.98, 0.94) - colour) * min(0.9, glints(vWorld + n * 0.02, thrown, dull) * (kind == ${KIND.floor} ? 0.5 : 0.95)) * (1.0 - 0.8 * grout) * here * reach;
+        }
+      } else if (kind == ${KIND.trim}) {
+        vec3 r = reflect(look, n);
+        // steel: bright where it looks up, a dark core below
+        colour = tone(L * vec3(0.95, 1.0, 1.0)) * mix(0.34, 1.15, smoothstep(-0.3, 0.9, n.y)) + 0.5 * glints(vWorld, r, 0.12);
+      }
+      colour = mix(colour, hazeColour(L, look, dist), haze);
       gl_FragColor = vec4(dither(colour), 1.0);
     }`,
 });
@@ -205,14 +270,12 @@ const waterMaterial = new THREE.ShaderMaterial({
     void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
     ${LIGHT}
-    uniform vec4 lampAt[${LAMPS}];
-    uniform int lampCount;
     varying vec3 vWorld; varying float vDepth;
     void main() {
       // bent a little, so that the ripples never line up into a lattice of spots
       vec2 p = vWorld.xz + 0.7 * vec2(sin(vWorld.z * 0.73 + time * 0.31) + sin(vWorld.x * 0.29 + vWorld.z * 0.41), sin(vWorld.x * 0.61 - time * 0.27) + sin(vWorld.z * 0.23 - vWorld.x * 0.37));
-      float gx = 0.034 * cos(p.x * 3.3 + p.y * 1.1 + time * 1.3) + 0.024 * cos(p.x * 1.7 - p.y * 5.3 - time * 1.9);
-      float gz = 0.034 * cos(p.y * 3.7 - p.x * 0.9 + time * 1.1) + 0.024 * cos(p.y * 1.9 + p.x * 5.9 + time * 1.7);
+      float gx = 0.046 * cos(p.x * 3.3 + p.y * 1.1 + time * 1.3) + 0.024 * cos(p.x * 1.7 - p.y * 5.3 - time * 1.9);
+      float gz = 0.046 * cos(p.y * 3.7 - p.x * 0.9 + time * 1.1) + 0.024 * cos(p.y * 1.9 + p.x * 5.9 + time * 1.7);
       vec3 ray = vWorld - cameraPosition;
       float dist = length(ray);
       vec3 v = -ray / dist;
@@ -220,26 +283,18 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 n = normalize(vec3(gx * calm, 1.0, gz * calm));
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
-      vec3 body = mix(vec3(0.34, 0.66, 0.66), vec3(0.03, 0.22, 0.29), smoothstep(0.1, 2.4, vDepth));
+      vec3 body = mix(vec3(0.24, 0.44, 0.42), vec3(0.012, 0.07, 0.075), smoothstep(0.1, 1.3, vDepth));
       vec3 colour = tone(body * (L * 0.95 + 0.02));
-      float alpha = mix(0.38, 0.90, smoothstep(0.1, 2.4, vDepth));
+      float alpha = mix(0.34, 0.93, smoothstep(0.1, 1.5, vDepth));
       vec3 r = reflect(-v, n);
       // the mirror takes its light from a way along the reflected look
       // (never far below the light just over the water: a look that ends inside a wall must not turn black)
       vec3 above = max(lightAt(vWorld + r * (1.6 / max(r.y, 0.25))), lightAt(vWorld + vec3(0.0, 1.2, 0.0)) * 0.8);
       vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.012);
-      float glow = 0.0;
-      // the lamps' images are bent far less than the rest, or a high one breaks into rings
-      vec3 still = reflect(-v, normalize(vec3(n.x * 0.3, n.y, n.z * 0.3)));
-      for (int i = 0; i < lampCount; i++) {
-        float h = lampAt[i].y - vWorld.y;
-        if (h <= 0.0 || still.y < 0.02) continue;
-        vec2 off = vWorld.xz + still.xz * (h / still.y) - lampAt[i].xz;
-        float size = abs(lampAt[i].w), from = lampAt[i].w > 0.0 ? max(abs(off.x), abs(off.y)) : length(off);
-        glow = max(glow, 1.0 - smoothstep(size - 0.3, size + 0.3, from));
-      }
-      mirror = mix(mirror, vec3(0.96, 0.98, 0.95), glow * 0.7);
-      float k = clamp(fresnel * 1.15 + 0.03 + glow * 0.14, 0.0, 1.0);
+      // lamps and windows are drawn out into long bent streaks, less so far away
+      float glow = glints(vWorld, reflect(-v, normalize(vec3(n.x * 0.75, n.y, n.z * 0.75))), 0.015);
+      mirror = mix(mirror, vec3(0.96, 0.98, 0.95), glow * 0.95);
+      float k = clamp(fresnel * 1.15 + 0.03 + glow * 0.5, 0.0, 1.0);
       colour = mix(colour, mirror, k);
       alpha = clamp(max(alpha, k) + smoothstep(0.075, 0.11, gx + gz) * 0.1 * calm, 0.0, 0.95);
       float f = hazeAmount(dist);
@@ -449,6 +504,15 @@ function mirrorLamps() {
   I.sort((a, b) => a[0] - b[0]);
   uniforms.lampCount.value = Math.min(LAMPS, I.length);
   for (let i = 0; i < uniforms.lampCount.value; i++) uniforms.lampAt.value[i].set(I[i][1], I[i][2], I[i][3], I[i][4]);
+  // and the windows, each a pane facing into the air it stands in
+  const P = [];
+  for (const w of F.windows) {
+    const cx = w.x + (w.dx ? (w.dx > 0 ? 0 : 1) : w.w / 2), cz = w.z + (w.dz ? (w.dz > 0 ? 0 : 1) : w.w / 2), cy = (w.y0 + w.y1) / 2, d = Math.hypot(cx - player.x, cz - player.z, (cy - player.y) * 1.5);
+    if (d < 45 && F.column(w.x, w.z).some((q) => q.lo <= player.y && q.hi >= player.y)) P.push([d / Math.sqrt(w.w), cx, cy, cz, w.dx ? w.dx : w.dz * 2, w.w / 2 - 0.04, (w.y1 - w.y0) / 2]);
+  }
+  P.sort((a, b) => a[0] - b[0]);
+  uniforms.paneCount.value = Math.min(PANES, P.length);
+  for (let i = 0; i < uniforms.paneCount.value; i++) { uniforms.paneAt.value[i].set(P[i][1], P[i][2], P[i][3], P[i][4]); uniforms.paneSize.value[i].set(P[i][5], P[i][6]); }
 }
 
 function place(x, y, z, yaw = 0, pitch = 0) {
