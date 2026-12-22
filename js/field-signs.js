@@ -239,5 +239,17 @@ export function wallLamps(F) {
       return;
     }
   });
+  // and on the stairs that go through the thick of the rock, wherever they are
+  for (let i = 0; i < SIZE * SIZE; i++) {
+    if (F.foreign[i]) continue;
+    const X = (i % SIZE) - HALF, Z = Math.floor(i / SIZE) - HALF;
+    for (const s of F.column(X, Z)) {
+      if (s.k !== 3 || s.hi - s.lo > 7 || s.hi - s.lo < 2.3) continue;
+      const y = s.lo + 2.05, by = (l) => { const h = l.y ?? l.y0; return h > s.lo && h < s.lo + 9 && Math.hypot(l.x - X, l.z - Z) < (l.kind === 'wall' ? 7 : 6); };
+      if (put.some(by) || F.lamps.some(by)) continue;
+      const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
+      if (at) { const [nx, nz] = at; put.push({ kind: 'wall', nx, nz, y, r: 0.17, power: 0.45, x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 }); }
+    }
+  }
   F.lamps.push(...put);
 }

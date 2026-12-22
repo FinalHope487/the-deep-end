@@ -8,7 +8,7 @@
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
 import { COLOURS } from '/v1js/field-slides.js';
-import { ringOf, funnelOf } from '/v1js/field-size.js';
+import { funnelOf } from '/v1js/field-size.js';
 import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-signs.js';
 import { SPACES } from '/v1js/spaces/index.js';
 import { turner } from '/v1js/field-patch.js';
@@ -884,7 +884,7 @@ export function meshMarks(F, marks = F.marks) {
     } else if (n === 2) {
       // a ring of slim columns under a ring beam
       const h = Math.min(top, y + 17);
-      for (const [a, c] of ringOf()) {
+      for (const [a, c] of m.ring ?? []) {
         turned(B, x + a, z + c, [[0.36, y], [0.36, y + 0.16]], 1, KIND.trim, FREE, 20);
         disc(B, x + a, z + c, 0.26, 0.36, y + 0.16, 1, KIND.trim, 20);
         turned(B, x + a, z + c, [[0.26, y], [0.26, h - 0.5]], 1, KIND.round, [y, h - 0.5, NONE, NONE], 20);

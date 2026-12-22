@@ -16,7 +16,7 @@ import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
-import { raiseLands } from './field-layers.js';
+import { raiseLands, evenCrossings } from './field-layers.js';
 import { sitesOf, PITCH } from './field-areas.js';
 
 export { SIZE, HALF, STEP, TERRACE, SLAB };
@@ -52,7 +52,7 @@ export class Field {
     // a hall that cuts the area apart is no good: the next best place for it, and after a few none at all
     if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1); }
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings(); this.fillSlits();   // (again: each moves what the other looks at)
-    tuckCeilings(this);
+    tuckCeilings(this); evenCrossings(this);
     layLine(this); this.standColumns(); laySlides(this); this.light(); wallLamps(this);
   }
 
@@ -122,6 +122,10 @@ export class Field {
       this.agreed = new Uint8Array(N); this.sill = new Map();
       const atLine = (i) => { for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) if (this.foreign[i + a + c * SIZE] !== this.foreign[i]) return true; return false; };
       for (const L of D.links) if (L.gate) {
+        if (L.gate.over) {
+          const { up, wide, head } = L.gate.over, w = Math.min(wide, L.w);
+          (this.overs ??= []).push({ axis: L.axis, from: L.ends[0] - HALF, to: L.ends[1] - HALF, side: L.s0 + ((L.w - w) >> 1) - HALF, w, y: r1(Math.max(L.gate.ya, L.gate.yb) + up), head, dir: L.gate.dir });
+        }
         const { ya, yb } = L.gate, high = Math.max(ya, yb), lintel = r1(L.narrow ? high + L.low : Math.max(high + 2.8, Math.min(high + 3.6, Math.min(ya, yb) + 5.2)));
         for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) { const i = L.axis ? p * SIZE + s : s * SIZE + p; if (s >= 0 && s < SIZE && D.way[i]) {
           this.keep[i] = 1; this.agreed[i] = 1;
@@ -697,11 +701,21 @@ export class Field {
       const s = this.column(m.x, m.z)[0];
       if (!s) continue;
       if (m.n === 1) { const { r, y } = funnelOf(s); this.add({ x: m.x, z: m.z, r, y0: y, y1: s.hi, kind: 'hung' }); }
-      if (m.n === 2) for (const [a, c] of ringOf()) this.add({ x: m.x + a, z: m.z + c, r: 0.26, y0: s.lo, y1: Math.min(s.hi, s.lo + 17), kind: 'mark' });
+      if (m.n === 2) {
+        // the ring is turned until the main line goes between its columns; one that would still stand in the way is left out
+        const near = this.line.filter((p) => Math.hypot(p.x + 0.5 - m.x, p.z + 0.5 - m.z) < 5.5);
+        const clear = ([a, c]) => near.every((p) => Math.hypot(p.x + 0.5 - m.x - a, p.z + 0.5 - m.z - c) >= 0.26 + R);
+        const rings = [0, 0.25, -0.25, 0.5].map((turn) => ringOf(turn).filter(clear));
+        m.ring = rings.reduce((a, b) => (b.length > a.length ? b : a));
+      }
+      if (m.n === 2) for (const [a, c] of m.ring) this.add({ x: m.x + a, z: m.z + c, r: 0.26, y0: s.lo, y1: Math.min(s.hi, s.lo + 17), kind: 'mark' });
       if (m.n === 3) {
         const from = this.line[Math.max(0, this.line.length - 5)];
         m.across = Math.abs(from.x - m.x) >= Math.abs(from.z - m.z) ? 0 : 1;   // the door is gone through along x, or along z
-        for (const q of [-1.6, 1.6]) this.add({ x: m.x + 0.5 + (m.across ? q : 0), z: m.z + 0.5 + (m.across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark' });
+        const posts = (across) => [-1.6, 1.6].map((q) => ({ x: m.x + 0.5 + (across ? q : 0), z: m.z + 0.5 + (across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark' }));
+        const free = (list) => this.line.slice(-9).every((p) => list.every((c) => Math.abs(p.x + 0.5 - c.x) >= c.hx + R || Math.abs(p.z + 0.5 - c.z) >= c.hz + R));
+        if (!free(posts(m.across)) && free(posts(1 - m.across))) m.across = 1 - m.across;
+        if (free(posts(m.across))) for (const c of posts(m.across)) this.add(c);
       }
     }
     for (let z = -HALF + 5; z < HALF - 5; z++) for (let x = -HALF + 5; x < HALF - 5; x++) {

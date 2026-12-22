@@ -32,7 +32,9 @@ export function raiseLands(F) {
 
   LANDS.forEach((L, n) => land(F, L, n, shaft));
   for (const s of F.shafts) wind(F, s);
+  for (const o of F.overs ?? []) for (const [x, z] of strip(o)) F.floor(F.at(x, z), { y: o.y, head: o.head, neck: true, k: 4, wl: NaN });
   link(F, r);
+  crossings(F, r);
 }
 
 // does the square hold ground that is agreed on with a neighbouring area?
@@ -124,13 +126,18 @@ function fit(F, x, z, y, head, rock) {
   if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 6) return null;
   if (F.marks.some((m) => Math.hypot(x + 0.5 - m.x, z + 0.5 - m.z) < 6)) return null;   // the middle of a landmark's shaft stays open to the sky
   const i = F.at(x, z);
-  if (F.keep[i]) return null;
+  // (a way over a border may lie over the ground both areas have agreed on, where that is this one's own)
+  if (F.keep[i] && !(rock === 2 && !F.foreign[i] && [2, -2, 2 * SIZE, -2 * SIZE].every((d) => !F.foreign[i + d]))) return null;
   const spans = F.column(x, z), out = { i, y, hi: y + head };
   for (const s of spans) {
     if (Math.abs(s.lo - y) < 0.05) return s.wl === s.wl ? null : { i, y, meet: true };
     if (y > s.lo) {
-      if (y < s.hi) { if (s.hi - y < LEAST) return null; out.hi = Math.min(out.hi, s.hi); out.open = true; }
-      if (y - s.lo < SLAB + LEAST) { if (s.k !== 0 || F.near[i] < 3 || F.cap[i] === F.cap[i] || (F.floors.get(i) ?? []).some((f) => f.y < y)) return null; out.raise = true; }
+      if (y < s.hi) { if (s.hi - y >= LEAST) out.hi = Math.min(out.hi, s.hi); out.open = true; }   // (just under a ceiling it comes through a slot in that)
+      if (y - s.lo < SLAB + LEAST && s.k > 3) {   // the foot of a stair stands on the floor of a land
+        const f = (F.floors.get(i) ?? []).find((q) => Math.abs(q.y - s.lo) < 0.05);
+        if (!f || f.neck || f.wl === f.wl) return null;
+        out.on = f;
+      } else if (y - s.lo < SLAB + LEAST) { if (s.k !== 0 || F.near[i] < 3 || F.cap[i] === F.cap[i] || (F.floors.get(i) ?? []).some((f) => f.y < y)) return null; out.raise = true; }
     } else { if (s.lo - SLAB - y < LEAST) return null; out.hi = Math.min(out.hi, s.lo - SLAB); }
   }
   if (F.near[i] < 3 && F.mass[i] !== 1 && y > F.h[i] && y < F.h[i] + 3.4) return null;
@@ -140,7 +147,10 @@ function fit(F, x, z, y, head, rock) {
 }
 function put(F, t, k) {
   if (t.meet) return;
-  if (t.raise) { (F.hollows ??= new Map()).set(t.i, { lo: F.hollows?.get(t.i)?.lo ?? F.h[t.i], y: t.y, wl: F.wl[t.i] }); F.h[t.i] = t.y; F.wl[t.i] = NaN; F.pool[t.i] = 0; openUp(F, t.i, t.y, t.hi); } else F.floor(t.i, { y: t.y, head: r1(t.hi - t.y), k, wl: NaN });
+  if (t.raise) { (F.hollows ??= new Map()).set(t.i, { lo: F.hollows?.get(t.i)?.lo ?? F.h[t.i], y: t.y, wl: F.wl[t.i] }); F.h[t.i] = t.y; F.wl[t.i] = NaN; F.pool[t.i] = 0; openUp(F, t.i, t.y, t.hi); return; }
+  // (what is under the land keeps its ceiling)
+  if (t.on) F.floors.set(t.i, F.floors.get(t.i).filter((f) => f !== t.on));
+  F.floor(t.i, { y: t.y, head: r1(t.hi - t.y), k, wl: NaN, ...(t.on ? { under: r1(t.y - t.on.y + (t.on.under ?? 0)) } : {}) });
 }
 
 // would the ground, raised to carry these tiles, shut a way?
@@ -196,7 +206,7 @@ function link(F, r) {
         if (got[a] >>> me.n & 1) done = true;
         for (const [dx, dz] of D4) for (const o of F.floors.get(a + dx + dz * SIZE) ?? []) if (Math.abs(o.y - y) <= STEP + 0.01) { const k = (a + dx + dz * SIZE) * 64 + Math.round((o.y + 24) * 10) * N * 64; if (!seen.has(k)) { seen.add(k); mine.push([a + dx + dz * SIZE, o.y]); } }
       }
-      if (mine.length > 250) pieces.push({ mine, done });
+      if (mine.filter(([a]) => !F.foreign[a]).length > 250) pieces.push({ mine, done, keys: new Set(mine.map(([a, y]) => a * 64 + Math.round((y + 24) * 10) * N * 64)) });
     }
     // every land gets more than one way down: the first round for all, later ones for those still cut off
     const todo = pieces.filter((p) => (round === 0 ? true : !p.done));
@@ -204,24 +214,75 @@ function link(F, r) {
     for (const p of todo) {
       const want = round === 0 ? 1 + Math.round(p.mine.length / 2600) : 1;
       let made = 0;
+      // what it may come down to: ground one gets to; later any other piece, which may have a way down of its own
+      const lands = (o, m, y) => got[o] >>> m & 1 || (round > 1 && !p.keys.has(o * 64 + Math.round((y + 24) * 10) * N * 64));
       for (let t = 0; t < (round ? 1100 : 400) * want && made < want; t++) {
         const [i, y] = p.mine[Math.floor(r() * p.mine.length)], d = Math.floor(r() * 4), w = 3 + Math.floor(r() * (round ? 2 : 4));
-        if (stair(F, r, i, y, d, w, round, got)) made++;
+        if (stair(F, r, i, y, d, w, round, lands)) made++;
+      }
+      // no way down from any edge of it: then through the middle of the floor
+      for (let t = 0, dug = 0; t < 9000 && dug < 60 && round && made < want; t++) {
+        const [i, y] = p.mine[Math.floor(r() * p.mine.length)], done = well(F, r, i, y, Math.floor(r() * 4), 3 + Math.floor(r() * 3), round, lands);
+        if (done !== null) dug++;
+        if (done) made++;
       }
     }
   }
 }
 
+// the ways over the borders, storeys up: both areas lay the same strip, and each looks for a way down from its own end. Where one
+// finds none it leaves the strip out: then the other's ends at a wall
+const strip = (o) => { const out = []; for (let p = o.from; p < o.to; p++) for (let s = 0; s < o.w; s++) out.push(o.axis ? [o.side + s, p] : [p, o.side + s]); return out; };
+// about the line between the two, the ceiling is the one both know of, whatever was done to it since
+export function evenCrossings(F) {
+  for (const o of F.overs ?? []) for (const [x, z] of strip(o)) {
+    const i = F.at(x, z), s = [1, 2, 3, 4].some((d) => [d, -d, d * SIZE, -d * SIZE].some((e) => F.foreign[i + e] !== F.foreign[i])) && F.column(x, z).find((t) => Math.abs(t.lo - o.y) < 0.05);
+    if (s) s.hi = r1(o.y + o.head);
+  }
+}
+function crossings(F, r) {
+  F.crossed = 0;
+  for (const o of F.overs ?? []) {
+    const out = o.dir[o.axis] > 0, p = out ? o.from : o.to - 1, d = o.axis ? (out ? 3 : 1) : out ? 2 : 0, got = F.reach(false);
+    const lands = (t, m) => got[t] >>> m & 1;
+    for (let t = 0; t < 1500; t++) {
+      // (over the whole of it, or a part)
+      const w = r() < 0.4 ? o.w : 2 + Math.floor(r() * (o.w - 1)), s = o.side + Math.floor(r() * (o.w - w + 1)), i = F.at(...(o.axis ? [s, p] : [p, s]));
+      if (stair(F, r, i, o.y, d, w, 2, lands, r() < 0.5 ? 0 : Math.floor(r() * 24), 60)) { F.crossed++; break; }
+    }
+  }
+}
+
+// A stairwell: a long hole in the middle of a dry floor, and a stair that goes down in it. -> was it laid? null: no room for one
+const HOLE = 7;
+function well(F, r, i, y, d, w, round, lands) {
+  const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, [dx, dz] = D4[d], at = (k, s) => [x + dx * k + (dz ? s : 0), z + dz * k + (dx ? s : 0)];
+  const lies = (a, c) => { if (!F.inside(a, c)) return null; const o = F.at(a, c), f = F.keep[o] || F.foreign[o] ? null : (F.floors.get(o) ?? []).find((q) => Math.abs(q.y - y) < 0.05); return f && f.k > 3 && f.wl !== f.wl && !f.neck ? f : null; };
+  // (a look at the corners first: most places are not broad enough)
+  if (![[-2, -1], [HOLE, w], [-2, w], [HOLE, -1]].every(([k, s]) => lies(...at(k, s)))) return null;
+  for (let k = -2; k <= HOLE; k++) for (let s = -1; s <= w; s++) if (!lies(...at(k, s))) return null;
+  const was = [];
+  for (let k = 0; k < HOLE; k++) for (let s = 0; s < w; s++) {
+    const [a, c] = at(k, s), o = F.at(a, c), f = lies(a, c);
+    was.push([o, F.floors.get(o), F.air.get(o)]);
+    F.floors.set(o, F.floors.get(o).filter((q) => q !== f)); F.air.set(o, [...(F.air.get(o) ?? []), [r1(y - STEP * (k + 1)), y + f.head]]); F.spans[o] = undefined;
+  }
+  const [a, c] = at(-1, 0);
+  if (stair(F, r, F.at(a, c), y, d, w, round, lands, 0, 44)) { F.wells = (F.wells ?? 0) + 1; return true; }
+  for (const [o, floors, air] of was) { F.floors.set(o, floors); if (air) F.air.set(o, air); else F.air.delete(o); F.spans[o] = undefined; }
+  return false;
+}
+
 // one way down from floor (i, y): to the edge in direction d, then steps out over the air. It is laid only when it arrives
-function stair(F, r, i, y, d, w, round, got) {
+function stair(F, r, i, y, d, w, round, lands, level = null, dig = 0) {
   let x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, [dx, dz] = D4[d];
   const has = (a, c) => F.column(a, c).some((s) => Math.abs(s.lo - y) < 0.05 && s.wl !== s.wl);
   let k = 0;
   while (has(x + dx, z + dz) && k++ < 40) { x += dx; z += dz; }
   if (k >= 40) return false;
   for (let s = 0; s < w; s++) if (!has(x + (dz ? s : 0), z + (dx ? s : 0)) || has(x + dx + (dz ? s : 0), z + dz + (dx ? s : 0))) return false;
-  const tiles = [], used = new Map(), rock = round > 1 ? 26 : round > 0 ? 12 : 3, y0 = y;
-  let blind = 0, flight = 0, land = 0, arrived = 0, most = 9 + Math.floor(r() * 9), turns = round ? 2 : r() < 0.35 ? 2 : 0, bridge = r() < 0.4 ? 0 : 1 + Math.floor(r() * (round ? 14 : 8));   // level at first, out over the air, then one slope
+  const tiles = [], used = new Map(), rock = dig || (round > 1 ? 26 : round > 0 ? 12 : 3), y0 = y;
+  let blind = 0, flight = 0, land = 0, arrived = 0, most = 9 + Math.floor(r() * 9), turns = round ? 2 : r() < 0.35 ? 2 : 0, bridge = level ?? (r() < 0.4 ? 0 : 1 + Math.floor(r() * (round ? 14 : 8)));   // level at first, out over the air, then one slope
   const goal = r() < 0.35 && !round ? 14 : 0;   // some go on past the first floor they could reach, two lands down
   for (let n = 0; n < 150; n++) {
     x += dx; z += dz;
@@ -230,15 +291,15 @@ function stair(F, r, i, y, d, w, round, got) {
     const row = [];
     let meet = 0, dark = 0;
     for (let s = 0; s < w; s++) {
-      const X = x + (dz ? s : 0), Z = z + (dx ? s : 0), t = fit(F, X, Z, y, 3, true), key = X * 1000 + Z;
+      const X = x + (dz ? s : 0), Z = z + (dx ? s : 0), t = fit(F, X, Z, y, 3, dig === 60 ? 2 : true), key = X * 1000 + Z;
       if (!t || (used.has(key) && Math.abs(used.get(key) - y) < SLAB + LEAST)) return false;
-      if (t.meet) { meet++; const c = F.column(X, Z), m = c.findIndex((q) => Math.abs(q.lo - y) < 0.05); if (got[t.i] >>> m & 1) arrived++; } else if (!t.open) dark++;
+      if (t.meet) { meet++; const c = F.column(X, Z), m = c.findIndex((q) => Math.abs(q.lo - y) < 0.05); if (lands(t.i, m, y)) arrived++; } else if (!t.open) dark++;
       row.push([t, key]);
     }
     if (dark === w && ++blind > rock) return false;
     for (const [t, key] of row) { tiles.push(t); used.set(key, y); }
     if (meet === w) {
-      if (arrived < w || y0 - y < goal) { if (y0 - y < 2 || arrived < w) return false; }
+      if (arrived < w || y0 - y < goal) { if ((y0 - y < 2 && dig < 60) || arrived < w) return false; }
       // where it lands the ground comes up to it: not if that shuts a way
       if (shuts(F, tiles)) return false;
       for (const t of tiles) put(F, t, 3);

@@ -57,6 +57,8 @@ export function gatesOf(seed, pairs, axis, line) {
     const v = (k) => u(seed, g.a.key % 65536, g.b.key % 65536, 9315 + k);
     g.narrow = n > 0 && v(0) < 0.6; g.v = v(1); g.low = 2.3 + 0.8 * v(2);
     g.ya = gateLevel(seed, g.a); g.yb = gateLevel(seed, g.b);
+    // over it, for most, a second way through, some storeys up: how high, how wide, how much headroom
+    g.over = n === 0 || v(3) < 0.6 ? { up: TERRACE * (4 + 2 * Math.floor(v(4) * 3)), wide: 4 + 2 * Math.floor(v(5) * 3), head: 3 + 0.8 * Math.floor(v(6) * 3) } : null;
   });
   return out;
 }
