@@ -89,6 +89,9 @@
 | `js/field-line.js` | 主線，以及每一處回主線的方向（`far`、`home`） |
 | `js/field-areas.js`、`js/field-world.js` | 兩區的約定；把已生成的各區合成一個世界 |
 | `js/field-signs.js` | 往目標的方向（`wayTo`）、邊走邊生的路牌，以及主線壁燈 |
+| `js/field-eye.js`、`js/field-dread.js` | 眼睛不進牆；視野變差與異常 |
+| `js/field-murals.js`、`js/field-floats.js` | 牆上標示與漂浮物放哪裡 |
+| `js/field-patch.js`、`js/spaces/` | 手排的小空間：格式、放進世界、16 個樣品 |
 | `js/field-light.js` | 光在空氣裡擴散，回傳玩家周圍的光體積 |
 | `workbench/field.html`、`workbench/js/field-*.js` | 可走頁面、網格、著色 |
 
@@ -114,18 +117,38 @@
 | 四面延伸 | `node workbench/field-seam-check.mjs [種子]` |
 | 路牌不堆積 | `node workbench/field-sign-check.mjs [種子]` |
 | 死縫與天花 | `node workbench/field-slit-check.mjs [種子]` |
+| 視野與異常 | `node workbench/field-dread-check.mjs` |
+| 空間樣品 | `node workbench/field-space-check.mjs` |
+| 單一 HTML | `npm run build:field`，產出 `dist/field.html` |
 | 截圖與每幀時間 | `NODE_MODULES=<有 playwright 的 node_modules> node workbench/field-shots.mjs` |
+
+## 走得越遠越不對勁
+
+- 地形、標示只看**離起點多遠**（`howFar()`，90 m 內不變，約 700 m 到頂），不看時間。理由：走遠的區會釋放、回來要重生一次，跟時間有關就會長出另一個樣子。
+- 越遠：地面整體往下、涉水與深水變多、乾地變窄、天花不是很低就是很高、柱子變密；牆上的怪標示從 6 % 升到 80 %。
+- 視野與異常看**時間**（`js/field-dread.js`）：玩越久看得越近、越暗，並出現七種異常（例如燈逐一熄滅、水面不再倒映）。種類與間隔由種子決定，不傷人、不擋路。
+- 不做假樓梯、假路牌。理由：user 要走得完主線，騙方向等於把它變回迷宮。
+
+## 牆上標示與漂浮物
+
+- 圖是 `art/marks/*.svg`，改完跑 `node workbench/field-art.mjs` 產生 `workbench/js/field-art.js`。
+- 四種做法各有材質：搪瓷牌、馬賽克（只給數字與樓層）、油漆、手寫／污漬。都跟牆吃同一份光與霧，不自己發光。
+- 掛哪裡由 `js/field-murals.js` 決定：深度標在水面上方且數字等於實際水深，規則牌在走到水邊處，樓層牌在樓梯旁。同一張一區最多 2 次；路牌 6 m 內不掛別的。
+- 漂浮物（`js/field-floats.js`）會被人推開，不擋路；水道繩不會動。
+
+## 破圖的來源與檢查
+
+- 斜牆拉直會移動格點。**凡是畫到格點的面都要問 `O.shift()`**，否則兩面之間會裂開。2026-12-23 修掉的裂縫（樓梯斜底、圓角地磚、門楣、凹四邊形地磚）全是這個原因。
+- 眼睛是一顆 0.2 m 的球（`js/field-eye.js`），靠牆角時由畫出來的面把它推開，不靠方格碰撞。
+- 燈要整盞在同一片天花、離開柱帽；柱腳要整個踩在同一片地、柱頭整個頂在同一片天花（`settleLamps()`、`standColumns()`）。
+- 門檻（`NEED`）的理由寫在 `workbench/field-check.mjs`。走得到的比例只算乾地：深池底與只能看的大廳本來就不給進。
 
 ## 還沒做
 
-user 2026-12-23 交代的順序：先做完下列（音樂除外），再全面找破圖。做任何新東西前先看現成遊戲與圖片，不硬做。
-
-- 視野隨時間變差與異常：模組由 Sonnet 做，接進場景由主 session 做。
-- 牆上標示：把舊版 `js/textures.js` 的牌拿回來，改成向量圖檔、有自己的材質、跟牆一起受光與霧，種類要更多。
-- 漂浮物：把舊版 `js/chunks.js` 的泳圈等拿回來。
-- 地形隨遊戲進度變化（高低差變大、水位升降）：先問 Gemini 點子、衡量可行性；不可行就擱置並寫明原因。
-- 後三個地標沒有碰撞，個性不足；有些區沒有可滑的滑梯。
-- 三層以上重疊只有 4–10 %；上層與天井不跨交界；交界門楣仍有懸塊；牆接天花的弧面沒做。
-- 《POOLS》新空間與沒做的參考圖：只做樣品（`js/spaces/`，格式見 `js/field-patch.js`，用 `/field.html?space=<名稱>&vary=<數字>` 看），user 挑過才接進世界。
-- 水面只映光與燈，不映幾何。手機實機未驗：滑梯、存檔續玩、出口。
+- 背景音樂預設關閉，等 user 選新的。
+- 《POOLS》新空間與沒做的參考圖：16 個樣品在 `/field.html?space=<名稱>&vary=<數字>`，格式與世界相同（`js/field-patch.js`），放進去只要 `stamp()` 一行；等 user 挑。
+- 樣品的水色、霧色固定，還不能各自設定；圓洞是階梯狀八角形。
+- 少數區（36 區裡 1 區）找不到放滑梯的空間。
+- 水面只映光與燈，不映幾何。
+- 沒有實機驗：手機上的滑梯、存檔續玩、出口；滑鼠鎖定時的 Esc。
 - 單區版（`?seed=28&shot=1`，供檢查用）範圍固定 384 × 384 m。
