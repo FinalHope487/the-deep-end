@@ -17,7 +17,7 @@ import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
-const game = query.has('seed') || query.has('at') || shot ? null : await openGame();   // null: no title, one is there at once
+const game = query.has('at') || shot ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
 const seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 5, PANES = 4;

@@ -1,16 +1,22 @@
 // The game round the world: title, new game and going on, saving, and the way out. field-scene.js draws the world and moves
-// the body; it asks `game.playing` each frame. /field.html without ?seed= is the game; with it one is set down in that world
-// at once, without a title (for checks).
+// the body; it asks `game.playing` each frame. With ?seed= the game is played in that world; with ?at= or ?shot=1 (for checks)
+// there is no title and one is set down at once. A save of another world is never written over by such a visit.
 import { settings } from './field-settings.js';
-import { loadSave, keepSave, dropSave, newSeed } from '/v1js/field-save.js';
+import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-save.js';
 import { PITCH } from '/v1js/field-areas.js';
 
 const AGAIN = 'field-again', EXIT = 3, EVERY = 5;   // seconds between two saves
 const once = { take() { try { const v = sessionStorage.getItem(AGAIN); sessionStorage.removeItem(AGAIN); return v; } catch { return null; } }, set() { try { sessionStorage.setItem(AGAIN, '1'); } catch { /* then the title waits for a click */ } } };
 
-export async function openGame() {
+export async function openGame(asked = null) {
   const { title } = await import('./field-title.js');
-  const fresh = once.take() !== null, save = fresh ? null : loadSave(), seed = save?.seed ?? newSeed();
+  const fresh = once.take() !== null, stored = loadSave();
+  // the one save is this world's to write unless it holds another; then what is kept lasts as long as the page
+  const mine = asked === null || !stored || stored.seed === asked;
+  let held = null;
+  const load = () => (mine ? loadSave() : held), drop = () => { if (mine) dropSave(); else held = null; };
+  const store = (s) => { if (mine) keepSave(s); else held = parseSave(JSON.stringify({ v: 1, ...s })); };
+  const save = fresh || !mine ? null : stored, seed = asked ?? save?.seed ?? newSeed();
   const game = { title, seed, playing: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
   const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
   title.show({ save: card(save) });
@@ -24,7 +30,7 @@ export async function openGame() {
     world.go(home);
 
     const tally = () => ({ seed, at: { x: player.x, y: player.floorH, z: player.z, yaw: player.yaw }, goal: way.goal, seconds: Math.round(game.seconds), distance: Math.round(game.distance), slides: game.slides });
-    game.keep = () => { if (game.playing && !world.riding()) keepSave(tally()); };
+    game.keep = () => { if (game.playing && !world.riding()) store(tally()); };
     const wait = (test) => new Promise((done) => { const t = setInterval(() => { if (test()) { clearInterval(t); done(); } }, 60); });
 
     // set down at a place, in the dark
@@ -50,17 +56,17 @@ export async function openGame() {
       world.hint();
     }
     const leave = () => { game.keep(); game.playing = false; input.setEnabled(false); input.exitLock(); };
-    const anew = () => { dropSave(); once.set(); location.reload(); };
+    const anew = () => { drop(); once.set(); location.reload(); };
 
     title.on({
       start: () => enter(null, 0),
-      resume: () => { const s = loadSave(); enter(s?.at ?? null, s?.goal); },
+      resume: () => { const s = load(); enter(s?.at ?? null, s?.goal); },
       fresh: anew, again: anew,
-      menu: () => { if (busy) return; if (ended) { location.reload(); return; } leave(); settings.show(false); title.show({ save: card(loadSave()) }); title.ready(); },
+      menu: () => { if (busy) return; if (ended) { location.reload(); return; } leave(); settings.show(false); title.show({ save: card(load()) }); title.ready(); },
     });
 
     async function finish() {
-      leave(); busy = true; dropSave();
+      leave(); busy = true; drop();
       settings.show(false);
       await title.white(true);
       ended = true; busy = false;
