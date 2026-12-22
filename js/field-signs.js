@@ -1,15 +1,19 @@
-// What leads on along the main line is part of the building and is always there: lit direction signs, as in a real bath, and
-// small lamps on the walls of the narrow ways, so that the opening to go through glows from within. Nothing comes on or goes
-// out for the player. From where one sign stands the next is in view, and each shows what it leads to and which way to turn.
-// -> F.signs [{ x, y, z middle of its face, nx, nz the way it faces, how: 'wall' | 'hung' | 'post', roof, floor, turn, climb, leg, at, px, pz }]
+// Signs belong to where the player is, not to the whole world: they grow ahead of him along the way that leads on to the goal
+// of the moment (wayTo), as the original makes them where one comes. When he nears one, the next is made where it can be read
+// from the first. A new goal gives new ones, so arrows never contradict each other; one who strays is met by a new one.
+// sign: { x, y, z middle of its face, nx, nz the way it faces, how: 'wall' | 'hung' | 'post', roof, floor, foot, turn, climb, goal, px, pz }
 //    turn: eighths of a full turn to the right from straight on (0 on, 2 right, 4 back, 6 left); climb: 1 up, -1 down, 0 level;
-//    leg: which landmark it leads to; at: its place in F.line; px, pz: where on the line one passes it
-export const SIGN_W = 1.5, SIGN_H = 0.46;
-const REACH = 42, D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+//    goal: which landmark it leads to, the last is the way out; px, pz: where one passes it
+import { SIZE, HALF } from './field-size.js';
+
+export const SIGN_W = 0.96, EXIT_W = 1.5, SIGN_H = 0.46;   // those to the way out are wider: they say so
+// has one got to landmark m? Its whole shaft counts, with the gallery round it, on any storey
+export const reached = (m, x, z, half = 13.5) => Math.max(Math.abs(x - m.x), Math.abs(z - m.z)) < half;
+const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 const spanAt = (F, x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);
 // is the straight line between two points in the air?
-function clear(F, ax, ay, az, bx, by, bz) {
+export function clear(F, ax, ay, az, bx, by, bz) {
   const n = Math.ceil(Math.hypot(bx - ax, bz - az) * 2) || 1;
   for (let k = 1; k < n; k++) { const t = k / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t; if (!spanAt(F, Math.floor(x), Math.floor(z), y) || F.blockedBy(x, z, y - 1, -0.1)) return false; }
   return true;
@@ -19,15 +23,11 @@ export function readsSign(F, x, z, y, s, most = 45) {
   const dx = x - s.x, dz = z - s.z, d = Math.hypot(dx, dz);
   return d < most && d > 0.3 && (dx * s.nx + dz * s.nz) / d > 0.3 && Math.abs(s.y - y) < 9 && clear(F, x, y + 1.6, z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12);
 }
-// for one who has strayed: the sign furthest along that can be read from here, but not beyond the one ahead; -1 for none
-export function signFor(F, x, z, y, ahead) {
-  for (let k = Math.min(ahead, F.signs.length - 1); k >= 0; k--) if (readsSign(F, x, z, y, F.signs[k])) return k;
-  return -1;
-}
-
 const floorAt = (F, x, z, y) => F.column(x, z).find((s) => Math.abs(s.lo - y) < 0.75);
 // a flat piece of wall wide enough for a sign, looking along (nx, nz), whose air tile is (x, z)
 function wallFor(F, x, z, y, nx, nz) {
+  const X = x + 0.5 - nx * 0.42, Z = z + 0.5 - nz * 0.42;
+  if (F.lamps.some((l) => l.kind === 'wall' && l.nx === nx && l.nz === nz && Math.hypot(l.x - X, l.z - Z) < 1.6 && Math.abs(l.y - y) < 0.7)) return false;
   for (let k = -1; k <= 1; k++) {
     const a = x + (nz ? k : 0), c = z + (nx ? k : 0);
     if (!spanAt(F, a, c, y - 0.3) || !spanAt(F, a, c, y + 0.35) || F.blockedBy(a + 0.5, c + 0.5, y - 1.2, 0)) return false;
@@ -36,12 +36,17 @@ function wallFor(F, x, z, y, nx, nz) {
   }
   return true;
 }
+// open level floor all round, and off the main line: a post here is in nobody's way
+function free(F, x, z, y) {
+  for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const s = F.column(x + a, z + b).find((q) => Math.abs(q.lo - y) < 0.05); if (!s || s.line || F.blockedBy(x + a + 0.5, z + b + 0.5, y)) return false; }
+  return true;
+}
 // where a sign may stand for one who comes from (vx, vz) and passes p, best kind first
-function* places(F, p, vx, vz, onLine) {
+function* places(F, p, vx, vz) {
   const s = floorAt(F, p.x, p.z, p.y);
   if (!s) return;
   const facing = D4.map(([x, z]) => [x, z, (x * (vx - p.x) + z * (vz - p.z)) / (Math.hypot(vx - p.x, vz - p.z) || 1)]).filter((d) => d[2] > 0.35).sort((a, b) => b[2] - a[2]);
-  const base = { floor: p.y, px: p.x + 0.5, pz: p.z + 0.5 };
+  const base = { goal: 0, floor: p.y, px: p.x + 0.5, pz: p.z + 0.5 };
   for (const [nx, nz] of facing) for (let k = 0; k <= 5; k++) {
     const x = p.x - nx * k, z = p.z - nz * k, y = p.y + 1.95;
     if (!spanAt(F, x, z, y)) break;
@@ -56,46 +61,120 @@ function* places(F, p, vx, vz, onLine) {
   // out in the open it stands on a post beside the way
   for (const side of [2, -2, 3, -3]) {
     const x = p.x + (nz ? side : 0), z = p.z + (nx ? side : 0), q = floorAt(F, x, z, p.y);
-    if (q && !onLine.has(F.at(x, z)) && !(q.wl - q.lo > 0.5) && !F.blockedBy(x + 0.5, z + 0.5, q.lo, 0.5) && [-1, 1].every((k) => spanAt(F, x + (nz ? k : 0), z + (nx ? k : 0), p.y + 2))) { yield { ...base, how: 'post', nx, nz, y: q.lo + 1.95, foot: q.lo, x: x + 0.5, z: z + 0.5, gain: 0 }; break; }
+    if (q && free(F, x, z, q.lo) && !(q.wl - q.lo > 0.5) && !F.blockedBy(x + 0.5, z + 0.5, q.lo, 0.5) && [-1, 1].every((k) => spanAt(F, x + (nz ? k : 0), z + (nx ? k : 0), p.y + 2))) { yield { ...base, how: 'post', nx, nz, y: q.lo + 1.95, foot: q.lo, x: x + 0.5, z: z + 0.5, gain: 0 }; break; }
   }
 }
 
-export function laySigns(F) {
-  const L = F.line;
-  F.signs = [];
-  // the line and a tile to each side: no post stands in the way of any pass of it
-  const onLine = new Set(L.flatMap((p) => [-1, 0, 1].flatMap((b) => [-1, 0, 1].map((a) => F.at(p.x + a, p.z + b)))));
-  for (let i = 0; i < L.length - 4;) {
-    const v = L[i], w = L[i + 1];
+// Which way to go from every place to a goal. net: js/field-line.js network(F). -> for every span the step to take (0-3 as in
+// D4), -1 at the goal and where no way leads there, and how many steps are left. Broad dry ground is cheap, and the main line
+// cheaper still
+export function wayTo(F, net, goal) {
+  const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = goal === F.marks.length - 1, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
+  const X = (a) => (tile[a] % SIZE) - HALF, Z = (a) => Math.floor(tile[a] / SIZE) - HALF, stuck = new Uint8Array(M);
+  for (let a = 0; a < M; a++) stuck[a] = F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;
+  const cost = (a) => { if (spans[a].line) return 2; let c = 3; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0); };
+  const put = (a, c) => { best[a] = c; (buckets[c] ??= []).push(a); };
+  for (let a = 0; a < M; a++) if (!stuck[a] && (last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
+  for (let c = 0; c < buckets.length; c++) for (const a of buckets[c] ?? []) {
+    if (best[a] !== c) continue;
+    for (let d = 0; d < 4; d++) {
+      const i = tile[a] - D4[d][0] - D4[d][1] * SIZE;   // who comes from there goes in direction d
+      if (i < 0 || i >= SIZE * SIZE) continue;
+      for (let b = first[i]; b < first[i + 1]; b++) { if (next[b * 4 + d] !== a || stuck[b]) continue; const w = c + cost(b); if (w < best[b]) { put(b, w); to[b] = d; left[b] = left[a] + 1; } }
+    }
+  }
+  return { to, left };
+}
+export const spanId = (F, net, x, z, y) => { const c = F.column(x, z); let k = -1; c.forEach((s, n) => { if (Math.abs(s.lo - y) < 0.9 && (k < 0 || Math.abs(s.lo - y) < Math.abs(c[k].lo - y))) k = n; }); return k < 0 ? -1 : net.first[F.at(x, z)] + k; };
+// the place some steps on, or null at the goal
+export function ahead(net, to, a, steps) {
+  const b0 = a;
+  for (let n = 0; n < steps && to[a] >= 0; n++) a = net.next[a * 4 + to[a]];
+  return a === b0 ? null : a;
+}
+
+const AHEAD = 45, GONE = 100, STRAY = 18;   // metres: how near a sign one is when the next is made; how far off one is dropped; how far one goes without, or the wrong way
+export class Signs {
+  constructor(F, net) { this.F = F; this.net = net; this.all = []; this.goal = -1; this.since = 0; this.from = null; this.low = 65535; this.head = this.tried = null; }
+  // way: wayTo of the goal. seen(s): would it come into being before his eyes? -> { made, gone }, at most one made in a call
+  update({ x, z, y }, goal, { to, left }, seen = () => false) {
+    const F = this.F, gone = [], here = spanId(F, this.net, Math.floor(x), Math.floor(z), y);
+    if (goal !== this.goal) { this.goal = goal; this.since = STRAY; this.low = 65535; }
+    this.all = this.all.filter((s) => { const go = Math.hypot(s.x - x, s.z - z) > GONE || (s.goal !== goal && !readsSign(F, x, z, y, s)); if (go) gone.push(s); return !go; });
+    if (this.from) this.since += Math.min(2, Math.hypot(x - this.from[0], z - this.from[1]));
+    this.from = [x, z];
+    // the way he is heading, over the last two metres
+    if (!this.head || Math.hypot(x - this.head.x, z - this.head.z) > 2) { const h = this.head, dx = h ? x - h.x : 0, dz = h ? z - h.z : 0; this.head = { x, z, d: Math.hypot(dx, dz) > 6 || (!dx && !dz) ? -1 : Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 2) : dz > 0 ? 1 : 3 }; }
+    if (here >= 0) this.low = Math.min(this.low, left[here]);
+    const now = this.all.filter((s) => s.goal === goal);
+    let made = null;
+    for (const s of now) if (!s.led && Math.hypot(s.x - x, s.z - z) < AHEAD) { s.led = true; made = this.next(s.id, to); if (made) break; }
+    // he missed one and goes the wrong way: the next stands before him where he is going, not behind his back, and sends him back
+    if (!made && here >= 0 && left[here] < 65535 && left[here] > this.low + STRAY && this.head.d >= 0 && this.tried !== this.head) {
+      this.tried = this.head;   // once in two metres
+      made = this.turnBack(here, this.head.d, to, seen);
+      if (made) { this.low = left[here]; this.since = 0; }
+    }
+    if (!made && now.some((s) => readsSign(F, x, z, y, s))) this.since = 0;
+    else if (!made && this.since >= STRAY && here >= 0) {
+      // made where he does not see it come: from here, or from some steps on
+      for (const n of [0, 8, 14]) { const v = n ? ahead(this.net, to, here, n) : here; if (v === null) break; const s = this.next(v, to); if (s && !seen(s)) { made = s; break; } }
+      this.since = made ? 0 : STRAY - 4;
+    }
+    if (made) this.all.push(made);
+    return { made, gone };
+  }
+  // on along his heading, and round the corner where that ends: the first place he does not see yet but will read on coming near
+  turnBack(here, d, to, seen) {
+    const { next } = this.net, walk = [here];
+    let a = here;
+    while (walk.length < 44 && next[a * 4 + d] >= 0) walk.push(a = next[a * 4 + d]);
+    const tries = [walk, ...[1, 3].map((e) => { const w = walk.slice(-9); let b = a; for (let n = 0; n < 14 && next[b * 4 + ((d + e) % 4)] >= 0; n++) w.push(b = next[b * 4 + ((d + e) % 4)]); return w; })];
+    for (const w of tries) for (let k = 8; k < w.length; k++) {
+      if (to[w[k]] < 0) continue;
+      const v = this.at(w[k - 8]), p = this.at(w[k]);
+      for (const s of places(this.F, p, v.x, v.z)) {
+        if (seen(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.all.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 3 && Math.abs(q.y - s.y) < 1.5)) continue;
+        return this.point(s, w[k], to);
+      }
+    }
+    return null;
+  }
+  at(a) { const i = this.net.tile[a], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return { x, z, y: this.F.column(x, z)[a - this.net.first[i]].lo }; }
+  // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it
+  point(s, a, to) {
+    const p = this.at(a), q = this.at(ahead(this.net, to, a, 7) ?? a), far = this.at(ahead(this.net, to, a, 12) ?? a), fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
+    s.turn = dx || dz ? (Math.round(Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / (Math.PI / 4)) + 8) % 8 : 0;
+    s.climb = far.y - p.y > 1.1 ? 1 : far.y - p.y < -1.1 ? -1 : 0;
+    s.id = a; s.goal = this.goal;
+    return s;
+  }
+  // the furthest place along the way from v where a sign can be read from v; null if one stands there already, or at the goal
+  next(v, to) {
+    const F = this.F, { next } = this.net, at = (a) => this.at(a);
+    const ids = [v], reads = (p, s) => readsSign(F, p.x + 0.5, p.z + 0.5, p.y, s);
+    while (ids.length < 72 && to[ids.at(-1)] >= 0) ids.push(next[ids.at(-1) * 4 + to[ids.at(-1)]]);
+    if (ids.length < 5) return null;
+    const P = ids.map(at), here = P[0];
+    if (this.all.some((s) => s.goal === this.goal && s.id !== v && reads(here, s) && P.some((p, k) => k > 2 && Math.abs(p.x + 0.5 - s.px) < 1.6 && Math.abs(p.z + 0.5 - s.pz) < 1.6 && Math.abs(p.y - s.floor) < 1.2))) return null;
     let best = null, plain = null;
-    for (let k = i + 3; k < Math.min(L.length, i + 60); k++) {
-      const p = L[k];
-      if (Math.hypot(p.x - v.x, p.z - v.z) > REACH || Math.abs(p.y - v.y) > 5) break;
-      for (const s of places(F, p, v.x, v.z, onLine)) {
-        if (F.signs.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 3 && Math.abs(q.y - s.y) < 1.5)) continue;   // never two in one place
-        if (!plain) plain = { ...s, at: k };
-        if (s.gain + k <= (best ? best.gain + best.at : -1)) continue;
-        if (readsSign(F, v.x + 0.5, v.z + 0.5, v.y, s) && readsSign(F, w.x + 0.5, w.z + 0.5, w.y, s)) best = { ...s, at: k };
+    for (let k = 3; k < Math.min(P.length, 60); k++) {
+      const p = P[k];
+      if (Math.hypot(p.x - here.x, p.z - here.z) > 42 || Math.abs(p.y - here.y) > 5) break;
+      for (const s of places(F, p, here.x, here.z)) {
+        if (this.all.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 3 && Math.abs(q.y - s.y) < 1.5)) continue;   // never two in one place
+        if (!plain) plain = { ...s, k };
+        if (s.gain + k > (best ? best.gain + best.k : -1) && reads(here, s) && reads(P[1], s)) best = { ...s, k };
       }
     }
     const s = best ?? plain;
-    if (!s) { i += 3; continue; }
-    // which way from here: where the line is some steps on, as seen by one who reads the sign
-    const p = L[s.at], q = L[Math.min(L.length - 1, s.at + 7)], far = L[Math.min(L.length - 1, s.at + 12)], fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
-    s.turn = dx || dz ? (Math.round(Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / (Math.PI / 4)) + 8) % 8 : 0;
-    s.climb = far.y - p.y > 1.1 ? 1 : far.y - p.y < -1.1 ? -1 : 0;
-    s.leg = Math.max(0, F.marks.findIndex((m) => s.at < m.step - 3));
-    if (s.at >= F.marks.at(-1).step - 3) s.leg = F.marks.length - 1;
-    F.signs.push(s);
-    if (s.how === 'post') { const i = F.at(Math.floor(s.x), Math.floor(s.z)); (F.by.get(i) ?? F.by.set(i, []).get(i)).push({ x: s.x, z: s.z, r: 0.04, y0: s.foot, y1: s.y }); }   // one cannot walk through it
-    i = s.at;
+    return s && this.point(s, ids[s.k], to);
   }
-  wallLamps(F);
 }
 
 // small round lamps on the wall: where the main line goes through a narrow way one in about nine metres, and where no other
 // light is near it, so that nobody has to go on into black
-function wallLamps(F) {
+export function wallLamps(F) {
   const put = [];
   let run = 0;
   F.line.forEach((p, i) => {
@@ -112,7 +191,6 @@ function wallLamps(F) {
       if (!spanAt(F, x, z, y)) break;
       if (!wallFor(F, x, z, y, nx, nz)) continue;
       const l = { kind: 'wall', nx, nz, y, r: 0.17, power: narrow ? 0.34 : 0.6, x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5 };
-      if (F.signs.some((q) => Math.hypot(q.x - l.x, q.z - l.z) < 1.6 && Math.abs(q.y - y) < 1)) continue;
       put.push(l);
       return;
     }

@@ -7,7 +7,7 @@
 //     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight)
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
-import { SIGN_W, SIGN_H } from '/v1js/field-signs.js';
+import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-signs.js';
 export const CHUNK = 16;
 export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11 };
 export const NONE = -10000;
@@ -337,19 +337,19 @@ function slope(F, B, x, z, hi, d) {
 }
 
 // ---------- the signs ----------
-// -> their casings, posts and rods as one mesh, and their faces: { pos, uv, idx }, one picture of `cells` to each kind of sign
-export function meshSigns(F, cellOf, cells) {
-  const A = buffer(), faces = { pos: [], uv: [], idx: [] }, w = SIGN_W / 2, h = SIGN_H / 2;
-  for (const s of F.signs) {
-    const { x, y, z, nx, nz } = s, thick = 0.09, back = s.how === 'wall' ? 0 : thick;
+// -> their casings, posts and rods as one mesh, and their faces: { pos, uv, idx }; rectOf: the picture of a sign, [u0, v0, u1, v1]
+export function meshSigns(signs, rectOf, exit) {
+  const A = buffer(), faces = { pos: [], uv: [], idx: [] }, h = SIGN_H / 2;
+  for (const s of signs) {
+    const w = (s.goal === exit ? EXIT_W : SIGN_W) / 2, { x, y, z, nx, nz } = s, thick = 0.09, back = s.how === 'wall' ? 0 : thick;
     const at = (u, v, d) => [x + nz * u + nx * d, y + v, z - nx * u + nz * d];   // u: to the reader's right
     const block = (u0, u1, v0, v1, d0, d1) => { const p = at(u0, v0, d0), q = at(u1, v1, d1); box(A, Math.min(p[0], q[0]), p[1], Math.min(p[2], q[2]), Math.max(p[0], q[0]), q[1], Math.max(p[2], q[2]), KIND.trim); };
     block(-w - 0.03, w + 0.03, -h - 0.03, h + 0.03, -back, thick);
     if (s.how === 'hung') for (const u of [-w * 0.7, w * 0.7]) { const p = at(u, h, 0); tube(A, p, [p[0], s.roof, p[2]], 0.012, 5); }
     if (s.how === 'post') { const p = at(0, -h, -0.02); tube(A, [p[0], s.foot, p[2]], p, 0.035, 10); disc(A, p[0], p[2], 0, 0.17, s.foot + 0.02, 1, KIND.trim, 20); }
-    const n = faces.pos.length / 3, v0 = 1 - (cellOf(s) + 1) / cells, v1 = 1 - cellOf(s) / cells, d = thick + 0.004;
+    const n = faces.pos.length / 3, d = thick + 0.004, [ua, v0, ub, v1] = rectOf(s), crop = (ub - ua) * (0.5 - w / EXIT_W), u0 = ua + crop, u1 = ub - crop;
     faces.pos.push(...at(-w, -h, d), ...at(w, -h, d), ...at(w, h, d), ...at(-w, h, d));
-    faces.uv.push(0, v0, 1, v0, 1, v1, 0, v1);
+    faces.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
     faces.idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
   }
   return [pack(A), faces];

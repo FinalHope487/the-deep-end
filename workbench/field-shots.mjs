@@ -60,9 +60,10 @@ try {
       if (seen) list.push([`mark${n}-ground`, seen]);
     }
     for (const p of W.places()) list.push([p.id, p]);
+    { const i = Math.floor(line.length * 0.83), p = line[i], q = line[i + 7]; list.push(['exit-way', { x: p.x + 0.5, y: p.y, z: p.z + 0.5, yaw: yawTo(q.x - p.x, q.z - p.z), pitch: 0 }]); }
     // signs from near by, one of each make, the way out and a stair
-    for (const [id, ok] of [['sign-wall', (s) => s.how === 'wall'], ['sign-hung', (s) => s.how === 'hung'], ['sign-post', (s) => s.how === 'post'], ['sign-exit', (s) => s.leg === 3], ['sign-stair', (s) => s.climb]]) {
-      const s = F.signs.find(ok), c = s && F.column(Math.floor(s.x + s.nx * 3.4), Math.floor(s.z + s.nz * 3.4)).find((q) => Math.abs(q.lo - s.floor) < 1.5);
+    for (const [id, ok] of [['sign-wall', (s) => s.how === 'wall'], ['sign-hung', (s) => s.how === 'hung'], ['sign-post', (s) => s.how === 'post'], ['sign-stair', (s) => s.climb]]) {
+      const s = [...W.way.shown.keys()].find(ok), c = s && F.column(Math.floor(s.x + s.nx * 3.4), Math.floor(s.z + s.nz * 3.4)).find((q) => Math.abs(q.lo - s.floor) < 1.5);
       if (c) list.push([id, { x: s.x + s.nx * 3.4 + s.nz * 0.7, y: c.lo, z: s.z + s.nz * 3.4 - s.nx * 0.7, yaw: yawTo(-s.nx * 3.4 - s.nz * 0.7, -s.nz * 3.4 + s.nx * 0.7), pitch: Math.atan2(s.y - c.lo - 1.6, 3.4) }]);
     }
     // a long sheet of water, seen low

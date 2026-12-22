@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
-import { readsSign, signFor, SIGN_W, SIGN_H } from '/v1js/field-signs.js';
+import { Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
 import { meshChunk, meshMarks, meshSigns, indexOf, CHUNK, KIND } from './field-mesh.js';
@@ -397,7 +397,7 @@ function receive(box) {
   show('next', null); show('old', b);
   light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
 }
-worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else fail(m.error); };
+worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else if (m.net) { way.net = m.net; } else if (m.way) way.to[m.goal] = m.way; else fail(m.error); };
 function ask() {
   const p = camera.position;
   if (light.pending || light.next) return;
@@ -485,52 +485,75 @@ function addSolid(B) {
 for (const B of meshMarks(F)) addSolid(B);
 
 // ---------- the signs ----------
-// lit from behind and always on. One picture for each destination, turn and climb that occurs
-const PLACES = [['巨柱', 'GREAT COLUMN'], ['天光井', 'LIGHTWELL'], ['柱環', 'RING OF COLUMNS'], ['出口', 'EXIT']];
-const signKey = (s) => `${s.leg},${s.turn},${s.climb}`, signKinds = [...new Set(F.signs.map(signKey))];
+// painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
+// They grow ahead of the player (js/field-signs.js)
+const EXIT = F.marks.length - 1, way = { net: null, to: [], goal: 0, signs: null, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
+for (let goal = 0; goal <= EXIT; goal++) worker.postMessage({ goal });
+const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
 function signSheet() {
-  const W = 512, H = Math.round((W * SIGN_H) / SIGN_W), c = document.createElement('canvas'), g = c.getContext('2d');
-  c.width = W; c.height = H * signKinds.length;
-  signKinds.forEach((key, n) => {
-    const [leg, turn, climb] = key.split(',').map(Number), out = leg === 3, ink = out ? '#f4f7f1' : '#1d4a42', right = turn > 0 && turn < 4, ax = right ? W - 78 : 78, side = right ? 1 : -1;
-    g.save(); g.translate(0, n * H); g.beginPath(); g.rect(0, 0, W, H); g.clip();
+  const c = document.createElement('canvas'), g = c.getContext('2d'), W = PIC, H = PIC_H;
+  c.width = W * SHEET[0]; c.height = H * SHEET[1];
+  for (let n = 0; n < SHEET[0]; n++) for (let turn = 0; turn < SHEET[1]; turn++) {
+    const out = n > 2, climb = (n % 3) - 1, right = turn > 0 && turn < 4, side = right ? 1 : -1, ax = out ? W / 2 + side * (W / 2 - 46) : W / 2 + (climb ? side * 48 : 0);
+    g.save(); g.translate(n * W, turn * H); g.beginPath(); g.rect(0, 0, W, H); g.clip();
     g.fillStyle = out ? '#1f6b4e' : '#e9ece3'; g.fillRect(0, 0, W, H);
-    g.fillStyle = g.strokeStyle = ink; g.lineWidth = 13; g.lineCap = 'square'; g.lineJoin = 'miter';
-    // the arrow; for a stair a few steps under it
-    g.save(); g.translate(ax, H / 2 - (climb ? 12 : 0)); g.rotate((turn * Math.PI) / 4);
-    g.beginPath(); g.moveTo(0, 40); g.lineTo(0, -36); g.moveTo(-30, -8); g.lineTo(0, -40); g.lineTo(30, -8); g.stroke(); g.restore();
-    if (climb) { const x = ax - side * 106, up = climb > 0 ? 1 : -1, mid = H / 2; g.lineWidth = 9; g.beginPath(); g.moveTo(x - 36 * side, mid + 30 * up); for (let k = 0; k < 3; k++) { const y = mid + (30 - (k + 1) * 20) * up; g.lineTo(x + (k * 24 - 36) * side, y); g.lineTo(x + (k * 24 - 12) * side, y); } g.stroke(); }
-    g.textAlign = right ? 'left' : 'right'; g.textBaseline = 'middle';
-    const tx = right ? 34 : W - 34;
-    g.font = '600 62px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'; g.fillText(PLACES[leg][0], tx, H / 2 - 16);
-    g.font = '600 21px Arial, sans-serif'; g.fillText(PLACES[leg][1], tx, H / 2 + 40);
+    g.fillStyle = g.strokeStyle = out ? '#f4f7f1' : '#1d4a42'; g.lineCap = 'square'; g.lineJoin = 'miter';
+    g.save(); g.translate(ax, H / 2); g.rotate((turn * Math.PI) / 4); g.lineWidth = 11;
+    // straight back is a bend round to where one came from, not an arrow down
+    if (turn === 4) { g.rotate(Math.PI); g.beginPath(); g.moveTo(22, 32); g.lineTo(22, -8); g.arc(0, -8, 22, 0, Math.PI, true); g.lineTo(-22, 26); g.moveTo(-42, 8); g.lineTo(-22, 29); g.lineTo(-2, 8); g.stroke(); } else { g.beginPath(); g.moveTo(0, 32); g.lineTo(0, -28); g.moveTo(-24, -6); g.lineTo(0, -31); g.lineTo(24, -6); g.stroke(); }
     g.restore();
-  });
+    if (climb) {
+      g.save(); g.translate(ax - side * (out ? 82 : 92), H / 2); g.lineWidth = 7; g.beginPath(); g.moveTo(-30 * side, 25 * climb);
+      for (let k = 0; k < 3; k++) { const y = (25 - (k + 1) * 17) * climb; g.lineTo((k * 20 - 30) * side, y); g.lineTo((k * 20 - 10) * side, y); }
+      g.stroke(); g.restore();
+    }
+    if (out) {
+      const tx = W / 2 - side * (W / 2 - 24);
+      g.textAlign = right ? 'left' : 'right'; g.textBaseline = 'middle';
+      g.font = '600 62px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'; g.fillText('出口', tx, H / 2 - 12);
+      g.font = '600 20px Arial, sans-serif'; g.fillText('EXIT', tx, H / 2 + 38);
+    }
+    g.restore();
+  }
   const t = new THREE.CanvasTexture(c);
   t.anisotropy = 4;
   return t;
 }
-{
-  const [casing, faces] = meshSigns(F, (s) => signKinds.indexOf(signKey(s)), signKinds.length), g = new THREE.BufferGeometry();
-  addSolid(casing);
+const signMaterial = new THREE.ShaderMaterial({
+  uniforms: { ...uniforms, sheet: { value: signSheet() } },
+  vertexShader: 'varying vec3 vWorld; varying vec2 vUv; void main() { vWorld = position; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `${LIGHT} uniform sampler2D sheet; varying vec3 vWorld; varying vec2 vUv;
+    void main() {
+      vec3 ray = vWorld - cameraPosition; float dist = length(ray);
+      // painted plates in the same light as the tiles; in full darkness just a trace of them is left
+      vec3 L = lightAt(vWorld - ray / dist * 0.35), c = texture2D(sheet, vUv).rgb;
+      gl_FragColor = vec4(dither(mix(tone(c * 0.8 * (L + 0.04)), hazeColour(L, ray / dist, dist), hazeAmount(dist))), 1.0);
+    }`,
+});
+// one cannot walk through a post
+const postOf = (s) => { const i = F.at(Math.floor(s.x), Math.floor(s.z)); return F.by.get(i) ?? F.by.set(i, []).get(i); };
+const eye = new THREE.Vector3();
+const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
+function signpost() {
+  const to = way.to[way.goal];
+  if (!way.net || !to) return;
+  way.signs ??= new Signs(F, way.net);
+  const { made, gone } = way.signs.update({ x: player.x, z: player.z, y: player.floorH }, way.goal, to, ready && !way.fresh ? inView : undefined);
+  for (const s of gone) {
+    for (const m of way.shown.get(s).meshes) { scene.remove(m); m.geometry.dispose(); }
+    if (s.body) postOf(s).splice(postOf(s).indexOf(s.body), 1);
+    way.shown.delete(s);
+  }
+  if (!made) return;
+  way.fresh = false;
+  const [casing, faces] = meshSigns([made], pictureOf, EXIT), g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(faces.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(faces.uv, 2)); g.setIndex(faces.idx); g.computeBoundingSphere();
-  addMesh(g, new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, sheet: { value: signSheet() } },
-    vertexShader: 'varying vec3 vWorld; varying vec2 vUv; void main() { vWorld = position; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `${LIGHT} uniform sampler2D sheet; varying vec3 vWorld; varying vec2 vUv;
-      void main() {
-        vec3 ray = vWorld - cameraPosition; float dist = length(ray);
-        // the tube behind the face is a little brighter in the middle
-        vec3 c = texture2D(sheet, vUv).rgb * (0.62 + 0.1 * sin(vUv.x * 3.1416));
-        gl_FragColor = vec4(dither(mix(c, hazeColour(lightAt(vWorld), ray / dist, dist), hazeAmount(dist) * 0.5)), 1.0);
-      }`,
-  }));
+  way.shown.set(made, { meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
+  if (made.how === 'post') postOf(made).push(made.body = { x: made.x, z: made.z, r: 0.04, y0: made.foot, y1: made.y });
 }
-const signs = F.signs;
-let ahead = 0;   // the next sign: only the sound asks for it
 
 // ---------- sound ----------
-// the original's: drips, steps, and a music box heard from where the next sign is. A browser wants a touch first
+// the original's: drips, steps, and a music box heard from the way that leads on. A browser wants a touch first
 const audio = new AudioSys(), sound = document.getElementById('sound');
 sound.checked = localStorage.getItem('field-sound') !== 'off';
 const hear = () => { audio.volume = sound.checked ? 0.6 : 0; if (audio.master) audio.master.gain.value = audio.volume * 0.7; };
@@ -539,31 +562,16 @@ if (!shot) for (const e of ['pointerup', 'touchend', 'keydown']) addEventListene
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
   if (!audio.ready) return;
-  const l = signs[ahead];
-  audio.setGuide(l ? (l.leg < 2 || l.leg === 3 ? 'music' : 'sad') : '', l?.leg === 3 ? 0.75 : l?.leg === 2 ? 0.85 : 1);
-  // four times as far off as it is, so that coming nearer is heard over one lamp's distance
-  audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: l.y, zone: l.leg === 3 ? -1 : l.leg } : null);
+  const { net, goal } = way, to = way.to[goal]?.to, a = net && to ? spanId(F, net, Math.floor(player.x), Math.floor(player.z), player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
+  if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 }; }
+  const l = way.sound;
+  audio.setGuide(l ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
+  // four times as far off as it is, so that it is not at one's ear
+  audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
 }
-function lead() {
-  for (let k = signs.length - 1; k >= ahead; k--) {
-    const l = signs[k];
-    if (Math.hypot(l.px - player.x, l.pz - player.z) > 2.5 || Math.abs(l.floor - player.floorH) > 1.5) continue;
-    ahead = k + 1;
-    return;
-  }
-}
-// who has not had it in view for a while hears one that can be seen from here
-let unseen = 0, away = 0;
-function meet(dt) {
-  if ((unseen += dt) < 1) return;
-  const l = signs[ahead];
-  away += unseen; unseen = 0;
-  if (!l || readsSign(F, player.x, player.z, player.floorH, l)) { away = 0; return; }
-  if (away < 8) return;
-  const k = signFor(F, player.x, player.z, player.floorH, ahead);
-  if (k >= 0) { ahead = k; away = 0; }
-}
-function leadFrom(share) { ahead = signs.findIndex((l) => l.at > share * (F.line.length - 1) + 3); if (ahead < 0) ahead = signs.length; }
+// who has got to a landmark is led to the next
+function lead() { const m = F.marks[way.goal]; if (way.goal < EXIT && reached(m, player.x, player.z)) way.goal++; }
+function leadFrom(share) { way.goal = F.marks.findIndex((m) => m.step > share * (F.line.length - 1) + 3); if (way.goal < 0) way.goal = EXIT; if (way.signs) way.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
 
 function build(cx, cz) {
   const t = performance.now(), made = meshChunk(F, cx, cz), meshes = [];
@@ -842,7 +850,7 @@ function frame(now) {
   const move = input.move();
   if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
   lead();
-  meet(dt);
+  signpost();
   climbSmoothly(dt);
   stream(false);
   // while something is missing from the view it may take more of the frame
@@ -887,5 +895,5 @@ else go(startPlace());
 note.hidden = false;
 fillMenu();
 
-window.__field = { audio, get ahead() { return ahead; }, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { audio, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

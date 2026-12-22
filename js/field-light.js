@@ -40,8 +40,6 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2.4 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.5 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
-  // the lit signs: just enough to be seen by
-  for (const g of F.signs ?? []) give(g.x + g.nx * 0.5, g.y, g.z + g.nz * 0.5, 0.1, DAY, 0, 0, 0);
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {

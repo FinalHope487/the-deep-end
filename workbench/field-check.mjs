@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 import { Field, SIZE, HALF } from '../js/field.js';
 import { Player } from '../js/player.js';
+import { network } from '../js/field-line.js';
+import { wayTo, Signs } from '../js/field-signs.js';
 
 const SEEDS = [28, 42, 7, 101, 5, 202], PARALLEL = 3;
 const N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -290,7 +292,7 @@ function checkSolid(S, solid) {
     }
   }
   // what hangs on a wall: air in front, solid behind. A sign on the floor or the ceiling: air about it
-  for (const l of [...F.lamps.filter((q) => q.kind === 'wall'), ...F.signs]) {
+  for (const l of [...F.lamps.filter((q) => q.kind === 'wall'), ...allSigns(F)]) {
     const air = (d) => col(Math.floor(l.x + l.nx * d), Math.floor(l.z + l.nz * d)).some((s) => s.lo < l.y && s.hi > l.y), wall = l.kind === 'wall' || l.how === 'wall';
     if (!air(0.4) || (wall && air(-0.4))) bad.lamp.push(`${l.kind ?? `sign ${l.how}`} (${l.x},${l.z}) y ${f1(l.y)}: ${!air(0.4) ? 'no air before it' : 'no wall behind it'}`);
   }
@@ -302,6 +304,14 @@ function checkSolid(S, solid) {
     if (!under || (l.kind !== 'sky' && above)) bad.lamp.push(`${l.kind} (${l.x},${l.z}) y ${f1(l.y)}: ${!under ? 'no air under it' : 'no solid above it'}; column ${c.map((s) => `${f1(s.lo)}..${f1(s.hi)}`).join(' ')}`);
   }
   return bad;
+}
+
+// the signs one meets who walks the ways to all goals
+function allSigns(F) {
+  const net = network(F), out = [], S = new Signs(F, net), at = (a) => ({ x: (net.tile[a] % SIZE) - HALF + 0.5, z: Math.floor(net.tile[a] / SIZE) - HALF + 0.5, y: net.spans[a].lo });
+  let a = net.spans.findIndex((s, k) => s.line && net.tile[k] === F.at(F.line[0].x, F.line[0].z));
+  F.marks.forEach((m, goal) => { const to = wayTo(F, net, goal); for (let n = 0; n < 4000; n++) { const { made } = S.update(at(a), goal, to); if (made) out.push(made); if (to.to[a] < 0) break; a = net.next[a * 4 + to.to[a]]; } });
+  return out;
 }
 
 // ---------- 7. same again ----------
