@@ -4,7 +4,8 @@
 //
 // Every vertex carries: pos, nor, uv (metres), kind, ao (vec4) and ex (vec4).
 //   flat faces (floor, ceiling): ao = [wall bits (8), unused (4), stair nose bits (4), 0]; ex = [cx, cz, r, shape]
-//     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight)
+//     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight), 4 the piece outside a rounded corner: as dark as
+//     the tiles beside it are where they touch the wall
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
 import { COLOURS } from '/v1js/field-slides.js';
@@ -320,12 +321,17 @@ const railsAt = (F, x, z, y) => {
 };
 
 // a round steel tube from p to q
-function tube(B, p, q, r, sides = 8) {
+function tube(B, p, q, r, sides = 8, ends = 0) {
   const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(...d) || 1, t = d.map((v) => v / l), level = Math.abs(t[1]) < 0.9;
   const u = level ? [-t[2], 0, t[0]] : [1, 0, 0], ul = Math.hypot(...u), a = u.map((v) => v / ul), b = [t[1] * a[2] - t[2] * a[1], t[2] * a[0] - t[0] * a[2], t[0] * a[1] - t[1] * a[0]];
   const ring = (at) => Array.from({ length: sides }, (_, k) => { const w = (k / sides) * Math.PI * 2, n = a.map((v, i) => v * Math.cos(w) + b[i] * Math.sin(w)); return vert(B, at.map((v, i) => v + n[i] * r), n, [k / sides, 0], KIND.trim, ZERO, ZERO); });
   const A = ring(p), Z = ring(q);
   for (let k = 0; k < sides; k++) { const m = (k + 1) % sides; B.idx.push(A[k], A[m], Z[m], A[k], Z[m], Z[k]); }
+  // ends: 1 closes it at p, 2 at q
+  for (const [bit, at, look] of [[1, p, -1], [2, q, 1]]) if (ends & bit) {
+    const n = t.map((v) => v * look), rim = Array.from({ length: sides }, (_, k) => { const w = (k / sides) * Math.PI * 2 * look; return vert(B, at.map((v, i) => v + (a[i] * Math.cos(w) + b[i] * Math.sin(w)) * r), n, [k / sides, 0], KIND.trim, ZERO, ZERO); });
+    for (let k = 1; k + 1 < sides; k++) B.idx.push(rim[0], rim[k], rim[k + 1]);
+  }
 }
 // a steel pool ladder: two bent rails that stand up over the deck and go down the wall, with treads between them
 function ladder(B, l) {
@@ -341,11 +347,11 @@ function ladder(B, l) {
   for (let y = l.h1 - 0.22; y > foot + 0.25; y -= 0.28) for (const d of [0.07, 0.115, 0.16]) tube(B, at(-0.26, d, y), at(0.26, d, y), 0.014, 6);
 }
 // a rail over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
-function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0) {
+function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0, ends = 0) {
   const p = (along, y, off = 0) => (axis === 0 ? [c + off, y, along] : [along, y, c + off]);
-  tube(B, p(a, y0 + 0.95), p(a + 1, y1 + 0.95), 0.027);
+  tube(B, p(a, y0 + 0.95), p(a + 1, y1 + 0.95), 0.027, 8, ends);
   if (wallSide) { if (posts.length) { const y = (y0 + y1) / 2 + 0.95; tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.01), 0.012, 5); tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.07, wallSide * 0.1), 0.012, 5); } return; }
-  tube(B, p(a, y0 + 0.5), p(a + 1, y1 + 0.5), 0.014, 6);
+  tube(B, p(a, y0 + 0.5), p(a + 1, y1 + 0.5), 0.014, 6, ends);
   for (const t of posts) { const y = y0 + (y1 - y0) * t, foot = t === 0.5 ? Math.min(y0, y1) + (y0 === y1 ? 0 : 0.13) : t < 0.5 ? y0 : y1; tube(B, p(a + t, Math.min(foot, y)), p(a + t, y + 0.95), 0.02, 6); }
 }
 
@@ -719,7 +725,7 @@ export function meshChunk(F, cx, cz) {
           const X = px + sx * OUT, Z = pz + sz * OUT, a = quadrant(-sx, -sz);
           quarter(B, X, Z, OUT, a, lo - LAP, high + (high === hi ? LAP : 0), 1, px, [lo, high === hi ? hi : -NONE, NONE, NONE], ex);
           for (const t of gusset(px, pz, X, Z, OUT, a)) {
-            level(B, t, lo, 1, KIND.floor, [X, Z, OUT, 1]); if (high === hi) level(B, t, hi, -1, KIND.ceiling, [X, Z, OUT, 1]);
+            level(B, t, lo, 1, KIND.floor, [X, Z, 0, 4]); if (high === hi) level(B, t, hi, -1, KIND.ceiling, [X, Z, 0, 4]);
             if (wl !== null) { const base = W.pos.length / 3; for (const [q, c] of t) { W.pos.push(q, wl, c); W.depth.push(cm(wl - lo)); } W.idx.push(base, base + 1, base + 2); }
           }
         }
@@ -786,7 +792,7 @@ export function meshChunk(F, cx, cz) {
           // a steel railing: sloping beside steps, level along a cliff
           const on = (k) => [lo + 0.4, lo, lo - 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
           const y0 = Math.max(lo, before ?? lo), y1 = Math.max(lo, after ?? lo);
-          handrail(B, axis, c + look * 0.08, a, y0, y1, [...(before === undefined ? [0.03] : []), ...(mod(a, 2) === 0 && before !== undefined && after !== undefined ? [0.5] : []), ...(after === undefined ? [0.97] : [])]);
+          handrail(B, axis, c + look * 0.08, a, y0, y1, [...(before === undefined ? [0.03] : []), ...(mod(a, 2) === 0 && before !== undefined && after !== undefined ? [0.5] : []), ...(after === undefined ? [0.97] : [])], 0, (before === undefined ? 1 : 0) | (after === undefined ? 2 : 0));
         } else {
           // where a flight runs along a wall: a dark band that climbs with it, and a rail on brackets
           const e = up.find((q) => (q & 1) !== (d & 1));
@@ -794,7 +800,7 @@ export function meshChunk(F, cx, cz) {
             const rise = SIDES[e][0] + SIDES[e][1] > 0, y0 = lo + (rise ? 0 : 0.4), y1 = lo + (rise ? 0.4 : 0), at = c + look * 0.006, p = (q, h) => (axis === 0 ? [at, h, q] : [q, h, at]);
             // (its tiles lie along the slope: v counts from the line of the noses, and what is under that is behind the steps)
             face(B, [p(a, y0 - 0.4), p(a + 1, y1 - 0.4), p(a + 1, y1 + 0.4), p(a, y0 + 0.4)], axis === 0 ? [look, 0, 0] : [0, 0, look], [[a, -0.4], [a + 1, -0.4], [a + 1, 0.4], [a, 0.4]], KIND.wall, FREE, [0, 2, 0, 0]);
-            handrail(B, axis, c + look * 0.1, a, y0, y1, mod(a, 2) === 0 ? [0.5] : [], -look);
+            handrail(B, axis, c + look * 0.1, a, y0, y1, mod(a, 2) === 0 ? [0.5] : [], -look, 3);
           }
         }
 

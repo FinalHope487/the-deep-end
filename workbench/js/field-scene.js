@@ -196,7 +196,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         vec2 q = vWorld.xz - vEx.xy;
         float from = (vEx.w < 1.5 ? length(q) : max(abs(q.x), abs(q.y))) - vEx.z;
         s *= 1.0 - 0.52 * near(from, 0.55);
-      }
+      } else if (vEx.w > 3.5) s *= 1.0 - strength;
       return s;
     }
     // Where a wall meets the ceiling the plaster comes down it in a hollow curve. Both faces stay flat: only their light bends, from
@@ -210,6 +210,14 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (has(walls, 1)) to.y -= 1.0 - clamp((1.0 - f.y) / COVE, 0.0, 1.0);
       if (has(walls, 2)) to.x += 1.0 - clamp(f.x / COVE, 0.0, 1.0);
       if (has(walls, 3)) to.y += 1.0 - clamp(f.y / COVE, 0.0, 1.0);
+      // round an upright corner of the wall, and in the piece outside its arc
+      for (int i = 0; i < 4; i++) {
+        int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3;
+        if (!has(walls, 4 + i) || has(walls, a) || has(walls, b)) continue;
+        vec2 off = f - vec2(a == 0 ? 1.0 : 0.0, b == 1 ? 1.0 : 0.0); float l = length(off);
+        to += off / max(l, 0.001) * (1.0 - clamp(l / COVE, 0.0, 1.0));
+      }
+      if (vEx.w > 3.5) to += normalize(vWorld.xz - vEx.xy);
       return vec3(to.x, 0.0, to.y);
     }
     float wallShade() {
