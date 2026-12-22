@@ -1,12 +1,12 @@
 // Packs art/marks/*.svg into workbench/js/field-art.js, so that a mark is changed by changing its file and running this.
-// A file says how big it hangs (data-w, data-h: metres), of what it is made (data-how: enamel mosaic paint chalk stain), its
+// A file says how big it hangs (data-w, data-h: metres), of what it is made (data-how: enamel mosaic paint chalk stain mould), its
 // group and, for a depth mark, the depth it names. Text must be outlines: no font is promised where the game runs.
 //   node workbench/field-art.mjs
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const dir = fileURLToPath(new URL('../art/marks/', import.meta.url)), out = fileURLToPath(new URL('./js/field-art.js', import.meta.url));
-const HOW = ['enamel', 'mosaic', 'paint', 'chalk', 'stain'];
+const HOW = ['enamel', 'mosaic', 'paint', 'chalk', 'stain', 'mould'];
 const art = readdirSync(dir).filter((f) => f.endsWith('.svg')).sort().map((f) => {
   const svg = readFileSync(dir + f, 'utf8').trim(), at = (k) => new RegExp(`<svg[^>]* data-${k}="([^"]*)"`).exec(svg)?.[1];
   const w = Number(at('w')), h = Number(at('h')), how = at('how'), group = at('group'), depth = at('depth');

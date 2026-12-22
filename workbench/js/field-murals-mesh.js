@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { ART } from './field-art.js';
 
-const HOW = { enamel: 0, mosaic: 1, paint: 2, chalk: 3, stain: 4 };
+const HOW = { enamel: 0, mosaic: 1, paint: 2, chalk: 3, stain: 4, mould: 5 };
 const SIDE = 2048, GAP = 6;
 
 // where each picture lies on the sheet, the same on every machine; drawing them follows
@@ -64,15 +64,15 @@ const FRAG = (light) => `${light}
     vec4 t = texture2D(sheet, vUv);
     float soft = 1.0, lift = 0.0, spot = 0.0;
     if (how == 1) {
-      // small stones of two centimetres or so: each takes the colour under its middle
-      vec2 s = q * 16.0, mid = (floor(s) + 0.5) / 16.0;
+      // small stones of a centimetre and a half: each takes the colour under its middle
+      vec2 s = q * 24.0, mid = (floor(s) + 0.5) / 24.0;
       vec2 off = (mid - q) / vec2(3.0, 2.5);   // metres
       float dirx = abs(n.x) > 0.5 ? -sign(n.x) : sign(n.z);   // which way along the wall the picture runs
       t = textureGrad(sheet, vUv + vec2(off.x * dirx * dFdu.x, -off.y * dFdu.y), dFdx(vUv), dFdy(vUv));
       vec2 st = abs(fract(s) - 0.5), sw = fwidth(s);
       float gap = max(smoothstep(0.42 - sw.x, 0.42 + sw.x, st.x), smoothstep(0.42 - sw.y, 0.42 + sw.y, st.y)) * clamp(1.4 - max(sw.x, sw.y) * 1.6, 0.0, 1.0);
       t.a = step(0.5, t.a) * (1.0 - 0.5 * gap);
-      t.rgb *= 1.0 + 0.22 * (hash(floor(s)) - 0.5);
+      t.rgb *= 1.0 + 0.11 * (hash(floor(s)) - 0.5);
       soft = step(wear * 0.05, hash(floor(s) + 7.0));   // a few stones are gone
     } else if (how == 2) {
       // paint: worn through in patches, thinned in the joints
@@ -80,9 +80,27 @@ const FRAG = (light) => `${light}
       soft = smoothstep(wear * 0.55 - 0.04, wear * 0.55 + 0.04, peel) * (1.0 - 0.6 * grout) * 0.93;
     } else if (how == 3) {
       // chalk: a dry grain, lost in the joints
-      soft = smoothstep(0.12, 0.7, grain(place * 140.0) * 0.6 + grain(place * 17.0) * 0.55) * (1.0 - 0.75 * grout) * (0.95 - 0.3 * wear);
+      soft = smoothstep(0.04, 0.5, grain(place * 140.0) * 0.6 + grain(place * 17.0) * 0.55) * (1.0 - 0.75 * grout) * (0.95 - 0.3 * wear);
     } else if (how == 4) {
       soft = (0.62 + 0.3 * grain(place * 9.0)) * (1.0 - 0.3 * grout);
+    } else if (how == 5) {
+      // the picture is read a few centimetres askew, so no round edge of it shows
+      vec2 warp = vec2(grain(place * 11.0), grain(place * 11.0 + 31.0)) - 0.5 + 0.5 * (vec2(grain(place * 37.0), grain(place * 37.0 + 17.0)) - 0.5);
+      t = textureGrad(sheet, vUv + warp * 0.11 * dFdu, dFdx(vUv), dFdy(vUv));
+      // damp: the picture says how foul each place is. It takes the joints first, wider where it is worse, then spreads
+      // over the glaze in specks with a thin film between; no outline of the picture's own is ever seen
+      float wet = smoothstep(0.02, 0.9, t.a) * (0.45 + 1.1 * grain(place * 7.0));
+      // in the joints it is patchy, fat here and gone there, and bleeds a little onto the glaze
+      float reach = 0.012 + 0.07 * wet * grain(place * 23.0) * grain(place * 61.0) * 2.0;
+      float near_ = 1.0 - smoothstep(reach * 0.4, reach + max(fw.x, fw.y), min(edge.x, edge.y));
+      float joint = near_ * smoothstep(0.34, 0.72, grain(place * 29.0) * 0.6 + grain(place * 90.0) * 0.2 + wet * 0.4) * smoothstep(0.06, 0.4, wet);
+      float fine = mix(0.5, grain(place * 130.0), clamp(1.4 - fwidth(place.x * 130.0), 0.0, 1.0));
+      float speck = smoothstep(0.98 - 0.55 * wet, 1.14 - 0.55 * wet, grain(place * 41.0) * 0.6 + fine * 0.55) * smoothstep(0.04, 0.3, wet);
+      float film = wet * 0.55 * (0.35 + 0.65 * grain(place * 16.0));
+      float foul = max(joint, speck);
+      t.rgb *= 1.0 - 0.24 * foul;
+      t.a = 1.0;
+      soft = clamp(max(joint * 0.72, speck * 0.74) + film * (1.0 - foul * 0.6), 0.0, 0.85);
     } else {
       // enamel: a pale lip round the plate, a nail in each corner, rust creeping from them
       vec2 half_ = vInfo.zw * 0.5, p = abs(metre - half_);
@@ -107,7 +125,7 @@ const FRAG = (light) => `${light}
     vec3 albedo = t.rgb * t.rgb * (1.0 + lift) * (1.0 - mix(0.14, 0.05, spot) * wear * grain(place * 6.0));
     vec3 colour = tone(albedo * 0.9 * mix(1.0, shade, 0.5) * (L + sight + 0.003)) * (shade / mix(1.0, shade, 0.5));
     if (how == 0) colour += vec3(0.06) * pow(max(0.0, 1.0 - abs(dot(ray / dist, n))), 3.0) * L;   // glazed
-    else colour *= 1.0 - (how == 1 ? 0.12 : 0.17) * grout;
+    else if (how != 5) colour *= 1.0 - (how == 1 ? 0.12 : 0.17) * grout;
     float haze = hazeAmount(dist);
     gl_FragColor = vec4(dither(mix(colour, hazeColour(L, ray / dist, dist), haze)), alpha);
   }`;

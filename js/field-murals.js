@@ -93,7 +93,8 @@ export function layMurals(F, { art, odd = 0, gap = 17, most = 60, moved = () => 
     const a = byName.get(name);
     if (a.depth !== undefined) y = s.wl + 0.98;   // a depth stays low, just above the water it tells of
     else if (a.how === 'chalk' || a.how === 'stain') y = water ? s.wl + 0.98 : s.lo + 0.5 + Math.max(a.h / 2, 0.75);
-    if (!flat(x, z, d, s.lo, y - a.h / 2, y + a.h / 2, 1) || inTheWay(cx, cz, y - a.h / 2, y + a.h / 2)) continue;
+    else if (a.how === 'mould') y = floor + a.h / 2 + 0.02;   // damp climbs from the floor, or from the water
+    if (!flat(x, z, d, s.lo, y - a.h / 2, y + a.h / 2, a.w > 1 ? 2 : 1) || inTheWay(cx, cz, y - a.h / 2, y + a.h / 2)) continue;
     hang(name, x, z, d, y);
     spots.push([cx, y, cz]);
     // a second plate a metre along the same wall
