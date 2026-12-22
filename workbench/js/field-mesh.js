@@ -493,10 +493,10 @@ function slope(F, B, O, x, z, hi, d) {
   const [dx, dz] = SIDES[d], y = (px, pz) => hi - 0.4 * (dx ? (dx > 0 ? px : 1 - px) : dz > 0 ? pz : 1 - pz), l = Math.hypot(1, 0.4), n = [-dx * 0.4 / l, -1 / l, -dz * 0.4 / l];
   const e = LAP * 1.5, q = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]], to = (a, b) => O.shift(x + Math.round(a), z + Math.round(b), cm(y(Math.round(a), Math.round(b))));
   face(B, q.map(([a, b]) => { const v = to(a, b); return [x + a + v.x, y(a, b), z + b + v.z]; }), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO);
-  // its cheeks, where the air beside it goes higher
+  // its cheeks, where the air beside it goes higher; not where the same slope goes on: they would show below it as fine lines
   for (const k of [(d + 1) % 4, (d + 3) % 4]) {
     const [sx, sz] = SIDES[k];
-    if (!airAt(F, x + sx, z + sz, hi - 0.05)) continue;
+    if (!airAt(F, x + sx, z + sz, hi - 0.05) || F.look(x + sx, z + sz).some((s) => Math.abs(s.hi - hi) < 0.02 && soffit(F, x + sx, z + sz, s) === d)) continue;
     const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => { const v = O.shift(sx ? c : x + Math.round(t), sx ? z + Math.round(t) : c, cm(y(sx ? 0 : Math.round(t), sx ? Math.round(t) : 0))); return sx ? [c + v.x, h, z + t + v.z] : [x + t + v.x, h, c + v.z]; }, low = (dx || dz) > 0 ? 1 : 0;
     face(B, [p(low ? -e : 0, hi + e), p(low ? 1 : 1 + e, hi + e), p(low, hi - 0.4 - e)], [sx, 0, sz], [[0, hi], [1, hi], [low, hi - 0.4]], KIND.wall);
   }
@@ -739,7 +739,7 @@ export function meshChunk(F, cx, cz) {
         // the parts of this span the neighbour has no air beside
         let y = lo;
         const put = (ya, yb) => {
-          if (yb - ya < 0.015) return;
+          if (yb - ya < 0.015 || (d === falls && ya > hi - 0.42)) return;   // (behind the slope of a flight's underside nobody sees it)
           const side = (n) => { const X = dx ? c : a + n, Z = dx ? a + n : c; return [ya, ...O.bends(X, Z).filter((h) => h > ya + 0.001 && h < yb - 0.001), yb].map((h) => { const v = O.shift(X, Z, h); return { x: X + v.x, z: Z + v.z, y: h, v, n }; }); };
           const left = side(0), right = side(1), ends = [...left, ...right];
           if (ends.some((q) => q.v.moved)) {

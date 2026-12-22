@@ -67,12 +67,15 @@ function* places(F, p, vx, vz) {
   }
   const [nx, nz] = facing[0] ?? [];
   if (nx === undefined) return;
-  // over the way itself if the ceiling is low enough there, else over the floor beside it
-  for (const side of [0, 2, -2, 4, -4, 5, -5]) {
-    const x = p.x + (nz ? side : 0), z = p.z + (nx ? side : 0), q = side ? floorAt(F, x, z, p.y) : s, high = q ? q.hi - p.y : 0;
-    if (high < 3 || high > 9 || ![-1, 0, 1].every((k) => { const t = spanAt(F, x + (nz ? k : 0), z + (nx ? k : 0), p.y + 2.6); return t && t.hi >= q.hi - 0.05; }) || F.columns.some((c) => { const e = (c.r ?? c.hx) + 0.1, along = Math.abs(nz ? c.x - x - 0.5 : c.z - z - 0.5), off = Math.abs(nz ? c.z - z - 0.5 : c.x - x - 0.5); return along < EXIT_W / 2 + e && off < 0.15 + e && c.y0 < p.y + 3.1 && c.y1 > p.y + 2.1; })) continue;
-    yield { ...base, how: 'hung', nx, nz, y: p.y + 2.62, x: x + 0.5, z: z + 0.5, roof: q.hi, gain: side ? 1 : 3 }; break;
-  }
+  // over the way itself if the ceiling is low enough there, else over the floor beside it, or a little before or behind that
+  const hang = (side, fore) => {
+    const x = p.x + (nz ? side : 0) - nx * fore, z = p.z + (nx ? side : 0) - nz * fore, q = side || fore ? floorAt(F, x, z, p.y) : s, high = q ? q.hi - p.y : 0;
+    if (high < 3 || high > 9 || ![-1, 0, 1].every((k) => { const t = spanAt(F, x + (nz ? k : 0), z + (nx ? k : 0), p.y + 2.6); return t && t.hi >= q.hi - 0.05; })) return null;
+    // clear of the columns with the whole breadth of it
+    if (F.columns.some((c) => { const e = (c.r ?? c.hx) + 0.1, along = Math.abs(nz ? c.x - x - 0.5 : c.z - z - 0.5), off = Math.abs(nz ? c.z - z - 0.5 : c.x - x - 0.5); return along < EXIT_W / 2 + e && off < 0.15 + e && c.y0 < p.y + 3.1 && c.y1 > p.y + 2.1; })) return null;
+    return { ...base, how: 'hung', nx, nz, y: p.y + 2.62, x: x + 0.5, z: z + 0.5, roof: q.hi, gain: side || fore ? 1 : 3 };
+  };
+  seek: for (const fore of [0, 2, -2, 3, -3]) for (const side of [0, 2, -2, 4, -4, 5, -5]) { const at = hang(side, fore); if (at) { yield at; break seek; } }
   // a post, well beside the way: only where there is neither wall nor ceiling for one (js next)
   for (const side of [4, -4, 3, -3]) {
     const x = p.x + (nz ? side : 0), z = p.z + (nx ? side : 0), q = floorAt(F, x, z, p.y);

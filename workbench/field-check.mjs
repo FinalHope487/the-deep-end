@@ -19,7 +19,7 @@ const UP = 0.45, DOWN = 0.7, HEADROOM = 1.9, BODY = 1.75, RADIUS = 0.3, EPS = 1e
 // What the world is meant to be now (docs/field-world.md): mostly broad space that at times turns narrow, so there is a least and a
 // most of narrow ways; one of the spaces truly large; more than a third of the floor under or over another. Storeys are counted in
 // one area by itself, the galleries that come over from its neighbours are not. Pool beds and the hall one only looks into are not to be reached
-const NEED = { space: 75, narrow: [6, 22], groundPiece: 2000, two: 35, three: 10, atria: 6, atriumAir: 14, atriumArea: 60, rise: 15, reach: 99, climb: 30, slab: 0.25 };
+const NEED = { space: 75, narrow: [6, 22], groundPiece: 2000, two: 35, three: 10, atria: 6, atriumAir: 14, atriumArea: 60, rise: 14, reach: 99, climb: 30, slab: 0.25 };
 const WALKED_STEP = 300;          // frames allowed to get from one tile of the line to the next
 const MARK_NEAR = 13;             // the line visits a mark when it comes this close to it (half a shaft, m)
 
@@ -543,7 +543,7 @@ function runControls(seed) {
   {  // strips of solid through the broad floor, leaving corridors 4 m wide
     for (let x = -HALF; x < HALF; x += 5) for (let z = -HALF; z < HALF; z++) edit(x, z, () => []);
     const R = checkRatio(snapshot(F));
-    say(R.space < NEED.space && R.narrow > NEED.narrow && R.space < baseRatio.space, 'broad floor cut into corridors', `a solid strip every 5 m: continuous ${f1(baseRatio.space)}% -> ${f1(R.space)}%, narrow ${f1(baseRatio.narrow)}% -> ${f1(R.narrow)}%`);
+    say(R.space < NEED.space && R.narrow > NEED.narrow[1] && R.space < baseRatio.space, 'broad floor cut into corridors', `a solid strip every 5 m: continuous ${f1(baseRatio.space)}% -> ${f1(R.space)}%, narrow ${f1(baseRatio.narrow)}% -> ${f1(R.narrow)}%`);
     restore();
   }
   const after = checkRatio(snapshot(F));

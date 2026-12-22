@@ -64,6 +64,8 @@ export class AudioSys {
     this.guideName = '';
     this.ready = false;
     this.failed = 0;
+    this.stood = 0;     // how long the clock of the context has not moved
+    this.lost = 0;      // times the sound device was lost
   }
 
   // must be called from a user gesture (mobile autoplay rules)
@@ -72,6 +74,8 @@ export class AudioSys {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = (this.ctx = new AC());
+    ctx.onerror = () => this.restart(ctx);
+    this.stood = 0; this.clock = -1;
     this.master = ctx.createGain();
     this.master.gain.value = this.volume * 0.7;
     // limiter: stacked splashes + reverb used to clip into harsh distortion
@@ -102,10 +106,28 @@ export class AudioSys {
     this.load();
   }
 
+  // The sound device is gone (unplugged, taken, or its driver failed). The clock of the context stands still then, and all
+  // one asks of it piles up unheard. So this one is let go, and after a while a new one is made; the decoded sounds are kept
+  restart(ctx) {
+    if (!ctx || ctx !== this.ctx) return;
+    this.ready = false; this.ctx = null; this.master = null; this.guideSrc = null; this.guideName = '';
+    ctx.onerror = null;
+    ctx.close().catch(() => {});
+    if (this.lost++ < 5) setTimeout(() => this.unlock(), 2000 * this.lost);
+  }
+
+  // towards a value, but only when it is another one: what is asked of a parameter every frame is a long list for it to keep
+  ease(param, value, slow, least = 0.004) {
+    if (Math.abs((param.goal ?? Infinity) - value) < least) return;
+    param.goal = value;
+    param.setTargetAtTime(value, this.ctx.currentTime, slow);
+  }
+
   // every file is usable as soon as it decodes; one slow or missing file never silences the rest
   load() {
     const embedded = globalThis.__DEEPEND_ASSETS__?.audio;
     for (const [k, f] of Object.entries(AUDIO_FILES)) {
+      if (this.buf[k]) { if (k === 'drone') this.loop('drone', this.droneGain); continue; }   // (kept from before)
       const loadBuffer = async () => {
         if (embedded) {
           if (!Object.hasOwn(embedded, f)) throw new Error('missing embedded audio: ' + f);
@@ -122,11 +144,11 @@ export class AudioSys {
         }
       };
       loadBuffer()
-        .then((data) => new Promise((ok, bad) => this.ctx.decodeAudioData(data, ok, bad)))
+        .then((data) => new Promise((ok, bad) => { if (this.ctx) this.ctx.decodeAudioData(data, ok, bad); else bad(new Error('no sound device')); }))
         .then((b) => {
           this.buf[k] = b;
           if (k === 'drip') this.drips = findDrips(b.getChannelData(0), b.sampleRate);
-          if (k === 'drone') this.loop('drone', this.droneGain);
+          if (k === 'drone' && this.ctx) this.loop('drone', this.droneGain);
         })
         .catch((error) => {
           this.failed++;
@@ -196,11 +218,14 @@ export class AudioSys {
 
   // player: {x,z,yaw,moving,running,inWater}; target: {x,z,zone} | null
   update(dt, player, tension, target) {
-    if (!this.ready) return;
+    if (!this.ready || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
-    this.dripGain.gain.setTargetAtTime(0.45 * (1 - tension) + 0.08, t, 0.5);
-    this.droneGain.gain.setTargetAtTime(0.65 * tension, t, 0.5);
-    this.verbSend.gain.setTargetAtTime(0.3 + 0.5 * tension, t, 0.5);
+    this.stood = t === this.clock ? this.stood + dt : 0;
+    this.clock = t;
+    if (this.stood > 0.5) { if (this.stood > 3) this.restart(this.ctx); return; }
+    this.ease(this.dripGain.gain, 0.45 * (1 - tension) + 0.08, 0.5);
+    this.ease(this.droneGain.gain, 0.65 * tension, 0.5);
+    this.ease(this.verbSend.gain, 0.3 + 0.5 * tension, 0.5);
     this.dripTimer -= dt;
     if (this.dripTimer <= 0) { this.dripTimer = dripGap(); this.drip(); }
 
@@ -212,15 +237,15 @@ export class AudioSys {
       const lx = (dx * c - dz * s) / dist, lf = (-dx * s - dz * c) / dist;
       const p = this.guidePan;
       const ly = Math.max(-3, Math.min(3, ((target.y ?? player.floorH) - player.floorH) * 0.5));   // the floor the way on is on
-      if (p.positionX) { p.positionX.value = lx * 3; p.positionY.value = ly; p.positionZ.value = -lf * 3; }
+      if (p.positionX) { this.ease(p.positionX, lx * 3, 0.03, 0.05); this.ease(p.positionY, ly, 0.03, 0.05); this.ease(p.positionZ, -lf * 3, 0.03, 0.05); }
       else p.setPosition(lx * 3, ly, -lf * 3);
       const near = Math.max(0.12, Math.min(1, 1 - dist / 220));
-      this.guideGain.gain.setTargetAtTime(0.55 * near, t, 0.4);
+      this.ease(this.guideGain.gain, 0.55 * near, 0.4);
       if (target.zone >= 2 || target.zone < 0) {
         this.flowTimer -= dt;
         if (this.flowTimer <= 0) { this.flowTimer = flowGap(); this.play('flow', 0.2 * near, 0.85, this.guidePan); }
       }
-    } else this.guideGain.gain.setTargetAtTime(0, t, 0.4);
+    } else this.ease(this.guideGain.gain, 0, 0.4);
 
     if (player.moving) {
       this.stepTimer -= dt;
