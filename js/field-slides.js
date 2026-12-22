@@ -41,7 +41,7 @@ function airAt(F, [x, y, z], low) {
 function backTo(F) {
   const got = new Uint32Array(N), s = F.at(...F.start), q = [[...F.start, F.column(...F.start)[0]]];
   got[s] = 1;
-  for (const [x, z, b] of q) for (const [dx, dz] of D4) {
+  for (const [x, z, b] of q) for (const [dx, dz] of (F.climbs(x, z, b).forEach(([X, Z, n, a]) => { const o = F.at(X, Z); if (!(got[o] >>> n & 1)) { got[o] |= 1 << n; q.push([X, Z, a]); } }), D4)) {
     const o = F.at(x + dx, z + dz);
     F.column(x + dx, z + dz).forEach((a, n) => {
       if (got[o] >>> n & 1 || b.lo - a.lo > F.stepUp + 1e-3 || a.lo - b.lo > F.stepDown + 1e-3 || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < HEAD || F.blockedBy(x + dx + 0.5, z + dz + 0.5, a.lo)) return;
@@ -49,6 +49,30 @@ function backTo(F) {
     });
   }
   return got;
+}
+
+// Most pools cannot be left again. One that a slide ends in gets a steel ladder up its side: from the bed about span l of tile
+// (x, z) the nearest straight bit of rim with a deck above that one gets to and back from. -> { x, z, nx, nz, bed, h0, h1 } | null
+// (h0 is where a climber's feet are when the head is just out of the water)
+function ladderFrom(F, x, z, l, got, back) {
+  const seen = new Set([F.at(x, z)]), q = [[x, z]];
+  const deck = (X, Z, dx, dz, s) => {
+    const list = F.column(X + dx, Z + dz), n = list.findIndex((t) => t.lo - s.lo > 0.7 && t.lo - s.lo < 4 && t.lo - s.wl < 0.7 && t.hi - t.lo >= HEAD && s.hi >= t.lo + HEAD), i = F.inside(X + dx, Z + dz) ? F.at(X + dx, Z + dz) : 0;
+    return n >= 0 && list[n].k !== 3 && (got[i] & back[i]) >>> n & 1 && !F.blockedBy(X + dx + 0.5, Z + dz + 0.5, list[n].lo) ? list[n] : null;
+  };
+  for (const [X, Z] of q) {
+    const s = F.column(X, Z).find((t) => Math.abs(t.lo - l.lo) < 0.05);
+    if (Math.hypot(X - x, Z - z) > 2.5 && !F.blockedBy(X + 0.5, Z + 0.5, s.lo)) for (const [dx, dz] of D4) {
+      const t = deck(X, Z, dx, dz, s);
+      if (!t || ![-1, 1].every((k) => { const a = X + dz * k, c = Z + dx * k; return F.column(a, c).some((w) => Math.abs(w.lo - s.lo) < 0.05) && deck(a, c, dx, dz, s)?.lo === t.lo; })) continue;
+      return { x: X + 0.5 + dx * 0.5, z: Z + 0.5 + dz * 0.5, nx: -dx + 0, nz: -dz + 0, bed: s.lo, h0: r2(Math.max(s.lo, s.wl - 1.45)), h1: t.lo };
+    }
+    if (q.length < 1400) for (const [dx, dz] of D4) {
+      const a = X + dx, c = Z + dz;
+      if (F.inside(a, c) && !F.foreign[F.at(a, c)] && !seen.has(F.at(a, c)) && F.column(a, c).some((t) => Math.abs(t.lo - l.lo) < 0.05 && t.wl === l.wl)) { seen.add(F.at(a, c)); q.push([a, c]); }
+    }
+  }
+  return null;
 }
 
 // level ground, or the bed of one water, two metres about (x, z)? No tube hangs low over steps: one could not get by
@@ -94,34 +118,36 @@ function solidsOf(F, low, r) {
 const MOST = 4;
 export function laySlides(F) {
   const r = mulberry32(hash2(F.seed, 7, 1, 9360));
-  F.slides = []; F.slideTries = 0;
+  F.slides = []; F.ladders = []; F.slideTries = 0;
   if (F.vast) inHall(F, mulberry32(hash2(F.seed, 7, 2, 9360)));
+  const hall = new Set(F.vast?.tiles);
   let got = F.reach();
-  const back = backTo(F), edges = [];
+  let back = backTo(F);
+  const edges = [], lower = [];   // over a deep drop, and over one of a storey only
   for (let i = 0; i < N; i += 1) {
     if (!got[i] || F.foreign[i] || F.keep[i]) continue;
     const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
     F.column(x, z).forEach((s, n) => {
       if (!(got[i] >>> n & 1) || s.k === 3 || s.wl > s.lo || s.hi - s.lo < 2.2) return;
       D4.forEach(([dx, dz], d) => {
-        const [px, pz] = [Math.abs(dz), Math.abs(dx)], deep = (a, c) => F.column(a, c).some((t) => t.lo < s.lo - 3.4 && t.hi >= s.lo + 2);
+        const [px, pz] = [Math.abs(dz), Math.abs(dx)], over = (a, c, h) => F.column(a, c).some((t) => t.lo < s.lo - h && t.hi >= s.lo + 2), deep = (a, c) => over(a, c, 2.3);
         // two tiles of edge beside each other, and floor to come from
         if (!deep(x + dx, z + dz) || !deep(x + dx + px, z + dz + pz) || !F.column(x + px, z + pz).some((t) => t.lo === s.lo && t.wl !== t.wl)) return;
         if (![1, 2].every((k) => [0, 1].every((q) => F.column(x - dx * k + px * q, z - dz * k + pz * q).some((t) => Math.abs(t.lo - s.lo) < 0.01) && !F.blockedBy(x - dx * k + px * q + 0.5, z - dz * k + pz * q + 0.5, s.lo)))) return;
-        edges.push({ x, z, y: s.lo, d, dx, dz, px, pz });
+        (over(x + dx, z + dz, 3.4) && over(x + dx + px, z + dz + pz, 3.4) ? edges : lower).push({ x, z, y: s.lo, d, dx, dz, px, pz });
       });
     });
   }
   let dear = 0;   // asking whether a way is cut off takes long: not too often
-  for (let t = 0; t < 24000 && dear < (F.slides.some((s) => s.entry) ? 9 : 26) && edges.length && F.slides.filter((s) => s.entry).length < MOST; t++) {
-    const e = edges[Math.floor(r() * edges.length)];
+  for (let t = 0; t < 24000 && dear < (F.slides.some((s) => s.entry) ? 9 : 26) && edges.length + lower.length && F.slides.filter((s) => s.entry).length < MOST; t++) {
+    const low1 = t >= 14000 && !F.slides.some((s) => s.entry) && lower.length, from = low1 || !edges.length ? lower : edges, e = from[Math.floor(r() * from.length)];
     // by the main line first, where one comes past
     if (t < 5000 && F.near[F.at(e.x, e.z)] > 26) continue;
     // the middle of the two tiles, on their outer side
     const X = e.x + 0.5 + e.dx * 0.5 + e.px * 0.5, Z = e.z + 0.5 + e.dz * 0.5 + e.pz * 0.5;
     if (F.slides.some((s) => s.entry && Math.hypot(s.x - X, s.z - Z) < (t < 9000 ? 60 : 34))) continue;
     const col = F.column(e.x + e.dx * 4, e.z + e.dz * 4);
-    const below = col.filter((s) => s.lo < e.y - 3.2 && s.hi > e.y - 1);
+    const below = col.filter((s) => s.lo < e.y - (low1 ? 2.2 : 3.2) && s.hi > e.y - 1);
     // long ones first; and never down onto a flight of steps
     if (!below.length || below.at(-1).k === 3 || ((t < 3000 || (t > 5000 && t < 9000)) && e.y - below.at(-1).lo < 6.5)) continue;
     const f = below.at(-1), ground = f.wl > f.lo ? f.wl : f.lo, turn = r() < 0.12 ? 0 : r() < 0.5 ? 1 : -1;
@@ -129,9 +155,10 @@ export function laySlides(F) {
     F.slideTries++;
     if (pts.length < 26 || pts.length > 190) continue;
     const end = pts.at(-1), land = [end[0] + Math.cos(a) * 1.1, end[2] + Math.sin(a) * 1.1], lx = Math.floor(land[0]), lz = Math.floor(land[1]), ln = F.inside(lx, lz) ? F.column(lx, lz).findIndex((s) => s.lo <= end[1] && s.hi > end[1] + 1) : -1;
-    if (ln < 0 || !((got[F.at(lx, lz)] & back[F.at(lx, lz)]) >>> ln & 1)) continue;
-    const l = F.column(lx, lz)[ln];
-    if (l.k === 3 || end[1] - R - l.lo > (l.wl > l.lo ? 2.2 : 0.7) || end[1] - R < (l.wl > l.lo ? l.wl : l.lo) - 0.05 || F.blockedBy(land[0], land[1], l.lo)) continue;
+    if (ln < 0) continue;
+    const l = F.column(lx, lz)[ln], free = (got[F.at(lx, lz)] & back[F.at(lx, lz)]) >>> ln & 1;
+    if (!free && (hall.has(F.at(lx, lz)) || !(l.wl > l.lo + 0.7))) continue;   // onto dry ground nobody comes to, or away from
+    if (l.k === 3 || end[1] - R - l.lo > (l.wl > l.lo ? 4 : 0.7) || end[1] - R < (l.wl > l.lo ? l.wl : l.lo) - 0.05 || F.blockedBy(land[0], land[1], l.lo)) continue;
     // clear all the way; over floor one walks on it keeps head room, but for its last metres
     let ok = true, low = [];
     for (let k = 3; k < pts.length && ok; k++) {
@@ -143,6 +170,8 @@ export function laySlides(F) {
     for (let k = 0; k < pts.length && ok; k += 2) for (let q = k + 14; q < pts.length; q += 2) if (Math.hypot(pts[k][0] - pts[q][0], pts[k][1] - pts[q][1], pts[k][2] - pts[q][2]) < R * 2 + 0.35) { ok = false; break; }
     if (ok && F.slides.some((s) => s.pts.some((p) => pts.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 2.4)))) ok = false;
     if (!ok || low.length > 26 || !low.every((p) => level(F, p)) || low.some(([x, y, z]) => busy(F, x, z, y - R, 3.5))) continue;
+    const ladder = free ? null : ladderFrom(F, lx, lz, l, got, back);
+    if (!free && !ladder) continue;
     // where it is low the body goes round it; nothing may be cut off by that
     const solid = solidsOf(F, low, R).filter((c) => Math.abs(c.x - land[0]) > 0.85 || Math.abs(c.z - land[1]) > 0.85), posts = postsOf(F, pts, R);
     const before = F.columns.length;
@@ -152,6 +181,7 @@ export function laySlides(F) {
     const still = !F.blockedBy(land[0], land[1], l.lo), now = still && kept(F, got, F.columns.slice(before));
     if (!now) { const gone = new Set(F.columns.splice(before)); for (const [k, list] of F.by) if (list.some((c) => gone.has(c))) F.by.set(k, list.filter((c) => !gone.has(c))); continue; }
     got = now;
+    if (ladder) { F.ladders.push(ladder); got = F.reach(); back = backTo(F); }
     F.slides.push({ x: X, z: Z, pts, r: R, colour: Math.floor(r() * COLOURS.length), entry: { x: X, z: Z, y: e.y, dx: e.dx, dz: e.dz }, land: { x: r2(land[0]), z: r2(land[1]), y: l.lo, wl: l.wl }, posts, wall: false });
   }
 }

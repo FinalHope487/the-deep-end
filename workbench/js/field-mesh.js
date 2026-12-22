@@ -8,6 +8,7 @@
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
 import { COLOURS } from '/v1js/field-slides.js';
+import { ringOf, funnelOf } from '/v1js/field-size.js';
 import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-signs.js';
 import { SPACES } from '/v1js/spaces/index.js';
 import { turner } from '/v1js/field-patch.js';
@@ -324,6 +325,19 @@ function tube(B, p, q, r, sides = 8) {
   const A = ring(p), Z = ring(q);
   for (let k = 0; k < sides; k++) { const m = (k + 1) % sides; B.idx.push(A[k], A[m], Z[m], A[k], Z[m], Z[k]); }
 }
+// a steel pool ladder: two bent rails that stand up over the deck and go down the wall, with treads between them
+function ladder(B, l) {
+  const at = (side, out, y) => [l.x + l.nz * side + l.nx * out, y, l.z - l.nx * side + l.nz * out], R = 0.021, foot = Math.max(l.bed, l.h1 - 1.9);
+  for (const w of [-0.26, 0.26]) {
+    // foot on the deck, up, over in a half circle, and down into the water
+    const line = [[-0.52, l.h1], [-0.52, l.h1 + 0.62]];
+    for (let k = 1; k < 8; k++) { const a = (k / 8) * Math.PI; line.push([-0.21 - 0.31 * Math.cos(a), l.h1 + 0.62 + 0.24 * Math.sin(a)]); }
+    line.push([0.1, l.h1 + 0.62], [0.1, foot + 0.3], [0.02, foot + 0.24]);
+    for (let k = 0; k + 1 < line.length; k++) tube(B, at(w, ...line[k]), at(w, ...line[k + 1]), R, 8);
+    tube(B, at(w, -0.52, l.h1), at(w, -0.52, l.h1 + 0.02), 0.05, 12);
+  }
+  for (let y = l.h1 - 0.22; y > foot + 0.25; y -= 0.28) for (const d of [0.07, 0.115, 0.16]) tube(B, at(-0.26, d, y), at(0.26, d, y), 0.014, 6);
+}
 // a rail over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
 function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0) {
   const p = (along, y, off = 0) => (axis === 0 ? [c + off, y, along] : [along, y, c + off]);
@@ -380,7 +394,7 @@ function flareOf(F, c) {
 const solidPost = (F, c, x, z) => F.by.get(F.at(x, z))?.some((o) => o !== c && o.hx === 0.5 && o.x === x + 0.5 && o.z === z + 0.5 && o.y0 <= c.y0 + 0.01 && o.y1 >= c.y1 - 0.01);
 
 function column(F, B, c) {
-  if (c.kind === 'core' || c.kind === 'slide') return;   // drawn with the landmarks, and with the slides
+  if (['core', 'mark', 'hung', 'slide'].includes(c.kind)) return;   // drawn with the landmarks, and with the slides
   const y0 = cm(c.y0), y1 = cm(c.y1), x = Math.floor(c.x), z = Math.floor(c.z);
   // air goes on above its head: it needs a top
   const open = F.look(x, z).some((s) => s.lo < y1 - 0.05 && s.hi > y1 + 0.05);
@@ -620,6 +634,7 @@ export function meshChunk(F, cx, cz) {
     const near = I.chunks.get(keyOf(cx + dx, cz + dz));
     if (!near) continue;
     for (const c of near.columns) {
+      if (c.kind === 'hung') continue;
       const round = c.r !== undefined, r = round ? c.r : c.hx, shape = round ? 1 : 2;
       const top = c.kind === 'funnel' ? flareOf(F, c) : r;
       for (const [rr, map, y] of [[r, under, c.y0], [top, over, c.y1]]) {
@@ -812,6 +827,7 @@ export function meshChunk(F, cx, cz) {
   for (const g of wet.values()) rects(g.cells, (a, b, c, d) => waterQuad(W, a, b, c, d, g.y, g.depth));
 
   for (const q of F.slides ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) slide(B, q);
+  for (const q of F.ladders ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) ladder(B, q);
   for (const q of F.arches ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) arch(B, q);
   // what a patch draws itself: turned and put where the patch is. A normal for the whole face, or one for each point
   for (const q of F.patches ?? []) if (SPACES[q.name]?.dress && Math.floor(q.x / CHUNK) === cx && Math.floor(q.z / CHUNK) === cz) {
@@ -860,13 +876,18 @@ export function meshMarks(F, marks = F.marks) {
         disc(B, x, z, 2.6, 2.85, h, -1, KIND.round, 40);
       }
     } else if (n === 1) {
-      // nothing: an empty shaft with daylight falling down it
+      // an empty shaft, and from its sky a great white funnel that lets the daylight down
+      const { r: wide, mouth, y: low } = funnelOf(s), neck = low + 1.2, ao = [NONE, top, NONE, NONE];
+      turned(B, x, z, [[mouth, low], [mouth, neck], [wide, top]], 1, KIND.round, ao, 48);
+      turned(B, x, z, [[mouth - 0.14, low], [mouth - 0.14, neck], [wide - 0.14, top]], -1, KIND.tube, [low - 2 * (top - low), top, NONE, NONE], 48);
+      disc(B, x, z, mouth - 0.14, mouth, low, -1, KIND.trim, 48);
     } else if (n === 2) {
       // a ring of slim columns under a ring beam
       const h = Math.min(top, y + 17);
-      for (let k = 0; k < 10; k++) {
-        const a = (k / 10) * Math.PI * 2;
-        turned(B, x + Math.cos(a) * 3.4, z + Math.sin(a) * 3.4, [[0.2, y], [0.2, h - 0.5]], 1, KIND.round, [y, h - 0.5, NONE, NONE], 16);
+      for (const [a, c] of ringOf()) {
+        turned(B, x + a, z + c, [[0.36, y], [0.36, y + 0.16]], 1, KIND.trim, FREE, 20);
+        disc(B, x + a, z + c, 0.26, 0.36, y + 0.16, 1, KIND.trim, 20);
+        turned(B, x + a, z + c, [[0.26, y], [0.26, h - 0.5]], 1, KIND.round, [y, h - 0.5, NONE, NONE], 20);
       }
       turned(B, x, z, [[3.75, h - 0.5], [3.75, h]], 1, KIND.round, FREE, 40);
       turned(B, x, z, [[3.05, h - 0.5], [3.05, h]], -1, KIND.round, FREE, 40);
@@ -874,8 +895,7 @@ export function meshMarks(F, marks = F.marks) {
       disc(B, x, z, 3.05, 3.75, h, 1, KIND.round, 40);
     } else {
       // the way out: a glowing doorway, facing where the line comes from
-      const before = F.line[Math.max(0, F.line.length - 5)];
-      const alongX = Math.abs(before.x - x) >= Math.abs(before.z - z);   // the door is crossed along x
+      const alongX = m.across === 0;
       const put = (a0, a1, ya, yb, d, kind) => (alongX ? box(B, x + 0.5 - d, ya, z + 0.5 + a0, x + 0.5 + d, yb, z + 0.5 + a1, kind) : box(B, x + 0.5 + a0, ya, z + 0.5 - d, x + 0.5 + a1, yb, z + 0.5 + d, kind));
       put(-1.9, -1.3, y, y + 4.2, 0.3, KIND.trim);
       put(1.3, 1.9, y, y + 4.2, 0.3, KIND.trim);

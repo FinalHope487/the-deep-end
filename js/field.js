@@ -11,7 +11,7 @@ import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
 import { tuckCeilings } from './field-lids.js';
-import { SIZE, HALF, STEP, TERRACE, SLAB } from './field-size.js';
+import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf } from './field-size.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
@@ -446,6 +446,7 @@ export class Field {
     got[s] = 1;
     for (const [i, , a] of q) {
       const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
+      if (solids) for (const [X, Z, n, b] of this.climbs(x, z, a)) { const o = this.at(X, Z); if (!(got[o] >>> n & 1)) { got[o] |= 1 << n; q.push([o, n, b]); } }
       for (const [dx, dz] of D4) {
         const o = i + dx + dz * SIZE;
         this.column(x + dx, z + dz).forEach((b, n) => {
@@ -457,6 +458,17 @@ export class Field {
       }
     }
     return got;
+  }
+
+  // where the ladders lead from span a of tile (x, z), up or down: [x, z, number of the span, span]
+  climbs(x, z, a) {
+    const out = [];
+    for (const l of this.ladders ?? []) for (const [k, from, to] of [[1, l.bed, l.h1], [-1, l.h1, l.bed]]) {
+      if (Math.abs(a.lo - from) > 0.05 || x !== Math.floor(l.x + l.nx * 0.5 * k) || z !== Math.floor(l.z + l.nz * 0.5 * k)) continue;
+      const X = Math.floor(l.x - l.nx * 0.5 * k), Z = Math.floor(l.z - l.nz * 0.5 * k), n = this.column(X, Z).findIndex((s) => Math.abs(s.lo - to) < 0.05);
+      if (n >= 0) out.push([X, Z, n, this.column(X, Z)[n]]);
+    }
+    return out;
   }
 
   // floors nobody can get to are taken away again
@@ -680,6 +692,18 @@ export class Field {
     // the first landmark is a thick round core: the page draws it, here it is only solid
     const core = this.marks.find((m) => m.n === 0), foot = core && this.column(core.x, core.z)[0];
     if (foot) this.add({ x: core.x, z: core.z, r: 2.6, y0: foot.lo, y1: foot.hi, kind: 'core' });
+    // so with the ring of columns of the third (none stands where one comes straight at it), and the posts of the door out
+    for (const m of this.marks) {
+      const s = this.column(m.x, m.z)[0];
+      if (!s) continue;
+      if (m.n === 1) { const { r, y } = funnelOf(s); this.add({ x: m.x, z: m.z, r, y0: y, y1: s.hi, kind: 'hung' }); }
+      if (m.n === 2) for (const [a, c] of ringOf()) this.add({ x: m.x + a, z: m.z + c, r: 0.26, y0: s.lo, y1: Math.min(s.hi, s.lo + 17), kind: 'mark' });
+      if (m.n === 3) {
+        const from = this.line[Math.max(0, this.line.length - 5)];
+        m.across = Math.abs(from.x - m.x) >= Math.abs(from.z - m.z) ? 0 : 1;   // the door is gone through along x, or along z
+        for (const q of [-1.6, 1.6]) this.add({ x: m.x + 0.5 + (m.across ? q : 0), z: m.z + 0.5 + (m.across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark' });
+      }
+    }
     for (let z = -HALF + 5; z < HALF - 5; z++) for (let x = -HALF + 5; x < HALF - 5; x++) {
       const i = this.at(x, z);
       if (this.mass[i] || this.foreign[i] || this.keep[i]) continue;
@@ -705,7 +729,7 @@ export class Field {
     for (let pass = 0; pass < 5; pass++) {
       const got = this.reach(), gone = new Set();
       for (const c of this.columns) {
-        if (c.kind === 'core' || c.kind === 'pier') continue;
+        if (['core', 'pier', 'mark', 'hung'].includes(c.kind)) continue;
         const x = Math.floor(c.x), z = Math.floor(c.z);
         let on = false, off = false;
         for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const i = this.at(x + a, z + b), n = this.column(x + a, z + b).findIndex((q) => Math.abs(q.lo - c.y0) < 0.9); if (n < 0 || !(free[i] >>> n & 1) || this.blockedBy(x + a + 0.5, z + b + 0.5, c.y0)) continue; if (got[i] >>> n & 1) on = true; else off = true; }
@@ -854,5 +878,14 @@ export class Field {
   railHit() { return false; }
   railPush() { return null; }
   slideAt() { return null; }
-  ladderAt() { return null; }
+  // the ladder a body at (x, z), standing at height y and moving along (fx, fz), walks into: { ladder, up }
+  ladderAt(x, z, y, fx, fz) {
+    for (const l of this.ladders ?? []) {
+      const off = (x - l.x) * l.nx + (z - l.z) * l.nz, out = fx * l.nx + fz * l.nz;
+      if (Math.abs((x - l.x) * l.nz - (z - l.z) * l.nx) > 0.45) continue;
+      if (Math.abs(y - l.bed) < 0.3 && off > 0 && off < 0.75 && out < -0.5) return { ladder: l, up: true };
+      if (Math.abs(y - l.h1) < 0.3 && off < 0 && off > -0.6 && out > 0.7) return { ladder: l, up: false };
+    }
+    return null;
+  }
 }

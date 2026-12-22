@@ -141,8 +141,9 @@ const LIGHT = `
 const VERTEX = `
   attribute float aKind; attribute vec4 aAO, aEx;
   varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+  centroid varying vec2 vIn;   // the uv, never from outside the face: at its very edge that would be the next tile's
   void main() {
-    vWorld = position; vNormal = normal; vUv = uv; vKind = aKind; vAO = aAO; vEx = aEx;
+    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vEx = aEx;
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
@@ -154,12 +155,13 @@ const solidMaterial = new THREE.ShaderMaterial({
   fragmentShader: `
     ${LIGHT}
     varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+    centroid varying vec2 vIn;
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
-      vec2 f = fract(vUv);
+      vec2 f = fract(vIn);
       int walls = int(vAO.x + 0.5), rails = int(vAO.y + 0.5), nose = int(vAO.z + 0.5);
       float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
@@ -181,6 +183,19 @@ const solidMaterial = new THREE.ShaderMaterial({
       }
       return s;
     }
+    // Where a wall meets the ceiling the plaster comes down it in a hollow curve. Both faces stay flat: only their light bends, from
+    // each side to the same slant where they meet. -> how far into the curve (0 at its edge, 1 at the seam)
+    const float COVE = 0.34;
+    float coveOfWall() { return vAO.y < 9000.0 ? 1.0 - clamp((vAO.y - vWorld.y) / COVE, 0.0, 1.0) : 0.0; }
+    vec3 coveOfCeiling() {   // as a slant away from the walls about the tile
+      vec2 f = fract(vIn), to = vec2(0.0);
+      int walls = int(vAO.x + 0.5);
+      if (has(walls, 0)) to.x -= 1.0 - clamp((1.0 - f.x) / COVE, 0.0, 1.0);
+      if (has(walls, 1)) to.y -= 1.0 - clamp((1.0 - f.y) / COVE, 0.0, 1.0);
+      if (has(walls, 2)) to.x += 1.0 - clamp(f.x / COVE, 0.0, 1.0);
+      if (has(walls, 3)) to.y += 1.0 - clamp(f.y / COVE, 0.0, 1.0);
+      return vec3(to.x, 0.0, to.y);
+    }
     float wallShade() {
       float s = 1.0;
       if (vAO.x > -9000.0) s *= 1.0 - 0.45 * near(vWorld.y - vAO.x, 0.75);
@@ -194,7 +209,11 @@ const solidMaterial = new THREE.ShaderMaterial({
       int kind = int(vKind + 0.5);
       vec3 n = normalize(vNormal);
       bool level = abs(n.y) > 0.7;
-      float facing = n.y > 0.7 ? 1.0 : n.y < -0.7 ? 0.74 : 0.8 + 0.11 * n.x + 0.05 * n.z;
+      float cove = 0.0;
+      if (kind == ${KIND.wall}) { cove = coveOfWall(); n = normalize(n + vec3(0.0, -cove, 0.0)); }
+      else if (kind == ${KIND.ceiling}) { vec3 to = coveOfCeiling(); cove = min(1.0, length(to)); n = normalize(n + to); }
+      bool plaster = kind == ${KIND.ceiling} || cove > 0.0;
+      float facing = n.y > 0.7 ? 1.0 : mix(0.8 + 0.11 * n.x + 0.05 * n.z, 0.74, clamp(-n.y, 0.0, 1.0));
       vec3 ray = vWorld - cameraPosition;
       float dist = length(ray);
       vec3 L = lightAt(vWorld + n * vec3(0.55, 0.45, 0.55));
@@ -212,7 +231,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       float surface = 1.0 - 0.17 * grout + fade * 0.045 * speck;
 
       // the ceiling is plaster, not tile
-      if (kind == ${KIND.ceiling}) {
+      if (plaster) {
         vec2 c = vWorld.xz * 1.7;
         surface = 0.95 + 0.012 * (sin(c.x + 1.7 * sin(c.y * 0.7)) + sin(c.y * 1.3 + 2.1 * sin(c.x * 0.6)));
         grout = 0.0;
@@ -221,7 +240,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 along = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x)), up = level ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
       vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fade * share;
       vec3 look = ray / dist, bump = normalize(n + along * bent.x + up * bent.y), thrown = reflect(look, bump);
-      bool glazed = kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint};
+      bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint});
       float band = 0.0;
       if (kind == ${KIND.wall} && vEx.y > 1.5) band = 1.0;
       else if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
@@ -230,6 +249,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
       else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
       else if (kind == ${KIND.step}) shade *= level ? 1.0 : 0.82;
+      // where the tiles end, a fine shadow
+      if (kind == ${KIND.wall} && vAO.y < 9000.0) shade *= 1.0 - 0.22 * (1.0 - smoothstep(0.008, 0.02 + fwidth(vWorld.y), abs(vAO.y - vWorld.y - COVE))) * clamp(1.3 - fwidth(vWorld.y) * 40.0, 0.0, 1.0);
 
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));

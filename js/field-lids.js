@@ -9,7 +9,9 @@ const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 40;   /
 
 export function tuckCeilings(F) {
   const r1 = (v) => Math.round(v * 10) / 10;
-  const own = (x, z) => { const i = F.at(x, z); return Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !F.vista?.[i] && !F.agreed?.[i] && !F.foreign[i] && !F.sill?.has(i); };
+  // (on the ways through a border, which both areas know, a ceiling may still be tucked up: that shuts nobody out)
+  const mine = (x, z) => { const i = F.at(x, z); return Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !F.vista?.[i] && !F.foreign[i] && !F.sill?.has(i); };
+  const own = (x, z) => mine(x, z) && !F.agreed?.[F.at(x, z)];
   // the same air one tile on
   const next = (s, x, z) => F.column(x, z).find((t) => Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= 1.5 && Math.abs(t.lo - s.lo) < 2.5);
   // is this one tile of the smooth underside of a flight: a step up on one side, a step down on the other?
@@ -29,11 +31,11 @@ export function tuckCeilings(F) {
     return { what: 'far', n: DEEP + 2 };
   };
   const all = [];
-  for (let z = -HALF + 4; z < HALF - 4; z++) for (let x = -HALF + 4; x < HALF - 4; x++) if (own(x, z)) all.push([x, z]);
+  for (let z = -HALF + 4; z < HALF - 4; z++) for (let x = -HALF + 4; x < HALF - 4; x++) if (mine(x, z)) all.push([x, z]);
 
   // slots first: they come down
   const down = [];
-  for (const [x, z] of all) for (const s of F.column(x, z)) {
+  for (const [x, z] of all) if (own(x, z)) for (const s of F.column(x, z)) {
     if (s.hi - s.lo < ROOM + LEDGE) continue;
     for (const [p, q] of AXES.filter((_, k) => k % 2 === 0)) {
       const a = end(x, z, s, p), b = end(x, z, s, q), low = [a, b].filter((e) => e.what === 'low');
@@ -81,7 +83,7 @@ export function tuckCeilings(F) {
       for (const [x, z, s, y] of up) {
         if (!raise(x, z, s, y)) continue;
         count++;
-        for (let c = -DEEP - 1; c <= DEEP + 1; c++) for (let a = -DEEP - 1; a <= DEEP + 1; a++) if (Math.max(Math.abs(x + a), Math.abs(z + c)) < HALF - 4 && own(x + a, z + c)) again.set((z + c + HALF) * SIZE + x + a, [x + a, z + c]);
+        for (let c = -DEEP - 1; c <= DEEP + 1; c++) for (let a = -DEEP - 1; a <= DEEP + 1; a++) if (Math.max(Math.abs(x + a), Math.abs(z + c)) < HALF - 4 && mine(x + a, z + c)) again.set((z + c + HALF) * SIZE + x + a, [x + a, z + c]);
       }
       todo = [...again.values()];
     }
