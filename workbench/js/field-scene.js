@@ -636,6 +636,7 @@ const postOf = (s) => { const i = F.at(Math.floor(s.x), Math.floor(s.z)); return
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
 const dressed = new Map();   // area -> { murals, floats }
+const chores = [];   // what may wait: one a frame
 function plant(s, A) {
   const w = { ...s, x: s.x + A.ox, z: s.z + A.oz }, [casing, faces] = meshSigns([w], pictureOf, EXIT), g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(faces.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(faces.uv, 2)); g.setIndex(faces.idx); g.computeBoundingSphere();
@@ -734,16 +735,25 @@ const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUN
 // what hangs on the walls and floats on the water of an area (field-worker.js works out what and where)
 function dress(A, what) {
   if (!what) return;
-  const d = { what, murals: muralMesh(what.murals, uniforms, LIGHT, A.ox, A.oz), floats: floatsMesh(what.floats, uniforms, LIGHT, A.ox, A.oz) };
-  scene.add(d.murals.mesh, d.floats.group); dressed.set(A, d);
-  for (const { w } of way.shown.values()) d.murals.hideNear(w.x, w.z, 6);
+  // (an area is far off when it comes: each of the two in a frame of its own, that no frame is a long one)
+  chores.push(() => {
+    if (!F.areas.includes(A)) return;
+    const murals = muralMesh(what.murals, uniforms, LIGHT, A.ox, A.oz);
+    scene.add(murals.mesh); dressed.set(A, { what, murals, floats: null });
+    for (const { w } of way.shown.values()) murals.hideNear(w.x, w.z, 6);
+  }, () => {
+    const d = dressed.get(A);
+    if (d) scene.add((d.floats = floatsMesh(what.floats, uniforms, LIGHT, A.ox, A.oz)).group);
+  });
 }
 function undress(A) {
   const d = dressed.get(A);
   if (!d) return;
-  scene.remove(d.murals.mesh, d.floats.group); d.murals.dispose(); d.floats.dispose(); dressed.delete(A);
+  scene.remove(d.murals.mesh); d.murals.dispose(); dressed.delete(A);
+  if (d.floats) { scene.remove(d.floats.group); d.floats.dispose(); }
 }
 dress(F.areas[0], data.dress);
+while (chores.length) chores.shift()();
 function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
   F.add(A); partOf(m, A); dress(A, m.dress);
@@ -1187,7 +1197,8 @@ function frame(now) {
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
   if (!game || game.playing) worsen(dt);
-  for (const d of dressed.values()) d.floats.update(dt, now / 1000, player.x, player.floorH, player.z);
+  chores.shift()?.();
+  for (const d of dressed.values()) d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z);
   draw();
   stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
   stats.triangles = renderer.info.render.triangles;

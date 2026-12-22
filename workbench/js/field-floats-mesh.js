@@ -116,13 +116,23 @@ const FRAG = (light) => `${light}
     gl_FragColor = vec4(dither(mix(colour, hazeColour(L, ray / dist, dist), hazeAmount(dist))), 1.0);
   }`;
 
+// (the bodies are the same in every area: worked out once, and their buffers shared)
+const bodies = new Map();
+function bodyOf(name) {
+  if (!bodies.has(name)) bodies.set(name, shapeOf(name));
+  const from = bodies.get(name), g = new THREE.BufferGeometry();
+  g.setIndex(from.index);
+  for (const [key, a] of Object.entries(from.attributes)) g.setAttribute(key, a);
+  return g;
+}
+
 export function floatsMesh(list, shared, light, ox = 0, oz = 0) {
   const group = new THREE.Group();
   const material = new THREE.ShaderMaterial({ uniforms: { ...shared }, vertexShader: VERT, fragmentShader: FRAG(light), side: THREE.DoubleSide });
   const items = list.map((f) => ({ ...f, hx: f.x + ox, hz: f.z + oz, x: f.x + ox, z: f.z + oz, vx: 0, vz: 0, spin: 0, angle: f.yaw }));
   const meshes = [], dummy = new THREE.Object3D(), tint = new THREE.Color();
   for (const name of new Set(items.map((f) => SHAPE[f.kind]))) {
-    const own = items.filter((f) => SHAPE[f.kind] === name), g = shapeOf(name), look = [], more = [];
+    const own = items.filter((f) => SHAPE[f.kind] === name), g = bodyOf(name), look = [], more = [];
     for (const f of own) {
       const hex = f.kind === 'bead' ? [0xc23a32, 0x2a69b8, 0xd8d4c6][f.colour] : COLOURS[f.colour % COLOURS.length];
       tint.setHex(hex, THREE.LinearSRGBColorSpace);
