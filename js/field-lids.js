@@ -5,7 +5,7 @@
 import { SIZE, HALF, SLAB } from './field-size.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], AXES = [[0, 2, 1, 3], [2, 0, 1, 3], [1, 3, 0, 2], [3, 1, 0, 2]];
-const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 40;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch
+const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 40, LIP = 0.35;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch; a step too small to be meant
 
 export function tuckCeilings(F) {
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -92,8 +92,8 @@ export function tuckCeilings(F) {
 
   // then the patches: a small piece of level ceiling is given the height of the piece it has most of its edge with, up or down,
   // if the whole of it can take that. What spans a way from wall to wall stays: that is where a space is meant to draw in
-  let merged = 0;
-  for (let pass = 0; pass < 6; pass++) {
+  // (the pieces of level ceiling: { hi, tiles }, and whose each span is)
+  const pieces = () => {
     const of = new Map(), plates = [];
     for (const [x, z] of all) for (const s of F.column(x, z)) {
       if (of.has(s) || s.hi - s.lo < 1.9 || slopes(s, x, z)) continue;
@@ -105,6 +105,11 @@ export function tuckCeilings(F) {
       }
       plates.push(P);
     }
+    return { of, plates };
+  };
+  let merged = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    const { of, plates } = pieces();
     let changed = 0;
     for (const P of plates.filter((q) => q.tiles.length < PATCH).sort((a, b) => a.tiles.length - b.tiles.length)) {
       if (P.gone || !P.tiles.every(([x, z]) => own(x, z))) continue;
@@ -127,5 +132,21 @@ export function tuckCeilings(F) {
     if (!changed) break;
   }
   hanging();
-  F.tucked = { down: down.length, up: count, merged };
+
+  // last, the lips: two pieces that differ by a hand's breadth or two are meant as one ceiling. The higher one comes down to the
+  // lower, or, where it may not, the lower one goes up
+  let lips = 0;
+  const { of, plates } = pieces(), join = (P, Q) => { for (const o of Q.tiles) { of.set(o[2], P); P.tiles.push(o); } Q.gone = true; lips++; };
+  for (const P of plates.sort((a, b) => b.hi - a.hi)) {
+    for (let again = !P.gone; again;) {
+      again = false;
+      const low = new Set();
+      for (const [x, z, s] of P.tiles) for (const [dx, dz] of D4) { const t = next(s, x + dx, z + dz), Q = t && of.get(t), by = Q ? P.hi - Q.hi : 0; if (by > LEDGE && by <= LIP) low.add(Q); }
+      for (const Q of [...low].sort((a, b) => b.tiles.length - a.tiles.length)) {
+        if (P.tiles.every(([x, z, s]) => own(x, z) && lowers(x, z, s, Q.hi))) { for (const [, , s] of P.tiles) s.hi = Q.hi; join(Q, P); break; }   // (its turn comes later: it is lower)
+        if (Q.tiles.every(([x, z, s]) => own(x, z) && lift(x, z, s, P.hi).top >= P.hi - 0.01)) { for (const [x, z, s] of Q.tiles) raise(x, z, s, P.hi); join(P, Q); again = true; break; }
+      }
+    }
+  }
+  F.tucked = { down: down.length, up: count, merged, lips };
 }

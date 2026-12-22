@@ -254,7 +254,7 @@ export function wallLamps(F) {
       const by = (l) => { const h = l.y ?? l.y0; return h > s.lo && h < s.lo + 9 && Math.hypot(l.x - X, l.z - Z) < (l.kind === 'wall' ? 7 : 6); };
       if (put.some(by) || F.lamps.some(by)) continue;
       const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
-      if (at) { const [nx, nz] = at; put.push({ kind: 'wall', nx, nz, y, r: 0.17, power: 0.5 * Math.max(1, (s.hi - s.lo) / 4.2), x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 }); }
+      if (at) { const [nx, nz] = at; put.push({ kind: 'wall', nx, nz, y, r: 0.17, power: 0.95 * Math.max(1, (s.hi - s.lo) / 4.2), x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 }); }
     }
   }
   F.lamps.push(...put);

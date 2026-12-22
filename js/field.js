@@ -586,12 +586,12 @@ export class Field {
       return run;
     };
     // are these floors the only way between two of the places they lead to?
-    const needed = (run) => {
+    const needed = (run, far = 6000) => {
       const id = (x, z, y) => this.at(x, z) * 1024 + Math.round((y + 40) * 10) % 1024, inRun = new Set(run.map((o) => id(o.x, o.z, o.s.lo))), exits = new Map();
       for (const o of run) for (const [dx, dz] of D4) for (const t of this.column(o.x + dx, o.z + dz)) if (steps(o.s, t) && !inRun.has(id(o.x + dx, o.z + dz, t.lo))) exits.set(id(o.x + dx, o.z + dz, t.lo), [o.x + dx, o.z + dz, t]);
       if (exits.size < 2) return false;
       const [first, ...rest] = exits.keys(), left = new Set(rest), got = new Set([first]), q = [exits.get(first)];
-      for (let n = 0; n < q.length && left.size && n < 6000; n++) {
+      for (let n = 0; n < q.length && left.size && n < far; n++) {
         const [x, z, s] = q[n];
         for (const [dx, dz] of D4) for (const t of this.column(x + dx, z + dz)) {
           const k = id(x + dx, z + dz, t.lo);
@@ -667,6 +667,30 @@ export class Field {
       }
       todo = new Set();
       for (const i of changed) for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) todo.add(i + a + c * SIZE);
+    }
+    // A way does not go on through a gap of a metre in its corner: beside the one tile one gets across by, a second is opened. At a
+    // border, where the way through is somewhere else and broad, the gap is shut
+    const meets = (a, b) => Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 0.3;
+    for (let i = 0; i < N; i++) {
+      const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
+      if ((this.mass[i] === 1 && !this.floors.has(i)) || Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) > HALF - 5) continue;
+      for (const [dx, dz] of D4) for (const s of this.column(x, z).slice()) {
+        if (s.hi - s.lo < HEAD || s.k === 3 || s.k === 2) continue;
+        const X = x + dx, Z = z + dz, t = this.column(X, Z).find((q) => q.k !== 3 && q.k !== 2 && steps(s, q));
+        if (!t) continue;
+        const across = (e) => this.column(x + dz * e, z + dx * e).some((a) => Math.abs(a.lo - s.lo) <= 0.85 && this.column(X + dz * e, Z + dx * e).some((b) => steps(a, b)));
+        if (across(1) || across(-1)) continue;
+        if (this.foreign[i] && !this.foreign[this.at(X, Z)]) {
+          if (!needed([{ x: X, z: Z, s: t }], 90000)) { const k = this.at(X, Z); (this.filled.get(k) ?? this.filled.set(k, []).get(k)).push(t.lo); touch(X, Z); this.gaps = (this.gaps ?? 0) + 1; }
+          continue;
+        }
+        for (const e of [1, -1]) {
+          const a = X + dz * e, c = Z + dx * e;
+          // (nothing is there at this height, beside it one stands on this side already, and it breaks into nothing else)
+          if (!mine(a, c) || this.column(a, c).some((q) => meets(q, t)) || !this.column(x + dz * e, z + dx * e).some((q) => steps(s, q)) || !D4.every(([m, n]) => this.column(a + m, c + n).every((q) => !meets(q, t) || steps(t, q)))) continue;
+          if (widen({ x: X, z: Z, axis: dx ? 1 : 0, s: t }, e)) { this.eased = (this.eased ?? 0) + 1; break; }
+        }
+      }
     }
     // A pit or a puddle of a few metres that one cannot step out of is no pool: the floor beside it runs on over it, and where
     // there is none it is solid

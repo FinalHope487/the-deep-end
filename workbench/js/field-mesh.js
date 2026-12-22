@@ -271,7 +271,7 @@ function slide(B, s) {
     const low = s.entry.y - oy, high = low + 1.86, front = -0.05, back = 0.36, edge = (a) => { const u = Math.sin(a), v = Math.cos(a), t = Math.min(1 / Math.max(1e-6, Math.abs(u)), (v > 0 ? high : low) / (v || 1e-6)); return [u * t, v * t]; };
     const cuts = [...Array(48).keys()].map((k) => (k / 48) * Math.PI * 2).concat([Math.atan2(1, high), -Math.atan2(1, high) + Math.PI * 2, Math.atan2(1, low), Math.PI * 2 - Math.atan2(1, low)]).sort((p, q) => p - q);
     // (laid with the tiles of the walls: their courses go by the world)
-    const along = (b) => (sx ? ox * sx : oz * sz) + b, tiled = (q, n) => face(B, q.map((v) => spot(...v)), n, q.map(([d, b, c]) => [Math.abs(n[0] * sx + n[2] * sz) > 0.5 ? d : along(b), n[1] ? d : oy + c]), n[1] ? KIND.trim : KIND.wall);
+    const along = (b) => (sx ? ox * sx : oz * sz) + b, tiled = (q, n) => face(B, q.map((v) => spot(...v)), n, q.map(([d, b, c]) => [Math.abs(n[0] * sx + n[2] * sz) > 0.5 ? d : along(b), n[1] ? d : oy + c]), n[1] < 0 ? KIND.ceiling : n[1] ? KIND.step : KIND.wall);
     for (const [d, n] of [[front, -1], [back, 1]]) cuts.forEach((a, j) => { const b = cuts[(j + 1) % cuts.length] + (j + 1 === cuts.length ? Math.PI * 2 : 0), [p, q] = edge(a), [v, w] = edge(b); tiled([[d, Math.sin(a) * s.r, Math.cos(a) * s.r], [d, p, q], [d, v, w], [d, Math.sin(b) * s.r, Math.cos(b) * s.r]], [ux * n, 0, uz * n]); });
     for (const e of [-1, 1]) tiled([[front, e, low], [back, e, low], [back, e, high], [front, e, high]], [sx * e, 0, sz * e]);
     for (const [c, n] of [[high, 1], [low, -1]]) tiled([[front, -1, c], [back, -1, c], [back, 1, c], [front, 1, c]], [0, n, 0]);

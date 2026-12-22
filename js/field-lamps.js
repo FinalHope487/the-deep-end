@@ -71,7 +71,7 @@ export function lightDark(F, far = 14) {
       if (b < 0 || dist[b] <= far || F.foreign[tile[b]]) continue;
       if (s.hi - s.lo < 7 && flat(x, z, spans[b].hi)) { at = { kind: 'panel', x, z, r: 0.7, y: spans[b].hi, power: 0.5 * Math.max(1, (spans[b].hi - spans[b].lo) / 4.2), b }; break; }
       const y = floorOf(spans[b]) + 2.05, w = spans[b].hi > y + 0.4 && D4.find(([nx, nz]) => wallFor(F, x, z, y, nx, nz));
-      if (w) { const [nx, nz] = w; at = { kind: 'wall', nx, nz, y, r: 0.17, power: 0.5, x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5, b }; break; }
+      if (w) { const [nx, nz] = w; at = { kind: 'wall', nx, nz, y, r: 0.17, power: 0.75, x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5, b }; break; }
     }
     if (!at) continue;
     const { b, ...l } = at;
