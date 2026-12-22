@@ -46,10 +46,15 @@ const LIGHT = `
     vec2 rim = min(u.xz, 1.0 - u.xz) * volSize.xz;
     return vec4(t.rgb * t.rgb * ${TOP.toFixed(2)}, smoothstep(1.0, 10.0, min(rim.x, rim.y)));
   }
+  // what is lit is lit and what is not falls away; the tint of the light is held back, so that white tiles stay white in it
+  vec3 grade(vec3 c) {
+    float l = dot(c, vec3(0.3, 0.55, 0.15));
+    return mix(vec3(l), c, 0.72) * pow(clamp(l / 0.2, 0.02, 3.0), 0.5);
+  }
   vec3 lightAt(vec3 p) {
     vec4 s = box(volA, atA, p);
     if (volMix > 0.0) s = mix(s, box(volB, atB, p), volMix);
-    return mix(camLight, s.rgb, s.a * volHave);
+    return grade(mix(camLight, s.rgb, s.a * volHave));
   }
   // exposed, and rolled off softly towards white
   vec3 tone(vec3 c) {
@@ -61,7 +66,7 @@ const LIGHT = `
   vec3 hazeColour(vec3 there, vec3 dir, float dist) {
     float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / fogFar));
     float low = mix(0.6, 1.0, smoothstep(-0.85, 0.12, dir.y));
-    return tone(mix(camLight, there, w) * vec3(0.96, 1.0, 1.02) * low);
+    return tone(mix(grade(camLight), there, w) * vec3(0.94, 1.0, 1.03) * low * 0.85);
   }
   float hazeAmount(float dist) {
     float h = camHaze;
@@ -135,9 +140,11 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
       vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
       float fade = clamp(1.35 - max(fw.x, fw.y) * 2.6, 0.0, 1.0);
-      float grout = fade * (1.0 - min(line.x, line.y));
+      // a joint thinner than a pixel is only as dark as its share of that pixel: far walls close into calm planes
+      float share = min(1.0, 0.045 / max(fw.x, fw.y));
+      float grout = fade * share * (1.0 - min(line.x, line.y));
       float speck = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      float surface = 1.0 - 0.24 * grout + fade * 0.07 * speck;
+      float surface = 1.0 - 0.17 * grout + fade * 0.045 * speck;
 
       float shade = facing;
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
@@ -155,8 +162,8 @@ const solidMaterial = new THREE.ShaderMaterial({
         if (graze > 0.06) colour += graze * (1.0 - grout) * 0.14 * tone(lightAt(vWorld + vec3(0.0, 1.6, 0.0)));
       } else if (kind == ${KIND.paint}) {
         // the way keeps a glow of its own whatever the light does
-        vec3 clay = vec3(0.86, 0.34, 0.20) * surface;
-        colour = max(tone(clay * (L + sight)), clay * 0.42);
+        vec3 clay = vec3(0.70, 0.31, 0.21) * surface;
+        colour = max(tone(clay * (L + sight)), clay * 0.56);
         haze *= 0.5;
       } else if (kind == ${KIND.pane}) {
         float g = 0.93 + 0.07 * sin(vUv.x * 2.1) * sin(vUv.y * 1.3);
@@ -213,9 +220,9 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 n = normalize(vec3(gx * calm, 1.0, gz * calm));
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
-      vec3 body = mix(vec3(0.42, 0.80, 0.80), vec3(0.05, 0.30, 0.38), smoothstep(0.1, 2.4, vDepth));
+      vec3 body = mix(vec3(0.34, 0.66, 0.66), vec3(0.03, 0.22, 0.29), smoothstep(0.1, 2.4, vDepth));
       vec3 colour = tone(body * (L * 0.95 + 0.02));
-      float alpha = mix(0.30, 0.86, smoothstep(0.1, 2.4, vDepth));
+      float alpha = mix(0.38, 0.90, smoothstep(0.1, 2.4, vDepth));
       vec3 r = reflect(-v, n);
       // the mirror takes its light from a way along the reflected look
       // (never far below the light just over the water: a look that ends inside a wall must not turn black)

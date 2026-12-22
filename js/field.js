@@ -384,6 +384,9 @@ export class Field {
 
   // columns keep to one lattice across the whole world, so a grid begun in one region runs on into the next
   standColumns() {
+    // the first landmark is a thick round core: the page draws it, here it is only solid
+    const core = this.marks[0], foot = this.column(core.x, core.z)[0];
+    if (foot) this.add({ x: core.x, z: core.z, r: 2.6, y0: foot.lo, y1: foot.hi, kind: 'core' });
     for (let z = -HALF + 5; z < HALF - 5; z++) for (let x = -HALF + 5; x < HALF - 5; x++) {
       const i = this.at(x, z);
       if (this.mass[i]) continue;

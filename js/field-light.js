@@ -16,7 +16,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const sy = n, sz = n * ny;
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.column(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
-    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (M.level * 0.62) / high ** 0.35;
+    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (M.level * 0.44) / high ** 0.35;
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {
       const c = k * sz + j * sy + i, a = Math.max(s.lo, Y + j * CELL_Y), b = Math.min(s.hi, Y + (j + 1) * CELL_Y);
       if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
@@ -32,9 +32,10 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   };
   for (const l of F.lamps) {
     const t = tintOf(F.mood(l.x, l.z, l.y).tint), sky = l.kind === 'sky', R = Math.round(l.r);
-    if (!sky) { give(l.x, l.y - 0.6, l.z, 3.4 * l.power, t); continue; }
     // daylight falls as far as the air goes: a shaft of light seen from every floor about it
     const s = F.column(l.x, l.z).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 6;
+    // a panel throws a weaker one, and leaves a pool of light on the floor under it
+    if (!sky) { give(l.x, l.y - 0.6, l.z, 2.4 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.5 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, w.w > 1 ? 0.9 : 1.5, t, 0, 0, 0); }

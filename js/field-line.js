@@ -31,7 +31,7 @@ export function layLine(F) {
   for (const a of q) for (let d = 0; d < 4; d++) { const b = next[a * 4 + d]; if (b >= 0 && !got[b]) { got[b] = 1; q.push(b); } }
   // what a step costs: the middle of broad dry ground is the way to go
   const cost = new Uint8Array(M);
-  for (let a = 0; a < M; a++) { let c = 2; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; const s = spans[a]; if (s.wl === s.wl) c += s.wl - s.lo > 0.5 ? 3 : 1; if (F.mass[tile[a]] !== 1 && s.k === 2) c += 9; cost[a] = c; }
+  for (let a = 0; a < M; a++) { let c = 2; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; const s = spans[a]; if (s.wl === s.wl) c += s.wl - s.lo > 0.5 ? 3 : 1; if (F.mass[tile[a]] !== 1 && s.k === 2) c += 9; if (Math.hypot((tile[a] % SIZE) - HALF + 0.5 - F.marks[0].x, Math.floor(tile[a] / SIZE) - HALF + 0.5 - F.marks[0].z) < 4.5) c += 200; cost[a] = c; }
   const route = (from, to) => {
     const best = new Int32Array(M * 4).fill(0x7fffffff), back = new Int32Array(M * 4).fill(-1), buckets = [];
     const put = (k, c) => { (buckets[c] ??= []).push(k); };

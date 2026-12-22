@@ -181,6 +181,19 @@ const railsAt = (F, x, z, y) => {
   return s ? rails(F, x, z, s) : 0;
 };
 
+// two bars over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
+function handrail(B, axis, c, a, y0, y1, foot, post) {
+  const T = 0.022, p = (s, along, y) => (axis === 0 ? [c + s, y, along] : [along, y, c + s]), slope = y1 - y0, long = Math.hypot(1, slope);
+  const up = axis === 0 ? [0, 1 / long, -slope / long] : [-slope / long, 1 / long, 0];
+  for (const h of [0.5, 0.95]) {
+    const A = y0 + h, Z = y1 + h, uv = [[0, 0], [1, 0], [1, 0.04], [0, 0.04]];
+    face(B, [p(-T, a, A + T), p(T, a, A + T), p(T, a + 1, Z + T), p(-T, a + 1, Z + T)], up, uv, KIND.trim, ZERO);
+    face(B, [p(-T, a, A - T), p(T, a, A - T), p(T, a + 1, Z - T), p(-T, a + 1, Z - T)], up.map((v) => -v), uv, KIND.trim, ZERO);
+    for (const s of [-T, T]) face(B, [p(s, a, A - T), p(s, a + 1, Z - T), p(s, a + 1, Z + T), p(s, a, A + T)], axis === 0 ? [Math.sign(s), 0, 0] : [0, 0, Math.sign(s)], uv, KIND.trim, ZERO);
+  }
+  if (post) { const [x, , z] = p(0, a + 0.5, 0); box(B, x - T, foot, z - T, x + T, (y0 + y1) / 2 + 0.95, z + T, KIND.trim, 'y0'); }
+}
+
 // ---------- columns ----------
 const flaring = new WeakMap();
 // how wide a funnel may open under its ceiling: every tile it covers must have that very ceiling
@@ -196,6 +209,7 @@ function flareOf(F, c) {
 const solidPost = (F, c, x, z) => F.by.get(F.at(x, z))?.some((o) => o !== c && o.hx === 0.5 && o.x === x + 0.5 && o.z === z + 0.5 && o.y0 <= c.y0 + 0.01 && o.y1 >= c.y1 - 0.01);
 
 function column(F, B, c) {
+  if (c.kind === 'core') return;   // drawn with the landmarks
   const y0 = cm(c.y0), y1 = cm(c.y1), x = Math.floor(c.x), z = Math.floor(c.z);
   // air goes on above its head: it needs a top
   const open = F.column(x, z).some((s) => s.lo < y1 - 0.05 && s.hi > y1 + 0.05);
@@ -364,6 +378,14 @@ export function meshChunk(F, cx, cz) {
         }
         if (hi > y) put(y, hi);
 
+        if (rb >> d & 1) {
+          // beside steps a sloping steel handrail; elsewhere a tiled parapet
+          const on = (k) => [lo - 0.4, lo, lo + 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
+          if ([before, after].some((q) => q !== undefined && Math.abs(q - lo) > 0.2)) {
+            handrail(B, axis, c + look * 0.08, a, lo + ((before ?? lo) - lo) / 2, lo + ((after ?? lo) - lo) / 2, lo, mod(a, 3) === 0);
+            continue;
+          }
+        }
         if (rb >> d & 1) cellsOf(rail, `${d}|${c}|${lo}`, { d, axis, c, y: lo, h: Math.min(RAIL_H, hi - lo), look }).set(a, [x, z]);
 
       }
