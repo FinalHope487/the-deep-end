@@ -1,0 +1,90 @@
+// Light as a box of cells round the player. Every place gives off a little light of its own (Field.mood: slow fields of the
+// position alone, so no line can show anywhere), lamps, skylights and windows give more, and all of it spreads through the
+// air: along each axis in turn, forward and back, stopping at walls and floors. A cell is 1 x 0.8 x 1 m. The answer for a
+// cell depends on the world and the place only, as long as it is MARGIN from the box's rim.
+export const CELL_Y = 0.8, TOP = 1.5, MARGIN = 20;   // TOP: the brightest light a byte can hold
+// how much of the light goes on to the next cell: a near spread (pools of light under lamps) and a far one (the room, the doorway)
+const NEAR = 0.5, FAR = 0.86, FAR_Y = 0.88, NEAR_SHARE = 0.35;
+const FAINT = 1 / 32;   // the weight of a solid cell
+
+// box: { x, y, z } its corner (world metres; x and z whole, y a multiple of CELL_Y), n: cells along x and z, ny: cells up
+// -> { ...box, n, ny, data, haze }  data: RGBA bytes, x first, then y, then z, as a WebGL 3D texture of size (n, ny, n) wants
+//    them. a: weight, 1 in air and next to nothing in what is solid; r, g, b: weight * sqrt(light / TOP). Read between cells
+//    and divided by the weight, a point beside a wall takes the light of its own side only. haze: a byte per cell
+export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
+  const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4);
+  const sy = n, sz = n * ny;
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.column(X + i, Z + k).forEach((s, m) => {
+    if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
+    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (M.level * 0.62) / high ** 0.35;
+    for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {
+      const c = k * sz + j * sy + i, a = Math.max(s.lo, Y + j * CELL_Y), b = Math.min(s.hi, Y + (j + 1) * CELL_Y);
+      if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
+      id[c] = m + 1; lo[c] = a; hi[c] = b;
+      src[c * 4] = e * c3[0]; src[c * 4 + 1] = e * c3[1]; src[c * 4 + 2] = e * c3[2]; src[c * 4 + 3] = M.haze;
+    }
+  });
+  // lamps and windows: into the cells of air just before them
+  const give = (x, y, z, e, tint, rx = 1, ry = 1, rz = 1) => {
+    const i0 = Math.floor(x - X), j0 = Math.floor((y - Y) / CELL_Y), k0 = Math.floor(z - Z);
+    if (i0 < -rx || k0 < -rz || i0 >= n + rx || k0 >= n + rz) return;
+    for (let k = k0 - rz; k <= k0 + rz; k++) for (let j = j0 - ry; j <= j0 + ry; j++) for (let i = i0 - rx; i <= i0 + rx; i++) if (i >= 0 && j >= 0 && k >= 0 && i < n && j < ny && k < n) { const c = k * sz + j * sy + i; if (id[c]) for (let q = 0; q < 3; q++) src[c * 4 + q] += e * tint[q]; }
+  };
+  for (const l of F.lamps) {
+    const t = tintOf(F.mood(l.x, l.z, l.y).tint), sky = l.kind === 'sky', R = Math.round(l.r);
+    if (!sky) { give(l.x, l.y - 0.6, l.z, 3.4 * l.power, t); continue; }
+    // daylight falls as far as the air goes: a shaft of light seen from every floor about it
+    const s = F.column(l.x, l.z).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 6;
+    for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
+  }
+  for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, w.w > 1 ? 0.9 : 1.5, t, 0, 0, 0); }
+  // which cells pass light on to the next along x, y and z
+  const open = new Uint8Array(N);
+  for (let c = 0; c < N; c++) {
+    if (!id[c]) continue;
+    const i = c % n, j = Math.floor(c / n) % ny, k = Math.floor(c / sz);
+    const meets = (o) => id[o] && Math.min(hi[c], hi[o]) - Math.max(lo[c], lo[o]) > 0.25;
+    if (i + 1 < n && meets(c + 1)) open[c] |= 1;
+    if (j + 1 < ny && id[c + sy] === id[c]) open[c] |= 2;
+    if (k + 1 < n && meets(c + sz)) open[c] |= 4;
+  }
+  const spread = (f, step, bit, a) => {
+    const b = 1 - a, s4 = step * 4;
+    for (let c = step; c < N; c++) if (id[c] && open[c - step] & bit) { const p = c * 4; for (let q = p; q < p + 4; q++) f[q] = a * f[q - s4] + b * f[q]; }
+    for (let c = N - 1 - step; c >= 0; c--) if (open[c] & bit) { const p = c * 4; for (let q = p; q < p + 4; q++) f[q] = a * f[q + s4] + b * f[q]; }
+  };
+  const near = src.slice();
+  for (const [step, bit] of [[1, 1], [sz, 4], [sy, 2]]) spread(near, step, bit, NEAR);
+  const far = near.slice();
+  for (let r = 0; r < 3; r++) { spread(far, 1, 1, FAR); spread(far, sz, 4, FAR); spread(far, sy, 2, FAR_Y); }
+  spread(near, 1, 1, NEAR); spread(near, sz, 4, NEAR);
+  const data = new Uint8Array(N * 4), thick = new Uint8Array(N), full = new Uint8Array(N);
+  for (let c = 0; c < N; c++) if (id[c]) {
+    full[c] = 1;
+    for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(255 * Math.sqrt(Math.min(1, (NEAR_SHARE * near[c * 4 + q] + (1 - NEAR_SHARE) * far[c * 4 + q]) / TOP)));
+    thick[c] = Math.round(255 * Math.min(1, far[c * 4 + 3]));
+    data[c * 4 + 3] = 255;
+  }
+  // what is solid takes the light of the air beside it, for the few points that have no air within reach
+  for (let ring = 1; ring <= 2; ring++) for (let c = 0; c < N; c++) {
+    if (full[c]) continue;
+    const i = c % n, j = Math.floor(c / n) % ny, k = Math.floor(c / sz);
+    let m = 0, r = 0, g = 0, b = 0, h = 0;
+    for (const [ok, o] of [[i > 0, c - 1], [i + 1 < n, c + 1], [k > 0, c - sz], [k + 1 < n, c + sz], [j > 0, c - sy], [j + 1 < ny, c + sy]]) if (ok && full[o] && full[o] <= ring) { m++; r += data[o * 4]; g += data[o * 4 + 1]; b += data[o * 4 + 2]; h += thick[o]; }
+    if (m) { data[c * 4] = r / m; data[c * 4 + 1] = g / m; data[c * 4 + 2] = b / m; thick[c] = h / m; full[c] = ring + 1; }
+  }
+  for (let c = 0; c < N; c++) if (!id[c]) { for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(data[c * 4 + q] * FAINT); data[c * 4 + 3] = full[c] ? Math.round(255 * FAINT) : 0; }
+  return { x: X, y: Y, z: Z, n, ny, data, haze: thick, id };
+}
+
+// the tints of the reference pictures, one running over into the next: t 0..1
+const lamp = (r, g, b) => { const l = 0.3 * r + 0.55 * g + 0.15 * b; return [r / l, g / l, b / l]; };
+const DAY = lamp(1, 1, 0.97), RUN = [lamp(1.22, 0.97, 0.58), lamp(1.14, 1, 0.74), DAY, lamp(0.8, 1.07, 0.8), lamp(0.64, 1.06, 1.06), lamp(0.68, 0.96, 1.32)];
+const mix = (a, b, t) => a.map((v, q) => v + (b[q] - v) * t);
+function tintOf(t) { const u = Math.max(0, Math.min(0.999, t * 1.5 - 0.25)) * (RUN.length - 1), i = Math.floor(u); return mix(RUN[i], RUN[i + 1], u - i); }
+
+// the box for an eye at (x, y, z): it moves in steps of 16 m (and 4 m up), so that it is asked for seldom
+export function boxAt(x, y, z, n, ny) {
+  const s = (v, step) => Math.round(v / step) * step;
+  return { x: s(x - n / 2, 16), y: s(y - (ny * CELL_Y) / 2, CELL_Y * 5), z: s(z - n / 2, 16) };
+}
