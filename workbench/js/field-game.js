@@ -16,7 +16,7 @@ export async function openGame() {
   title.show({ save: card(save) });
   title.progress('正在注水…');
 
-  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), touch, splash }
+  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), riding(), hint(), touch }
   game.attach = (world) => {
     const { player, input, way, F } = world, home = world.view();
     let since = 0, walked = 0, busy = false, ended = false;
@@ -47,6 +47,7 @@ export async function openGame() {
       if (!settings.open) input.setEnabled(true);
       game.keep();
       title.fade(false);
+      world.hint();
     }
     const leave = () => { game.keep(); game.playing = false; input.setEnabled(false); input.exitLock(); };
     const anew = () => { dropSave(); once.set(); location.reload(); };

@@ -1025,6 +1025,14 @@ if (!shot) settings.watch('quality', (q) => { sharpen(Math.min(devicePixelRatio,
 // the hint comes by itself the first time only; ticked, it comes every time
 const HINT = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步 · Esc 設定';
 let hintOff = 0, hinted = false;
+// said once, from when one can move: not while the title is there
+function hintOnce() {
+  if (hintOnce.done) return;
+  hintOnce.done = true;
+  note.textContent = HINT; note.hidden = shot;
+  hintOff = setTimeout(() => { note.hidden = true; }, 6000);
+  if (settings.get('hint') === 'first') keepSeen();
+}
 settings.watch('hint', (v) => {
   document.body.classList.toggle('nohint', v === 'off' || v === 'seen');
   if (v === 'on' && hinted && ready) { note.textContent = HINT; note.hidden = false; clearTimeout(hintOff); hintOff = setTimeout(() => { note.hidden = true; }, 6000); }
@@ -1067,7 +1075,7 @@ function frame(now) {
   stream(false);
   // while something is missing from the view it may take more of the frame
   const whole = work(ready ? BUDGET : 14);
-  if (whole && !ready) { ready = true; note.classList.remove('loading'); note.textContent = HINT; note.hidden = shot; setTimeout(() => { note.hidden = true; }, 6000); if (settings.get('hint') === 'first') keepSeen(); }
+  if (whole && !ready) { ready = true; note.classList.remove('loading'); note.hidden = true; if (!game) hintOnce(); }
   uniforms.time.value = now / 1000;
   aim();
   listen(dt);
@@ -1106,7 +1114,7 @@ if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2]
 else if (!game) go(startPlace());
 note.hidden = false;
 fillMenu();
-game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch });
+game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce });
 
 window.__field = { game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);
