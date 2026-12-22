@@ -324,8 +324,17 @@ export class Field {
       for (const i of list) if (this.h[i] < y - 0.02) this.wl[i] = r1(y * 10) / 10;
       this.basins.push({ y, tiles: list.length, only });
     }
-    // a pool in the bed of a dry basin still holds its own water
-    for (let i = 0; i < N; i++) if (this.pool[i] && this.wl[i] !== this.wl[i]) { let y = this.h[i], a = i; for (let n = 0; n < 40 && this.pool[a]; n++) a++; y = this.h[a]; if (y > this.h[i] + 0.2) this.wl[i] = r1((y - 0.12) * 100) / 100; }
+    // a pool in the bed of a dry basin still holds its own water: one level for the whole of it, below its lowest rim
+    const seenPool = new Uint8Array(N);
+    for (let s = 0; s < N; s++) {
+      if (!this.pool[s] || seenPool[s]) continue;
+      const list = [s]; seenPool[s] = 1;
+      let rim = Infinity, wet = false;
+      for (const v of list) { if (this.wl[v] === this.wl[v]) wet = true; for (const [dx, dz] of D4) { const o = v + dx + dz * SIZE; if (this.mass[o]) continue; if (!this.pool[o]) rim = Math.min(rim, this.h[o]); else if (!seenPool[o]) { seenPool[o] = 1; list.push(o); } } }
+      if (wet || rim === Infinity) continue;
+      const y = Math.round((rim - 0.12) * 100) / 100;
+      for (const v of list) if (y > this.h[v] + 0.08) this.wl[v] = y;
+    }
   }
 
   high(i) { const l = this.floors.get(i); return l ? Math.max(this.h[i], ...l.map((f) => f.y)) : undefined; }
@@ -378,7 +387,7 @@ export class Field {
     for (let z = -HALF + 5; z < HALF - 5; z++) for (let x = -HALF + 5; x < HALF - 5; x++) {
       const i = this.at(x, z);
       if (this.mass[i]) continue;
-      if (this.edge[i] === 1 || this.edge[i] === 3) { this.add({ x: x + 0.5, z: z + 0.5, hx: 0.5, hz: 0.5, y0: this.h[i], y1: this.top[i], kind: this.edge[i] === 1 ? 'pier' : 'wall' }); continue; }
+      if (this.edge[i] === 1 || this.edge[i] === 3) { const s = this.column(x, z)[0]; if (s && s.k === 0 && s.far > 2) this.add({ x: x + 0.5, z: z + 0.5, hx: 0.5, hz: 0.5, y0: s.lo, y1: s.hi, kind: this.edge[i] === 1 ? 'pier' : 'wall' }); continue; }
       const P = this.regions.region(this.regions.tileId(x, z));
       if (!P.pillars || this.cap[i] === this.cap[i]) continue;
       const g = P.big ? 8 : 6, C = P.pillars, on = (v, s) => ((v % s) + s) % s === 2;
@@ -415,7 +424,7 @@ export class Field {
       for (let s = -HALF + 4; s < HALF - 4; s++) {
         const x = dx ? c : s, z = dx ? s : c, i = this.at(x, z), o = this.at(x - dx, z - dz), S = !this.mass[i] && this.mass[o] === 1 && this.cap[i] !== this.cap[i] ? this.column(x, z)[0] : null;
         let deep = Boolean(S) && S.hi - S.lo >= 3.4;
-        for (let k = 1; k <= 3 && deep; k++) deep = this.inside(x - dx * k, z - dz * k) && this.mass[this.at(x - dx * k, z - dz * k)] === 1;
+        for (let k = 1; k <= 3 && deep; k++) deep = this.inside(x - dx * k, z - dz * k) && this.mass[this.at(x - dx * k, z - dz * k)] === 1 && this.column(x - dx * k, z - dz * k).every((q) => q.hi <= S.lo || q.lo >= S.hi);
         if (!deep || (run.length && (Math.abs(run[0][2] - S.lo) > 0.01 || Math.abs(run[0][3] - S.hi) > 0.01)) || run.length >= 18) close();
         if (deep) run.push([x, z, S.lo, S.hi]);
       }

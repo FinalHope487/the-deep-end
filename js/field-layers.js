@@ -54,12 +54,22 @@ function land(F, { y: base, share }, n, shaft) {
     for (const s of [1, -1]) for (let k = 0; k < N; k++) { const i = s > 0 ? k : N - 1 - k; if (state[i] !== 1) continue; for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (state[o] === 1 && h[i] > h[o] + STEP + 1e-3) { h[i] = r1(h[o] + STEP); moved = true; } } }
   }
   // what is under it: where the land below comes close, it comes up to meet this one; where it stands higher, it wins
+  const before = F.flood(), was = new Map();
   for (let i = 0; i < N; i++) {
     if (state[i] !== 1) continue;
     const s = surface(F, i);
     if (s === null || s <= h[i] - SLAB - LEAST - 0.3) continue;
     if (s > h[i] - 0.05 || F.floors.has(i) || F.mass[i] === 2 || F.near[i] < 4 || F.pool[i]) { state[i] = 0; continue; }
+    was.set(i, [F.h[i], F.wl[i], F.cap[i], F.top[i]]);
     F.h[i] = h[i]; F.wl[i] = NaN; F.cap[i] = NaN; F.top[i] = Math.max(F.top[i], h[i] + 2.8); state[i] = 3;   // 3: the ground itself
+  }
+  // where that cuts ground off from the rest, the ground goes back down and the land leaves a gap there
+  for (let pass = 0; pass < 12; pass++) {
+    const now = F.flood(), back = [];
+    for (const i of was.keys()) if (state[i] === 3 && D4.some(([dx, dz]) => { const o = i + dx + dz * SIZE; return before[o] && !now[o] && state[o] !== 3; })) back.push(i);
+    if (!back.length) break;
+    for (const i of back) state[i] = 0;
+    for (const i of back) { [F.h[i], F.wl[i], F.cap[i], F.top[i]] = was.get(i); for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (state[o] === 3) { state[o] = 0; back.push(o); } } }
   }
   // water in the outline of its regions, a terrace at a time
   const sunk = new Map();
@@ -68,13 +78,17 @@ function land(F, { y: base, share }, n, shaft) {
     const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, P = regs.region(regs.tileId(x, z)), wet = P.water === 'flooded' || P.water === 'ankle' || (P.big && F.u(P.a, P.b, salt + 4) < 0.35);
     if (!wet && !(P.water === 'pools' && P.pool.rects?.some(([a, b, c, d]) => x >= a && x <= c && z >= b && z <= d))) continue;
     let flat = true;
-    for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (state[o] !== 2 && !((state[o] === 1 || state[o] === 3) && Math.abs(h[o] - h[i]) < 0.01)) { flat = false; break; } }
-    if (flat) sunk.set(i, [0, P.water === 'ankle' ? 0.4 : [0.4, 0.8, 1.2][Math.floor(F.u(P.a, P.b, salt + 5) * 3)]]);
+    for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!((state[o] === 1 || state[o] === 3) && Math.abs(h[o] - h[i]) < 0.01)) { flat = false; break; } }
+    if (flat) sunk.set(i, P.water === 'ankle' ? 0.4 : [0.4, 0.8, 1.2][Math.floor(F.u(P.a, P.b, salt + 5) * 3)]);
   }
-  const q = [...sunk.keys()].filter((i) => D4.some(([dx, dz]) => { const o = i + dx + dz * SIZE; return !sunk.has(o) && state[o] !== 2; }));
-  for (const i of q) sunk.get(i)[0] = 1;
-  for (const i of q) for (const [dx, dz] of D4) { const t = sunk.get(i + dx + dz * SIZE); if (t && !t[0]) { t[0] = sunk.get(i)[0] + 1; q.push(i + dx + dz * SIZE); } }
-  for (const [i, [k, deep]] of sunk) { const s = surface(F, i), y = r1(h[i] - Math.min(deep, STEP * (k || 9))); if (s !== null && s > y - SLAB - LEAST) continue; wl[i] = r1((h[i] - 0.12) * 100) / 100; h[i] = y; }
+  // it gets deeper by one step a metre at the most, and no deeper than the air below leaves room for
+  const depth = new Map();
+  for (const [i, deep] of sunk) { const s = surface(F, i); depth.set(i, s === null ? deep : Math.min(deep, STEP * Math.max(0, Math.floor((h[i] - SLAB - LEAST - s) / STEP + 0.01)))); }
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const [i, d] of depth) { const most = r1(Math.min(...D4.map(([dx, dz]) => depth.get(i + dx + dz * SIZE) ?? 0)) + STEP); if (d > most + 0.01) { depth.set(i, most); moved = true; } }
+  }
+  for (const [i, d] of depth) if (d > 0.1) { wl[i] = r1((h[i] - 0.12) * 100) / 100; h[i] = r1(h[i] - d); }
 
   // its ceiling: planes of 8 m, low here and high there
   const top = new Float32Array(NC * NC);

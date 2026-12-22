@@ -3,7 +3,7 @@
 // which way leads back to it.
 import { SIZE, HALF } from './field-size.js';
 
-const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], UP = 0.451, DOWN = 0.701, HEAD = 1.9;
+const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], UP = 0.451, DOWN = 0.701, HEAD = 1.9, FAR = 9999;   // FAR: no way to the line
 
 // numbers every span and lists where a body can go from it: next[id * 4 + d], -1 for nowhere
 export function network(F) {
@@ -59,8 +59,8 @@ export function layLine(F) {
   });
   // how far everything is from the line, and the direction home
   const ring = [...new Set(F.line)];
-  for (const s of spans) { s.far = 255; s.home = -1; s.line = false; }
+  for (const s of spans) { s.far = FAR; s.home = -1; s.line = false; }
   for (const a of ring) { spans[a].far = 0; spans[a].line = true; }
-  for (const a of ring) for (let d = 0; d < 4; d++) { const b = next[a * 4 + d]; if (b >= 0 && spans[b].far === 255 && spans[a].far < 250 && next[b * 4 + ((d + 2) % 4)] === a) { spans[b].far = spans[a].far + 1; spans[b].home = (d + 2) % 4; ring.push(b); } }
+  for (const a of ring) for (let d = 0; d < 4; d++) { const b = next[a * 4 + d]; if (b >= 0 && spans[b].far === FAR && next[b * 4 + ((d + 2) % 4)] === a) { spans[b].far = spans[a].far + 1; spans[b].home = (d + 2) % 4; ring.push(b); } }
   F.line = F.line.map((a) => ({ x: (tile[a] % SIZE) - HALF, z: Math.floor(tile[a] / SIZE) - HALF, y: spans[a].lo }));
 }
