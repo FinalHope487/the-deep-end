@@ -627,7 +627,15 @@ const audio = new AudioSys();
 const hear = () => { const v = settings.get('sound') ? settings.get('volume') : 0; if (audio.master) audio.setVolume(v); else audio.volume = v; };
 settings.watch('sound', hear);
 settings.watch('volume', hear);
-if (!shot) for (const e of ['pointerup', 'touchend', 'keydown']) addEventListener(e, () => { hear(); audio.unlock(); }, { passive: true });
+// (a phone stays silent until something has been played inside the touch itself: one empty sample does it)
+function wake() {
+  hear(); audio.unlock();
+  const c = audio.ctx;
+  if (!c || c.state === 'running') return;
+  const s = c.createBufferSource();
+  s.buffer = c.createBuffer(1, 1, c.sampleRate); s.connect(c.destination); s.start();
+}
+if (!shot) for (const e of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, wake, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
   if (!audio.ready) return;
@@ -1064,6 +1072,7 @@ function frame(now) {
   const started = performance.now();
   const [lx, ly] = input.consumeLook();
   const move = input.move();
+  player.moving = player.running = false;   // only an update says one walks: else the footsteps never stop
   if (game && !game.playing) { game.idle(dt); player.settle(F, dt); } else if (ride) glide(dt, lx, ly); else {
     player.look(lx, ly);
     if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
