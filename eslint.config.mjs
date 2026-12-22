@@ -17,11 +17,11 @@ export default [{
   },
 }, {
   // the page of the field world: a name nobody has defined stops the picture for good
-  files: ['js/field*.js', 'js/spaces/*.js', 'workbench/js/field-*.js'],
+  files: ['js/field*.js', 'js/spaces/*.js', 'workbench/js/field-*.js', 'workbench/field-*.mjs'],
   languageOptions: {
     globals: Object.fromEntries(['window', 'document', 'location', 'navigator', 'performance', 'console', 'localStorage', 'sessionStorage', 'matchMedia', 'getComputedStyle', 'innerWidth', 'innerHeight', 'devicePixelRatio',
       'addEventListener', 'removeEventListener', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'structuredClone', 'fetch',
-      'URL', 'URLSearchParams', 'Worker', 'MessageChannel', 'Blob', 'Image', 'Option', 'Element', 'HTMLElement', 'Event', 'ResizeObserver', 'self', 'postMessage', 'onmessage'].map((n) => [n, 'readonly'])),
+      'URL', 'URLSearchParams', 'Worker', 'MessageChannel', 'Blob', 'Image', 'Option', 'Element', 'HTMLElement', 'Event', 'ResizeObserver', 'self', 'postMessage', 'onmessage', 'process', 'Buffer'].map((n) => [n, 'readonly'])),
   },
   rules: { 'no-undef': 'error' },
 }];

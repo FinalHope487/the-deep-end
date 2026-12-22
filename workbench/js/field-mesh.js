@@ -486,15 +486,16 @@ function soffit(F, x, z, s) {
   for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if ((ceilingAt(F, x + dx, z + dz, s.hi - 0.4) || (s.ghost && s.hi - s.lo < 0.75 && !airAt(F, x + dx, z + dz, s.lo + 0.1))) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
   return -1;
 }
-function slope(F, B, x, z, hi, d) {
+// (its corners are moved with the walls that stand there, or a gap would open between them)
+function slope(F, B, O, x, z, hi, d) {
   const [dx, dz] = SIDES[d], y = (px, pz) => hi - 0.4 * (dx ? (dx > 0 ? px : 1 - px) : dz > 0 ? pz : 1 - pz), l = Math.hypot(1, 0.4), n = [-dx * 0.4 / l, -1 / l, -dz * 0.4 / l];
-  const e = LAP * 1.5, q = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]];
-  face(B, q.map(([a, b]) => [x + a, y(a, b), z + b]), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO);
+  const e = LAP * 1.5, q = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]], to = (a, b) => O.shift(x + Math.round(a), z + Math.round(b), cm(y(Math.round(a), Math.round(b))));
+  face(B, q.map(([a, b]) => { const v = to(a, b); return [x + a + v.x, y(a, b), z + b + v.z]; }), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO);
   // its cheeks, where the air beside it goes higher
   for (const k of [(d + 1) % 4, (d + 3) % 4]) {
     const [sx, sz] = SIDES[k];
     if (!airAt(F, x + sx, z + sz, hi - 0.05)) continue;
-    const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => (sx ? [c, h, z + t] : [x + t, h, c]), low = (dx || dz) > 0 ? 1 : 0;
+    const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => { const v = O.shift(sx ? c : x + Math.round(t), sx ? z + Math.round(t) : c, cm(y(sx ? 0 : Math.round(t), sx ? Math.round(t) : 0))); return sx ? [c + v.x, h, z + t + v.z] : [x + t + v.x, h, c + v.z]; }, low = (dx || dz) > 0 ? 1 : 0;
     face(B, [p(low ? -e : 0, hi + e), p(low ? 1 : 1 + e, hi + e), p(low, hi - 0.4 - e)], [sx, 0, sz], [[0, hi], [1, hi], [low, hi - 0.4]], KIND.wall);
   }
 }
@@ -565,7 +566,7 @@ export function outlines(F, windows) {
       run.to = L[i + 1];
       if (long > run.best) { run.best = long; run.mid = mid; }
     }
-    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length))) ? STILL : at(x, z, q.mid) ?? STILL;
+    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length)))) ? STILL : at(x, z, q.mid) ?? STILL;
     return out;
   };
   const shift = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015)?.v ?? STILL; };
@@ -652,7 +653,11 @@ export function meshChunk(F, cx, cz) {
     return g.cells;
   };
   // the four points of a tile at height y, if any of them is moved
-  const bentTile = (x, z, y) => { const p = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]].map(([a, c]) => { const v = O.shift(a, c, y); return [a + v.x, c + v.z, v.moved, a, c]; }); return p.some((q) => q[2]) ? p : null; };
+  const bentTile = (x, z, y) => { const p = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]].map(([a, c]) => { const v = O.shift(a, c, y); return [a + v.x, c + v.z, v.moved, a, c]; }); if (!p.some((q) => q[2])) return null;
+    // (a tile with a corner pushed in is cut in two along the line from that corner)
+    const half = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    return Math.min(half(p[0], p[1], p[2]), half(p[0], p[2], p[3])) >= Math.min(half(p[1], p[2], p[3]), half(p[1], p[3], p[0])) ? p : [p[1], p[2], p[3], p[0]];
+  };
   const addFlat = (x, z, y, up, kind, ao, ex) => {
     const p = bentTile(x, z, y);
     if (p) { const e = 0.001, mx = x + 0.5, mz = z + 0.5; face(B, p.map(([a, c, moved]) => [moved ? a : a + Math.sign(a - mx) * LAP, y, moved ? c : c + Math.sign(c - mz) * LAP]), [0, up, 0], p.map((q) => [q[3] === x ? x + e : x + 1 - e, q[4] === z ? z + e : z + 1 - e]), kind, ao, ex); return; }
@@ -688,14 +693,14 @@ export function meshChunk(F, cx, cz) {
         // the tile without the corners that are rounded off
         const e = 0.001, ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([sx, sz], n) => {
           const px = x + (sx > 0 ? 1 : 0), pz = z + (sz > 0 ? 1 : 0);
-          if (!off[n]) return [[px + sx * LAP, pz + sz * LAP]];
+          if (!off[n]) { const v = O.shift(px, pz, lo); return [v.moved ? [px + v.x, pz + v.z] : [px + sx * LAP, pz + sz * LAP]]; }   // (moved with the walls, as every tile)
           const a = quadrant(sx, sz);
           return Array.from({ length: ARC + 1 }, (_, k) => { const t = a + (k / ARC) * (Math.PI / 2); return [px - sx * OUT + Math.cos(t) * OUT, pz - sz * OUT + Math.sin(t) * OUT]; });
         });
         face(B, [[x + 0.5, lo, z + 0.5], ...ring.map(([q, c]) => [q, lo, c]), [ring[0][0], lo, ring[0][1]]], [0, 1, 0], [[x + 0.5, z + 0.5], ...ring, ring[0]].map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]), KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
       } else addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
       const falls = over.has(head) ? -1 : soffit(F, x, z, s);
-      if (falls < 0) addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO); else slope(F, B, x, z, hi, falls);
+      if (falls < 0) addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO); else slope(F, B, O, x, z, hi, falls);
 
       const round = plainAt(x, z, lo, hi);
       if (round) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
@@ -758,6 +763,13 @@ export function meshChunk(F, cx, cz) {
           // a short riser is dark under the lip of the step above
           const bot = Math.abs(ya - lo) < 0.02 ? lo : NONE, top = Math.abs(yb - hi) < 0.02 ? hi : riser ? yb + 0.22 : -NONE;
           const ca = !airAt(F, x - (dz ? 1 : 0), z - (dx ? 1 : 0), mid), cb = !airAt(F, x + (dz ? 1 : 0), z + (dx ? 1 : 0), mid);
+          if (falls >= 0 && yb === hi && (falls & 1) !== (d & 1) && !cut(-1, ya, yb) && !cut(1, ya, yb)) {
+            // under a slope the shadow at the top of the wall runs down with it
+            const down = SIDES[falls][0] + SIDES[falls][1] > 0, p = (n, h) => (axis === 0 ? [c, h, a + n] : [a + n, h, c]), nor = axis === 0 ? [look, 0, 0] : [0, 0, look], ex = rim === null ? ZERO : [rim, 1, 0, 0];
+            const at = [[-LAP, ya - LAP], [1 + LAP, ya - LAP], [1 + LAP, yb + LAP], [-LAP, yb + LAP]].map(([n, h]) => vert(B, p(n, h), nor, [a + n, h], KIND.wall, [bot, hi - 0.4 * (down ? n : 1 - n), NONE, NONE], ex));
+            if ((axis === 0) === (look > 0)) B.idx.push(at[0], at[2], at[1], at[0], at[3], at[2]); else B.idx.push(at[0], at[1], at[2], at[0], at[2], at[3]);
+            return;
+          }
           cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}|${rim}`, { axis, c, y0: ya, y1: yb, look, bot, top, rim }).set(a, [ca && !cut(-1, ya, yb), cb && !cut(1, ya, yb), cut(-1, ya, yb), cut(1, ya, yb)]);
         };
         for (const t of open) {

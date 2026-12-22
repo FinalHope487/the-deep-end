@@ -6,7 +6,7 @@
 //   gates   the few places where that solid is cut through, their form, and the height of the ground there
 // So areas come out the same in whatever order they are made, and one that was let go can be made again.
 import { hash2 } from './rng.js';
-import { TERRACE } from './field-size.js';
+import { TERRACE, howFar } from './field-size.js';
 
 export const PITCH = 320, PER = 7;   // metres from area to area; sites to a side
 const CELL = PITCH / PER, REACH = 22, APART = 56;   // how far from the border both sides see alike; metres between two gates
@@ -29,7 +29,9 @@ export const awayFrom = (i, j, x, z) => Math.hypot(Math.max(0, Math.abs(x - i * 
 function gateLevel(seed, s) {
   const W = 900, p = s.wx / W, q = s.wz / W, i = Math.floor(p), j = Math.floor(q), e = (t) => t * t * (3 - 2 * t), a = e(p - i), b = e(q - j), v = (m, n) => u(seed, m, n, 9316);
   const swell = ((v(i, j) * (1 - a) + v(i + 1, j) * a) * (1 - b) + (v(i, j + 1) * (1 - a) + v(i + 1, j + 1) * a) * b - 0.5) * 4;
-  return TERRACE * Math.round(swell);
+  // and all of it lies lower the further out. (Together never more than a terrace in eighty metres, about as far as a link is long:
+  // steeper, and an area is found whose gates no stairs can bring together)
+  return TERRACE * Math.round(swell - 2 * howFar(s.wx, s.wz));
 }
 const u = (seed, a, b, salt) => hash2(seed, a, b, salt) / 4294967296;
 

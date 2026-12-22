@@ -16,7 +16,10 @@ import { wayTo, Signs } from '../js/field-signs.js';
 const SEEDS = [28, 42, 7, 101, 5, 202], PARALLEL = 3;
 const N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const UP = 0.45, DOWN = 0.7, HEADROOM = 1.9, BODY = 1.75, RADIUS = 0.3, EPS = 1e-3;
-const NEED = { space: 85, narrow: 8, groundPiece: 40, two: 55, three: 15, atria: 6, atriumAir: 14, atriumArea: 60, rise: 15, reach: 97, climb: 30, slab: 0.25 };
+// What the world is meant to be now (docs/field-world.md): mostly broad space that at times turns narrow, so there is a least and a
+// most of narrow ways; one of the spaces truly large; more than a third of the floor under or over another. Storeys are counted in
+// one area by itself, the galleries that come over from its neighbours are not. Pool beds and the hall one only looks into are not to be reached
+const NEED = { space: 75, narrow: [6, 22], groundPiece: 2000, two: 35, three: 10, atria: 6, atriumAir: 14, atriumArea: 60, rise: 15, reach: 99, climb: 30, slab: 0.25 };
 const WALKED_STEP = 300;          // frames allowed to get from one tile of the line to the next
 const MARK_NEAR = 13;             // the line visits a mark when it comes this close to it (half a shaft, m)
 
@@ -185,7 +188,8 @@ function airFlood(S, from) {
 function checkReach(S, G) {
   const got = flood(G.next, [startNode(S)]);
   let all = 0, ok = 0;
-  for (let a = 0; a < S.M; a++) if (standable(S.spans[a]) && G.free[a]) { all++; ok += got[a]; }
+  const look = new Set(S.F.vast?.tiles), meant = (a) => !(S.spans[a].wl > S.spans[a].lo + 0.05) && !look.has(S.tile[a]);   // dry floor, not the hall's
+  for (let a = 0; a < S.M; a++) if (standable(S.spans[a]) && G.free[a] && meant(a)) { all++; ok += got[a]; }
   const core = S.F.reach(true);
   let coreOnly = 0, mineOnly = 0;
   for (let i = 0; i < N; i++) for (let a = S.first[i]; a < S.first[i + 1]; a++) {
@@ -194,7 +198,7 @@ function checkReach(S, G) {
     if (!c && got[a]) mineOnly++;
   }
   const air = airFlood(S, got);
-  const lost = pieces(S, G, (a) => !got[a] && standable(S.spans[a]) && G.free[a]);
+  const lost = pieces(S, G, (a) => !got[a] && meant(a) && standable(S.spans[a]) && G.free[a]);
   const listed = lost.filter((l) => l.length > 40).map((l) => ({ text: describe(S, l), seen: l.some((a) => air[a]) }));
   return { got, share: pct(ok, all), all, lost: all - ok, lostPieces: lost.length, listed, coreOnly, mineOnly };
 }
@@ -437,11 +441,11 @@ function runSeed(seed, mapDir) {
   say(null, 'world', `built in ${(built / 1000).toFixed(1)} s, ${S.M} spans, ${F.columns.length} columns, ${F.windows.length} windows, ${F.lamps.length} lamps, ${F.stairs.length} stairs, hash ${hash}`);
 
   const R = checkRatio(S);
-  say(R.space >= NEED.space && R.narrow <= NEED.narrow, 'ratio', `continuous ${f1(R.space)}% (>=${NEED.space}), narrow ${f1(R.narrow)}% (<=${NEED.narrow}), stairs and galleries ${f1(R.stair)}% of ${R.all} m2`);
+  say(R.space >= NEED.space && R.narrow >= NEED.narrow[0] && R.narrow <= NEED.narrow[1], 'ratio', `continuous ${f1(R.space)}% (>=${NEED.space}), narrow ${f1(R.narrow)}% (${NEED.narrow.join(' to ')}), stairs and galleries ${f1(R.stair)}% of ${R.all} m2`);
   const hard = checkRatio(S, G.free);
   say(null, 'ratio, column tiles not counted as floor', `continuous ${f1(hard.space)}%, narrow ${f1(hard.narrow)}%`);
   const P = checkPieces(S, G, R), ground = pct(P[0].largest, P[0].all);
-  say(ground > NEED.groundPiece, 'largest space', `largest continuous piece on the ground ${P[0].largest} m2 = ${f1(ground)}% of ${P[0].all} m2 ground floor (>${NEED.groundPiece})`);
+  say(P[0].largest >= NEED.groundPiece, 'largest space', `largest continuous piece on the ground ${P[0].largest} m2 = ${f1(ground)}% of ${P[0].all} m2 ground floor (>=${NEED.groundPiece} m2)`);
   say(null, 'spaces per level', [0, 4, 5, 6].map((k) => `${k ? `land ${k - 3}` : 'ground'}: ${P[k].pieces} pieces, largest ${P[k].largest} m2, median ${P[k].median}, >=400 m2 ${P[k].big}`).join(' | '));
 
   const L = checkLayers(S);
@@ -450,7 +454,7 @@ function runSeed(seed, mapDir) {
   say(L.rise >= NEED.rise, 'longest stair', `rise ${f1(L.rise)} m (>=${NEED.rise}) among ${L.stairs} stairs`);
 
   const E = checkReach(S, G);
-  say(E.share >= NEED.reach, 'reach', `${E.share.toFixed(2)}% (>=${NEED.reach}) of ${E.all} m2; ${E.lost} m2 unreached in ${E.lostPieces} pieces, ${E.listed.length} over 40 m2; against F.reach(true): core only ${E.coreOnly}, mine only ${E.mineOnly}`);
+  say(E.share >= NEED.reach, 'reach', `${E.share.toFixed(2)}% (>=${NEED.reach}) of ${E.all} m2 dry floor; ${E.lost} m2 unreached in ${E.lostPieces} pieces, ${E.listed.length} over 40 m2; against F.reach(true): core only ${E.coreOnly}, mine only ${E.mineOnly}`);
   for (const l of E.listed) say(null, 'unreached piece', `${l.text}; ${l.seen ? 'its air is open to reached air (seen, not reachable)' : 'shut in (never seen)'}`);
 
   const W = checkLine(F);

@@ -151,7 +151,7 @@ export function laySlides(F) {
     // long ones first; and never down onto a flight of steps
     if (!below.length || below.at(-1).k === 3 || ((t < 3000 || (t > 5000 && t < 9000)) && e.y - below.at(-1).lo < 6.5)) continue;
     const f = below.at(-1), ground = f.wl > f.lo ? f.wl : f.lo, turn = r() < 0.12 ? 0 : r() < 0.5 ? 1 : -1;
-    const { pts, a } = line(X, r2(e.y + R + 0.03), Z, e.dx, e.dz, r2(ground + R + (f.wl > f.lo ? 0.28 : 0.12)), { bend: 2.4 + 5 * r() * r(), turn, slope: 0.34 + 0.26 * r(), lead: 0.9 + 3 * r() * r() });
+    const { pts, a } = line(X, r2(e.y + R + 0.03), Z, e.dx, e.dz, r2(ground + R + (f.wl > f.lo ? 0.28 : 0.12)), t < 8000 || F.slides.some((q) => q.entry) ? { bend: 2.4 + 5 * r() * r(), turn, slope: 0.34 + 0.26 * r(), lead: 0.9 + 3 * r() * r() } : { bend: 1.9 + 2 * r(), turn, slope: 0.46 + 0.22 * r(), lead: 0.8 });   // (tight and steep where nothing else has found room)
     F.slideTries++;
     if (pts.length < 26 || pts.length > 190) continue;
     const end = pts.at(-1), land = [end[0] + Math.cos(a) * 1.1, end[2] + Math.sin(a) * 1.1], lx = Math.floor(land[0]), lz = Math.floor(land[1]), ln = F.inside(lx, lz) ? F.column(lx, lz).findIndex((s) => s.lo <= end[1] && s.hi > end[1] + 1) : -1;

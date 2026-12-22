@@ -3,6 +3,7 @@
 // PASS / FAIL lines, exit 1 on a FAIL. With --map=file.png a plan of all of them
 import { World } from '../js/field-world.js';
 import { PITCH, sideTo } from '../js/field-areas.js';
+import { SIZE } from '../js/field-size.js';
 import { Player } from '../js/player.js';
 import { network } from '../js/field-line.js';
 import { follow, wayTo, Signs, readsSign, reached } from '../js/field-signs.js';
@@ -33,8 +34,11 @@ for (const A of made) for (const [di, dj] of [[1, 0], [0, 1]]) {
     const x = di ? q : s, z = di ? s : q, p = A.at(x, z), o = B.at(x - di * PITCH, z - dj * PITCH);
     if (W.areas.filter((F) => { const X = x + A.ox - F.ox, Z = z + A.oz - F.oz; return F.inside(X, Z) && !F.foreign[F.at(X, Z)]; }).length > 1) both++;
     if (!W.areaAt(x + A.ox, z + A.oz)) { if (Math.abs(s) < PITCH / 2 - 30) none++; }
-    if (!A.foreign[p] && W.areaAt(x + di + A.ox, z + dj + A.oz) === B) edge.set(q, (edge.get(q) ?? 0) + 1);
+    // (only where it is a wall one sees: air on one side of the line, solid on the other)
+    if (!A.foreign[p] && W.areaAt(x + di + A.ox, z + dj + A.oz) === B && Boolean(A.mass[p]) !== Boolean(B.mass[o])) edge.set(q, (edge.get(q) ?? 0) + 1);
     if (!A.keep[p] || !B.keep[o] || A.mass[p] || B.mass[o]) continue;
+    // (further than two metres from the line only its owner draws it, and may set the foot of a stair on it)
+    if (![1, 2].some((n) => [n, -n, n * SIZE, -n * SIZE].some((e) => A.foreign[p + e] !== A.foreign[p]))) continue;
     const u = A.column(x, z)[0], v = B.column(x - di * PITCH, z - dj * PITCH)[0];
     agreed++; if (!u || !v || Math.abs(u.lo - v.lo) > 0.01) { differ++; if (sharp.length < 3) sharp.push([x + A.ox, z + A.oz, u?.lo, v?.lo]); }
   }
@@ -43,7 +47,7 @@ for (const A of made) for (const [di, dj] of [[1, 0], [0, 1]]) {
 say(!unlike && !bare, 'gates', `${count} on ${borders} borders; ${unlike} borders seen unlike, ${bare} without any`);
 say(!both, 'whose ground', `${both} tiles claimed twice, ${none} by none (solid)`);
 say(!differ && agreed > 0, 'ground at the gates', `${differ} of ${agreed} tiles differ ${JSON.stringify(sharp)}`);
-say(longest < 110, 'form of the borders', `at most ${longest} of ${PITCH} m in one plane`);
+say(longest < 60, 'form of the borders', `at most ${longest} of ${PITCH} m of wall in one plane`);
 
 // ---- where air meets air over a border, corners too
 let open = 0, cliff = 0, wet = 0, lintel = 0; const uneven = []; const bad = [], half = PITCH * 1.5;
@@ -123,7 +127,7 @@ if (W.marks.length === 4) {
 
 // ---- let go and made again: nothing is left behind, nothing is other than before
 {
-  const print = () => JSON.stringify([W.columns.length, W.windows.length, W.lamps.length, W.by.size, W.line.length, W.marks.map((m) => [m.n, m.step]), W.shafts.length, W.chambers.length]), was = print(), F = made.at(-1), x = F.gates[0].x + F.ox, z = F.gates[0].z + F.oz, before = JSON.stringify(W.column(x, z));
+  const print = () => JSON.stringify([W.columns.length, W.windows.length, W.lamps.length, [...W.by.values()].filter((l) => l.length).length, W.line.length, W.marks.map((m) => [m.n, m.step]), W.shafts.length, W.chambers.length]), was = print(), F = made.at(-1), x = F.gates[0].x + F.ox, z = F.gates[0].z + F.oz, before = JSON.stringify(W.column(x, z));
   for (const A of [F, made[4], made[5]]) W.drop(A);
   const gone = !W.column(x, z).length && ![...W.by.values()].flat().some((c) => !W.areas.includes(c.of));
   const [again] = await many(seed, [[F.area.i, F.area.j]]);

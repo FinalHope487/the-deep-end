@@ -4,7 +4,7 @@
 // Lands are joined by broad stairs through that air, found by searching ways from the lower floor to the upper.
 import { hash2, mulberry32 } from './rng.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
-import { layPoolSteps, keepWays } from './field-plates.js';
+import { layPoolSteps, keepWays, trimPools } from './field-plates.js';
 import { SIZE, HALF, STEP, SLAB, TERRACE } from './field-size.js';
 
 const N = SIZE * SIZE, B = 4;
@@ -47,7 +47,7 @@ function land(F, { y: base, share }, n, shaft) {
   const state = new Uint8Array(N), h = new Float32Array(N).fill(NaN), wl = new Float32Array(N).fill(NaN);   // state: 0 missing, 1 floor, 2 solid
   const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.noise(s, x, z, w), { salt: salt + 400, spacing: 54, extra: 0.15 });
   const { level, h: flat } = levelReaches(D, ({ x, z }) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 3.6))));
-  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...F.character(k, n + 1) }));
+  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...F.character(k, n + 1, F.far(x, z)) }));
   // whole reaches are there or missing, the ones nearest the shafts first, so that a land hangs together through its own necks
   const near = (s) => Math.min(...F.shafts.map((q) => Math.hypot(q.x + q.w / 2 - s.x, q.z + q.w / 2 - s.z)));
   const order = reaches.map((s, k) => [near(s) / 60 + 1.1 * F.noise(salt, s.x, s.z, 70), k]).sort((a, b) => a[0] - b[0]), there = new Set(order.slice(0, Math.round(order.length * share)).map((e) => e[1]));
@@ -99,6 +99,18 @@ function land(F, { y: base, share }, n, shaft) {
     if (d > 0.1) list.forEach((i, k) => { if (deep[k] < d - 0.01) return; basin.add(i); rim[i] = y; });
     for (const i of list) if (basin.has(i)) { wl[i] = r1((y - 0.12) * 100) / 100; h[i] = r1(y - d); }
   }
+  // of whole pieces like those of the ground, and no puddles
+  const ok = new Uint8Array(N), dry = (i) => { basin.delete(i); wl[i] = NaN; h[i] = rim[i]; };
+  for (const i of basin) ok[i] = 1;
+  trimPools(ok, SIZE);
+  for (const i of [...basin]) if (!ok[i]) dry(i);
+  const wet = new Set();
+  for (const first of [...basin]) {
+    if (wet.has(first)) continue;
+    const list = [first]; wet.add(first);
+    for (const i of list) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (basin.has(o) && !wet.has(o)) { wet.add(o); list.push(o); } }
+    if (list.length < 40) for (const i of list) dry(i);
+  }
   keepWays(h, basin, rim, (i) => state[i] === 1 || state[i] === 3);
   layPoolSteps(h, basin, rim, (i) => state[i] === 1 || state[i] === 3, (k) => F.u(Math.round(k * 2), n, salt + 8));
 
@@ -137,7 +149,7 @@ function fit(F, x, z, y, head, rock) {
         const f = (F.floors.get(i) ?? []).find((q) => Math.abs(q.y - s.lo) < 0.05);
         if (!f || f.neck || f.wl === f.wl) return null;
         out.on = f;
-      } else if (y - s.lo < SLAB + LEAST) { if (s.k !== 0 || F.near[i] < 3 || F.cap[i] === F.cap[i] || (F.floors.get(i) ?? []).some((f) => f.y < y)) return null; out.raise = true; }
+      } else if (y - s.lo < SLAB + LEAST) { if (s.k !== 0 || F.near[i] < 3 || F.cap[i] === F.cap[i] || F.keep[i] || (F.floors.get(i) ?? []).some((f) => f.y < y)) return null; out.raise = true; }   // (what both areas have agreed on stays as it is)
     } else { if (s.lo - SLAB - y < LEAST) return null; out.hi = Math.min(out.hi, s.lo - SLAB); }
   }
   if (F.near[i] < 3 && F.mass[i] !== 1 && y > F.h[i] && y < F.h[i] + 3.4) return null;
