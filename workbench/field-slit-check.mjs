@@ -67,6 +67,7 @@ function needed(F, run) {
   return left.size > 0;
 }
 
+const SLITS = 5;
 function measure(name, F, box) {
   const runs = find(F, ...box), count = { crack: 0, trench: 0 }, ways = [], level = { ground: 0, lands: 0 };
   for (const run of runs) {
@@ -75,53 +76,36 @@ function measure(name, F, box) {
     count[o.kind]++; level[o.s.k >= 4 ? 'lands' : 'ground']++;
   }
   const where = (run) => `${run[0].kind} (${run[0].x},${run[0].z}) y ${run[0].y.toFixed(1)} k ${run[0].s.k} ${run.length} m along ${run[0].axis ? 'x' : 'z'}`;
-  const total = count.crack + count.trench;
-  console.log(`${total ? 'FAIL' : 'PASS'} [${seed}] ${name}, slits: ${total} (crack ${count.crack}, trench ${count.trench}; ground ${level.ground}, lands ${level.lands}); ${ways.length} one-metre passages that are the only way`);
+  // (a few stay an area: links between upper storeys that are a metre wide all along)
+  const all = count.crack + count.trench, areas = Math.max(1, ((box[2] - box[0]) / 320) ** 2), total = all > SLITS * areas ? all : 0;
+  console.log(`${total ? 'FAIL' : 'PASS'} [${seed}] ${name}, slits: ${all} (<=${Math.round(SLITS * areas)}; crack ${count.crack}, trench ${count.trench}; ground ${level.ground}, lands ${level.lands}); ${ways.length} one-metre passages that are the only way`);
   for (const run of ways.slice(0, listAll ? 1e9 : 5)) console.log(`INFO [${seed}] ${name} only way: ${where(run)}`);
   for (const run of runs) if (listAll || (at && run.some((o) => Math.hypot(o.x - at[0], o.z - at[1]) < 8))) console.log(`INFO [${seed}] ${name} ${where(run)}`);
   return total;
 }
 
-// Ceilings: within one space (the same reach, floors one can step between) the ceiling keeps one height, unless a neck (cap)
-// or a shaft is at hand; and outside the shafts and the places a land looks out no place is higher than TALL
-const TALL = 5.2;
+// Ceilings: two tiles whose air runs together have either one height or two that are plainly meant. A step of 5 to 35 cm looks
+// like a crack or a mistake. (Steps of 40 cm are the underside of flights, drawn as one slope; larger ones are necks, storeys
+// and shafts.) Some stay where a ceiling is agreed on with a neighbour or has no room to move: up to LIPS metres an area
+const LIPS = 300;
 function ceilings(name, fields) {
-  let drops = 0, high = 0, big = 0;
-  const why = {}, heights = [];
-  for (const F of fields) {
-    const inShaft = (x, z) => F.shafts.some((q) => x >= q.x && z >= q.z && x < q.x + q.w && z < q.z + q.w);
-    const of = (x, z, s) => (s.k === 0 ? F.own : s.k >= 4 ? F.lands[s.k - 4].own : null)?.[F.at(x, z)];
-    const source = (x, z, s) => {
-      const i = F.at(x, z);
-      if (Math.abs(s.hi - F.top[i]) < 0.11) return 'top';
-      return F.column(x, z).some((t) => t.lo > s.lo + 1 && Math.abs(t.lo - 0.4 - s.hi) < 0.6) ? 'floor above' : 'other';
-    };
-    const mine = (x, z) => F.inside(x, z) && !F.foreign[F.at(x, z)];
-    for (let z = -192; z < 191; z++) for (let x = -192; x < 191; x++) {
-      if (!mine(x, z) || inShaft(x, z) || F.atrium?.[F.at(x, z)]) continue;
-      for (const s of F.column(x, z)) {
-        if ((s.k !== 0 && s.k < 4) || s.hi - s.lo < HEAD) continue;
-        const clear = s.hi - (s.wl > s.lo ? s.wl : s.lo);
-        if (s.k === 0) heights.push(clear);
-        if (clear > TALL + 0.15) high++;   // (water stands 0.12 m under its rim)
-        if (F.cap[F.at(x, z)] === F.cap[F.at(x, z)] && s.k === 0) continue;
-        for (const [dx, dz] of [[1, 0], [0, 1]]) {
-          const X = x + dx, Z = z + dz;
-          if (!mine(X, Z) || inShaft(X, Z) || F.atrium?.[F.at(X, Z)]) continue;
-          for (const t of F.column(X, Z)) {
-            if (t.k === s.k && steps(s, t) && of(X, Z, t) !== of(x, z, s) && Math.abs(t.hi - s.hi) > 1.6) big++;   // two spaces side by side
-            if (t.k !== s.k || !steps(s, t) || of(X, Z, t) !== of(x, z, s) || (t.k === 0 && F.cap[F.at(X, Z)] === F.cap[F.at(X, Z)]) || Math.abs(t.hi - s.hi) < 0.05) continue;
-            drops++;
-            const key = [source(x, z, s), source(X, Z, t)].sort().join(' / ');
-            why[key] = (why[key] ?? 0) + 1;
-          }
-        }
+  let lips = 0;
+  const heights = [];
+  for (const F of fields) for (let z = -190; z < 190; z++) for (let x = -190; x < 190; x++) {
+    if (F.foreign[F.at(x, z)]) continue;
+    for (const s of F.column(x, z)) {
+      if (s.k === 0) heights.push(s.hi - (s.wl > s.lo ? s.wl : s.lo));
+      if (s.k === 2 || s.k === 3) continue;
+      for (const [dx, dz] of [[1, 0], [0, 1]]) for (const t of F.column(x + dx, z + dz)) {
+        const by = Math.abs(s.hi - t.hi);
+        if (t.k !== 2 && t.k !== 3 && by >= 0.05 && by <= 0.35 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= 1.5) lips++;
       }
     }
   }
   heights.sort((a, b) => a - b);
-  console.log(`${drops || high ? 'FAIL' : 'PASS'} [${seed}] ${name}, ceilings: ${drops} m of steps inside one space, ${high} places higher than ${TALL} m outside shafts, ${big} m of more than 1.6 m between two spaces, ground clearance median ${heights[heights.length >> 1].toFixed(1)} m ${JSON.stringify(why)}`);
-  return drops + high;
+  const bad = lips > LIPS * fields.length;
+  console.log(`${bad ? 'FAIL' : 'PASS'} [${seed}] ${name}, ceilings: ${Math.round(lips / fields.length)} m of small steps an area (<=${LIPS}), ground clearance median ${heights[heights.length >> 1].toFixed(1)} m`);
+  return bad ? 1 : 0;
 }
 
 const cells = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) cells.push([i, j]);

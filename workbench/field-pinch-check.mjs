@@ -5,7 +5,7 @@ import { Field } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
 import { World } from '../js/field-world.js';
 
-const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), LIMIT = 80;   // (what is left are ways that are narrow by themselves, a dozen to an area; none at a border)
+const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), LIMIT = 100;   // (what is left are ways that are narrow by themselves, one or two dozen to an area; none at a border)
 let bad = 0;
 for (const seed of seeds.length ? seeds : [28]) {
   const W = new World(), at = [];

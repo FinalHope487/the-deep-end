@@ -52,7 +52,8 @@ export class Field {
     this.join();
     // a hall that cuts the area apart is no good: the next best place for it, and after a few none at all
     if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1); }
-    this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings(); this.fillSlits();   // (again: each moves what the other looks at)
+    this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings();   // (again: each moves what the other looks at)
+    for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
     tuckCeilings(this); evenCrossings(this);
     layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this); lightDark(this);
   }
@@ -558,7 +559,9 @@ export class Field {
   // facing sides, two tiles long or more: it is filled, or, where it is the only way somewhere, made two metres wide. A trench
   // is a drop seen from a floor beside it with floor or wall beyond: the floor is carried on over it. The ways through the
   // gates, which a neighbour works out too, and what touches a neighbour's ground are left alone
-  fillSlits() {
+  // near: only about these tiles. -> the tiles it changed, with those round them
+  fillSlits(near) {
+    const lately = new Set();
     this.filled ??= new Map();   // tile -> floor heights whose air is solid after all
     const down = STEP_DOWN + 1e-3, up = STEP_UP + 1e-3;
     const steps = (s, t) => t.lo - s.lo <= up && s.lo - t.lo <= down && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD;
@@ -602,7 +605,7 @@ export class Field {
       return left.size > 0;
     };
     let changed = new Set();
-    const touch = (x, z) => { const i = this.at(x, z); this.spans[i] = undefined; changed.add(i); };
+    const touch = (x, z) => { const i = this.at(x, z); this.spans[i] = undefined; changed.add(i); lately.add(i); };
     // would a floor at y with water at wl (NaN: dry) at (x, z) leave water standing beside lower open air?
     const spills = (x, z, y, hi, wl) => D4.some(([dx, dz]) => this.column(x + dx, z + dz).some((t) => {
       if (Math.min(t.hi, hi) - Math.max(t.lo, y) <= 0) return false;
@@ -643,7 +646,9 @@ export class Field {
       touch(x, z);
     };
 
-    let todo = new Set(); for (let i = 0; i < N; i++) todo.add(i);
+    const round = (set) => { const out = new Set(); for (const i of set) for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) out.add(i + a + c * SIZE); return out; };
+    const all = near ? [...near].sort((a, b) => a - b) : Array.from({ length: N }, (_, i) => i);
+    let todo = new Set(all);
     for (let pass = 0; pass < 6 && todo.size; pass++) {
       changed = new Set();
       const seen = new Set();
@@ -665,13 +670,12 @@ export class Field {
           for (const o of free) if (!widen(o, e)) widen(o, -e);
         }
       }
-      todo = new Set();
-      for (const i of changed) for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) todo.add(i + a + c * SIZE);
+      todo = round(changed);
     }
     // A way does not go on through a gap of a metre in its corner: beside the one tile one gets across by, a second is opened. At a
     // border, where the way through is somewhere else and broad, the gap is shut
     const meets = (a, b) => Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 0.3;
-    for (let i = 0; i < N; i++) {
+    for (const i of all) {
       const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
       if ((this.mass[i] === 1 && !this.floors.has(i)) || Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) > HALF - 5) continue;
       for (const [dx, dz] of D4) for (const s of this.column(x, z).slice()) {
@@ -680,8 +684,10 @@ export class Field {
         if (!t) continue;
         const across = (e) => this.column(x + dz * e, z + dx * e).some((a) => Math.abs(a.lo - s.lo) <= 0.85 && this.column(X + dz * e, Z + dx * e).some((b) => steps(a, b)));
         if (across(1) || across(-1)) continue;
-        if (this.foreign[i] && !this.foreign[this.at(X, Z)]) {
-          if (!needed([{ x: X, z: Z, s: t }], 90000)) { const k = this.at(X, Z); (this.filled.get(k) ?? this.filled.set(k, []).get(k)).push(t.lo); touch(X, Z); this.gaps = (this.gaps ?? 0) + 1; }
+        if (this.foreign[i] !== this.foreign[this.at(X, Z)]) {
+          // (on both sides of the line: where the neighbour sees the gap too, it does the same)
+          const both = [{ x, z, s }, { x: X, z: Z, s: t }];
+          if (!needed(both, 90000)) { for (const o of both) { const k = this.at(o.x, o.z); (this.filled.get(k) ?? this.filled.set(k, []).get(k)).push(o.s.lo); touch(o.x, o.z); } this.gaps = (this.gaps ?? 0) + 1; }
           continue;
         }
         for (const e of [1, -1]) {
@@ -695,7 +701,7 @@ export class Field {
     // A pit or a puddle of a few metres that one cannot step out of is no pool: the floor beside it runs on over it, and where
     // there is none it is solid
     const id = (x, z, s) => this.at(x, z) * 1024 + Math.round((s.lo + 40) * 10) % 1024, asked = new Set();
-    for (let i = 0; i < N; i++) {
+    for (const i of all) {
       const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
       if ((this.mass[i] === 1 && !this.floors.has(i)) || !mine(x, z)) continue;
       for (const s of this.column(x, z).slice()) {
@@ -719,7 +725,7 @@ export class Field {
     // A recess of a few metres with a ceiling of its own, lower than what it opens to, leads nowhere: what is left of a way that was
     // cut off. It is solid
     const tried = new Set(), key = (x, z, s) => this.at(x, z) * 1024 + Math.round((s.lo + 40) * 10) % 1024;
-    for (let i = 0; i < N; i++) {
+    for (const i of all) {
       const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
       if (this.mass[i] === 1 && !this.floors.has(i)) continue;
       if (!mine(x, z)) continue;
@@ -742,6 +748,7 @@ export class Field {
         for (const o of run) { const k = this.at(o.x, o.z); (this.filled.get(k) ?? this.filled.set(k, []).get(k)).push(o.s.lo); touch(o.x, o.z); this.nooks = (this.nooks ?? 0) + 1; }
       }
     }
+    return round(lately);
   }
 
   // each body of water has one level for the whole of it
