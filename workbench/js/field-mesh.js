@@ -1,9 +1,9 @@
 // js/field.js world -> geometry, one 16 x 16 m chunk of columns (whole height) at a time. Pure: no THREE, no DOM.
 // A face is drawn exactly where air meets solid, so what is seen and what stops a body cannot disagree. Dressing (columns,
-// parapets, windows, lamps, the way) is added on top and never lies in the same plane as another face looking the same way.
+// railings, windows, lamps, the way) is added on top and never lies in the same plane as another face looking the same way.
 //
 // Every vertex carries: pos, nor, uv (metres), kind, ao (vec4) and ex (vec4).
-//   flat faces (floor, ceiling): ao = [wall bits (8), parapet bits (4), stair nose bits (4), 0]; ex = [cx, cz, r, shape]
+//   flat faces (floor, ceiling): ao = [wall bits (8), unused (4), stair nose bits (4), 0]; ex = [cx, cz, r, shape]
 //     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight)
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
@@ -160,8 +160,9 @@ export function indexOf(F) {
   return I;
 }
 
-// ---------- parapets ----------
-// bits of the sides of span s of column (x, z) that fall away to lower air and cannot be stepped over
+// ---------- railings ----------
+const CLIFF = 1.2;   // a drop from here on gets a railing
+// bits of the sides of span s of column (x, z) that fall away and cannot be stepped over; a pool's edge counts by its water, not by its bed
 function rails(F, x, z, s) {
   if (s.hi - s.lo < HEAD || s.k === 2) return 0;
   let bits = 0;
@@ -169,8 +170,7 @@ function rails(F, x, z, s) {
     let step = false, fall = false;
     for (const t of F.column(x + SIDES[d][0], z + SIDES[d][1])) {
       if (t.lo - s.lo <= STEP_UP + 0.01 && s.lo - t.lo <= STEP_DOWN + 0.01 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) step = true;
-      // a shelf under water is a pool's edge, not a balcony
-      else if (t.lo < s.lo - STEP_DOWN - 0.01 && t.hi > s.lo + 0.25 && !(s.wl > s.lo + 0.05 && t.wl > s.lo)) fall = true;
+      else if (t.lo < s.lo - STEP_DOWN - 0.01 && t.hi > s.lo + 0.25 && s.lo - (t.wl > t.lo ? t.wl : t.lo) > CLIFF - 0.01) fall = true;
     }
     if (fall && !step) bits |= 1 << d;
   }
@@ -381,12 +381,9 @@ export function meshChunk(F, cx, cz) {
         if (hi > y) put(y, hi);
 
         if (rb >> d & 1) {
-          // beside steps a sloping steel handrail; a level edge is left open
+          // a steel railing: sloping beside steps, level along a cliff
           const on = (k) => [lo - 0.4, lo, lo + 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
-          if ([before, after].some((q) => q !== undefined && Math.abs(q - lo) > 0.2)) {
-            handrail(B, axis, c + look * 0.08, a, lo + ((before ?? lo) - lo) / 2, lo + ((after ?? lo) - lo) / 2, lo, mod(a, 3) === 0);
-            continue;
-          }
+          handrail(B, axis, c + look * 0.08, a, lo + ((before ?? lo) - lo) / 2, lo + ((after ?? lo) - lo) / 2, lo, mod(a, 3) === 0 || before === undefined || after === undefined);
         }
 
       }
