@@ -5,7 +5,7 @@
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { layDistricts } from './field-districts.js';
-import { layStairs, layPoolSteps } from './field-plates.js';
+import { layStairs, layPoolSteps, keepWays } from './field-plates.js';
 import { SIZE, HALF, STEP, SLAB, TERRACE } from './field-size.js';
 
 const N = SIZE * SIZE, B = 4, CELL = 8, NC = SIZE / CELL;
@@ -74,11 +74,11 @@ function land(F, { y: base, share }, n, shaft) {
   const sunk = new Map();
   for (let i = 0; i < N; i++) {
     if (state[i] !== 1) continue;
-    const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, P = regs.region(regs.tileId(x, z)), wet = P.water === 'flooded' || P.water === 'ankle' || (P.big && F.u(P.a, P.b, salt + 4) < 0.7);
+    const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, P = regs.region(regs.tileId(x, z)), wet = P.water === 'flooded' || P.water === 'ankle' || (P.big && F.u(P.a, P.b, salt + 4) < 0.85);
     if (!wet && !(P.water === 'pools' && P.pool.rects?.some(([a, b, c, d]) => x >= a && x <= c && z >= b && z <= d))) continue;
     let flat = true;
     for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!((state[o] === 1 || state[o] === 3) && Math.abs(h[o] - h[i]) < 0.01)) { flat = false; break; } }
-    if (flat) sunk.set(i, P.water === 'ankle' ? 0.4 : [0.4, 0.8, 1.2][Math.floor(F.u(P.a, P.b, salt + 5) * 3)]);
+    if (flat) sunk.set(i, P.water === 'ankle' ? 0.4 : [0.4, 0.4, 0.4, 1.2, 1.2][Math.floor(F.u(P.a, P.b, salt + 5) * 5)]);
   }
   // one depth to a basin, no deeper than the air below leaves room for
   const rim = new Float32Array(N), basin = new Set(), done = new Set();
@@ -92,6 +92,7 @@ function land(F, { y: base, share }, n, shaft) {
     if (d > 0.1) list.forEach((i, k) => { if (deep[k] < d - 0.01) return; basin.add(i); rim[i] = y; });
     for (const i of list) if (basin.has(i)) { wl[i] = r1((y - 0.12) * 100) / 100; h[i] = r1(y - d); }
   }
+  keepWays(h, basin, rim, (i) => state[i] === 1 || state[i] === 3);
   layPoolSteps(h, basin, rim, (i) => state[i] === 1 || state[i] === 3, (k) => F.u(Math.round(k * 2), n, salt + 8));
 
   // its ceiling: planes of 8 m, low here and high there
@@ -104,7 +105,7 @@ function land(F, { y: base, share }, n, shaft) {
   for (const i of ring) if (far[i] < VOID) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (far[o] === 255 && state[o] === 0) { far[o] = far[i] + 1; ring.push(o); } }
   let area = 0;
   for (let i = 0; i < N; i++) {
-    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i] }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
+    if (state[i] === 1) { F.floor(i, { y: h[i], head: D.cap[i] === D.cap[i] ? D.cap[i] : r1(Math.max(2.8, topAt(i) - h[i])), k: 4 + n, wl: wl[i], under: r1(Math.max(0, ...D4.map(([dx, dz]) => { const o = i + dx + dz * SIZE; return basin.has(o) ? h[i] - h[o] : 0; }))) }); area++; } else if (state[i] === 3) openUp(F, i, F.h[i], Math.max(F.h[i] + 2.8, topAt(i))); else if (state[i] === 0 && far[i] <= VOID && !shaft[i] && F.noise(salt + 7, (i % SIZE) & ~7, Math.floor(i / SIZE) & ~7, 40) > 0.52) {
       const s = surface(F, i);
       if (s !== null && s < base && F.cap[i] !== F.cap[i]) openUp(F, i, s, topAt(i));
     }
@@ -217,6 +218,17 @@ function stair(F, r, i, y, d, w, round, got) {
     for (const [t, key] of row) { tiles.push(t); used.set(key, y); }
     if (meet === w) {
       if (arrived < w || y0 - y < goal) { if (y0 - y < 2 || arrived < w) return false; }
+      // where it lands the ground comes up to it: not if that shuts a way
+      const up = tiles.filter((t) => t.raise).map((t) => [t.i, F.h[t.i], t.y]);
+      if (up.length) {
+        const own = new Set(up.map((u) => u[0])), before = F.flood();
+        for (const [i, , b] of up) F.h[i] = b;
+        const now = F.flood();
+        let lost = 0;
+        for (let i = 0; i < N; i++) if (before[i] && !now[i] && !own.has(i)) lost++;
+        for (const [i, a] of up) F.h[i] = a;
+        if (lost > 8) return false;
+      }
       for (const t of tiles) put(F, t, 3);
       F.stairs.push({ rise: r1(y0 - y), w, turns: 0, n: n + 1 });
       return true;

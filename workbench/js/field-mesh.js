@@ -356,7 +356,7 @@ export function meshChunk(F, cx, cz) {
         if (d < 4 && col.some((t) => s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01)) nose |= 1 << d;
       }
       const foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
-      addFlat(x, z, lo, 1, KIND.floor, [low, rb, nose, 0], under.get(foot) ?? ZERO);
+      addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
       addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO);
 
       for (let d = 0; d < 4; d++) {
@@ -381,21 +381,14 @@ export function meshChunk(F, cx, cz) {
         if (hi > y) put(y, hi);
 
         if (rb >> d & 1) {
-          // beside steps a sloping steel handrail; elsewhere a tiled parapet
+          // beside steps a sloping steel handrail; a level edge is left open
           const on = (k) => [lo - 0.4, lo, lo + 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
           if ([before, after].some((q) => q !== undefined && Math.abs(q - lo) > 0.2)) {
             handrail(B, axis, c + look * 0.08, a, lo + ((before ?? lo) - lo) / 2, lo + ((after ?? lo) - lo) / 2, lo, mod(a, 3) === 0);
             continue;
           }
         }
-        if (rb >> d & 1) cellsOf(rail, `${d}|${c}|${lo}`, { d, axis, c, y: lo, h: Math.min(RAIL_H, hi - lo), look }).set(a, [x, z]);
 
-      }
-
-      // the inner corner where two parapets of the neighbours meet in a point
-      if (s.hi - s.lo >= HEAD) for (const [sx, sz, dX, dZ] of [[1, 1, 0, 1], [-1, 1, 2, 1], [-1, -1, 2, 3], [1, -1, 0, 3]]) {
-        if ((rb >> dX | rb >> dZ) & 1) continue;
-        if ((railsAt(F, x, z + sz, lo) >> dX & 1) && (railsAt(F, x + sx, z, lo) >> dZ & 1)) posts.push([x + (sx > 0 ? 1 - RAIL_T : 0), lo, z + (sz > 0 ? 1 - RAIL_T : 0)]);
       }
 
       if (wl !== null) {
@@ -414,18 +407,6 @@ export function meshChunk(F, cx, cz) {
   for (const g of walls.values()) runs(g.cells, (a0, a1, first, lastBits) => {
     wall(B, g.axis, g.c, a0 - LAP, a1 + LAP, g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE], g.rim === null ? ZERO : [g.rim, 1, 0, 0]);
   });
-  for (const g of rail.values()) runs(g.cells, (a0, a1, first, lastTile) => {
-    // the runs along x give way to those along z at a corner, so that their tops never lie on one another
-    let b0 = a0, b1 = a1;
-    if (g.axis === 1) {
-      if (railsAt(F, first[0], first[1], g.y) >> 2 & 1) b0 += RAIL_T;
-      if (railsAt(F, lastTile[0], lastTile[1], g.y) & 1) b1 -= RAIL_T;
-    }
-    const t0 = g.look < 0 ? g.c - RAIL_T : g.c, t1 = t0 + RAIL_T;
-    if (g.axis === 0) box(B, t0, g.y, b0, t1, g.y + g.h, b1, KIND.wall, 'y0'); else box(B, b0, g.y, t0, b1, g.y + g.h, t1, KIND.wall, 'y0');
-  });
-  for (const [x, y, z] of posts) box(B, x, y, z, x + RAIL_T, y + RAIL_H, z + RAIL_T, KIND.wall, 'y0');
-
   // greedy rectangles of equal tiles
   const rects = (cells, fn) => {
     const order = [...cells.keys()].sort((p, q) => p - q);

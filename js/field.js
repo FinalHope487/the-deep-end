@@ -12,7 +12,7 @@ import { Regions } from './regions.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB } from './field-size.js';
 import { layLine } from './field-line.js';
 import { layDistricts } from './field-districts.js';
-import { layStairs, layPoolSteps } from './field-plates.js';
+import { layStairs, layPoolSteps, keepWays } from './field-plates.js';
 import { raiseLands } from './field-layers.js';
 
 export { SIZE, HALF, STEP, TERRACE, SLAB };
@@ -147,6 +147,19 @@ export class Field {
   settle() {
     const { mask, stairs } = layStairs(this.h, (i) => !this.mass[i], (k) => this.u(k, 1, 9402), 0.1);
     this.stairMask = mask; this.flights = stairs;
+    // where the lane itself comes to a drop there is always a stair, as wide as the lane, let into the higher side
+    const q = [];
+    for (let i = 0; i < N; i++) if (this.near[i] <= 1) q.push(i);
+    // (where the lane turns is a level landing, so that every flight is straight)
+    const turn = new Map();
+    this.way.forEach(([x, z], k) => { const p = this.way[k - 1], n = this.way[k + 1]; if (p && n && (n[0] - x !== x - p[0] || n[1] - z !== z - p[1])) for (let c = -2; c < 2; c++) for (let a = -2; a < 2; a++) turn.set(this.at(x + a, z + c), [x, z]); });
+    const lower = (o, y) => { if (this.mass[o] || this.near[o] > 1 || this.h[o] <= y + 0.01) return; this.h[o] = r1(y); mask[o] = 5; q.push(o); };
+    for (const i of q) for (const [dx, dz] of D4) {
+      const o = i + dx + dz * SIZE;
+      if (this.near[o] > 1 || this.mass[o] || this.h[o] <= this.h[i] + STEP + 0.01) continue;
+      const y = this.h[i] + STEP, T = turn.get(o);
+      if (T) { for (let c = -2; c < 2; c++) for (let a = -2; a < 2; a++) lower(this.at(T[0] + a, T[1] + c), y); } else lower(o, y);
+    }
   }
 
   floor(i, f) { (this.floors.get(i) ?? this.floors.set(i, []).get(i)).push(f); if (this.spans) this.spans[i] = undefined; }
@@ -188,7 +201,7 @@ export class Field {
     for (let z = -HALF + 6; z < HALF - 6; z += B) for (let x = -HALF + 6; x < HALF - 6; x += B) ids.add(this.regions.tileId(x, z));
     for (const id of ids) {
       const P = this.regions.region(id);
-      if (P.water === 'flooded' || P.water === 'ankle' || this.u(id % 65536, 5, 9702) < (P.big ? 0.75 : 0.42)) { whole.push(P); continue; }
+      if (P.water === 'flooded' || P.water === 'ankle' || this.u(id % 65536, 5, 9702) < (P.big ? 0.92 : 0.62)) { whole.push(P); continue; }
       if (P.water !== 'pools' || !P.pool.rects) continue;
       for (const [x0, z0, x1, z1] of P.pool.rects) {
         if (!this.inside(x0 - 2, z0 - 2) || !this.inside(x1 + 2, z1 + 2)) continue;
@@ -201,19 +214,21 @@ export class Field {
         let all = true;
         for (let z = c; z <= d && all; z++) for (let x = a; x <= b && all; x++) all = ok(x, z);
         if (!all) continue;
-        const v = this.u(x0, z0, 9701), deep = v < 0.3 && b - a > 5 && d - c > 5 ? 2.8 : v < 0.6 ? 1.2 : 0.8;
+        const v = this.u(x0, z0, 9701), deep = v < 0.3 && b - a > 5 && d - c > 5 ? 2.8 : v < 0.7 ? 1.2 : 0.4;
         for (let z = c; z <= d; z++) for (let x = a; x <= b; x++) { const i = this.at(x, z); this.rim[i] = y; this.h[i] = r1(y - deep); this.pool[i] = 1; }
       }
     }
     for (const P of whole) this.sinkRegion(P);
     const tiles = new Set();
     for (let i = 0; i < N; i++) if (this.pool[i]) tiles.add(i);
+    keepWays(this.h, tiles, this.rim, (i) => !this.mass[i]);
     layPoolSteps(this.h, tiles, this.rim, (i) => !this.mass[i], (k) => this.u(Math.round(k * 2), 2, 9704));
   }
 
   // v1's flooded regions: the terrace sinks in the region's own outline, and the lane crosses it as a causeway
+  // (either to wade through or too deep to enter, nothing between)
   sinkRegion(P) {
-    const deep = P.water === 'ankle' ? 0.4 : [0.4, 0.8, 1.2, 1.2][Math.floor(this.u(P.id % 65536, 6, 9703) * 4)], n = new Map(), q = [];
+    const deep = P.water === 'ankle' ? 0.4 : [0.4, 0.4, 0.4, 1.2, 1.6][Math.floor(this.u(P.id % 65536, 6, 9703) * 5)], n = new Map(), q = [];
     for (const [bx, bz] of P.blocks) for (let z = bz * B; z < bz * B + B; z++) for (let x = bx * B; x < bx * B + B; x++) {
       if (!this.inside(x - 2, z - 2) || !this.inside(x + 2, z + 2)) continue;
       const i = this.at(x, z), y = this.h[i];
@@ -429,6 +444,21 @@ export class Field {
       const w = this.u(P.id % 65536, 3, 9961), kind = w < 0.4 ? 'round' : w < 0.7 ? 'square' : 'funnel', r = (kind === 'square' ? 0.35 : 0.4) + 0.35 * this.u(P.id % 65536, 4, 9962);
       for (const s of this.column(x, z)) if (s.hi - s.lo > 2.2 && s.k !== 3 && s.far > 2) this.add({ x: x + 0.5, z: z + 0.5, ...(kind === 'square' ? { hx: r, hz: r } : { r }), y0: s.lo, y1: s.hi, kind });
     }
+    // one that stands in the only way through goes again
+    const free = this.reach(false);
+    for (let pass = 0; pass < 5; pass++) {
+      const got = this.reach(), gone = new Set();
+      for (const c of this.columns) {
+        if (c.kind === 'core') continue;
+        const x = Math.floor(c.x), z = Math.floor(c.z);
+        let on = false, off = false;
+        for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const i = this.at(x + a, z + b), n = this.column(x + a, z + b).findIndex((q) => Math.abs(q.lo - c.y0) < 0.9); if (n < 0 || !(free[i] >>> n & 1) || this.blockedBy(x + a + 0.5, z + b + 0.5, c.y0)) continue; if (got[i] >>> n & 1) on = true; else off = true; }
+        if (on && off) gone.add(c);
+      }
+      if (!gone.size) break;
+      this.columns = this.columns.filter((c) => !gone.has(c));
+      for (const [k, list] of this.by) if (list.some((c) => gone.has(c))) this.by.set(k, list.filter((c) => !gone.has(c)));
+    }
   }
 
   add(c) {
@@ -504,7 +534,7 @@ export class Field {
       let hi = c.y;
       for (const [a, b] of air) if (a <= hi + 0.01 && b > hi) hi = b;
       const next = cuts[n + 1];
-      if (next) hi = Math.min(hi, next.y - SLAB);
+      if (next) hi = Math.min(hi, next.y - SLAB - (next.under ?? 0));
       if (hi - c.y > 0.4) out.push({ lo: c.y, hi: r1(hi), wl: c.wl, k: c.k });
     });
     if (this.spans) this.spans[i] = out;
@@ -520,7 +550,7 @@ export class Field {
     let best = null, bd = Infinity;
     for (const s of this.column(Math.floor(x), Math.floor(z))) {
       const d = s.lo - y;
-      if (s.hi - s.lo < HEAD || (limit && (d > this.stepUp + 1e-3 || -d > (s.wl - s.lo > 0.3 && s.wl - s.lo < 1.4 && s.wl > y - 0.5 ? 1.5 : this.stepDown) + 1e-3 || this.blockedBy(x, z, s.lo)))) continue;
+      if (s.hi - s.lo < HEAD || (limit && (d > this.stepUp + 1e-3 || -d > this.stepDown + 1e-3 || this.blockedBy(x, z, s.lo)))) continue;
       if (Math.abs(d) < bd) { bd = Math.abs(d); best = s; }
     }
     return best && { h: best.lo, wl: best.wl, up: false };
