@@ -1,0 +1,686 @@
+// /field.html: walk the continuous pool world of js/field.js. ?seed= &at=x,y,z,yaw,pitch (y: the floor) &shot=1
+// (no mouse hint, one pixel per pixel). The world is built and lit by js/field-worker.js; chunks of 16 x 16 m are
+// meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).
+import * as THREE from 'three';
+import { Field } from '/v1js/field.js';
+import { Player } from '/v1js/player.js';
+import { Input } from '/v1js/input.js';
+import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
+import { meshChunk, meshMarks, indexOf, CHUNK, KIND } from './field-mesh.js';
+
+const query = new URLSearchParams(location.search);
+const seed = Number(query.get('seed') ?? 28) >>> 0;
+const shot = query.get('shot') === '1';
+const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
+const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 12;
+
+const note = document.getElementById('note'), hud = document.getElementById('hud'), jump = document.getElementById('jump'), joyEl = document.getElementById('joy');
+
+// ---------- picture ----------
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view'), antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(shot ? 1 : Math.min(devicePixelRatio, touch ? 1.25 : 1.5));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, 1, 0.08, 400);
+camera.rotation.order = 'YXZ';
+
+const NEUTRAL = [0.16, 0.17, 0.17, 0.3];   // rgb and haze while there is no box for this place yet
+const uniforms = {
+  time: { value: 0 }, fogFar: { value: RADIUS * 1.02 }, expo: { value: 1.6 },
+  volA: { value: null }, volB: { value: null }, atA: { value: new THREE.Vector3() }, atB: { value: new THREE.Vector3() }, volSize: { value: new THREE.Vector3(1, 1, 1) },
+  volMix: { value: 0 }, volHave: { value: 0 },
+  camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
+  lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
+};
+
+// one light and one haze for walls, water and the background
+const LIGHT = `
+  precision highp sampler3D;
+  uniform sampler3D volA, volB;
+  uniform vec3 atA, atB, volSize, camLight;
+  uniform float volMix, volHave, camHaze, expo, fogFar, time;
+  // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
+  vec4 box(sampler3D vol, vec3 at, vec3 p) {
+    vec3 u = (p - at) / volSize;
+    vec4 t = texture(vol, u);
+    t.rgb /= max(t.a, 0.004);
+    vec2 rim = min(u.xz, 1.0 - u.xz) * volSize.xz;
+    return vec4(t.rgb * t.rgb * ${TOP.toFixed(2)}, smoothstep(1.0, 10.0, min(rim.x, rim.y)));
+  }
+  vec3 lightAt(vec3 p) {
+    vec4 s = box(volA, atA, p);
+    if (volMix > 0.0) s = mix(s, box(volB, atB, p), volMix);
+    return mix(camLight, s.rgb, s.a * volHave);
+  }
+  // exposed, and rolled off softly towards white
+  vec3 tone(vec3 c) {
+    c *= expo;
+    const float knee = 0.66;
+    vec3 over = max(c - knee, 0.0);
+    return min(c, knee) + over * (1.0 - knee) / (over + 1.0 - knee);
+  }
+  vec3 hazeColour(vec3 there, vec3 dir, float dist) {
+    float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / fogFar));
+    float low = mix(0.6, 1.0, smoothstep(-0.85, 0.12, dir.y));
+    return tone(mix(camLight, there, w) * vec3(0.96, 1.0, 1.02) * low);
+  }
+  float hazeAmount(float dist) {
+    float h = camHaze;
+    float start = mix(30.0, 8.0, h), end = fogFar * mix(1.0, 0.75, h);
+    float deep = max(dist - start * 0.4, 0.0);
+    float veil = 0.55 * h * h * deep / (deep + 18.0);
+    return 1.0 - (1.0 - smoothstep(start, end, dist)) * (1.0 - veil);
+  }
+  vec3 dither(vec3 c) { return c + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; }`;
+
+const VERTEX = `
+  attribute float aKind; attribute vec4 aAO, aEx;
+  varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+  void main() {
+    vWorld = position; vNormal = normal; vUv = uv; vKind = aKind; vAO = aAO; vEx = aEx;
+    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+  }`;
+// a skylight is a round hole in the ceiling: the same test in both passes
+const HOLE = 'if (vEx.w > 2.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard;';
+
+const solidMaterial = new THREE.ShaderMaterial({
+  uniforms, vertexShader: VERTEX,
+  fragmentShader: `
+    ${LIGHT}
+    varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+    float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
+    bool has(int bits, int n) { return (bits >> n & 1) == 1; }
+    // contact shadow of a floor or ceiling tile: walls and steps beside it, parapets on it, column feet
+    float flatShade(bool floorFace) {
+      vec2 f = fract(vWorld.xz);
+      int walls = int(vAO.x + 0.5), rails = int(vAO.y + 0.5), nose = int(vAO.z + 0.5);
+      float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
+      float strength = floorFace ? 0.46 : 0.36, s = 1.0;
+      for (int i = 0; i < 4; i++) {
+        if (has(walls, i)) s *= 1.0 - strength * near(d[i], 0.75);
+        if (has(rails, i)) s *= 1.0 - 0.36 * near(d[i] - 0.15, 0.5);
+        // the edge of a tread: a darker band
+        if (floorFace && has(nose, i) && d[i] < 0.085) s *= 0.74;
+      }
+      // a solid corner touching only diagonally
+      for (int i = 0; i < 4; i++) {
+        int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3;
+        if (has(walls, 4 + i) && !has(walls, a) && !has(walls, b)) s *= 1.0 - strength * near(length(vec2(d[a], d[b])), 0.75);
+      }
+      if (vEx.w > 0.5 && vEx.w < 2.5) {
+        vec2 q = vWorld.xz - vEx.xy;
+        float from = (vEx.w < 1.5 ? length(q) : max(abs(q.x), abs(q.y))) - vEx.z;
+        s *= 1.0 - 0.52 * near(from, 0.55);
+      }
+      return s;
+    }
+    float wallShade() {
+      float s = 1.0;
+      if (vAO.x > -9000.0) s *= 1.0 - 0.45 * near(vWorld.y - vAO.x, 0.75);
+      if (vAO.y < 9000.0) s *= 1.0 - 0.38 * near(vAO.y - vWorld.y, 0.9);
+      if (vAO.z > -9000.0) s *= 1.0 - 0.3 * near(vUv.x - vAO.z, 0.6);
+      if (vAO.w > -9000.0) s *= 1.0 - 0.3 * near(vAO.w - vUv.x, 0.6);
+      return s;
+    }
+    void main() {
+      ${HOLE}
+      int kind = int(vKind + 0.5);
+      vec3 n = normalize(vNormal);
+      bool level = abs(n.y) > 0.7;
+      float facing = n.y > 0.7 ? 1.0 : n.y < -0.7 ? 0.74 : 0.8 + 0.11 * n.x + 0.05 * n.z;
+      vec3 ray = vWorld - cameraPosition;
+      float dist = length(ray);
+      vec3 L = lightAt(vWorld + n * vec3(0.55, 0.45, 0.55));
+      // three tiles to a metre, and on walls one to a step's rise; fade out before they shimmer
+      vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * vec2(3.0, 2.5);
+      vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
+      vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
+      float fade = clamp(1.35 - max(fw.x, fw.y) * 2.6, 0.0, 1.0);
+      float grout = fade * (1.0 - min(line.x, line.y));
+      float speck = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      float surface = 1.0 - 0.24 * grout + fade * 0.07 * speck;
+
+      float shade = facing;
+      if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
+      else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
+
+      // the eye finds the floor at arm's length even where no light is
+      vec3 sight = vec3(0.028, 0.034, 0.037) * (1.0 - smoothstep(2.0, 14.0, dist));
+      vec3 tile = vec3(0.90, 0.92, 0.90);
+      vec3 colour = tone(tile * surface * shade * (L + sight + 0.042));
+      float haze = hazeAmount(dist);
+      if (kind == ${KIND.floor}) {
+        // glazed tiles throw back a little of the light above at a grazing look
+        float graze = 1.0 - abs(dot(n, ray / dist));
+        graze *= graze; graze *= graze;
+        if (graze > 0.06) colour += graze * (1.0 - grout) * 0.14 * tone(lightAt(vWorld + vec3(0.0, 1.6, 0.0)));
+      } else if (kind == ${KIND.paint}) {
+        // the way keeps a glow of its own whatever the light does
+        vec3 clay = vec3(0.86, 0.34, 0.20) * surface;
+        colour = max(tone(clay * (L + sight)), clay * 0.42);
+        haze *= 0.5;
+      } else if (kind == ${KIND.pane}) {
+        float g = 0.93 + 0.07 * sin(vUv.x * 2.1) * sin(vUv.y * 1.3);
+        colour = min(vec3(1.0), vec3(0.80, 0.93, 0.97) * g + tone(L) * 0.25);
+        haze *= 0.45;
+      } else if (kind == ${KIND.lamp}) {
+        colour = min(vec3(1.0), vec3(0.93, 0.96, 0.93) + tone(L) * 0.12);
+        haze *= 0.4;
+      } else if (kind == ${KIND.trim}) {
+        colour = tone(vec3(0.46, 0.52, 0.52) * facing * (L + sight + 0.012));
+      } else if (kind == ${KIND.tube}) {
+        // the shaft of a skylight: lit from above, brighter the higher
+        float up = clamp((vWorld.y - vAO.x) / max(vAO.y - vAO.x, 0.1), 0.0, 1.0);
+        colour = mix(vec3(0.50, 0.57, 0.58), vec3(0.93, 0.96, 0.94), up * up) * surface;
+        haze *= 0.4;
+      } else if (kind == ${KIND.door}) {
+        colour = vec3(1.0, 0.93, 0.74) * (0.9 + 0.1 * sin(vWorld.y * 1.7 - time * 1.4));
+        haze *= 0.3;
+      } else if (kind == ${KIND.sphere}) {
+        float rim = 1.0 - abs(dot(n, ray / dist));
+        colour = tone(vec3(0.95) * (0.7 + 0.3 * n.y) * (L * 1.3 + 0.16)) + 0.16 * rim * rim;
+        haze *= 0.6;
+      }
+      colour = mix(colour, hazeColour(L, ray / dist, dist), haze);
+      gl_FragColor = vec4(dither(colour), 1.0);
+    }`,
+});
+
+// the solids' depth alone, drawn first: the light is then worked out once a pixel, however much stands behind it
+const depthMaterial = new THREE.ShaderMaterial({
+  colorWrite: false, vertexShader: VERTEX,
+  fragmentShader: `varying vec3 vWorld; varying vec4 vEx; void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
+});
+
+const waterMaterial = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: `
+    attribute float aDepth; varying vec3 vWorld; varying float vDepth;
+    void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    ${LIGHT}
+    uniform vec4 lampAt[${LAMPS}];
+    uniform int lampCount;
+    varying vec3 vWorld; varying float vDepth;
+    void main() {
+      // bent a little, so that the ripples never line up into a lattice of spots
+      vec2 p = vWorld.xz + 0.7 * vec2(sin(vWorld.z * 0.73 + time * 0.31) + sin(vWorld.x * 0.29 + vWorld.z * 0.41), sin(vWorld.x * 0.61 - time * 0.27) + sin(vWorld.z * 0.23 - vWorld.x * 0.37));
+      float gx = 0.034 * cos(p.x * 3.3 + p.y * 1.1 + time * 1.3) + 0.024 * cos(p.x * 1.7 - p.y * 5.3 - time * 1.9);
+      float gz = 0.034 * cos(p.y * 3.7 - p.x * 0.9 + time * 1.1) + 0.024 * cos(p.y * 1.9 + p.x * 5.9 + time * 1.7);
+      vec3 ray = vWorld - cameraPosition;
+      float dist = length(ray);
+      vec3 v = -ray / dist;
+      float calm = 1.0 / (1.0 + dist * 0.04);
+      vec3 n = normalize(vec3(gx * calm, 1.0, gz * calm));
+      float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
+      vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
+      vec3 body = mix(vec3(0.42, 0.80, 0.80), vec3(0.05, 0.30, 0.38), smoothstep(0.1, 2.4, vDepth));
+      vec3 colour = tone(body * (L * 0.95 + 0.02));
+      float alpha = mix(0.30, 0.86, smoothstep(0.1, 2.4, vDepth));
+      vec3 r = reflect(-v, n);
+      // the mirror takes its light from a way along the reflected look
+      // (never far below the light just over the water: a look that ends inside a wall must not turn black)
+      vec3 above = max(lightAt(vWorld + r * (1.6 / max(r.y, 0.25))), lightAt(vWorld + vec3(0.0, 1.2, 0.0)) * 0.8);
+      vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.012);
+      float glow = 0.0;
+      // the lamps' images are bent far less than the rest, or a high one breaks into rings
+      vec3 still = reflect(-v, normalize(vec3(n.x * 0.3, n.y, n.z * 0.3)));
+      for (int i = 0; i < lampCount; i++) {
+        float h = lampAt[i].y - vWorld.y;
+        if (h <= 0.0 || still.y < 0.02) continue;
+        vec2 off = vWorld.xz + still.xz * (h / still.y) - lampAt[i].xz;
+        float size = abs(lampAt[i].w), from = lampAt[i].w > 0.0 ? max(abs(off.x), abs(off.y)) : length(off);
+        glow = max(glow, 1.0 - smoothstep(size - 0.3, size + 0.3, from));
+      }
+      mirror = mix(mirror, vec3(0.96, 0.98, 0.95), glow * 0.7);
+      float k = clamp(fresnel * 1.15 + 0.03 + glow * 0.14, 0.0, 1.0);
+      colour = mix(colour, mirror, k);
+      alpha = clamp(max(alpha, k) + smoothstep(0.075, 0.11, gx + gz) * 0.1 * calm, 0.0, 0.95);
+      float f = hazeAmount(dist);
+      gl_FragColor = vec4(dither(mix(colour, hazeColour(L, -v, dist), f)), mix(alpha, 1.0, f));
+    }`,
+});
+
+const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.ShaderMaterial({
+  uniforms, side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }',
+  fragmentShader: `${LIGHT} varying vec3 vDir; void main() { gl_FragColor = vec4(dither(hazeColour(camLight, normalize(vDir), 1000.0)), 1.0); }`,
+}));
+sky.renderOrder = 1; sky.frustumCulled = false;   // after the solids, into what they left open
+scene.add(sky);
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------- the world ----------
+const worker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' });
+const began = performance.now();
+const ticking = setInterval(() => { note.textContent = `生成世界中… ${((performance.now() - began) / 1000).toFixed(1)} 秒（約需 6 秒以上）`; }, 100);
+function fail(why) {
+  clearInterval(ticking);
+  note.hidden = false;
+  note.textContent = '載入失敗，詳見主控台';
+  console.error('field:', why);
+}
+worker.onerror = (e) => fail(e.message || 'worker error');
+const data = await new Promise((resolve) => {
+  worker.onmessage = ({ data: m }) => { if (m.data) resolve(m.data); else fail(m.error); };
+  worker.postMessage({ seed });
+});
+clearInterval(ticking);
+note.textContent = '鋪設磁磚中…';
+const F = Field.from(data);
+indexOf(F);
+
+// ---------- the box of light ----------
+// One box is shown (old), a newer one fades in over it (next). Boxes are asked of the worker one at a time
+const VN = touch ? 96 : 128, VY = touch ? 48 : 56;
+const light = { old: null, next: null, mix: 0, have: 0, pending: false, seen: null, adapted: null };
+uniforms.volSize.value.set(VN, VY * CELL_Y, VN);
+const off = (b, p) => [Math.max(Math.abs(p.x - b.x - VN / 2), Math.abs(p.z - b.z - VN / 2)), Math.abs(p.y - b.y - (VY * CELL_Y) / 2)];
+const covers = (b, p) => { const [h, v] = off(b, p); return h < 30 && v < 16; };
+
+function texture(box) {
+  const t = new THREE.Data3DTexture(box.data, box.n, box.ny, box.n);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
+}
+function show(slot, b) {
+  const [vol, at] = slot === 'old' ? ['volA', 'atA'] : ['volB', 'atB'];
+  light[slot] = b;
+  uniforms[vol].value = b?.tex ?? null;
+  if (b) uniforms[at].value.set(b.x, b.y, b.z);
+}
+function receive(box) {
+  light.pending = false;
+  const p = camera.position;
+  if (!covers(box, p)) return;   // jumped away while it was made
+  const b = { ...box, tex: texture(box) };
+  if (light.old && covers(light.old, p)) { show('next', b); light.mix = 0; return; }
+  light.old?.tex.dispose(); light.next?.tex.dispose();
+  show('next', null); show('old', b);
+  light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
+}
+worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else fail(m.error); };
+function ask() {
+  const p = camera.position;
+  if (light.pending || light.next) return;
+  if (light.old && covers(light.old, p)) { const [h, v] = off(light.old, p); if (h <= 10 && v <= 4) return; }
+  const box = boxAt(p.x, p.y, p.z, VN, VY);
+  if (light.old && box.x === light.old.x && box.y === light.old.y && box.z === light.old.z) return;
+  light.pending = true;
+  worker.postMessage({ box, n: VN, ny: VY });
+}
+
+// the light [r, g, b, haze] of a box at a point, read between its cells as the shader does
+function read(b, x, y, z) {
+  const clamp = (v, n) => Math.min(n - 1, Math.max(0, v)), out = [0, 0, 0, 0];
+  let w0 = 0;
+  const u = x - b.x - 0.5, v = (y - b.y) / CELL_Y - 0.5, w = z - b.z - 0.5, i = Math.floor(u), j = Math.floor(v), k = Math.floor(w);
+  for (let c = 0; c < 8; c++) {
+    const a = c & 1, d = (c >> 1) & 1, e = c >> 2;
+    const share = (a ? u - i : 1 - u + i) * (d ? v - j : 1 - v + j) * (e ? w - k : 1 - w + k);
+    const at = (clamp(k + e, b.n) * b.ny + clamp(j + d, b.ny)) * b.n + clamp(i + a, b.n);
+    for (let q = 0; q < 3; q++) out[q] += share * (b.data[at * 4 + q] / 255);
+    out[3] += share * (b.haze[at] / 255);
+    w0 += share * (b.data[at * 4 + 3] / 255);
+  }
+  const f = TOP / Math.max(w0, 0.004) ** 2;
+  return [out[0] * out[0] * f, out[1] * out[1] * f, out[2] * out[2] * f, out[3] / Math.max(w0, 0.004)];
+}
+
+// the light where the eye is: the haze follows it quickly, the eye's opening slowly
+const luma = (c) => 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+const follow = (from, to, dt, tau) => from + (to - from) * (1 - Math.exp(-dt / tau));
+function relight(dt) {
+  const p = camera.position;
+  ask();
+  if (light.next) {
+    light.mix = shot ? 1 : Math.min(1, light.mix + dt);
+    if (light.mix >= 1) { light.old.tex.dispose(); const b = light.next; show('next', null); show('old', b); light.mix = 0; }
+  }
+  if (light.old && covers(light.old, p)) light.have = Math.min(1, light.have + dt / 0.4);
+  else light.have = 0;
+  uniforms.volMix.value = light.mix;
+  uniforms.volHave.value = light.have;
+  if (!light.old || !covers(light.old, p)) return;
+  let s = read(light.old, p.x, p.y, p.z);
+  if (light.next) { const t = read(light.next, p.x, p.y, p.z); s = s.map((v, q) => v + (t[q] - v) * light.mix); }
+  // the eye has just arrived somewhere: it is used to the place at once
+  if (!light.seen) { light.seen = s.slice(); light.adapted = luma(s); }
+  light.seen = light.seen.map((v, q) => follow(v, s[q], dt, 0.7));
+  light.adapted = follow(light.adapted, luma(s), dt, 2.5);
+  uniforms.camLight.value.set(light.seen[0], light.seen[1], light.seen[2]);
+  uniforms.camHaze.value = Math.min(1, light.seen[3]);
+  uniforms.expo.value = Math.min(3.2, Math.max(1.1, (1.45 / Math.max(0.02, light.adapted)) ** 0.55));
+}
+const lit = () => Boolean(light.old && !light.next && light.have >= 1 && covers(light.old, camera.position));
+
+// ---------- chunks ----------
+const built = new Map();   // key -> { cx, cz, meshes, tris }
+let wanted = [], streamedAt = null, ready = false;
+const buildTimes = [];
+
+function geometry(B, names) {
+  const g = new THREE.BufferGeometry();
+  for (const [name, key, size] of names) g.setAttribute(name, new THREE.BufferAttribute(B[key], size));
+  g.setIndex(new THREE.BufferAttribute(B.idx, 1));
+  g.computeBoundingSphere();
+  return g;
+}
+const SOLID = [['position', 'pos', 3], ['normal', 'nor', 3], ['uv', 'uv', 2], ['aKind', 'kind', 1], ['aAO', 'ao', 4], ['aEx', 'ex', 4]];
+const WATER = [['position', 'pos', 3], ['aDepth', 'depth', 1]];
+
+function addMesh(g, material, order = 0) {
+  const mesh = new THREE.Mesh(g, material);
+  mesh.matrixAutoUpdate = false; mesh.renderOrder = order;
+  scene.add(mesh);
+  return mesh;
+}
+function addSolid(B) {
+  const g = geometry(B, SOLID);
+  return [addMesh(g, solidMaterial), addMesh(g, depthMaterial, -1)];
+}
+for (const B of meshMarks(F)) addSolid(B);
+
+function build(cx, cz) {
+  const t = performance.now(), made = meshChunk(F, cx, cz), meshes = [];
+  if (made.solid.idx.length) meshes.push(...addSolid(made.solid));
+  if (made.water.idx.length) meshes.push(addMesh(geometry(made.water, WATER), waterMaterial, 2));
+  built.set(`${cx},${cz}`, { cx, cz, meshes, tris: (made.solid.idx.length + made.water.idx.length) / 3 });
+  buildTimes.push(performance.now() - t);
+}
+
+const chunkDistance = (cx, cz, x, z) => Math.hypot(Math.max(cx * CHUNK - x, 0, x - (cx + 1) * CHUNK), Math.max(cz * CHUNK - z, 0, z - (cz + 1) * CHUNK));
+function stream(force) {
+  if (!force && streamedAt && Math.hypot(player.x - streamedAt[0], player.z - streamedAt[1]) < 4) return;
+  streamedAt = [player.x, player.z];
+  const n = HALF / CHUNK, list = [];
+  for (let cz = -n; cz < n; cz++) for (let cx = -n; cx < n; cx++) {
+    const d = chunkDistance(cx, cz, player.x, player.z);
+    if (d <= RADIUS) list.push([d, cx, cz]);
+  }
+  list.sort((a, b) => a[0] - b[0]);
+  wanted = list.filter(([, cx, cz]) => !built.has(`${cx},${cz}`));
+  for (const [key, b] of built) {
+    if (chunkDistance(b.cx, b.cz, player.x, player.z) <= RADIUS + KEEP) continue;
+    for (const m of b.meshes) { scene.remove(m); m.geometry.dispose(); }
+    built.delete(key);
+  }
+}
+function work(budget) {
+  const until = performance.now() + budget;
+  while (wanted.length && performance.now() < until) {
+    const [, cx, cz] = wanted.shift();
+    if (!built.has(`${cx},${cz}`)) build(cx, cz);
+  }
+  return !wanted.length;
+}
+
+// ---------- the player ----------
+const player = new Player();
+
+function aim() {
+  camera.position.set(player.x, player.y, player.z);
+  camera.rotation.set(player.pitch, player.yaw, 0);
+}
+// the lamps the water may mirror: those whose air reaches down to the eye's level
+function mirrorLamps() {
+  const I = [];
+  for (const l of F.lamps) {
+    const d = Math.hypot(l.x - player.x, l.z - player.z);
+    if (d > 45) continue;
+    const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.lo <= player.y && q.hi >= player.y);
+    if (s && s.hi >= l.y - 0.5) I.push([d, l.x, l.kind === 'sky' ? s.hi : l.y, l.z, l.kind === 'sky' ? -l.r : l.r]);
+  }
+  I.sort((a, b) => a[0] - b[0]);
+  uniforms.lampCount.value = Math.min(LAMPS, I.length);
+  for (let i = 0; i < uniforms.lampCount.value; i++) uniforms.lampAt.value[i].set(I[i][1], I[i][2], I[i][3], I[i][4]);
+}
+
+function place(x, y, z, yaw = 0, pitch = 0) {
+  const h = F.surfaceNear(x, z, y)?.h ?? y;
+  player.reset(x, z, yaw, h);
+  player.pitch = pitch;
+  player.teleport(F, x, z, yaw, h);
+  streamedAt = null;
+  stream(true);
+  ready = false;
+  aim();
+  mirrorLamps();
+  if (light.old && !covers(light.old, camera.position)) light.have = 0;
+  light.seen = null;
+  if (!hud.hidden) report();
+}
+
+// ---------- places worth a look ----------
+const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
+const stepTo = (x, z, s, d) => F.column(x + d[0], z + d[1]).find((t) => t.lo - s.lo <= 0.45 && s.lo - t.lo <= 0.7 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= 1.9);
+const reachable = (s) => s.far < 9999 && s.hi - s.lo >= 1.9;   // 9999: no way to the line
+function* everySpan() { for (let z = -HALF; z < HALF; z++) for (let x = -HALF; x < HALF; x++) for (const s of F.column(x, z)) yield [x, z, s]; }
+// how far one sees over floor of about this height
+function reachOf(x, z, s, d, most = 48) {
+  let k = 0, at = s;
+  while (k < most) { at = stepTo(x + d[0] * k, z + d[1] * k, at, d); if (!at || F.blockedBy(x + d[0] * (k + 1) + 0.5, z + d[1] * (k + 1) + 0.5, at.lo)) break; k++; }
+  return k;
+}
+const spot = (x, z, s, yaw, pitch = 0) => ({ x: x + 0.5, y: s.lo, z: z + 0.5, yaw, pitch });
+const longest = (x, z, s) => D4.map((d) => [reachOf(x, z, s, d), d]).sort((a, b) => b[0] - a[0])[0][1];
+
+// where to look up and down a well of air: up under the skylight of the way out, down from the best edge of any well
+function atria() {
+  let atrium = null, balcony = null;
+  F.shafts.forEach((w, n) => {
+    const cx = w.x + w.w / 2, cz = w.z + w.w / 2;
+    let foot = null, edge = null;
+    for (let z = w.z - 2; z < w.z + w.w + 2; z++) for (let x = w.x - 2; x < w.x + w.w + 2; x++) for (const s of F.column(x, z)) {
+      if (!reachable(s)) continue;
+      const d = Math.hypot(x + 0.5 - cx, z + 0.5 - cz);
+      // from below: off the middle, under open air
+      if (s.hi >= w.top - 3 && s.lo < w.y + 3 && !F.blockedBy(x + 0.5, z + 0.5, s.lo) && (!foot || Math.abs(d - 10) < foot.off)) foot = { x, z, s, off: Math.abs(d - 10) };
+      // from above: an edge that falls away towards the middle
+      for (const e of D4) {
+        if (stepTo(x, z, s, e) || e[0] * (cx - x) + e[1] * (cz - z) < 4) continue;
+        let open = 0;
+        while (open < 14 && F.column(x + e[0] * (open + 1), z + e[1] * (open + 1)).some((q) => q.lo < s.lo - 4 && q.hi > s.lo)) open++;
+        const score = open * Math.min(16, s.lo - w.y);
+        if (open > 2 && (!edge || score > edge.score)) edge = { x, z, s, e, score };
+      }
+    }
+    if (foot && n === F.marks.length - 1) atrium = { ...foot, yaw: yawTo(cx - foot.x - 0.5, cz - foot.z - 0.5) };
+    if (edge && (!balcony || edge.score > balcony.score)) balcony = edge;
+  });
+  return { atrium, balcony };
+}
+
+let found = null;
+function places() {
+  if (found) return found;
+  let stair = null, deep = null, high = null, hall = null;   // stair: the longest climb, the darker ones counted short
+  for (const [x, z, s] of everySpan()) {
+    if (s.wl === s.wl && s.hi - s.lo > 1.9 && (!deep || s.wl - s.lo > deep.depth)) deep = { x, z, s, depth: s.wl - s.lo };
+    if (!reachable(s)) continue;
+    if (!high || s.lo > high.s.lo + 0.01 || (Math.abs(s.lo - high.s.lo) < 0.01 && s.far < high.s.far)) high = { x, z, s };
+    // a straight flight: from a foot, up while each tile is no lower than the last
+    if (s.k === 3) for (const d of D4) {
+      const behind = F.column(x - d[0], z - d[1]).find((t) => Math.abs(t.lo - s.lo) < 0.05);
+      const first = F.column(x + d[0], z + d[1]).find((t) => t.k === 3 && t.lo - s.lo > 0.3 && t.lo - s.lo < 0.45);
+      if (!behind || !first) continue;
+      let at = s, flat = 0;
+      for (let k = 1; k < 90 && flat < 5; k++) {
+        const t = F.column(x + d[0] * k, z + d[1] * k).find((q) => q.lo - at.lo > -0.05 && q.lo - at.lo < 0.45);
+        if (!t) break;
+        flat = t.lo - at.lo < 0.05 ? flat + 1 : 0;
+        at = t;
+      }
+      const rise = at.lo - s.lo;
+      const worth = rise * (0.25 + F.mood(x, z, s.lo, s.far).level);
+      if (!stair || worth > stair.worth) stair = { worth, x: x - d[0] * 2, z: z - d[1] * 2, s: F.column(x - d[0] * 2, z - d[1] * 2).find((t) => Math.abs(t.lo - s.lo) < 0.05) ?? s, d };
+    }
+    if (x % 4 === 0 && z % 4 === 0 && !(s.wl === s.wl) && !F.blockedBy(x + 0.5, z + 0.5, s.lo)) {
+      const around = D4.map((d) => reachOf(x, z, s, d));
+      const score = (around[0] + around[2]) * (around[1] + around[3]) * Math.min(14, s.hi - s.lo);
+      if (!hall || score > hall.score) hall = { x, z, s, score };
+    }
+  }
+  const { atrium, balcony } = atria();
+  const out = [];
+  if (stair) out.push({ id: 'stair', name: '長樓梯', ...spot(stair.x, stair.z, stair.s, yawTo(...stair.d), 0.3) });
+  if (deep) {
+    // the nearest dry floor at the pool's rim, looking back at the deep
+    const wl = deep.s.wl;
+    let rim = null;
+    for (let dz = -24; dz <= 24; dz++) for (let dx = -24; dx <= 24; dx++) {
+      const d = Math.hypot(dx, dz), x = deep.x + dx, z = deep.z + dz;
+      if (d < 3 || (rim && d >= rim.d)) continue;
+      const s = F.column(x, z).find((q) => !(q.wl === q.wl) && q.lo > wl - 0.1 && q.lo < wl + 1 && q.hi - q.lo >= 1.9);
+      if (s && !F.blockedBy(x + 0.5, z + 0.5, s.lo)) rim = { x, z, s, d };
+    }
+    if (rim) out.push({ id: 'water', name: '最深的水', ...spot(rim.x, rim.z, rim.s, yawTo(deep.x - rim.x, deep.z - rim.z), -0.4) });
+  }
+  if (high) out.push({ id: 'high', name: '最高的地板', ...spot(high.x, high.z, high.s, yawTo(...longest(high.x, high.z, high.s)), -0.15) });
+  const room = [...F.chambers].sort((a, b) => (b.x1 - b.x0) * (b.z1 - b.z0) - (a.x1 - a.x0) * (a.z1 - a.z0))[0];
+  if (room) {
+    const D = room.door, x = D.x - D.dx, z = D.z - D.dz, s = F.column(x, z)[0];
+    if (s) out.push({ id: 'chamber', name: '岩體深處', ...spot(x, z, s, yawTo(-D.dx, -D.dz), -0.05) });
+  }
+  if (hall) out.push({ id: 'hall', name: '最開闊處', ...spot(hall.x, hall.z, hall.s, yawTo(...longest(hall.x, hall.z, hall.s))) });
+  if (atrium) out.push({ id: 'atrium', name: '天井仰望', ...spot(atrium.x, atrium.z, atrium.s, atrium.yaw, 0.9) });
+  // stood close to the parapet, to see over it
+  if (balcony) out.push({ id: 'balcony', name: '俯瞰天井', ...spot(balcony.x + balcony.e[0] * 0.2, balcony.z + balcony.e[1] * 0.2, balcony.s, yawTo(...balcony.e), -0.7) });
+  // the largest window that can be seen from a way off, with no beam or ledge in front of it
+  for (const pane of [...F.windows].sort((a, b) => b.w * (b.y1 - b.y0) - a.w * (a.y1 - a.y0))) {
+    const mx = pane.x + (pane.dz ? pane.w >> 1 : 0), mz = pane.z + (pane.dx ? pane.w >> 1 : 0), foot = F.column(mx, mz)[0];
+    if (!foot) continue;
+    let k = 0;
+    while (k < 10) { const t = F.column(mx + pane.dx * (k + 1), mz + pane.dz * (k + 1))[0]; if (!t || t.lo !== foot.lo || t.hi < pane.y1) break; k++; }
+    const x = mx + pane.dx * k, z = mz + pane.dz * k, s = F.column(x, z)[0];
+    if (k < 7 || F.blockedBy(x + 0.5, z + 0.5, s.lo)) continue;
+    out.push({ id: 'window', name: '大窗', ...spot(x, z, s, yawTo(-pane.dx, -pane.dz), Math.min(0.45, Math.atan2((pane.y0 + pane.y1) / 2 - s.lo - 1.6, k))) });
+    break;
+  }
+  found = out;
+  return out;
+}
+
+function startPlace() {
+  const [x, z] = F.start, s = F.column(x, z)[0], p = F.line[Math.min(8, F.line.length - 1)];
+  return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(p.x - x, p.z - z), pitch: 0 };
+}
+function markPlace(n) {
+  const m = F.marks[n], [x, y, z] = m.at, foot = F.column(m.x, m.z)[0]?.lo ?? y;
+  let px = x, pz = z;
+  // where the line's end is right under the thing, a few steps back along the line
+  if (Math.hypot(m.x - x, m.z - z) < 6) for (let k = m.step; k >= 0; k--) {
+    const p = F.line[k];
+    px = p.x; pz = p.z;
+    if (Math.abs(p.y - y) > 0.05 || Math.hypot(p.x - m.x, p.z - m.z) >= 11) { if (Math.abs(p.y - y) > 0.05) { px = F.line[k + 1].x; pz = F.line[k + 1].z; } break; }
+  }
+  const pitch = Math.max(-0.22, Math.min(0.42, Math.atan2(foot + 7 - (y + 1.6), Math.hypot(m.x - px, m.z - pz))));
+  return { x: px + 0.5, y, z: pz + 0.5, yaw: yawTo(m.x - px, m.z - pz), pitch };
+}
+const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
+
+// ---------- interface ----------
+const MARK_NAMES = ['地標一：巨柱', '地標二：浮球', '地標三：柱環', '地標四：出口'];
+function fillMenu() {
+  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+}
+jump.addEventListener('change', () => {
+  const [kind, arg] = jump.value.split(':');
+  if (kind === 'start') go(startPlace());
+  else if (kind === 'mark') go(markPlace(Number(arg)));
+  else if (kind === 'place') go(places().find((p) => p.id === arg));
+  jump.value = '';
+  jump.blur();
+});
+addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat) { hud.hidden = !hud.hidden; jump.hidden = hud.hidden; } });
+
+const canvas = renderer.domElement;
+const input = new Input(canvas, {
+  onJoy(joy) {
+    joyEl.hidden = !joy;
+    if (!joy) return;
+    joyEl.style.left = `${joy.ox}px`; joyEl.style.top = `${joy.oy}px`;
+    joyEl.firstElementChild.style.transform = `translate(${joy.x * 40}px, ${joy.y * 40}px)`;
+  },
+  onTap() {}, onInteract() {}, onPauseKey() {}, onLockLost() {},
+  onClickCanvas: () => input.requestLock(),
+});
+input.setEnabled(true);
+
+function progress() {
+  let best = 0, bd = Infinity;
+  F.line.forEach((p, i) => { const d = Math.hypot(p.x + 0.5 - player.x, p.z + 0.5 - player.z, (p.y - player.floorH) * 3); if (d < bd) { bd = d; best = i; } });
+  return best / Math.max(1, F.line.length - 1);
+}
+const stats = { fps: 0, frameMs: 0, triangles: 0, chunks: 0, radius: RADIUS, buildTimes, buildSeconds: 0 };
+function report() {
+  hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)`;
+}
+
+// ---------- loop ----------
+let last = performance.now(), frames = 0, since = last, slow = 0, lampClock = 0;
+function draw() {
+  aim();
+  renderer.render(scene, camera);
+}
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  const started = performance.now();
+  const [lx, ly] = input.consumeLook();
+  player.look(lx, ly);
+  const move = input.move();
+  if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
+  stream(false);
+  // while something is missing from the view it may take more of the frame
+  const whole = work(ready ? BUDGET : 14);
+  if (whole && !ready) { ready = true; note.classList.remove('loading'); note.textContent = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步'; note.hidden = shot; setTimeout(() => { note.hidden = true; }, 6000); }
+  uniforms.time.value = now / 1000;
+  aim();
+  if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
+  relight(dt);
+  draw();
+  stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
+  stats.triangles = renderer.info.render.triangles;
+  stats.chunks = built.size;
+  frames++;
+  if (now - since >= 500) {
+    stats.fps = Math.round((frames * 1000) / (now - since));
+    // a machine that cannot keep up draws fewer pixels rather than fewer frames (never while a place is still loading)
+    slow = ready && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
+    if (slow >= 4 && renderer.getPixelRatio() > 0.7) { renderer.setPixelRatio(Math.max(0.7, renderer.getPixelRatio() * 0.85)); resize(); slow = 0; }
+    frames = 0; since = now;
+    if (!hud.hidden) report();
+  }
+  requestAnimationFrame(frame);
+}
+
+// renders n times, then waits for the GPU once: the cost of a frame without vsync
+function bench(n = 60) {
+  const gl = renderer.getContext(), pixel = new Uint8Array(4), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  draw(); sync();
+  const t = performance.now();
+  for (let i = 0; i < n; i++) draw();
+  sync();
+  return (performance.now() - t) / n;
+}
+
+hud.hidden = jump.hidden = false;
+stats.buildSeconds = (performance.now() - began) / 1000;
+const at = query.get('at')?.split(',').map(Number);
+if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2], at[3] ?? 0, at[4] ?? 0);
+else go(startPlace());
+note.hidden = false;
+fillMenu();
+
+window.__field = { F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, go, get ready() { return ready; }, get lightReady() { return lit(); } };
+requestAnimationFrame(frame);

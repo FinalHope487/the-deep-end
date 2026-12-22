@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>泳池連續世界</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1719; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #hud, #jump, #note { position: fixed; z-index: 2; font: 13px/1.4 system-ui, sans-serif; color: #fff; background: #0008; border: 0; border-radius: 6px; }
+  #hud { left: 8px; top: 8px; padding: 6px 10px; white-space: pre; pointer-events: none; }
+  #jump { right: 8px; top: 8px; padding: 6px; max-width: 46vw; }
+  #jump option { color: #000; }
+  #note { left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 14px; white-space: nowrap; pointer-events: none; }
+  #note.loading { bottom: 50%; }
+  .joy { position: fixed; z-index: 2; width: 112px; height: 112px; margin: -56px 0 0 -56px; border: 2px solid #fff9; border-radius: 50%; pointer-events: none; }
+  .joy i { position: absolute; left: 36px; top: 36px; width: 40px; height: 40px; border-radius: 50%; background: #fffa; }
+  @media (max-width: 600px) { #jump { top: 62px; } }
+  [hidden] { display: none !important; }
+</style>
+<script type="importmap">{"imports":{"three":"/vendor/three-0.170.0.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" hidden></div>
+<select id="jump" aria-label="跳到" hidden></select>
+<div id="note" class="loading" role="status">載入中…</div>
+<div id="joy" class="joy" hidden><i></i></div>
+<script type="module" src="/js/field-scene.js"></script>
+</body>
+</html>
