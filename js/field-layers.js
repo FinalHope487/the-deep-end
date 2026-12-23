@@ -260,15 +260,19 @@ export function evenCrossings(F) {
     if (s) s.hi = r1(o.y + o.head);
   }
 }
+// at which end of its strip a way comes to the ground of the other area: true, where p is greatest. (The border has corners: a way
+// to the area in the east may well cross it going south)
+export const outward = (F, o) => { const own = (p) => { let n = 0; for (let s = 0; s < o.w; s++) if (!F.foreign[F.at(...(o.axis ? [o.side + s, p] : [p, o.side + s]))]) n++; return n; }, a = own(o.from), b = own(o.to - 1); return a === b ? o.dir[o.axis] > 0 : a > b; };
 function crossings(F, r) {
   F.crossed = 0;
   for (const o of F.overs ?? []) {
-    const out = o.dir[o.axis] > 0, p = out ? o.from : o.to - 1, d = o.axis ? (out ? 3 : 1) : out ? 2 : 0, got = F.reach(false);
+    const first = outward(F, o), got = F.reach(false);
     const lands = (t, m) => got[t] >>> m & 1;
-    for (let t = 0; t < 1500; t++) {
-      // (over the whole of it, or a part)
-      const w = r() < 0.4 ? o.w : 2 + Math.floor(r() * (o.w - 1)), s = o.side + Math.floor(r() * (o.w - w + 1)), i = F.at(...(o.axis ? [s, p] : [p, s]));
-      if (stair(F, r, i, o.y, d, w, 2, lands, r() < 0.5 ? 0 : Math.floor(r() * 24), 60)) { F.crossed++; break; }
+    for (let t = 0; t < 12000; t++) {
+      // straight on over the whole of it or a part; then out of its side, or from the other end; and any of these level for longer
+      const turn = t > 1500 && t % 3 > 0, out = t > 1500 && t % 5 === 0 ? !first : first, w = turn || r() < 0.6 ? 2 + Math.floor(r() * (Math.min(o.w, turn ? o.to - o.from : 99) - 1)) : o.w;
+      const p = turn ? o.from + Math.floor(r() * (o.to - o.from - w + 1)) : out ? o.from : o.to - 1, s = turn ? o.side + (o.w >> 1) : o.side + Math.floor(r() * (o.w - w + 1)), e = turn ? (o.axis ? 0 : 1) + (r() < 0.5 ? 2 : 0) : o.axis ? (out ? 3 : 1) : out ? 2 : 0;
+      if (stair(F, r, F.at(...(o.axis ? [s, p] : [p, s])), o.y, e, w, 2, lands, r() < 0.4 ? 0 : Math.floor(r() * (t > 1500 ? 44 : 24)), 60)) { F.crossed++; break; }
     }
   }
 }

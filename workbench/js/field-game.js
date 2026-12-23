@@ -3,7 +3,7 @@
 // there is no title and one is set down at once. A save of another world is never written over by such a visit.
 import { settings } from './field-settings.js';
 import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-save.js';
-import { PITCH } from '/v1js/field-areas.js';
+import { PITCH, awayFrom } from '/v1js/field-areas.js';
 
 const AGAIN = 'field-again', EXIT = 3, EVERY = 5;   // seconds between two saves
 const once = { take() { try { const v = sessionStorage.getItem(AGAIN); sessionStorage.removeItem(AGAIN); return v; } catch { return null; } }, set() { try { sessionStorage.setItem(AGAIN, '1'); } catch { /* then the title waits for a click */ } } };
@@ -30,9 +30,11 @@ export async function openGame(asked = null) {
     world.go(home);
 
     const tally = () => ({ seed, at: { x: player.x, y: player.floorH, z: player.z, yaw: player.yaw }, goal: way.goal, seconds: Math.round(game.seconds), distance: Math.round(game.distance), slides: game.slides });
-    game.keep = () => { if (game.playing && !world.riding()) store(tally()); };
+    game.keep = () => { if (game.playing && !world.riding() && !player.climbing) store(tally()); };   // (on a slide or a ladder there is no floor to come back to)
     const wait = (test) => new Promise((done) => { const t = setInterval(() => { if (test()) { clearInterval(t); done(); } }, 60); });
 
+    // the areas a place may belong to, the likeliest first
+    const squares = ({ x, z }) => { const I = Math.round(x / PITCH), J = Math.round(z / PITCH), out = []; for (let j = J - 1; j <= J + 1; j++) for (let i = I - 1; i <= I + 1; i++) { const d = awayFrom(i, j, x, z); if (d < 40) out.push([i, j, d]); } return out.sort((a, b) => a[2] - b[2]); };
     // set down at a place, in the dark
     async function enter(at, goal) {
       if (busy) return;
@@ -41,9 +43,10 @@ export async function openGame(asked = null) {
       await title.fade(true);
       title.hide();
       if (at) {
-        const i = Math.round(at.x / PITCH), j = Math.round(at.z / PITCH);
-        if (!F.get(i, j)) { await wait(() => !world.making()); if (!F.get(i, j)) world.make(i, j); await wait(() => F.get(i, j)); }
-        if (!F.surfaceNear(at.x, at.z, at.y) || Math.abs(F.surfaceNear(at.x, at.z, at.y).h - at.y) > 1) at = null;   // no such floor
+        // (the border wanders: near it the ground may be the next area's)
+        for (const [i, j] of squares(at)) { if (!F.get(i, j)) { await wait(() => !world.making()); if (!F.get(i, j)) world.make(i, j); await wait(() => F.get(i, j)); } if (F.areaAt(Math.floor(at.x), Math.floor(at.z))) break; }
+        const foot = F.footing(at.x, at.z, at.y);
+        at = foot && { ...at, x: foot.x, y: foot.y, z: foot.z };   // (null: no floor there any more)
       }
       world.go(at ?? world.start());
       if (goal !== undefined) way.goal = goal;
@@ -93,7 +96,7 @@ export async function openGame(asked = null) {
     wait(world.settled).then(() => {
       if (fresh) { enter(null, 0); return; }
       title.ready();
-      if (save?.at) { const i = Math.round(save.at.x / PITCH), j = Math.round(save.at.z / PITCH); if (!F.get(i, j) && !world.making()) world.make(i, j); }   // ready by the time one goes on
+      if (save?.at) { const [[i, j]] = squares(save.at); if (!F.get(i, j) && !world.making()) world.make(i, j); }   // ready by the time one goes on
     });
   };
   return game;

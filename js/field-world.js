@@ -2,6 +2,7 @@
 // is, is written in the areas themselves (Field.foreign), so two never claim the same ground.
 import { Field, HALF } from './field.js';
 import { PITCH } from './field-areas.js';
+import { outward } from './field-layers.js';
 
 export class World extends Field {
   constructor() {
@@ -16,6 +17,18 @@ export class World extends Field {
     if (own) { const a = x - own.ox, c = z - own.oz; if (!own.foreign[own.at(a, c)]) return own; }
     for (const A of this.areas) { const a = x - A.ox, c = z - A.oz; if (A.inside(a, c) && !A.foreign[A.at(a, c)]) return A; }
     return null;
+  }
+  // where a body can stand at (x, z, y), or else as near to it as there is a floor; null: nowhere about
+  footing(x, z, y) {
+    let best = null;
+    for (let c = -8; c <= 8; c++) for (let a = -8; a <= 8; a++) {
+      const X = a || c ? Math.floor(x) + a + 0.5 : x, Z = a || c ? Math.floor(z) + c + 0.5 : z;
+      for (const s of this.column(Math.floor(X), Math.floor(Z))) {
+        const d = Math.hypot(X - x, Z - z) + Math.abs(s.lo - y) * 2;
+        if (s.hi - s.lo >= 1.9 && d < (best?.d ?? 14) && !(s.wl - s.lo > 1.4) && !this.blockedBy(X, Z, s.lo)) best = { d, x: X, y: s.lo, z: Z };
+      }
+    }
+    return best;
   }
   inside(x, z) { return this.areaAt(x, z) !== null; }
   column(x, z) { const A = this.areaAt(x, z); return A ? A.column(x - A.ox, z - A.oz) : []; }
@@ -35,6 +48,25 @@ export class World extends Field {
     this.marks.sort((a, b) => a.n - b.n); this.line = [];
     for (const A of new Set(this.marks.map((m) => m.of))) { const steps = this.line.length; for (const m of this.marks) if (m.of === A) m.step = A.marks.find((q) => q.n === m.n).step + steps; for (const p of A.line) this.line.push({ ...p, x: p.x + A.ox, z: p.z + A.oz }); }
   }
+  // A way storeys up goes over a border only where both areas found a stair for their half; neither can know of the other. Where
+  // one did not, the way ends at the border: not at a blank wall but at a window, a place to look out from
+  lookouts(A) {
+    for (const B of this.areas) for (const o of B.overs ?? []) {
+      const C = this.get(B.area.i + o.dir[0], B.area.j + o.dir[1]), ahead = outward(B, o) ? 1 : -1;
+      if (!C || (B !== A && C !== A)) continue;
+      const at = (p, s) => (o.axis ? [o.side + s + B.ox, p + B.oz] : [p + B.ox, o.side + s + B.oz]), floor = (p, s) => { const t = at(p, s); return this.areaAt(...t) === B && this.column(...t).some((q) => Math.abs(q.lo - o.y) < 0.05); };
+      const shut = (p, s) => !this.column(...at(p, s)).some((q) => q.lo < o.y + o.head && q.hi > o.y), last = (s) => { for (let n = 0; n < o.to - o.from; n++) { const p = ahead > 0 ? o.to - 1 - n : o.from + n; if (floor(p, s)) return p; } return null; };
+      // in the middle of the wall, with a metre of it to either side
+      const places = [...Array(o.w).keys()].sort((a, b) => Math.abs(a - (o.w - 1) / 2) - Math.abs(b - (o.w - 1) / 2));
+      for (const s of places) {
+        const p = last(s);
+        if (p === null || ![-1, 0, 1].every((k) => [1, 2].every((d) => shut(p + ahead * d, s + k)))) continue;
+        const [x, z] = at(p, s), y0 = o.y + 0.5, w = { x, z, dx: o.axis ? 0 : -ahead, dz: o.axis ? -ahead : 0, w: 1, y0, y1: y0 + Math.min(2.6, o.head - 1), shape: 'capsule', wide: 0.84, of: A, lookout: true };
+        if (!this.windows.some((q) => q.x === x && q.z === z && Math.abs(q.y0 - y0) < 0.05)) this.windows.push(w);
+        break;
+      }
+    }
+  }
   // takes in a finished area. Its own things keep its own coordinates; the world gets copies in the world's
   add(A) {
     const { ox, oz } = A, mine = (c) => !A.foreign[A.at(Math.floor(c.x), Math.floor(c.z))], moved = (c) => ({ ...c, x: c.x + ox, z: c.z + oz, of: A });
@@ -50,6 +82,7 @@ export class World extends Field {
     this.ladders.push(...(A.ladders ?? []).map(moved));
     this.patches.push(...(A.patches ?? []).map((q) => ({ ...moved(q), X: q.X + ox, Z: q.Z + oz })));
     this.slides.push(...(A.slides ?? []).map((q) => ({ ...moved(q), pts: q.pts.map(([x, y, z]) => [x + ox, y, z + oz]), entry: q.entry && moved(q.entry), land: q.land && moved(q.land), posts: q.posts.map(([x, z, a, b]) => [x + ox, z + oz, a, b]) }))); this.lines();
+    if (A.area) this.lookouts(A);
     return this;
   }
 }

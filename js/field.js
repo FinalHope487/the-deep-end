@@ -7,7 +7,7 @@
 //   lane     the main line from the start past four landmarks, kept clear of mass. Nothing on the floor shows it
 // Worked out once for a square of SIZE metres. Every column is a stack of spans of air { lo, hi, wl }, read by mesh, light
 // and player alike. Pure data.
-import { combWalls } from './field-comb.js';
+import { combWalls, jogs, SIDES } from './field-comb.js';
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
@@ -392,6 +392,19 @@ export class Field {
       for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!this.mass[o] && (Math.abs(this.h[o] - this.h[i]) > 0.01 || this.own[o] !== this.own[i])) { flat = false; break; } }
       if (flat) ok[i] = 1;
     }
+    trimPools(ok, SIZE);
+    // their edges as straight as the walls: what is no pool counts as the rock here, and a jog becomes deck
+    const deck = ok.map((v) => 1 - v);
+    for (let n = 0; n < 6; n++) {
+      // between two pools one can walk: three metres of deck, or more
+      for (const d of [1, SIZE]) for (let i = SIZE * 4; i < N - SIZE * 4; i++) if (deck[i] && !deck[i - d]) { let l = 1; while (l < 3 && deck[i + d * l]) l++; if (l < 3 && ![0, 1].some((q) => q < l && this.mass[i + d * q])) for (; l < 3; l++) deck[i + d * l] = 1; }
+      combWalls(deck, SIZE, { fill: () => true, cut: () => false });
+      // what cannot be evened out, as a slant with one step too long, goes with the block of 4 x 4 it is in: a pool may always be smaller
+      const left = jogs(deck, SIZE).map((q) => q.i + SIDES(SIZE)[q.k]);
+      if (!left.length) break;
+      for (const o of left) { const x = (o % SIZE) & ~3, z = Math.floor(o / SIZE) & ~3; for (let c = 0; c < 4; c++) for (let a = 0; a < 4; a++) deck[(z + c) * SIZE + x + a] = 1; }
+    }
+    for (let i = 0; i < N; i++) if (deck[i]) ok[i] = 0;
     trimPools(ok, SIZE);
     const tiles = new Set(), seen = new Uint8Array(N);
     for (let s = 0; s < N; s++) {

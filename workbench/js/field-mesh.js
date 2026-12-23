@@ -530,11 +530,9 @@ export function meshSigns(signs, rectOf, exit) {
 // ---------- slanting outlines ----------
 // The world is made of square tiles, so a slanting wall or pool edge comes as stairs. Here the points the tiles meet in are moved
 // onto the line those stairs mean: walls, floors, ceilings and water all ask for the same points, so nothing comes apart. The
-// body still meets the square tiles; no point moves further than SHIFT
-const SHIFT = 0.36, LOOK = 3, RUN = 3, SLANT = 3, WEIGHT = [[1], [2, 1], [2, 2, 1], [4, 3, 2, 1]], STILL = { x: 0, z: 0, moved: false };
+// body still meets the square tiles; no point moves further than half a tile
+const RUN = 3, SLANT = 3, STILL = { x: 0, z: 0, moved: false };
 const TURN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-// which way the wall runs at a point: a bend has a direction of its own, a slant is as flat as each of its pieces
-const way = (v, own) => (v.tx === undefined ? own : [v.tx, v.tz]);
 export function outlines(F, windows) {
   const air = new Map(), done = new Map(), corners = new Map();
   const open = (x, z, y) => { const k = `${x},${z},${y}`; let v = air.get(k); if (v === undefined) air.set(k, v = F.look(x, z).some((s) => s.lo < y && s.hi > y)); return v; };
@@ -559,7 +557,7 @@ export function outlines(F, windows) {
   };
   // on a slant (single steps, SLANT of them or more, always to the same two sides) every point goes onto the one line through the
   // middles of the steps; its first and last point slide along the wall they end
-  const fixed = (x, z, y) => { const q = pieceAt(x, z, y); return !q || q.held || q.to - q.from <= 1.7 || pane(x, z, y); };
+  const fixed = (x, z, y) => { const q = pieceAt(x, z, y); return !q || q.held || pane(x, z, y); };
   const pane = (x, z, y) => windows.some((w) => w.y0 < y + 4 && w.y1 > y - 4 && Math.abs(w.x + 0.5 - x) < 1.6 && Math.abs(w.z + 0.5 - z) < 1.6);
   const slant = (x, z, y) => {
     const e = ends(x, z, y);
@@ -573,27 +571,7 @@ export function outlines(F, windows) {
     const wall = steps[0] ? q : p;
     return { x: wall[0] / 2, z: wall[1] / 2, moved: true };
   };
-  const at = (x, z, y, tall) => {
-    const e = ends(x, z, y);
-    if (tall) {
-      return pane(x, z, y) ? null : slant(x, z, y);
-    }
-    if (e.length !== 2 || corner(x, z, y)) return null;
-    // (where air or wall is only a tile thick both its sides would come together)
-    if ([[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => { const v = open(x + a, z + c, y); return (open(x + a - 1, z + c, y) !== v && open(x + a + 1, z + c, y) !== v) || (open(x + a, z + c - 1, y) !== v && open(x + a, z + c + 1, y) !== v); })) return null;
-    if (windows.some((w) => w.y0 < y + 4 && w.y1 > y - 4 && Math.abs(w.x + 0.5 - x) < 1.6 && Math.abs(w.z + 0.5 - z) < 1.6)) return null;
-    const arms = e.map((d) => { const out = []; let X = x, Z = z, go = d; while (out.length < LOOK) { X += TURN[go][0]; Z += TURN[go][1]; const f = ends(X, Z, y); if (f.length !== 2) break; out.push([X - x, Z - z]); if (corner(X, Z, y)) break; const to = f.find((q) => q !== (go ^ 2)); if (to === undefined) break; go = to; } return out; });
-    const n = Math.min(arms[0].length, arms[1].length);
-    if (!n) return null;
-    const share = WEIGHT[n];   // (for each length such that even stairs come out as one line)
-    let sum = share[0], dx = 0, dz = 0;
-    for (let k = 0; k < n; k++) for (const arm of arms) { dx += arm[k][0] * share[k + 1]; dz += arm[k][1] * share[k + 1]; sum += share[k + 1]; }
-    dx /= sum; dz /= sum;
-    const far = Math.hypot(dx, dz), tx = arms[1][n - 1][0] - arms[0][n - 1][0], tz = arms[1][n - 1][1] - arms[0][n - 1][1], l = Math.hypot(tx, tz) || 1;
-    if (far < 0.01) return null;
-    const q = Math.min(1, SHIFT / far);
-    return { x: dx * q, z: dz * q, moved: true, tx: tx / l, tz: tz / l };
-  };
+  const at = (x, z, y) => (pane(x, z, y) ? null : slant(x, z, y));
   // the levels at which the upright line through (x, z) may bend: every wall that ends on this line asks for the same ones
   const lines = new Map();
   const bends = (x, z) => { const k = `${x},${z}`; let v = lines.get(k); if (!v) lines.set(k, v = [...new Set([[0, 0], [-1, 0], [0, -1], [-1, -1]].flatMap(([a, c]) => F.look(x + a, z + c).flatMap((s) => [cm(s.lo), cm(s.hi)])))].sort((p, q) => p - q)); return v; };
@@ -616,7 +594,7 @@ export function outlines(F, windows) {
     uprights.set(name, out);
     return out;
   };
-  const parts = (x, z) => upright(x, z).map((q) => ({ ...q, v: q.held ? STILL : at(x, z, q.mid, q.to - q.from > 1.7) ?? STILL }));
+  const parts = (x, z) => upright(x, z).map((q) => ({ ...q, v: q.held ? STILL : at(x, z, q.mid) ?? STILL }));
   const shift = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015)?.v ?? STILL; };
   return { shift, corner, bends };
 }
@@ -791,10 +769,10 @@ export function meshChunk(F, cx, cz) {
           if (ends.some((q) => q.v.moved)) {
             // a piece of a slanting wall. It is lit as the whole line is, and its tiles run on along it
             const nx = dx ? look : 0, nz = dx ? 0 : look, l0 = Math.hypot(right[0].x - left[0].x, right[0].z - left[0].z) || 1;
-            const own = [(right[0].x - left[0].x) / l0, (right[0].z - left[0].z) / l0], [tx0, tz0] = way(ends.find((q) => q.v.moved).v, own), turn = Math.round(Math.atan2(tz0, tx0) / (Math.PI / 8)) * (Math.PI / 8), along = [Math.cos(turn), Math.sin(turn)], sgn = along[0] * own[0] + along[1] * own[1] < 0 ? -1 : 1, u0 = left[0].x * along[0] + left[0].z * along[1];
+            const own = [(right[0].x - left[0].x) / l0, (right[0].z - left[0].z) / l0], turn = Math.round(Math.atan2(own[1], own[0]) / (Math.PI / 8)) * (Math.PI / 8), along = [Math.cos(turn), Math.sin(turn)], sgn = along[0] * own[0] + along[1] * own[1] < 0 ? -1 : 1, u0 = left[0].x * along[0] + left[0].z * along[1];
             const ao = [Math.abs(ya - lo) < 0.02 ? lo : NONE, Math.abs(yb - hi) < 0.02 ? hi : -NONE, NONE, NONE], ex = rim === null ? ZERO : [rim, 1, 0, 0];
             const put1 = (q) => {
-              let [tx, tz] = way(q.v, own), m = [tz, -tx];
+              let m = [own[1], -own[0]];
               if (m[0] * nx + m[1] * nz < 0) m = [-m[0], -m[1]];
               if (m[0] * nx + m[1] * nz < 0.05) m = [nx, nz];
               return vert(B, [q.x, q.y + (q.y === ya ? -LAP : q.y === yb ? LAP : 0), q.z], [m[0], 0, m[1]], [u0 + q.n * sgn * l0, q.y], KIND.wall, ao, ex);
