@@ -56,7 +56,7 @@ export class Field {
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings();   // (again: each moves what the other looks at)
     for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
     this.fillStumps();
-    for (let n = 0; n < 3 && this.evenWalls(); n++);   // (what is filled on one floor may leave a jog on another)
+    this.evenWalls();
     tuckCeilings(this); evenCrossings(this);
     layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this); lightDark(this);
   }
@@ -621,13 +621,18 @@ export class Field {
   // (js/field-comb.js), whichever part of the making left them. It never fills what is the only way somewhere
   evenWalls() {
     const needed = this.needs(), heights = new Map(), hall = this.byHall(), { vista, agreed, foreign } = this;
-    const at0 = this.evened ?? 0;
-    this.filled ??= new Map(); this.evened = at0;
+    this.filled ??= new Map(); this.evened = 0;
     for (let i = 0; i < N; i++) for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) if (s.k !== 3 && s.hi - s.lo >= HEAD) heights.set(s.lo, (heights.get(s.lo) ?? 0) + 1);
     const own = (i) => { const x = i % SIZE, z = Math.floor(i / SIZE); return x > 5 && z > 5 && x < SIZE - 6 && z < SIZE - 6 && !vista?.[i] && !agreed?.[i] && [0, 1, -1, SIZE, -SIZE].every((d) => !foreign[i + d]); };
-    for (const y of [...heights].filter((e) => e[1] >= 8).map((e) => e[0]).sort((a, b) => a - b)) {
-      const eye = y + 1.5, solid = new Uint8Array(N), at = (i) => this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).find((s) => s.lo < eye && s.hi > eye);
-      for (let i = 0; i < N; i++) solid[i] = at(i) ? 0 : 1;
+    // a plan of the rock at the height of the eye for each floor, kept up to date as tiles are filled and cut. What is changed on one
+    // floor may leave a jog on another: those are looked at once more, about the places in question
+    const ys = [...heights].filter((e) => e[1] >= 8).map((e) => e[0]).sort((a, b) => a - b), plans = ys.map((y) => ({ y, solid: new Uint8Array(N).fill(1), near: null }));
+    const look = (i, tell) => { const c = this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF); for (const q of plans) { let v = 1; for (const s of c) if (s.lo < q.y + 1.5 && s.hi > q.y + 1.5) { v = 0; break; } if (tell && q.solid[i] !== v) q.next.push(i); q.solid[i] = v; } };
+    for (let i = 0; i < N; i++) look(i, false);
+    for (let round = 0; round < 3; round++) { for (const q of plans) { q.near = round ? q.next : null; q.next = []; }
+     for (const plan of plans) {
+      const { y, solid, near } = plan, eye = y + 1.5, at = (i) => this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).find((s) => s.lo < eye && s.hi > eye), moved = [];
+      if (near && !near.length) continue;
       const fill = (i) => {
         const s = at(i);
         if (!s || !own(i) || s.k === 3 || Math.abs(s.lo - y) > 1.7 || this.marks.some((m) => Math.hypot((i % SIZE) - HALF - m.x, Math.floor(i / SIZE) - HALF - m.z) < 10)) return false;
@@ -640,7 +645,7 @@ export class Field {
         if (needed(list.map((i) => ({ x: (i % SIZE) - HALF, z: Math.floor(i / SIZE) - HALF, s: at(i) })))) return false;
         return true;
       };
-      const keep = (list) => { for (const i of list) { (this.filled.get(i) ?? this.filled.set(i, []).get(i)).push(at(i).lo); this.spans[i] = undefined; this.evened++; } };
+      const keep = (list) => { for (const i of list) { (this.filled.get(i) ?? this.filled.set(i, []).get(i)).push(at(i).lo); this.spans[i] = undefined; this.evened++; moved.push(i); } };
       // cut out of whole rock only, for a dry floor like the one beside it, and into nothing else
       const beside = (i) => [1, -1, SIZE, -SIZE].map((d) => (solid[i + d] ? null : at(i + d))).find((s) => s && s.k !== 3 && s.wl !== s.wl && Math.abs(s.lo - y) < 0.01);
       const cut = (i) => own(i) && !hall[i] && !this.shut?.has(i) && !this.keep[i];
@@ -658,11 +663,12 @@ export class Field {
         if (s.k < 3 && this.mass[i] === 1 && !this.floors.has(i)) { this.mass[i] = 0; this.h[i] = s.lo; this.cap[i] = this.cap[from]; this.top[i] = this.top[from]; this.pool[i] = 0; this.wl[i] = NaN; this.own[i] = this.own[from]; } else { this.floor(i, { y: s.lo, head: r1(s.hi - s.lo), k: Math.max(4, s.k), wl: NaN }); const L = this.lands[s.k - 4]; if (L) L.own[i] = L.own[from]; }
         for (const [q, top] of this.lids?.get(from) ?? []) if (Math.abs(q - s.lo) < 0.05) (this.lids.get(i) ?? this.lids.set(i, []).get(i)).push([s.lo, top]);
         if (this.filled.has(i)) this.filled.set(i, this.filled.get(i).filter((q) => Math.abs(q - s.lo) > 0.05));
-        this.spans[i] = undefined; this.evened++;
+        this.spans[i] = undefined; this.evened++; moved.push(i);
       };
-      combWalls(solid, SIZE, { fill, cut, may, mayCut, keep, done });
+      combWalls(solid, SIZE, { fill, cut, may, mayCut, keep, done, near });
+      for (const i of moved) look(i, true);
+     }
     }
-    return this.evened - at0;
   }
 
   // No cracks a metre wide in corners and no such trenches between a floor and a wall. A crack is a floor shut in on two
