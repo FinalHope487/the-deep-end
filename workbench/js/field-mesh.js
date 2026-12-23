@@ -531,7 +531,7 @@ export function meshSigns(signs, rectOf, exit) {
 // The world is made of square tiles, so a slanting wall or pool edge comes as stairs. Here the points the tiles meet in are moved
 // onto the line those stairs mean: walls, floors, ceilings and water all ask for the same points, so nothing comes apart. The
 // body still meets the square tiles; no point moves further than SHIFT
-const SHIFT = 0.36, LOOK = 3, RUN = 3, WEIGHT = [[1], [2, 1], [2, 2, 1], [4, 3, 2, 1]], STILL = { x: 0, z: 0, moved: false };
+const SHIFT = 0.36, LOOK = 3, RUN = 3, SLANT = 3, WEIGHT = [[1], [2, 1], [2, 2, 1], [4, 3, 2, 1]], STILL = { x: 0, z: 0, moved: false };
 const TURN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 export function outlines(F, windows) {
   const air = new Map(), done = new Map(), corners = new Map();
@@ -541,8 +541,38 @@ export function outlines(F, windows) {
   const straight = (x, z, y, d) => { for (let n = 0; n < RUN; n++) { x += TURN[d][0]; z += TURN[d][1]; const e = ends(x, z, y); if (e.length !== 2) return true; if (n < RUN - 1 && !e.includes(d)) return false; } return true; };
   // a true corner has a good piece of straight wall on both sides: it is not smoothed but rounded (below)
   const corner = (x, z, y) => { const k = `${x},${z},${y}`; let v = corners.get(k); if (v === undefined) { const e = ends(x, z, y); corners.set(k, v = e.length === 2 && (e[0] ^ e[1]) !== 2 && e.every((d) => straight(x, z, y, d))); } return v; };
-  const at = (x, z, y) => {
+  // A wall is straight, or it has corners, or it goes at 45 degrees: nothing between. The straight pieces from (x, z) on in
+  // direction d, as lengths; the last one may run on
+  const pieces = (x, z, y, d) => {
+    const out = [];
+    let l = 0;
+    for (let n = 0; n < SLANT + RUN + 1; n++) {
+      x += TURN[d][0]; z += TURN[d][1]; l++;
+      const e = ends(x, z, y);
+      if (e.length !== 2) break;
+      if (!e.includes(d)) { const to = e.find((q) => q !== (d ^ 2)); out.push([l, to]); l = 0; d = to; if (out.length > SLANT) break; } else if (l >= RUN) break;
+    }
+    if (l) out.push([l, d]);
+    return out;
+  };
+  // on a slant (single steps, SLANT of them or more, always to the same two sides) every point goes onto the one line through the
+  // middles of the steps; its first and last point slide along the wall they end
+  const slant = (x, z, y) => {
     const e = ends(x, z, y);
+    if (e.length !== 2 || (e[0] ^ e[1]) === 2) return null;   // (in the middle of a straight piece)
+    const arms = e.map((d) => pieces(x, z, y, d)), steps = arms.map((list, k) => { let n = 0, d = e[k]; const first = e[1 - k] ^ 2; while (list[n]?.[0] === 1 && (d === (n % 2 ? first : e[k]))) { d = list[n][1]; n++; } return n; });
+    if (steps[0] + steps[1] < SLANT) return null;
+    const [p, q] = e.map((d) => TURN[d]);
+    if (steps[0] && steps[1]) return { x: (p[0] + q[0]) / 4, z: (p[1] + q[1]) / 4, moved: true };
+    const wall = steps[0] ? q : p;
+    return { x: wall[0] / 2, z: wall[1] / 2, moved: true };
+  };
+  const at = (x, z, y, tall) => {
+    const e = ends(x, z, y);
+    if (tall) {
+      if (windows.some((w) => w.y0 < y + 4 && w.y1 > y - 4 && Math.abs(w.x + 0.5 - x) < 1.6 && Math.abs(w.z + 0.5 - z) < 1.6)) return null;
+      return slant(x, z, y);
+    }
     if (e.length !== 2 || corner(x, z, y)) return null;
     // (where air or wall is only a tile thick both its sides would come together)
     if ([[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => { const v = open(x + a, z + c, y); return (open(x + a - 1, z + c, y) !== v && open(x + a + 1, z + c, y) !== v) || (open(x + a, z + c - 1, y) !== v && open(x + a, z + c + 1, y) !== v); })) return null;
@@ -574,7 +604,7 @@ export function outlines(F, windows) {
       run.to = L[i + 1];
       if (long > run.best) { run.best = long; run.mid = mid; }
     }
-    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length)))) ? STILL : at(x, z, q.mid) ?? STILL;
+    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length)))) ? STILL : at(x, z, q.mid, q.to - q.from > 1.7) ?? STILL;
     return out;
   };
   const shift = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015)?.v ?? STILL; };
