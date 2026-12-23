@@ -8,6 +8,12 @@ const AUDIO_FILES = {
   splash1: 'splash_1.mp3', splash3: 'splash_3.mp3', splash4: 'splash_4.mp3',
 };
 
+// what lamps, pools, vents and the rest of a place sound of: only for who asks for it (AudioSys.places, workbench/js/field-sound.js)
+const PLACE_FILES = {
+  hum: 'amb_hum.mp3', drain: 'amb_drain.mp3', vent: 'amb_vent.mp3', pump: 'amb_pump.mp3',
+  far1: 'far_splash_1.mp3', far2: 'far_splash_2.mp3', far3: 'far_splash_3.mp3', far4: 'far_splash_4.mp3', door: 'far_door.mp3',
+};
+
 export const DRIP_GAP = [2, 6], FLOW_GAP = [5, 16];   // seconds between drips / guide water-flow sounds
 export const DRIP_SD = 1, FLOW_SD = 2.5;
 const DRIP_LEN = 0.6;
@@ -88,6 +94,7 @@ export class AudioSys {
     this.stood = 0;     // how long the clock of the context has not moved
     this.lost = 0;      // times the sound device was lost
     this.wades = false; // whether a step in water sounds as deep as it is
+    this.places = false; // whether the sounds of places are wanted, too
     this.ring = null;   // the shares of three rings, once setRoom has been asked for
   }
 
@@ -149,7 +156,7 @@ export class AudioSys {
   // every file is usable as soon as it decodes; one slow or missing file never silences the rest
   load() {
     const embedded = globalThis.__DEEPEND_ASSETS__?.audio;
-    for (const [k, f] of Object.entries(AUDIO_FILES)) {
+    for (const [k, f] of Object.entries(this.places ? { ...AUDIO_FILES, ...PLACE_FILES } : AUDIO_FILES)) {
       if (this.buf[k]) { if (k === 'drone') this.loop('drone', this.droneGain); continue; }   // (kept from before)
       const loadBuffer = async () => {
         if (embedded) {
@@ -225,7 +232,7 @@ export class AudioSys {
     const splash = 'splash' + [1, 3, 4][(Math.random() * 3) | 0], off = Math.random() * 0.1;
     if (depth < 0.2) { this.play('step' + ((Math.random() * 5) | 0), 0.28, 0.95 + off); this.play(splash, 0.05, 1.35 + off); return; }
     const deep = Math.min(1, (depth - 0.2) / 0.9);
-    this.play(splash, 0.1 + 0.08 * deep, 1.05 - 0.4 * deep + off);
+    this.play(splash, 0.3 + 0.12 * deep, 1.05 - 0.4 * deep + off);
   }
 
   suspend() { this.ctx?.suspend(); }

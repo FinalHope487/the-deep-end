@@ -10,6 +10,7 @@ import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
 import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
 import { AudioSys } from '/v1js/audio.js';
+import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
 import { muralMesh } from './field-murals-mesh.js';
 import { floatsMesh } from './field-floats-mesh.js';
@@ -731,6 +732,8 @@ function signpost() {
 // ---------- sound ----------
 // the original's: drips, steps, and a music box heard from the way that leads on. A browser wants a touch first
 const audio = new AudioSys();
+audio.wades = audio.places = true;
+const sounds = new Sounds(audio, seed);
 const hear = () => { const v = settings.get('sound') ? settings.get('volume') : 0; if (audio.master) audio.setVolume(v); else audio.volume = v; };
 settings.watch('sound', hear);
 settings.watch('volume', hear);
@@ -746,7 +749,6 @@ if (!shot) for (const e of ['pointerup', 'touchend', 'click', 'keydown']) addEve
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
   if (!audio.ready) return;
-  audio.wades = true;
   if (glass.room) audio.setRoom(glass.room, dt);
   const { goal } = way, part = way.parts.includes(way.on) ? way.on : null, A = part?.A, net = part?.net, to = part && wayOf(part)?.to;
   const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
@@ -755,6 +757,7 @@ function listen(dt) {
   audio.setGuide(l && settings.get('music') ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
   // four times as far off as it is, so that it is not at one's ear
   audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
+  sounds.update(dt, { player, F, view, D: dread?.D ?? 0, anomalies });
 }
 // who has got to a landmark is led to the next
 function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reached(m, player.x, player.z)) way.goal++; }
@@ -1305,5 +1308,5 @@ note.hidden = false;
 fillMenu();
 game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease });
 
-window.__field = { dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);
