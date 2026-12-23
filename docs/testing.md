@@ -49,6 +49,7 @@ JS 改動先用 `npm run lint -- <實檔路徑...>`，例如 `npm run lint -- wo
 | 兩層常駐防護全部受影響 | `npm run test:fast`（`npm test` 同義）。只影響部分 Node 加 Chromium 時分別聚焦。這兩個別名都不含工作臺、階段測試或 v2 真瀏覽器驗收 |
 | v2 Worker 協議本身有改動，即使啟動畫面沒改 | 驗受影響的單測與消費端，並依 Conditional V2 Browser Acceptance 做一次真瀏覽器驗收。單測或 v1 Chromium 都不能替代 |
 | 工作臺碰撞、房間解析、預設值契約、主程式、面板、水與光照行為，或修改 feel-check 案例 | 用 `node workbench/feel-check.mjs --list` 查組名與案例 ID，按依賴選案。只改徑向霧測試就用 `node workbench/feel-check.mjs --case fog-radial`。整組受影響才用 `--group fog`。重複指定取聯集、去重。只有全部受影響或明確要求全跑才省略篩選。互動或外觀另取該情境操作或截圖證據。純調色、手感或構圖未動上述契約時只驗該畫面或操作 |
+| 連續世界的生成器或網格（`workbench/field-guard.json` 的 `sources`） | `node workbench/field-guard.mjs`，約 1 到 2 分鐘，驗地圖和定版相同。相同就停。確定要改地圖才用 `--accept="理由"`，它會加跑規則檢查。這是 user 2026-12-23 指定的例外，不適用「不鎖成快照」 |
 | 工作臺特定流程或對應測試變動 | 只選命中的入口。伺服器存取用 `node workbench/serve-check.mjs`，視窗縮放用 `node workbench/resize-check.mjs`，點燈陰影用 `node workbench/shadow-check.mjs`，串接路線可達性與光照貼圖大小用 `node workbench/route-check.mjs <sheet>`。不成套連跑，不連帶跑遊戲 |
 | 階段規格要求的驗收或改動影響保留的階段目標 | 依下方 Phase Tests 用對應的 `npm run test:p0` 或 `npm run test:p1`。目前依 `STATE.md` 暫停，不為一般工作重啟。v2 真 Worker 只依下方觸發條件驗收 |
 

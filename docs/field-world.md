@@ -117,6 +117,7 @@
 | 用途 | 指令 |
 |---|---|
 | 開頁面 | `node workbench/serve.mjs --port=8093`，開 `/field.html?seed=28` |
+| 地圖和定版相同 | `node workbench/field-guard.mjs`；確定要改地圖時加 `--accept="理由"`。規則見 [project-rules.md](project-rules.md#地圖生成已定案) |
 | 結構檢查 | `node workbench/field-check.mjs [種子…]`，加 `--controls` 跑破壞測試，加 `--maps=<目錄>` 畫圖 |
 | 四面延伸 | `node workbench/field-seam-check.mjs [種子]` |
 | 路牌不堆積 | `node workbench/field-sign-check.mjs [種子]` |

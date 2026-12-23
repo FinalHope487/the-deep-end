@@ -30,6 +30,16 @@
 - `package.json` 不可設 `"type": "module"`：Playwright 1.49 在 Node 24 載入 ESM 設定檔會卡住
 - 在 Node 腳本裡不要呼叫 `python`：Windows cmd 會解析成微軟商店假捷徑
 
+## 地圖生成已定案
+
+user 2026-12-23：連續世界的地圖生成大致定案，不可不經意改壞。
+
+- 決定地圖的檔（`js/field*.js` 多數、`js/regions.js`、`js/rng.js`、`workbench/js/field-mesh.js` 等，完整清單在 `workbench/field-guard.json` 的 `sources`）改過後，跑 `node workbench/field-guard.mjs`。通過代表地圖和定版一模一樣，會自動記下，連同 `workbench/field-guard.json` 一起提交。
+- 沒比對就提交會被 git hook 擋下。不用 `--no-verify` 繞過。
+- 結果顯示地圖變了，而這次工作不是要改地圖：改回去，不要重錄。
+- 只有 user 要求改地圖，或修好已確認的錯非改不可時，才用 `--accept="理由"` 重錄。重錄前看過受影響位置的畫面，並在回報裡告訴 user 哪裡變了、為什麼。理由：重錄等於宣布新地圖是對的，工具判斷不了好不好看。
+- 新內容（聲音、水光、擺設）優先疊在生成結果之後做，不改生成器。
+
 ## 開發服務埠
 
 | 埠 | 用途 |
