@@ -357,7 +357,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (glazed && dist < 30.0) {
         // what the glaze throws back: the room's light, and lamps and windows broken up tile by tile
         float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.05 + 0.6 * edge * edge * edge * edge * edge;
-        if (f > 0.1 && dist < 30.0) colour = mix(colour, tone(lightAlong(vWorld + n * 0.6, thrown, 2.2)), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
+        // (a dark place mirrored in a lit wall is no more than a breath on it, or a rounded corner beside a stairwell gets a black smear)
+        if (f > 0.1 && dist < 30.0) colour = mix(colour, max(tone(lightAlong(vWorld + n * 0.6, thrown, 2.2)), colour * 0.82), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
         // floors are the duller glaze; out of reach of the eye the sparkle goes
         float reach = 1.0 - smoothstep(20.0, 30.0, dist);
         if (reach > 0.0) {
