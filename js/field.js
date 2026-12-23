@@ -948,8 +948,8 @@ export class Field {
       if (m.n === 3) {
         const from = this.line[Math.max(0, this.line.length - 5)];
         m.across = Math.abs(from.x - m.x) >= Math.abs(from.z - m.z) ? 0 : 1;   // the door is gone through along x, or along z
-        const posts = (across) => [-1.6, 1.6].map((q) => ({ x: m.x + 0.5 + (across ? q : 0), z: m.z + 0.5 + (across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark' }));
-        const free = (list) => this.line.slice(-9).every((p) => list.every((c) => Math.abs(p.x + 0.5 - c.x) >= c.hx + R || Math.abs(p.z + 0.5 - c.z) >= c.hz + R));
+        const posts = (across) => [-1.75, 1.75].map((q) => ({ x: m.x + 0.5 + (across ? q : 0), z: m.z + 0.5 + (across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark' }));
+        const free = (list) => this.line.slice(-9).every((p) => list.every((c) => Math.abs(p.x + 0.5 - c.x) >= c.hx + R + 0.1 || Math.abs(p.z + 0.5 - c.z) >= c.hz + R + 0.1));   // (with room to spare, or one brushes against them)
         if (!free(posts(m.across)) && free(posts(1 - m.across))) m.across = 1 - m.across;
         if (free(posts(m.across))) for (const c of posts(m.across)) this.add(c);
       }

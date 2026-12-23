@@ -1,5 +1,5 @@
 // Walls at the height of the eye, over every floor one gets to. As drawn they are straight, have square (rounded) corners, or go at
-// 45 degrees: no waves, and every number the picture is made of is one (a wall with a broken normal is drawn black). As built they have few small jogs: offsets of a metre or two that would show as steps.
+// 45 degrees (and meet a wall in a point of 135): no waves, and every number the picture is made of is one (a wall with a broken normal is drawn black). As built they have few small jogs: offsets of a metre or two that would show as steps.
 // node workbench/field-wall-check.mjs [seed ...]     PASS / FAIL, exit 1
 import { readFileSync } from 'node:fs';
 import { Field, SIZE, HALF } from '../js/field.js';
@@ -8,7 +8,7 @@ import { jogs, SIDES } from '../js/field-comb.js';
 
 const root = new URL('../', import.meta.url).href, code = readFileSync(new URL('js/field-mesh.js', import.meta.url), 'utf8').replaceAll("'/v1js/", `'${root}js/`).replaceAll("from './", `from '${root}workbench/js/`);
 const { outlines, meshChunk, indexAdd, CHUNK } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 180, WAVES = 40;
+const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 180, WAVES = 15;
 let bad = 0;
 const tell = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) bad++; };
 
@@ -28,7 +28,7 @@ function waves(F, O) {
         const at = (p, q) => { const v = O.shift(p, q, y); return [p + v.x, q + v.z, v.moved]; }, P = at(X, Z), [A, B] = e.map((d) => at(X + GO[d][0], Z + GO[d][1]));
         if (!P[2] && !A[2] && !B[2]) continue;   // all as built: straight or square
         const u = [P[0] - A[0], P[1] - A[1]], v = [B[0] - P[0], B[1] - P[1]], turn = Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])) * 180 / Math.PI;
-        if (turn > 3 && Math.abs(turn - 45) > 3 && Math.abs(turn - 90) > 3) list.push([X + F.ox, s.lo, Z + F.oz, Math.round(turn)]);
+        if (turn > 3 && Math.abs(turn - 45) > 3 && Math.abs(turn - 90) > 3 && Math.abs(turn - 135) > 3) list.push([X + F.ox, s.lo, Z + F.oz, Math.round(turn)]);
       }
     });
   }

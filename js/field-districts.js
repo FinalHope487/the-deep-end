@@ -176,6 +176,7 @@ export function levelReaches(whole, want) {
   // the middle of every way, in its own breadth: nothing ever closes that
   const core = new Uint8Array(N);
   for (const L of whole.links) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = Math.max(4, L.s0); s < Math.min(SIZE - 4, L.s0 + L.w); s++) core[L.axis ? p * SIZE + s : s * SIZE + p] = 1;
+  const door = new Uint8Array(N);
   for (const L of D.links) {
     const y0 = level[L.from], y1 = level[L.from === L.a ? L.b : L.a], dir = Math.sign(Math.round((y1 - y0) / STEP));
     for (let p = L.ends[0]; p < L.ends[1]; p++) {
@@ -185,19 +186,24 @@ export function levelReaches(whole, want) {
         if (s < 4 || s >= SIZE - 4 || (!D.way[i] && !D.solid[i])) continue;
         h[i] = y;
         if (D.cap[i] === D.cap[i]) D.cap[i] = r1(Math.max(y0, y1) + L.low - y);
+        if (L.gate && s >= L.s0 - off && s < L.s0 + L.w + off) door[i] = 1;
       }
     }
+  }
+  // (only when every way has its height; and what is agreed on with a neighbour no other way may shut)
+  for (const L of D.links) {
+    const y0 = level[L.from], y1 = level[L.from === L.a ? L.b : L.a];
     // beside the steps the walls are straight: the slant of the sides ends at a shoulder before them
     if (y0 !== y1 && !L.gate) for (let p = Math.max(L.ends[0], L.waist - 4); p < Math.min(L.ends[1], L.waist + 4); p++) for (let e = 1; e <= flare(p, L.waist); e++) for (const s of [L.s0 - e, L.s0 + L.w - 1 + e]) {
       const i = L.axis ? p * SIZE + s : s * SIZE + p;
-      if (s >= 4 && s < SIZE - 4 && !core[i]) { D.solid[i] = 1; D.way[i] = 0; D.cap[i] = NaN; }
+      if (s >= 4 && s < SIZE - 4 && !core[i] && !door[i]) { D.solid[i] = 1; D.way[i] = 0; D.cap[i] = NaN; }
     }
     // where a thin wall lies askew the flared sides of a flight come out beside ground of the other level: there they stay wall
     for (let more = y0 !== y1; more;) {
       more = false;
       for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) {
         const i = L.axis ? p * SIZE + s : s * SIZE + p;
-        if (s < 4 || s >= SIZE - 4 || core[i] || !D.way[i] || D.solid[i] || ![1, -1, SIZE, -SIZE].some((d) => !D.solid[i + d] && Math.abs(h[i + d] - h[i]) > 2 * STEP + 0.01)) continue;
+        if (s < 4 || s >= SIZE - 4 || core[i] || (door[i] && !L.gate) || !D.way[i] || D.solid[i] || ![1, -1, SIZE, -SIZE].some((d) => !D.solid[i + d] && Math.abs(h[i + d] - h[i]) > 2 * STEP + 0.01)) continue;
         D.solid[i] = 1; D.way[i] = 0; D.cap[i] = NaN; more = true;
       }
     }

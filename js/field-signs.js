@@ -97,10 +97,12 @@ function* places(F, p, vx, vz) {
 export function wayTo(F, net, goal) {
   const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = m?.n === 3, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
   const X = (a) => (tile[a] % SIZE) - HALF, Z = (a) => Math.floor(tile[a] / SIZE) - HALF, stuck = new Uint8Array(M);
-  for (let a = 0; a < M; a++) stuck[a] = F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;
+  for (let a = 0; a < M; a++) stuck[a] = (!m && F.agreed && F.foreign[tile[a]] && !F.agreed[tile[a]]) || F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;   // (of the next area's ground only what both have agreed on is sure to be there)
   const cost = (a) => { if (F.foreign[tile[a]]) return 60; if (spans[a].line) return 2; let c = 3; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0); };
+  // the ways out to another area: its gates on the ground, never a way storeys up over them, which may end at the border
+  const doors = m ? [] : F.gates.filter((g) => g.dir[0] === goal[0] && g.dir[1] === goal[1]).map((g) => ({ ...g, y: Math.min(...F.column(g.x, g.z).map((q) => q.lo)) }));
   const put = (a, c) => { best[a] = c; (buckets[c] ??= []).push(a); };
-  for (let a = 0; a < M; a++) if (!stuck[a] && (!m ? F.foreign[tile[a]] && F.gates.some((g) => g.dir[0] === goal[0] && g.dir[1] === goal[1] && Math.hypot(X(a) - g.x, Z(a) - g.z) < 24) : last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
+  for (let a = 0; a < M; a++) if (!stuck[a] && (!m ? F.foreign[tile[a]] && doors.some((g) => Math.abs(g.axis ? X(a) + 0.5 - g.x : Z(a) + 0.5 - g.z) <= g.w / 2 && Math.abs(g.axis ? Z(a) - g.z : X(a) - g.x) < 24 && Math.abs(spans[a].lo - g.y) < 3) : last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
   for (let c = 0; c < buckets.length; c++) for (const a of buckets[c] ?? []) {
     if (best[a] !== c) continue;
     for (let d = 0; d < 4; d++) {

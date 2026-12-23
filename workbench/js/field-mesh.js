@@ -562,10 +562,24 @@ export function outlines(F, windows) {
   const slant = (x, z, y) => {
     const e = ends(x, z, y);
     if (e.length !== 2 || (e[0] ^ e[1]) === 2) return null;   // (in the middle of a straight piece)
-    const arms = e.map((d) => pieces(x, z, y, d)), steps = arms.map((list, k) => { let n = 0, d = e[k]; const first = e[1 - k] ^ 2; while (list[n]?.[0] === 1 && (d === (n % 2 ? first : e[k]))) { d = list[n][1]; n++; } return n; });
-    if (steps[0] + steps[1] < SLANT) return null;
+    const arms = e.map((d) => pieces(x, z, y, d)), count = (k, other) => { let n = 0, d = e[k]; while (arms[k][n]?.[0] === 1 && d === (n % 2 ? other : e[k])) d = arms[k][n++][1]; return n; };
+    const steps = [0, 1].map((k) => count(k, e[1 - k] ^ 2)), tip = steps[0] + steps[1] < SLANT ? [0, 1].find((k) => arms[1 - k][0]?.[0] > 1 && count(k, e[1 - k]) >= SLANT) : undefined;   // tip: here the slant ends in a point, at a wall that goes back beside it
+    if (steps[0] + steps[1] < SLANT && tip === undefined) return null;
     // (all of it or nothing: where one point must stay, beside steps or a window, the whole stays as it is)
-    for (const d0 of e) { let X = x, Z = z, d = d0; for (let n = 0; n <= SLANT * 12; n++) { X += TURN[d][0]; Z += TURN[d][1]; const f = ends(X, Z, y); if (f.length !== 2) return null; const to = f.find((v) => v !== (d ^ 2)); if (fixed(X, Z, y)) return null; if (to === d) break; d = to; } }
+    for (const k of [0, 1]) {
+      const ways = [e[k], tip === undefined ? e[1 - k] ^ 2 : e[1 - k]];
+      let X = x, Z = z, d = e[k];
+      for (let n = 0; n <= SLANT * 12; n++) {
+        X += TURN[d][0]; Z += TURN[d][1];
+        const f = ends(X, Z, y);
+        if (f.length !== 2 || fixed(X, Z, y)) return null;
+        const to = f.find((v) => v !== (d ^ 2));
+        if (to === d) break;
+        if (!ways.includes(to)) { if (!ends(X + TURN[to][0], Z + TURN[to][1], y).includes(to)) return null; break; }
+        d = to;
+      }
+    }
+    if (tip !== undefined) { const w = TURN[e[1 - tip]]; return { x: -w[0] / 2, z: -w[1] / 2, moved: true }; }
     const [p, q] = e.map((d) => TURN[d]);
     if (steps[0] && steps[1]) return { x: (p[0] + q[0]) / 4, z: (p[1] + q[1]) / 4, moved: true };
     const wall = steps[0] ? q : p;
@@ -933,12 +947,12 @@ export function meshMarks(F, marks = F.marks) {
       // the way out: a glowing doorway, facing where the line comes from
       const alongX = m.across === 0;
       const put = (a0, a1, ya, yb, d, kind) => (alongX ? box(B, x + 0.5 - d, ya, z + 0.5 + a0, x + 0.5 + d, yb, z + 0.5 + a1, kind) : box(B, x + 0.5 + a0, ya, z + 0.5 - d, x + 0.5 + a1, yb, z + 0.5 + d, kind));
-      put(-1.9, -1.3, y, y + 4.2, 0.3, KIND.trim);
-      put(1.3, 1.9, y, y + 4.2, 0.3, KIND.trim);
-      put(-1.9, 1.9, y + 4.2, y + 4.9, 0.3, KIND.trim);
+      put(-2.05, -1.45, y, y + 4.2, 0.3, KIND.trim);
+      put(1.45, 2.05, y, y + 4.2, 0.3, KIND.trim);
+      put(-2.05, 2.05, y + 4.2, y + 4.9, 0.3, KIND.trim);
       for (const side of [1, -1]) {
         const axis = alongX ? 0 : 1, c = (alongX ? x : z) + 0.5 + side * 0.02, mid = (alongX ? z : x) + 0.5;
-        wall(B, axis, c, mid - 1.3, mid + 1.3, y + 0.02, y + 4.2, side, KIND.door);
+        wall(B, axis, c, mid - 1.45, mid + 1.45, y + 0.02, y + 4.2, side, KIND.door);
       }
     }
     return pack(B);

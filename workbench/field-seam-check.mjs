@@ -72,6 +72,25 @@ for (const [x, z, n] of queue) { const s = W.column(x, z)[n]; for (const [dx, dz
 const inner = made.flatMap((F) => F.gates.filter((g) => W.get(F.area.i + g.dir[0], F.area.j + g.dir[1])).map((g) => [g.x + F.ox, g.z + F.oz])), shut = inner.filter(([x, z]) => !got.has(key(x, z, 0)));
 say(!shut.length, 'gates open', `${inner.length - shut.length} of ${inner.length} ${JSON.stringify(shut.slice(0, 3))}`);
 
+// ---- where the signs send one over a border there is floor on the other side
+let leads = 0; const astray = [];
+for (const A of made) {
+  const net = network(A);
+  for (const side of D4) {
+    const B = W.get(A.area.i + side[0], A.area.j + side[1]);
+    if (!B) continue;
+    const { to } = wayTo(A, net, side);
+    to.forEach((d, a) => {
+      const b = d < 0 ? -1 : net.next[a * 4 + d], tile = net.tile[b];
+      if (b < 0 || A.foreign[net.tile[a]] || !A.foreign[tile]) return;
+      const x = (tile % SIZE) - SIZE / 2 + A.ox, z = Math.floor(tile / SIZE) - SIZE / 2 + A.oz, y = net.spans[b].lo;
+      if (!W.areaAt(x, z)) return;   // (beyond the nine)
+      leads++; if (!W.column(x, z).some((q) => Math.abs(q.lo - y) < 0.45)) astray.push([x, y, z]);
+    });
+  }
+}
+say(leads > 0 && !astray.length, 'signs over the borders', `${astray.length} of ${leads} ends lead to a wall ${JSON.stringify(astray.slice(0, 3))}`);
+
 // ---- the body walks the way through each area, there and back
 function walk(line) {
   const p = new Player(); let stuck = 0, metres = 0, frames = 0; const at = [];
