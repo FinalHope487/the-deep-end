@@ -794,12 +794,10 @@ export function meshChunk(F, cx, cz) {
           const y0 = Math.max(lo, before ?? lo), y1 = Math.max(lo, after ?? lo);
           handrail(B, axis, c + look * 0.08, a, y0, y1, [...(before === undefined ? [0.03] : []), ...(mod(a, 2) === 0 && before !== undefined && after !== undefined ? [0.5] : []), ...(after === undefined ? [0.97] : [])], 0, (before === undefined ? 1 : 0) | (after === undefined ? 2 : 0));
         } else {
-          // where a flight runs along a wall: a dark band that climbs with it, and a rail on brackets
+          // where a flight runs along a wall: a rail on brackets (no green: that is kept for where water is)
           const e = up.find((q) => (q & 1) !== (d & 1));
           if (e !== undefined && [0.2, 1, 1.7].every((q) => !airAt(F, x + dx, z + dz, lo + q))) {
-            const rise = SIDES[e][0] + SIDES[e][1] > 0, y0 = lo + (rise ? 0 : 0.4), y1 = lo + (rise ? 0.4 : 0), at = c + look * 0.006, p = (q, h) => (axis === 0 ? [at, h, q] : [q, h, at]);
-            // (its tiles lie along the slope: v counts from the line of the noses, and what is under that is behind the steps)
-            face(B, [p(a, y0 - 0.4), p(a + 1, y1 - 0.4), p(a + 1, y1 + 0.4), p(a, y0 + 0.4)], axis === 0 ? [look, 0, 0] : [0, 0, look], [[a, -0.4], [a + 1, -0.4], [a + 1, 0.4], [a, 0.4]], KIND.wall, FREE, [0, 2, 0, 0]);
+            const rise = SIDES[e][0] + SIDES[e][1] > 0, y0 = lo + (rise ? 0 : 0.4), y1 = lo + (rise ? 0.4 : 0);
             handrail(B, axis, c + look * 0.1, a, y0, y1, mod(a, 2) === 0 ? [0.5] : [], -look, 3);
           }
         }
