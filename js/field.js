@@ -12,6 +12,7 @@ import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
 import { tuckCeilings } from './field-lids.js';
+import { growForms, standForms } from './field-forms.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
@@ -57,8 +58,8 @@ export class Field {
     for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
     this.fillStumps();
     this.evenWalls();
-    tuckCeilings(this); evenCrossings(this);
-    layLine(this); this.standColumns(); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this);
+    tuckCeilings(this); evenCrossings(this); growForms(this);
+    layLine(this); this.standColumns(); standForms(this); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
@@ -511,7 +512,7 @@ export class Field {
         const o = i + NEXT[k], X = x + D4[k][0], Z = z + D4[k][1], c = this.column(X, Z);
         for (let n = 0; n < c.length; n++) {
           const b = c[n], d = b.lo - a.lo;
-          if (got[o] >>> n & 1 || d > STEP_UP + 1e-3 || -d > STEP_DOWN + 1e-3 || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < HEAD) continue;
+          if (got[o] >>> n & 1 || this.sunk?.get(o) === b.lo || d > STEP_UP + 1e-3 || -d > STEP_DOWN + 1e-3 || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < HEAD) continue;
           if (solids && this.blockedBy(X + 0.5, Z + 0.5, b.lo)) continue;
           got[o] |= 1 << n; q.push(o * 32 + n);
         }
@@ -996,6 +997,15 @@ export class Field {
       for (const [k, list] of this.by) if (list.some((c) => gone.has(c))) this.by.set(k, list.filter((c) => !gone.has(c)));
     }
   }
+
+  // A round pit in the floor at height y: truly round, for it is no tiles left out but a circle cut out of whole ones. To the body it is a
+  // round thing in the way that ends at its rim; to whoever looks for a way (sunk) the tiles under it are none
+  //   r its radius, low its bed; wl the water in it; open: it goes through to the storey below, whose ceiling is at low, and has a railing
+  addPit({ x, z, r, y, low, wl, open = false }) {
+    this.add({ x, z, r: open ? r + 0.12 : r - 0.25, wide: r, y0: low, y1: r1(y + 1), top: y, wl, open, kind: 'pit' });
+    this.sink({ x, z, r, y });
+  }
+  sink({ x, z, r, y }) { const e = r + 0.45; this.sunk ??= new Map(); for (let c = Math.floor(z - e); c <= z + e; c++) for (let a = Math.floor(x - e); a <= x + e; a++) if (Math.hypot(a + 0.5 - x, c + 0.5 - z) < e) this.sunk.set(this.at(a, c), y); }
 
   add(c) {
     this.columns.push(c);

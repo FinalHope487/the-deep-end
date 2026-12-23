@@ -17,7 +17,7 @@ export function network(F) {
       const X = x + D4[d][0], Z = z + D4[d][1];
       if (X < 0 || Z < 0 || X >= SIZE || Z >= SIZE) continue;
       const o = Z * SIZE + X;
-      for (let b = first[o]; b < first[o + 1]; b++) { const t = spans[b], up = t.lo - s.lo; if (up <= UP && -up <= DOWN && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) { next[a * 4 + d] = b; break; } }
+      for (let b = first[o]; b < first[o + 1]; b++) { const t = spans[b], up = t.lo - s.lo; if (F.sunk?.get(o) !== t.lo && up <= UP && -up <= DOWN && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) { next[a * 4 + d] = b; break; } }
     }
   }
   return { spans, tile, first, next };

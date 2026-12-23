@@ -4,6 +4,7 @@
 // patch = { w, d,                        its size in tiles, along x and z
 //   spans(x, z) -> [{ lo, hi, wl?, k? }]  the air over tile (x, z), lowest first (as Field.column); [] is solid; null: not the patch's
 //   columns: [{ x, z, r | hx, hz, y0, y1, kind }]      stand in the air and stop a body   kind: round square funnel pier
+//   pits: [{ x, z, r, y, low, wl?, open? }]            truly round holes in a floor (js/field.js addPit); the tiles there stay whole floor
 //   windows: [{ x, z, dx, dz, y0, y1, wide, shape }]   tile (x, z) of air, in the wall behind it (away from dx, dz)   shape: capsule sash
 //   lamps:   [{ kind: panel sky wall, x, z, y, r, power, nx?, nz? }]      y: the ceiling it is in
 //   arches:  [{ x, z, axis, half, thick, y, top }]     axis 1: the opening runs along x
@@ -46,6 +47,7 @@ export function stamp(F, name, patch, X, Z, turn = 0, Y = 0) {
   const at = (c) => { const [x, z] = T.point(c.x, c.z); return { ...c, x, z }; };
   const whole = (l) => (l.kind === 'wall' ? l : { ...l, x: Math.round(l.x), z: Math.round(l.z) });   // the world's lamps hang over whole tiles
   for (const c of patch.columns ?? []) F.add({ ...at(c), ...(c.r === undefined ? { hx: odd ? c.hz ?? c.hx : c.hx, hz: odd ? c.hx : c.hz ?? c.hx } : {}), y0: r1(c.y0 + Y), y1: r1(c.y1 + Y) });
+  for (const c of patch.pits ?? []) F.addPit({ ...at(c), y: r1(c.y + Y), low: r1(c.low + Y), ...(c.wl === undefined ? {} : { wl: r1(c.wl + Y) }) });
   for (const w of patch.windows ?? []) { const [x, z] = T.tile(w.x, w.z), [dx, dz] = T.way(w.dx, w.dz); F.windows.push({ w: 1, ...w, x, z, dx, dz, y0: w.y0 + Y, y1: w.y1 + Y }); }
   for (const l of patch.lamps ?? []) { const [nx, nz] = l.nx === undefined ? [] : T.way(l.nx, l.nz); F.lamps.push({ power: 1, r: 0.9, ...whole(at(l)), y: r1(l.y + Y), ...(nx === undefined ? {} : { nx, nz }) }); }
   for (const a of patch.arches ?? []) F.arches.push({ ...at(a), axis: odd ? 1 - a.axis : a.axis, y: r1(a.y + Y), top: r1(a.top + Y) });

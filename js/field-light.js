@@ -16,7 +16,16 @@ const FAINT = 1 / 32;   // the weight of a solid cell
 export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4), damp = new Float32Array(N * 2);
   const sy = n, sz = n * ny;
-  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.look(X + i, Z + k).forEach((s, m) => {
+  // (a round pit is cut out of the floor in the picture only: its air is put back here)
+  const pits = new Map();
+  for (const c of F.columns) if (c.kind === 'pit' && c.x > X - 9 && c.z > Z - 9 && c.x < X + n + 9 && c.z < Z + n + 9) for (let b = Math.floor(c.z - c.wide); b <= c.z + c.wide; b++) for (let a = Math.floor(c.x - c.wide); a <= c.x + c.wide; a++) if (Math.hypot(a + 0.5 - c.x, b + 0.5 - c.z) < c.wide + 0.3) pits.set(`${a},${b}`, c);
+  const airOf = (x, z) => {
+    const all = F.look(x, z), c = pits.size && pits.get(`${x},${z}`);
+    if (!c) return all;
+    const up = all.find((s) => Math.abs(s.lo - c.top) < 0.05), down = c.open && all.find((s) => Math.abs(s.hi - c.y0) < 0.05);
+    return up ? all.filter((s) => s !== down).map((s) => (s !== up ? s : down ? { ...down, hi: up.hi } : { ...up, lo: c.y0, wl: c.wl ?? NaN })) : all;
+  };
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) airOf(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
     const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = AIR / high ** 0.35;
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {

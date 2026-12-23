@@ -387,7 +387,23 @@ function fineSteps(F, B, x, z, s) {
   return dirs;
 }
 
-// ---------- columns ----------// ---------- columns ----------
+// ---------- columns ----------// ---------- round pits ----------
+// The floor is cut in a true circle (as the ceiling for a skylight); here is the shaft under it, its bed and its water. An open one has a railing
+function pit(B, W, c) {
+  const { x, z, wide: r, top: y, y0: low } = c, sides = Math.min(96, Math.max(48, Math.round(r * 24))), around = Math.round((2 * Math.PI * r) / 0.4) * 0.4, wl = c.wl > low ? cm(c.wl) : null;
+  const ex = wl === null ? ZERO : [cm(Math.ceil((wl - 0.01) / 0.4) * 0.4), 1, 0, 0], ao = [c.open ? NONE : low, -NONE, NONE, NONE];
+  const at = (k, q = r) => { const a = (k / sides) * Math.PI * 2; return [x + Math.cos(a) * q, z + Math.sin(a) * q, Math.cos(a), Math.sin(a)]; };
+  for (let k = 0; k < sides; k++) {
+    const p = [k, k + 1].map((q) => [...at(q), (q / sides) * around]), v = [[p[0], low], [p[1], low], [p[1], y], [p[0], y]].map(([[X, Z, cos, sin, u], h]) => vert(B, [X, h, Z], [-cos, 0, -sin], [u, h], KIND.wall, ao, ex));
+    B.idx.push(v[0], v[1], v[2], v[0], v[2], v[3]);
+    if (wl !== null) { const base = W.pos.length / 3; for (const [X, Z] of [[x, z], p[0], p[1]]) { W.pos.push(X, wl, Z); W.depth.push(cm(wl - low)); } W.idx.push(base, base + 2, base + 1); }
+    if (c.open) { const [a, b] = [at(k, r + 0.1), at(k + 1, r + 0.1)]; tube(B, [a[0], y + 0.95, a[1]], [b[0], y + 0.95, b[1]], 0.027, 8); tube(B, [a[0], y + 0.5, a[1]], [b[0], y + 0.5, b[1]], 0.014, 6); }
+  }
+  if (!c.open) disc(B, x, z, 0, r, low, 1, KIND.floor, sides);
+  if (c.open) for (let k = 0, n = Math.round((2 * Math.PI * r) / 1.6); k < n; k++) { const [a, b] = at((k / n) * sides, r + 0.1); tube(B, [a, y, b], [a, y + 0.95, b], 0.02, 6); }
+}
+
+// ---------- columns ----------
 const flaring = new WeakMap();
 // how wide a funnel may open under its ceiling: every tile it covers must have that very ceiling
 function flareOf(F, c) {
@@ -684,6 +700,7 @@ export function meshChunk(F, cx, cz) {
     if (!near) continue;
     for (const c of near.columns) {
       if (c.kind === 'hung') continue;
+      if (c.kind === 'pit') { for (const [a, b] of discTiles(c.x, c.z, c.wide + 0.02)) { mark(under, a, b, c.top, [c.x, c.z, c.wide, 3]); if (c.open) mark(over, a, b, c.y0, [c.x, c.z, c.wide, 3]); } continue; }
       const round = c.r !== undefined, r = round ? c.r : c.hx, shape = round ? 1 : 2;
       const top = c.kind === 'funnel' ? flareOf(F, c) : r;
       for (const [rr, map, y] of [[r, under, c.y0], [top, over, c.y1]]) {
@@ -897,7 +914,7 @@ export function meshChunk(F, cx, cz) {
     }, q.args, KIND);
   }
   if (mine) {
-    for (const c of mine.columns) column(F, B, c);
+    for (const c of mine.columns) if (c.kind === 'pit') pit(B, W, c); else column(F, B, c);
     for (const w of mine.windows) window_(B, w, G);
     for (const l of mine.lamps) lamp(F, B, l);
   }
