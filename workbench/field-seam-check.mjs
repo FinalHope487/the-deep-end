@@ -151,8 +151,9 @@ if (W.marks.length === 4) {
   for (const A of [F, made[4], made[5]]) W.drop(A);
   const gone = !W.column(x, z).length && ![...W.by.values()].flat().some((c) => !W.areas.includes(c.of));
   const [again] = await many(seed, [[F.area.i, F.area.j]]);
-  let other = 0; for (let k = 0; k < F.mass.length; k += 7) { const a = (k % 384) - 192, b = Math.floor(k / 384) - 192; if (JSON.stringify(F.column(a, b).map((s) => [s.lo, s.hi, s.wl])) !== JSON.stringify(again.column(a, b).map((s) => [s.lo, s.hi, s.wl]))) other++; }
   for (const A of [again, made[5], made[4]]) W.add(A);
+  // (only now: taking an area in ends the ways that go nowhere, in the first one as in this)
+  let other = 0; for (let k = 0; k < F.mass.length; k += 7) { const a = (k % 384) - 192, b = Math.floor(k / 384) - 192; if (JSON.stringify(F.column(a, b).map((s) => [s.lo, s.hi, s.wl])) !== JSON.stringify(again.column(a, b).map((s) => [s.lo, s.hi, s.wl]))) other++; }
   say(gone && !other && print() === was && JSON.stringify(W.column(x, z)) === before, 'let go and made again', `${gone ? 'all gone' : 'remains left'}, ${other} columns other than before, ${print() === was ? 'same count of things' : `${was} -> ${print()}`}`);
 }
 
