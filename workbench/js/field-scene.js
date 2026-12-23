@@ -14,6 +14,9 @@ import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
 import { muralMesh } from './field-murals-mesh.js';
 import { floatsMesh } from './field-floats-mesh.js';
+import { propsMesh } from './field-props-mesh.js';
+import { bodiesOf, roomsOf } from '/v1js/field-props.js';
+import { themeOf, PLAIN } from '/v1js/field-themes.js';
 import { Dread } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
 import { Post } from './field-post.js';
@@ -49,6 +52,7 @@ const uniforms = {
   volMix: { value: 0 }, volHave: { value: 0 },
   // how badly one sees by now (js/field-dread.js)
   farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
+  gelLow: { value: new THREE.Vector3(1, 1, 1) }, gelHigh: { value: new THREE.Vector3(1, 1, 1) }, lampOwn: { value: 0.72 },   // the colour a place is seen in (js/field-themes.js)
   sunk: { value: 0 }, seaY: { value: 0 },   // is the eye under water, and how high that stands
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
@@ -59,7 +63,8 @@ const uniforms = {
 const LIGHT = `
   precision highp sampler3D;
   uniform sampler3D volA, volB, wetA, wetB;
-  uniform vec3 atA, atB, volSize, camLight;
+  uniform vec3 atA, atB, volSize, camLight, gelLow, gelHigh;
+  uniform float lampOwn;
   uniform float sunk, seaY, mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
   uniform vec4 dead[4];
   uniform float deadK[4];
@@ -74,7 +79,7 @@ const LIGHT = `
   // what is lit is lit and what is not falls away; the tint of the light is held back, so that white tiles stay white in it
   vec3 grade(vec3 c) {
     float l = dot(c, vec3(0.3, 0.55, 0.15));
-    return mix(vec3(l), c, 0.72) * pow(clamp(l * 5.0, 0.004, 3.0), 0.38);
+    return mix(vec3(l), c, lampOwn) * pow(clamp(l * 5.0, 0.004, 3.0), 0.38);
   }
   // the share of the light that is left at p: all of it falls off with the eyes, and round a dead spot it is gone
   float left(vec3 p) {
@@ -92,7 +97,12 @@ const LIGHT = `
     c *= expo;
     const float knee = 0.42, most = 0.86;
     vec3 over = max(c - knee, 0.0);
-    return min(c, knee) + over * (most - knee) / (over + most - knee);
+    c = min(c, knee) + over * (most - knee) / (over + most - knee);
+    // the filter of the place one is in, one for the whole picture. Lamps and windows do not come by here: they stay white
+    // (what has a colour of its own keeps it: the green about the pools, the water, leaves)
+    float most_ = max(c.r, max(c.g, c.b)), own = (most_ - min(c.r, min(c.g, c.b))) / max(most_, 0.001);
+    vec3 gel = mix(gelLow, gelHigh, smoothstep(0.05, 0.62, dot(c, vec3(0.3, 0.55, 0.15))));
+    return min(c * mix(gel, vec3(1.0), 0.8 * smoothstep(0.22, 0.5, own)), vec3(0.97));
   }
   vec3 hazeColour(vec3 there, vec3 dir, float dist) {
     float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / (fogFar * farK)));
@@ -837,6 +847,8 @@ const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUN
 // what hangs on the walls and floats on the water of an area (field-worker.js works out what and where)
 function dress(A, what) {
   if (!what) return;
+  A.props = roomsOf(what.props);   // (the signs keep clear of them)
+  F.stand(bodiesOf(what.props, A.ox, A.oz), A);   // (at once: before anybody can walk there)
   // (an area is far off when it comes: each of the two in a frame of its own, that no frame is a long one)
   chores.push(() => {
     if (!F.areas.includes(A)) return;
@@ -846,6 +858,9 @@ function dress(A, what) {
   }, () => {
     const d = dressed.get(A);
     if (d) scene.add((d.floats = floatsMesh(what.floats, uniforms, LIGHT, A.ox, A.oz)).group);
+  }, () => {
+    const d = dressed.get(A);
+    if (d) scene.add((d.props = propsMesh(what.props, uniforms, LIGHT, A.ox, A.oz)).group);
   });
 }
 function undress(A) {
@@ -853,6 +868,7 @@ function undress(A) {
   if (!d) return;
   scene.remove(d.murals.mesh); d.murals.dispose(); dressed.delete(A);
   if (d.floats) { scene.remove(d.floats.group); d.floats.dispose(); }
+  if (d.props) { scene.remove(d.props.group); d.props.dispose(); }
 }
 dress(F.areas[0], data.dress);
 while (chores.length) chores.shift()();
@@ -1283,6 +1299,23 @@ function under() {
   else if (is && audio.ready && !audio.thick) audio.setUnder(1);   // (the sound was begun, or begun again, down there)
   return is;
 }
+// The colour of the place one is in comes over the picture as one gets there, in a few seconds, and at once when one is set down
+// somewhere. Deep in the water there is only the water's own
+const gel = { low: [1, 1, 1], high: [1, 1, 1], x: NaN, z: NaN, theme: null };
+function themeHere() {
+  const { x, z } = player, A = F.areaAt(x, z);
+  if (!A) return gel.theme;
+  const i = A.at(Math.floor(x - A.ox), Math.floor(z - A.oz)), s = A.column(Math.floor(x - A.ox), Math.floor(z - A.oz)).find((q) => Math.abs(q.lo - player.floorH) < 0.3), L = s && s.k >= 4 ? A.lands[s.k - 4] : A, R = L.reaches[L.own[i]];
+  return R ? themeOf(F.seed, R.x + A.ox, R.z + A.oz) : gel.theme;
+}
+function colourIn(dt) {
+  const on = settings.get('gel') && !gel.off;
+  const { x, z } = player, set = !(Math.hypot(x - gel.x, z - gel.z) < 40);
+  gel.x = x; gel.z = z; gel.theme = themeHere();
+  uniforms.lampOwn.value = on ? 0.28 : 0.72;   // (the lamps' own tints step back, or a cool place under a yellow lamp turns green)
+  const to = deepDown || !on ? PLAIN : gel.theme ?? PLAIN, k = set || gel.off ? 1 : 1 - Math.exp(-dt / 2.2);
+  for (const [name, u] of [['low', uniforms.gelLow], ['high', uniforms.gelHigh]]) { gel[name] = gel[name].map((v, q) => v + (to[name][q] - v) * k); u.value.set(...gel[name]); }
+}
 // (?lens=0: none, for checks that read the picture)
 function look(dt) {
   glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0 });
@@ -1342,7 +1375,8 @@ function frame(now) {
   awake(Boolean(game?.playing) && !settings.open);
   look(dt);
   chores.shift()?.();
-  for (const d of dressed.values()) d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z);
+  for (const d of dressed.values()) { d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z); d.props?.update(player.x, player.z); }
+  colourIn(dt);
   // (behind the dark nobody sees it, and a picture that is not shown is not held to the pace of the screen: it would only pile up)
   if (!game?.dark || now - drew > 100) { drew = now; draw(); }
   stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
@@ -1379,5 +1413,5 @@ note.hidden = false;
 fillMenu();
 game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
 
-window.__field = { arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { LIGHT, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

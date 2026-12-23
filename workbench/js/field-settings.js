@@ -16,6 +16,7 @@ const KINDS = {
   music: ['field-music', flag(false)],   // off unless asked for: it does not suit the place yet
   quality: ['field-quality', oneOf(['auto', 'high', 'mid', 'low'], 'auto')],
   lens: ['field-lens', flag(true)],   // bent and soft towards the edges (field-lens.js)
+  gel: ['field-gel', flag(true)],   // every place in a colour of its own (js/field-themes.js)
   names: ['field-names', flag(true)],
   full: ['field-full', flag(touch)],
   shake: ['field-shake', flag(true)],

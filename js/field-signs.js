@@ -36,10 +36,13 @@ function thingsAt(F, x, z) {
   }
   return I.get(`${Math.floor(x / 16)},${Math.floor(z / 16)}`) ?? { lamps: none, windows: none };
 }
+// Does a thing that stands or hangs about (F.props, js/field-props.js: known only once the map is made) take the place of a sign?
+const taken = (F, x, z, y0, y1, r) => F.props?.some((q) => q.y0 < y1 && q.y1 > y0 && Math.hypot(q.x - x, q.z - z) < r + q.r) ?? false;
 // a flat piece of wall wide enough for a sign, looking along (nx, nz), whose air tile is (x, z)
 export function wallFor(F, x, z, y, nx, nz) {
   const X = x + 0.5 - nx * 0.42, Z = z + 0.5 - nz * 0.42;
   const { lamps, windows } = thingsAt(F, x, z);
+  if (taken(F, X, Z, y - 0.35, y + 0.35, 0.6)) return false;
   if (lamps.some((l) => l.nx === nx && l.nz === nz && Math.hypot(l.x - X, l.z - Z) < 1.6 && Math.abs(l.y - y) < 0.7)) return false;
   for (let k = -1; k <= 1; k++) {
     const a = x + (nz ? k : 0), c = z + (nx ? k : 0);
@@ -51,6 +54,7 @@ export function wallFor(F, x, z, y, nx, nz) {
 }
 // open level floor all round, and off the main line: a post here is in nobody's way
 function free(F, x, z, y) {
+  if (taken(F, x + 0.5, z + 0.5, y, y + 2.3, 1.2)) return false;
   for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const s = F.column(x + a, z + b).find((q) => Math.abs(q.lo - y) < 0.05); if (!s || s.line || F.blockedBy(x + a + 0.5, z + b + 0.5, y)) return false; }
   return true;
 }

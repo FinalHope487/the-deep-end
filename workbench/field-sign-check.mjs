@@ -2,6 +2,7 @@
 // would do, and they lead to all four landmarks. node workbench/field-sign-check.mjs [seed]; PASS / FAIL lines, exit 1 on a FAIL
 import { Field } from '../js/field.js';
 import { SIZE, HALF } from '../js/field-size.js';
+import { layProps, roomsOf } from '../js/field-props.js';
 import { network } from '../js/field-line.js';
 import { wayTo, Signs, readsSign, reached, spanId } from '../js/field-signs.js';
 
@@ -11,6 +12,7 @@ let failed = 0;
 const say = (ok, what, note) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} [${seed}] ${what}: ${note}`); };
 const info = (note) => console.log(`INFO [${seed}] ${note}`);
 const began = performance.now(), F = new Field(seed), net = network(F);
+F.props = roomsOf(layProps(F));   // (as in the game: signs keep clear of what stands about)
 const ways = F.marks.map((_, g) => wayTo(F, net, g));
 info(`made in ${((performance.now() - began) / 1000).toFixed(1)} s; main line ${F.line.length} m, ${F.marks.length} landmarks`);
 

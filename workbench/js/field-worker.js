@@ -16,13 +16,15 @@ import { roomOf } from '/v1js/field-patch.js';
 import { makeSpace } from '/v1js/spaces/index.js';
 import { layMurals } from '/v1js/field-murals.js';
 import { layFloats } from '/v1js/field-floats.js';
+import { layProps } from '/v1js/field-props.js';
 import { howFar, between } from '/v1js/field-size.js';
 import { ART } from './field-art.js';
 
-// what hangs on the walls of an area and what floats on its water. The further out, the more of it is not as it should be
+// what hangs on the walls of an area, what stands about in it and what floats on its water. The further out, the more of it is not as it should be
 function dressing(F) {
   const O = outlines(F, F.windows);
-  return { murals: layMurals(F, { art: ART, odd: F.area ? between(0.06, 0.8, howFar(F.ox, F.oz)) : 0.06, moved: (x, z, y) => O.shift(x, z, y).moved }), floats: layFloats(F) };
+  const moved = (x, z, y) => O.shift(x, z, y).moved, murals = layMurals(F, { art: ART, odd: F.area ? between(0.06, 0.8, howFar(F.ox, F.oz)) : 0.06, moved });
+  return { murals, props: layProps(F, { moved, murals }), floats: layFloats(F) };
 }
 
 const W = new World();

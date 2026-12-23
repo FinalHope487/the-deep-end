@@ -30,6 +30,10 @@ export class World extends Field {
     }
     return best;
   }
+  // things that stand about in area A (js/field-props.js), for whoever would walk into them. They are no part of the map
+  stand(bodies, A) {
+    for (const b of bodies) { const c = { ...b, of: A }, ex = (b.r ?? b.hx) + 0.35, ez = (b.r ?? b.hz) + 0.35; for (let z = Math.floor(b.z - ez); z <= b.z + ez; z++) for (let x = Math.floor(b.x - ex); x <= b.x + ex; x++) { const i = this.at(x, z); this.by.set(i, [...(this.by.get(i) ?? []), c]); } }
+  }
   inside(x, z) { return this.areaAt(x, z) !== null; }
   column(x, z) { const A = this.areaAt(x, z); return A ? A.column(x - A.ox, z - A.oz) : []; }
   look(x, z) { const A = this.areaAt(x, z); return A ? A.look(x - A.ox, z - A.oz) : []; }
