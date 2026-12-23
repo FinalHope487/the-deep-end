@@ -557,11 +557,15 @@ export function outlines(F, windows) {
   };
   // on a slant (single steps, SLANT of them or more, always to the same two sides) every point goes onto the one line through the
   // middles of the steps; its first and last point slide along the wall they end
+  const fixed = (x, z, y) => { const q = pieceAt(x, z, y); return !q || q.held || q.to - q.from <= 1.7 || pane(x, z, y); };
+  const pane = (x, z, y) => windows.some((w) => w.y0 < y + 4 && w.y1 > y - 4 && Math.abs(w.x + 0.5 - x) < 1.6 && Math.abs(w.z + 0.5 - z) < 1.6);
   const slant = (x, z, y) => {
     const e = ends(x, z, y);
     if (e.length !== 2 || (e[0] ^ e[1]) === 2) return null;   // (in the middle of a straight piece)
     const arms = e.map((d) => pieces(x, z, y, d)), steps = arms.map((list, k) => { let n = 0, d = e[k]; const first = e[1 - k] ^ 2; while (list[n]?.[0] === 1 && (d === (n % 2 ? first : e[k]))) { d = list[n][1]; n++; } return n; });
     if (steps[0] + steps[1] < SLANT) return null;
+    // (all of it or nothing: where one point must stay, beside steps or a window, the whole stays as it is)
+    for (const d0 of e) { let X = x, Z = z, d = d0; for (let n = 0; n <= SLANT * 12; n++) { X += TURN[d][0]; Z += TURN[d][1]; const f = ends(X, Z, y); if (f.length !== 2) return null; const to = f.find((v) => v !== (d ^ 2)); if (fixed(X, Z, y)) return null; if (to === d) break; d = to; } }
     const [p, q] = e.map((d) => TURN[d]);
     if (steps[0] && steps[1]) return { x: (p[0] + q[0]) / 4, z: (p[1] + q[1]) / 4, moved: true };
     const wall = steps[0] ? q : p;
@@ -570,8 +574,7 @@ export function outlines(F, windows) {
   const at = (x, z, y, tall) => {
     const e = ends(x, z, y);
     if (tall) {
-      if (windows.some((w) => w.y0 < y + 4 && w.y1 > y - 4 && Math.abs(w.x + 0.5 - x) < 1.6 && Math.abs(w.z + 0.5 - z) < 1.6)) return null;
-      return slant(x, z, y);
+      return pane(x, z, y) ? null : slant(x, z, y);
     }
     if (e.length !== 2 || corner(x, z, y)) return null;
     // (where air or wall is only a tile thick both its sides would come together)
@@ -593,7 +596,10 @@ export function outlines(F, windows) {
   const lines = new Map();
   const bends = (x, z) => { const k = `${x},${z}`; let v = lines.get(k); if (!v) lines.set(k, v = [...new Set([[0, 0], [-1, 0], [0, -1], [-1, -1]].flatMap(([a, c]) => F.look(x + a, z + c).flatMap((s) => [cm(s.lo), cm(s.hi)])))].sort((p, q) => p - q)); return v; };
   // An upright line moves as one piece from end to end, or tall walls would lean and twist: by what its longest stretch asks for
-  const parts = (x, z) => {
+  const uprights = new Map(), pieceAt = (x, z, y) => upright(x, z).find((q) => y > q.from - 0.015 && y < q.to + 0.015);
+  const upright = (x, z) => {
+    const name = `${x},${z}`, known = uprights.get(name);
+    if (known) return known;
     const L = bends(x, z), out = [];
     let run = null;
     for (let i = 0; i + 1 < L.length; i++) {
@@ -604,9 +610,11 @@ export function outlines(F, windows) {
       run.to = L[i + 1];
       if (long > run.best) { run.best = long; run.mid = mid; }
     }
-    for (const q of out) q.v = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length)))) ? STILL : at(x, z, q.mid, q.to - q.from > 1.7) ?? STILL;
+    for (const q of out) q.held = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || rails(F, x + a, z + c, t) || climbs(F, x + a, z + c, t).length))));
+    uprights.set(name, out);
     return out;
   };
+  const parts = (x, z) => upright(x, z).map((q) => ({ ...q, v: q.held ? STILL : at(x, z, q.mid, q.to - q.from > 1.7) ?? STILL }));
   const shift = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015)?.v ?? STILL; };
   return { shift, corner, bends };
 }

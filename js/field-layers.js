@@ -11,7 +11,7 @@ const N = SIZE * SIZE, B = 4;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const LEAST = 2.3, VOID = 10;   // headroom kept (m); how far a land's edge looks out into open air (m)
 // height of each land and how much of it is there
-const LANDS = [{ y: 9.6, share: 0.62 }, { y: 19.2, share: 0.52 }, { y: 28.8, share: 0.4 }];
+const LANDS = [{ y: 9.6, share: 0.66 }, { y: 19.2, share: 0.57 }, { y: 28.8, share: 0.46 }];
 const r1 = (v) => Math.round(v * 10) / 10;
 
 export function raiseLands(F) {
@@ -59,6 +59,10 @@ function land(F, { y: base, share }, n, shaft) {
     state[i] = D.solid[i] ? 2 : there.has(own[i]) && !stub[i] ? 1 : 0;
     if (state[i] === 1) h[i] = flat[i];
   }
+  // (a land is broad: what is left of it as a strip less than four metres wide, and is no way, is no part of it)
+  const broad = new Uint8Array(N);
+  for (let z = 6; z < SIZE - 10; z++) for (let x = 6; x < SIZE - 10; x++) { let all = true; for (let c = 0; c < 4 && all; c++) for (let a = 0; a < 4; a++) if (state[(z + c) * SIZE + x + a] !== 1) { all = false; break; } if (all) for (let c = 0; c < 4; c++) for (let a = 0; a < 4; a++) broad[(z + c) * SIZE + x + a] = 1; }
+  for (let i = 0; i < N; i++) if (state[i] === 1 && !broad[i] && !D.way[i]) state[i] = 0;
   // what is under it: where the land below comes close, it comes up to meet this one; where it stands higher, it wins
   const before = F.flood(), was = new Map();
   for (let i = 0; i < N; i++) {

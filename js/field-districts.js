@@ -2,9 +2,14 @@
 // a neck: a few metres wide and only a few metres long, opening out at once on both sides like the waist of an hourglass, so
 // that one sees through it into the next wide part. There are no passages. From any wide part two or three necks lead on.
 import { SIZE, HALF, STEP, TERRACE } from './field-size.js';
+import { combWalls } from './field-comb.js';
 import { gatesOf, nearBorder, PITCH } from './field-areas.js';
 
 const B = 4, NB = SIZE / B, N = SIZE * SIZE;
+const D4 = [1, SIZE, -1, -SIZE];
+// how far the sides of a way fall back: a metre for every metre, one line at 45 degrees. At a border three for every three: square
+// corners, for there both areas must come to the same, whatever else each of them knows
+const flare = (p, waist, gate) => { const d = Math.max(0, Math.ceil(Math.abs(p + 0.5 - waist) - 2)); return gate ? Math.ceil(d / 3) * 3 : d; };
 
 // the two sites block (i, j) lies nearest to, first and second, and how much nearer the first is
 function nearestTwo(sites, noise, salt, i, j) {
@@ -17,7 +22,7 @@ const besides = (fixed, q, spacing) => fixed.every(([a, b]) => Math.hypot(a - q.
 // Places of one area's own take the place of the lattice's near them, and the areas round it know nothing of that. What they see of
 // its borders: the gates, and what is solid along the line
 export function bordersOf(u, noise, { salt, spacing = 46, fixed, grid }) {
-  const D = layDistricts(u, noise, { salt, spacing, fixed, grid }), sites = [...fixed.map(([x, z]) => ({ x, z, area: grid.here })), ...grid.sites.filter((q) => besides(fixed, q, spacing))];
+  const D = layDistricts(u, noise, { salt, spacing, fixed, grid, rough: true }), sites = [...fixed.map(([x, z]) => ({ x, z, area: grid.here })), ...grid.sites.filter((q) => besides(fixed, q, spacing))];
   const at = Array.from({ length: NB * NB }, (_, c) => { const [a, , close] = nearestTwo(sites, noise, salt, c % NB, Math.floor(c / NB)); return sites[a].area.join() + (close ? '#' : ''); });
   return { gates: D.links.filter((L) => L.gate).map((L) => [...L.at, L.axis, L.w, ...L.gate.dir, L.gate.ya, L.gate.yb].join()).join(' '), at };
 }
@@ -30,7 +35,7 @@ export function sameBorders(P, Q) {
 // u(a, b, salt) 0..1, noise(salt, x, z, wave) 0..1; fixed: [[x, z]] places that lie in the middle of a reach
 // view: 0, 1, 2...: one or two of the reaches become a hall that is only looked into, in the best place for it, the next best... (see pickHall)
 // grid: for one area of several (js/field-areas.js) { seed, sites, here: [i, j], open: [[di, dj]] borders with an area beyond }
-export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze = 0.66, extra = 0.2, grid = null, view = null }) {
+export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze = 0.66, extra = 0.2, grid = null, view = null, rough = false }) {
   const sites = fixed.map(([x, z]) => ({ x, z, mine: true })), n = Math.ceil(SIZE / spacing);
   if (grid) { for (const q of grid.sites) if (besides(fixed, q, spacing)) sites.push({ ...q, mine: q.area[0] === grid.here[0] && q.area[1] === grid.here[1] }); } else for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5 + (u(i, j, salt) - 0.5) * 0.7) * (SIZE / n) - HALF, z = (j + 0.5 + (u(i, j, salt + 1) - 0.5) * 0.7) * (SIZE / n) - HALF;
@@ -95,8 +100,8 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
     // (a flight is six metres long, a wall may be no more than four thick)
     const thin = L.view === undefined ? 4 : 0, from = Math.min(L.p0 * B, waist - thin), to = Math.max((L.p1 + 1) * B, waist + thin);
     for (let p = from; p < to; p++) {
-      // the waist is four metres long; from there the sides fall back, three metres for every three
-      const off = Math.max(0, Math.ceil((Math.abs(p + 0.5 - waist) - 2) / 3)), wide = off * 3;
+      // the waist is four metres long; from there the sides fall back a metre for every metre: one line at 45 degrees
+      const wide = flare(p, waist, L.gate), off = Math.ceil(wide / 3);
       for (let s = s0 - wide; s < s0 + w + wide; s++) {
         const i = L.axis ? p * SIZE + s : s * SIZE + p;
         if (s < 5 || s >= SIZE - 5 || (!L.gate && solid[i] && rim[Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B)])) continue;
@@ -109,6 +114,14 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
     L.at = L.axis ? [L.l * B + 2 - HALF, waist - HALF] : [waist - HALF, L.l * B + 2 - HALF]; L.w = w;
     L.from = own[L.axis ? (L.p0 - 1) * NB + L.l : L.l * NB + L.p0 - 1]; L.waist = waist; L.s0 = s0; L.ends = [from, to];
   }
+  // no small jogs where the sides of a way meet the blocks. The middle of a way stays open, and by a border all stays as both areas know it
+  const held = new Uint8Array(N);
+  for (const L of links) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = Math.max(0, L.s0); s < Math.min(SIZE, L.s0 + L.w); s++) held[L.axis ? p * SIZE + s : s * SIZE + p] = 1;
+  // (the ways through a border whole, and what they are cut out of: the area beyond sees no more than that)
+  for (const L of links) if (L.gate) for (let p = L.ends[0] - 2; p < L.ends[1] + 2; p++) { const n = flare(p, L.waist, L.gate) + 4; for (let s = L.s0 - n; s < L.s0 + L.w + n; s++) if (p >= 0 && s >= 0 && p < SIZE && s < SIZE) held[L.axis ? p * SIZE + s : s * SIZE + p] = 1; }
+  const block = (i) => Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B), inner = (i) => { const x = i % SIZE, z = Math.floor(i / SIZE); return x > 5 && z > 5 && x < SIZE - 6 && z < SIZE - 6 && !(grid && rim[block(i)]); };
+  if (!rough) combWalls(solid, SIZE, { fill: (i) => !held[i] && inner(i), cut: (i) => !held[i] && inner(i) && D4.some((d) => !solid[i + d] && own[block(i + d)] === own[block(i)]), done: (i, from) => { way[i] = way[from]; cap[i] = cap[from]; } });
+  for (let i = 0; i < N; i++) if (solid[i]) { way[i] = 0; cap[i] = NaN; }
   const pins = new Map();
   for (const L of links) if (L.gate) for (const k of [L.a, L.b]) pins.set(k, sites[k].key === L.gate.a.key ? L.gate.ya : L.gate.yb);
   return { solid, cap, way, links, sites, own, pins, hall: hall?.of ?? null };
@@ -166,13 +179,18 @@ export function levelReaches(whole, want) {
   for (const L of D.links) {
     const y0 = level[L.from], y1 = level[L.from === L.a ? L.b : L.a], dir = Math.sign(Math.round((y1 - y0) / STEP));
     for (let p = L.ends[0]; p < L.ends[1]; p++) {
-      const off = Math.max(0, Math.ceil((Math.abs(p + 0.5 - L.waist) - 2) / 3)) * 3, y = r1(y0 + dir * STEP * Math.max(0, Math.min(Math.round(TERRACE / STEP), p - L.waist + 4)));
+      const off = flare(p, L.waist, L.gate), y = r1(y0 + dir * STEP * Math.max(0, Math.min(Math.round(TERRACE / STEP), p - L.waist + 4)));
       for (let s = L.s0 - off - 3; s < L.s0 + L.w + off + 3; s++) {
         const i = L.axis ? p * SIZE + s : s * SIZE + p;
         if (s < 4 || s >= SIZE - 4 || (!D.way[i] && !D.solid[i])) continue;
         h[i] = y;
         if (D.cap[i] === D.cap[i]) D.cap[i] = r1(Math.max(y0, y1) + L.low - y);
       }
+    }
+    // beside the steps the walls are straight: the slant of the sides ends at a shoulder before them
+    if (y0 !== y1 && !L.gate) for (let p = Math.max(L.ends[0], L.waist - 4); p < Math.min(L.ends[1], L.waist + 4); p++) for (let e = 1; e <= flare(p, L.waist); e++) for (const s of [L.s0 - e, L.s0 + L.w - 1 + e]) {
+      const i = L.axis ? p * SIZE + s : s * SIZE + p;
+      if (s >= 4 && s < SIZE - 4 && !core[i]) { D.solid[i] = 1; D.way[i] = 0; D.cap[i] = NaN; }
     }
     // where a thin wall lies askew the flared sides of a flight come out beside ground of the other level: there they stay wall
     for (let more = y0 !== y1; more;) {

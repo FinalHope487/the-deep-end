@@ -7,6 +7,7 @@
 //   lane     the main line from the start past four landmarks, kept clear of mass. Nothing on the floor shows it
 // Worked out once for a square of SIZE metres. Every column is a stack of spans of air { lo, hi, wl }, read by mesh, light
 // and player alike. Pure data.
+import { combWalls } from './field-comb.js';
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
@@ -46,7 +47,7 @@ export class Field {
     this.floors = new Map();   // tile -> [{ y, head, k, wl }] over or under its ground; k 3 a stair or gallery, 4 and up the lands
     this.air = new Map();      // tile -> [[lo, hi]] rock taken out besides
     this.by = new Map(); this.spans = null;
-    this.layMarks(); this.layMass(hall < 6 ? hall : null); this.layLane(); this.settle(); this.cutChambers();
+    this.layMarks(); this.layMass(hall < 6 ? hall : null); this.layLane(); this.comb(); this.settle(); this.cutChambers();
     this.sinkPools();
     const open = this.vast ? this.mass.reduce((n, m, i) => n + (m || this.vista[i] ? 0 : 1), 0) : 0;
     this.join();
@@ -55,6 +56,7 @@ export class Field {
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings();   // (again: each moves what the other looks at)
     for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
     this.fillStumps();
+    for (let n = 0; n < 3 && this.evenWalls(); n++);   // (what is filled on one floor may leave a jog on another)
     tuckCeilings(this); evenCrossings(this);
     layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this); lightDark(this);
   }
@@ -257,6 +259,22 @@ export class Field {
   }
 
   clearRound(x, z, r) { for (let c = Math.floor(z - r); c < z + r; c++) for (let a = Math.floor(x - r); a < x + r; a++) if (this.inside(a, c) && Math.min(a + HALF, c + HALF, HALF - 1 - a, HALF - 1 - c) >= 4) this.mass[this.at(a, c)] = 0; }
+
+  // the hall one only looks into, and four metres about it: nothing is cut or filled there, or a way would come out in it
+  byHall() {
+    const out = new Uint8Array(N);
+    if (this.vista) for (let i = SIZE * 5; i < N - SIZE * 5; i++) if (this.vista[i]) for (let c = -4; c <= 4; c++) for (let a = -4; a <= 4; a++) out[i + a + c * SIZE] = 1;
+    return out;
+  }
+
+  // the walls of the ground once all that is cut out of them is cut: no small jogs (js/field-comb.js)
+  comb() {
+    const solid = this.mass.map((m) => (m === 1 ? 1 : 0)), hall = this.byHall(), near = (i) => { for (const d of [0, 1, -1, SIZE, -SIZE, 2, -2, 2 * SIZE, -2 * SIZE]) if (this.keep[i + d]) return true; return hall[i] === 1; };
+    const free = (i) => { const x = i % SIZE, z = Math.floor(i / SIZE); return x > 5 && z > 5 && x < SIZE - 6 && z < SIZE - 6 && !near(i) && !this.vista?.[i] && !this.shut?.has(i); };
+    const round = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return this.marks.some((m) => Math.abs(x - m.x) < 13 && Math.abs(z - m.z) < 13) || Math.hypot(x - this.start[0], z - this.start[1]) < 4; };
+    this.combed = combWalls(solid, SIZE, { fill: (i) => free(i) && this.near[i] > 1 && !round(i) && this.cap[i] !== this.cap[i], cut: free, done: (i, from) => { this.h[i] = this.h[from]; this.cap[i] = this.cap[from]; this.own[i] = this.own[from]; } });
+    for (let i = 0; i < N; i++) if (solid[i]) { this.mass[i] = 1; } else if (this.mass[i] === 1) this.mass[i] = 0;
+  }
 
   // cheapest way over the 4 m blocks: straight on if it can, round a mass sooner than through it
   route([ax, az], [bx, bz], dear = 60) {
@@ -557,6 +575,83 @@ export class Field {
     }
   }
 
+  // -> asks of some floors [{ x, z, s }]: are they the only way between two of the places they lead to?
+  needs() {
+    const steps = (s, t) => t.lo - s.lo <= STEP_UP + 1e-3 && s.lo - t.lo <= STEP_DOWN + 1e-3 && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD;
+    const stamp = new Uint32Array(N);
+    let asks = 0;
+    return (run, far = 6000) => {
+      const id = (x, z, y) => this.at(x, z) * 1024 + Math.round((y + 40) * 10) % 1024, inRun = new Set(run.map((o) => id(o.x, o.z, o.s.lo))), exits = new Map();
+      for (const o of run) for (const [dx, dz] of D4) for (const t of this.column(o.x + dx, o.z + dz)) if (steps(o.s, t) && !inRun.has(id(o.x + dx, o.z + dz, t.lo))) exits.set(id(o.x + dx, o.z + dz, t.lo), [o.x + dx, o.z + dz, t]);
+      if (exits.size < 2) return false;
+      // (a tile's spans it has been to: 8 bits under the number of the asking)
+      asks++;
+      const been = (i, n) => { const v = stamp[i] >>> 8 === asks ? stamp[i] : asks * 256; if (v >>> n & 1) return true; stamp[i] = v | 1 << n; return false; };
+      for (const o of run) this.column(o.x, o.z).forEach((t, n) => { if (inRun.has(id(o.x, o.z, t.lo))) been(this.at(o.x, o.z), n); });
+      const [first, ...rest] = exits.keys(), left = new Set(rest), [X, Z, S] = exits.get(first), q = [this.at(X, Z)], air = [S];
+      been(q[0], this.column(X, Z).indexOf(S));
+      for (let n = 0; n < q.length && left.size && n < far; n++) {
+        const i = q[n], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, a = air[n];
+        for (let k = 0; k < 4; k++) {
+          const c = this.column(x + D4[k][0], z + D4[k][1]);
+          for (let m = 0; m < c.length; m++) {
+            if (!steps(a, c[m]) || been(i + NEXT[k], m)) continue;
+            left.delete(id(x + D4[k][0], z + D4[k][1], c[m].lo)); q.push(i + NEXT[k]); air.push(c[m]);
+          }
+        }
+      }
+      return left.size > 0;
+    };
+  }
+
+  // The last word on walls: at the height of the eye over every floor the outline of what is solid has no small jogs
+  // (js/field-comb.js), whichever part of the making left them. It never fills what is the only way somewhere
+  evenWalls() {
+    const needed = this.needs(), heights = new Map(), hall = this.byHall(), { vista, agreed, foreign } = this;
+    const at0 = this.evened ?? 0;
+    this.filled ??= new Map(); this.evened = at0;
+    for (let i = 0; i < N; i++) for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) if (s.k !== 3 && s.hi - s.lo >= HEAD) heights.set(s.lo, (heights.get(s.lo) ?? 0) + 1);
+    const own = (i) => { const x = i % SIZE, z = Math.floor(i / SIZE); return x > 5 && z > 5 && x < SIZE - 6 && z < SIZE - 6 && !vista?.[i] && !agreed?.[i] && [0, 1, -1, SIZE, -SIZE].every((d) => !foreign[i + d]); };
+    for (const y of [...heights].filter((e) => e[1] >= 8).map((e) => e[0]).sort((a, b) => a - b)) {
+      const eye = y + 1.5, solid = new Uint8Array(N), at = (i) => this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).find((s) => s.lo < eye && s.hi > eye);
+      for (let i = 0; i < N; i++) solid[i] = at(i) ? 0 : 1;
+      const fill = (i) => {
+        const s = at(i);
+        if (!s || !own(i) || s.k === 3 || Math.abs(s.lo - y) > 1.7 || this.marks.some((m) => Math.hypot((i % SIZE) - HALF - m.x, Math.floor(i / SIZE) - HALF - m.z) < 10)) return false;
+        return true;
+      };
+      const may = (list) => {
+        // (what is filled is solid up to its ceiling: where the wall beside it is only a cliff, it would stand up over the floor above)
+        const tiles = new Set(list), top = Math.max(...list.map((i) => at(i).hi));
+        for (const i of list) for (const d of [1, -1, SIZE, -SIZE]) if (!tiles.has(i + d) && solid[i + d] && this.column(((i + d) % SIZE) - HALF, Math.floor((i + d) / SIZE) - HALF).some((t) => t.lo > eye && t.lo < top - 0.5)) return false;
+        if (needed(list.map((i) => ({ x: (i % SIZE) - HALF, z: Math.floor(i / SIZE) - HALF, s: at(i) })))) return false;
+        return true;
+      };
+      const keep = (list) => { for (const i of list) { (this.filled.get(i) ?? this.filled.set(i, []).get(i)).push(at(i).lo); this.spans[i] = undefined; this.evened++; } };
+      // cut out of whole rock only, for a dry floor like the one beside it, and into nothing else
+      const beside = (i) => [1, -1, SIZE, -SIZE].map((d) => (solid[i + d] ? null : at(i + d))).find((s) => s && s.k !== 3 && s.wl !== s.wl && Math.abs(s.lo - y) < 0.01);
+      const cut = (i) => own(i) && !hall[i] && !this.shut?.has(i) && !this.keep[i];
+      const mayCut = (list) => {
+        const s = list.map(beside).find(Boolean);
+        if (!s) return false;
+        const free = new Set(list);
+        // (nor where the ground, or another floor hidden in the rock, would swallow the new one)
+        const clash = (i) => (s.k >= 3 && this.mass[i] !== 1 && Math.abs(this.h[i] - s.lo) < SLAB + 2) || (this.floors.get(i) ?? []).some((f) => Math.abs(f.y - s.lo) < SLAB + 2);
+        return list.every((i) => !clash(i) && !this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).some((t) => t.lo < s.hi + 0.7 && t.hi > s.lo - 0.7) && [1, -1, SIZE, -SIZE].every((d) => free.has(i + d) || this.column(((i + d) % SIZE) - HALF, Math.floor((i + d) / SIZE) - HALF).every((t) => t.lo >= s.hi || t.hi <= s.lo || (t.k !== 3 && t.wl !== t.wl && Math.abs(t.lo - s.lo) < 0.01))));
+      };
+      const done = (i, from) => {
+        const s = at(from);
+        if (!s) return;
+        if (s.k < 3 && this.mass[i] === 1 && !this.floors.has(i)) { this.mass[i] = 0; this.h[i] = s.lo; this.cap[i] = this.cap[from]; this.top[i] = this.top[from]; this.pool[i] = 0; this.wl[i] = NaN; this.own[i] = this.own[from]; } else { this.floor(i, { y: s.lo, head: r1(s.hi - s.lo), k: Math.max(4, s.k), wl: NaN }); const L = this.lands[s.k - 4]; if (L) L.own[i] = L.own[from]; }
+        for (const [q, top] of this.lids?.get(from) ?? []) if (Math.abs(q - s.lo) < 0.05) (this.lids.get(i) ?? this.lids.set(i, []).get(i)).push([s.lo, top]);
+        if (this.filled.has(i)) this.filled.set(i, this.filled.get(i).filter((q) => Math.abs(q - s.lo) > 0.05));
+        this.spans[i] = undefined; this.evened++;
+      };
+      combWalls(solid, SIZE, { fill, cut, may, mayCut, keep, done });
+    }
+    return this.evened - at0;
+  }
+
   // No cracks a metre wide in corners and no such trenches between a floor and a wall. A crack is a floor shut in on two
   // facing sides, two tiles long or more: it is filled, or, where it is the only way somewhere, made two metres wide. A trench
   // is a drop seen from a floor beside it with floor or wall beyond: the floor is carried on over it. The ways through the
@@ -621,31 +716,7 @@ export class Field {
       }
       return run;
     };
-    // are these floors the only way between two of the places they lead to?
-    const stamp = new Uint32Array(N);
-    let asks = 0;
-    const needed = (run, far = 6000) => {
-      const id = (x, z, y) => this.at(x, z) * 1024 + Math.round((y + 40) * 10) % 1024, inRun = new Set(run.map((o) => id(o.x, o.z, o.s.lo))), exits = new Map();
-      for (const o of run) for (const [dx, dz] of D4) for (const t of this.column(o.x + dx, o.z + dz)) if (steps(o.s, t) && !inRun.has(id(o.x + dx, o.z + dz, t.lo))) exits.set(id(o.x + dx, o.z + dz, t.lo), [o.x + dx, o.z + dz, t]);
-      if (exits.size < 2) return false;
-      // (a tile's spans it has been to: 8 bits under the number of the asking)
-      asks++;
-      const been = (i, n) => { const v = stamp[i] >>> 8 === asks ? stamp[i] : asks * 256; if (v >>> n & 1) return true; stamp[i] = v | 1 << n; return false; };
-      for (const o of run) this.column(o.x, o.z).forEach((t, n) => { if (inRun.has(id(o.x, o.z, t.lo))) been(this.at(o.x, o.z), n); });
-      const [first, ...rest] = exits.keys(), left = new Set(rest), [X, Z, S] = exits.get(first), q = [this.at(X, Z)], air = [S];
-      been(q[0], this.column(X, Z).indexOf(S));
-      for (let n = 0; n < q.length && left.size && n < far; n++) {
-        const i = q[n], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, a = air[n];
-        for (let k = 0; k < 4; k++) {
-          const c = this.column(x + D4[k][0], z + D4[k][1]);
-          for (let m = 0; m < c.length; m++) {
-            if (!steps(a, c[m]) || been(i + NEXT[k], m)) continue;
-            left.delete(id(x + D4[k][0], z + D4[k][1], c[m].lo)); q.push(i + NEXT[k]); air.push(c[m]);
-          }
-        }
-      }
-      return left.size > 0;
-    };
+    const needed = this.needs();
     let changed = new Set();
     const touch = (x, z) => { const i = this.at(x, z); this.spans[i] = undefined; changed.add(i); lately.add(i); };
     // would a floor at y with water at wl (NaN: dry) at (x, z) leave water standing beside lower open air?
