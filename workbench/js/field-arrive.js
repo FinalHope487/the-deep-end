@@ -2,7 +2,7 @@
 // quiet, then a bell, the name, and the light comes back; for a while one sees as well as at the beginning and nothing strange
 // happens. No DOM and no THREE here: who makes it hands over what to say, ring and shake with.
 //
-//   const a = new Arrivals(seed, { say, ring, shake, calm });
+//   const a = new Arrivals(seed, { say, ring, shake, calm });   say: false if names are not wanted
 //   a.mark(n) on reaching landmark n · a.begin() when one is set down · every frame: a.update(dt, area), then a.apply(view)
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -59,7 +59,7 @@ export class Arrivals {
     this.since += dt;
     // (the name waits until a landmark has had its moment)
     if (this.since < SETTLED || this.time < this.busy || (e && !e.rung)) return;
-    if (this.time - (this.told.get(key) ?? -Infinity) > AGAIN) { this.say(nameOf(this.seed, area.i, area.j), ''); this.ring(0.375, false); this.busy = this.time + 5; }
+    if (this.time - (this.told.get(key) ?? -Infinity) > AGAIN) { if (this.say(nameOf(this.seed, area.i, area.j), '') !== false) this.ring(0.375, false); this.busy = this.time + 5; }
     this.told.set(key, this.time);
   }
 
@@ -70,6 +70,8 @@ export class Arrivals {
     const t = e.t - e.m.bell;
     return smooth(0, 2.5, t) * (1 - smooth(CLEAR, CLEAR + FADING, t));
   }
+  // nothing strange begins now
+  get rest() { const e = this.now; return Boolean(e) && e.n !== LAST && e.t < e.m.bell + CLEAR + FADING / 2; }
   // 0..1: how much is left of the sounds of the place
   get still() { const e = this.now; return e ? 1 - 0.95 * smooth(0, 1.2, e.t) * (1 - smooth(e.m.quiet, e.m.quiet + 5, e.t)) : 1; }
   // slow enough that it is never a flash

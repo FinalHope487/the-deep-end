@@ -768,11 +768,12 @@ function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reach
 const placeEl = document.getElementById('place');
 let unsaid = 0;
 function say(name, sub) {
-  if (shot || !settings.get('names')) return;
+  if (shot || !settings.get('names')) return false;
   placeEl.firstElementChild.textContent = name; placeEl.lastElementChild.textContent = sub;
   placeEl.classList.add('on');
   clearTimeout(unsaid);
   unsaid = setTimeout(() => placeEl.classList.remove('on'), sub ? 5200 : 3600);
+  return true;
 }
 // a bell: deep and long for a landmark, one soft note for an area
 function ring(rate, full) {
@@ -1253,7 +1254,7 @@ function worsen(dt) {
   if ((keepIn -= dt) <= 0) { keepIn = 0.5; kept = keepOff(); }
   dread.update(dt, { moved, wells: way.goal });
   dread.apply(view);
-  anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.relief > 0.2 });
+  anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.rest });
   arrivals.apply(view);
   uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
   for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
@@ -1308,6 +1309,7 @@ function frame(now) {
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
   if (!game || game.playing) worsen(dt);
+  else if (arrivals.now) { arrivals.begin(); uniforms.flicker.value = view.flicker = 1; }   // (back to the title in the middle of it)
   awake(Boolean(game?.playing) && !settings.open);
   look(dt);
   chores.shift()?.();
