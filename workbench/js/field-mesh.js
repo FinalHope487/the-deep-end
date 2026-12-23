@@ -57,14 +57,14 @@ function wall(B, axis, c, a0, a1, y0, y1, s, kind, ao = FREE, ex = ZERO) {
 }
 
 // a box; `skip` names faces left out: 'x0', 'x1', 'z0', 'z1', 'y0', 'y1'
-function box(B, x0, y0, z0, x1, y1, z1, kind, skip = '') {
+function box(B, x0, y0, z0, x1, y1, z1, kind, skip = '', ex = ZERO) {
   const ao = [y0, -NONE, NONE, NONE];
-  if (!skip.includes('y1')) flat(B, x0, z0, x1, z1, y1, 1, kind);
-  if (!skip.includes('y0')) flat(B, x0, z0, x1, z1, y0, -1, kind);
-  if (!skip.includes('x0')) wall(B, 0, x0, z0, z1, y0, y1, -1, kind, ao);
-  if (!skip.includes('x1')) wall(B, 0, x1, z0, z1, y0, y1, 1, kind, ao);
-  if (!skip.includes('z0')) wall(B, 1, z0, x0, x1, y0, y1, -1, kind, ao);
-  if (!skip.includes('z1')) wall(B, 1, z1, x0, x1, y0, y1, 1, kind, ao);
+  if (!skip.includes('y1')) flat(B, x0, z0, x1, z1, y1, 1, kind, ZERO, ex);
+  if (!skip.includes('y0')) flat(B, x0, z0, x1, z1, y0, -1, kind, ZERO, ex);
+  if (!skip.includes('x0')) wall(B, 0, x0, z0, z1, y0, y1, -1, kind, ao, ex);
+  if (!skip.includes('x1')) wall(B, 0, x1, z0, z1, y0, y1, 1, kind, ao, ex);
+  if (!skip.includes('z0')) wall(B, 1, z0, x0, x1, y0, y1, -1, kind, ao, ex);
+  if (!skip.includes('z1')) wall(B, 1, z1, x0, x1, y0, y1, 1, kind, ao, ex);
 }
 
 // surface of revolution round (x, z): profile [[r, y], ...] from the bottom up; out = 1 seen from outside, -1 from inside
@@ -369,7 +369,7 @@ function climbs(F, x, z, s) {
   return out;
 }
 const STEPS = 3;   // to the eye each step is three, a third of a metre deep: one tile
-function fineSteps(F, B, x, z, s) {
+function fineSteps(F, B, x, z, s, ex) {
   const dirs = climbs(F, x, z, s), lo = cm(s.lo), h = 0.4 / STEPS;
   for (const d of dirs) {
     const [dx, dz] = SIDES[d], ax = dx ? 0 : 1, sign = dx || dz;
@@ -381,7 +381,7 @@ function fineSteps(F, B, x, z, s) {
       const u0 = Math.min(put(a), put(1)), u1 = Math.max(put(a), put(1));
       const bx = ax === 0 ? [x + u0, z, x + u1, z + 1] : [x, z + u0, x + 1, z + u1], front = ax === 0 ? (sign > 0 ? 'x0' : 'x1') : (sign > 0 ? 'z0' : 'z1');
       const skip = ['y0', 'x0', 'x1', 'z0', 'z1'].filter((f) => f !== front && !(f === (ax === 0 ? 'z0' : 'x0') && !l) && !(f === (ax === 0 ? 'z1' : 'x1') && !r)).join();
-      box(B, bx[0], y0, bx[1], bx[2], y1, bx[3], KIND.step, skip);
+      box(B, bx[0], y0, bx[1], bx[2], y1, bx[3], KIND.step, skip, ex);
     }
   }
   return dirs;
@@ -519,10 +519,10 @@ function soffit(F, x, z, s) {
   return -1;
 }
 // (its corners are moved with the walls that stand there, or a gap would open between them)
-function slope(F, B, O, x, z, hi, d) {
+function slope(F, B, O, x, z, hi, d, ex) {
   const [dx, dz] = SIDES[d], y = (px, pz) => hi - 0.4 * (dx ? (dx > 0 ? px : 1 - px) : dz > 0 ? pz : 1 - pz), l = Math.hypot(1, 0.4), n = [-dx * 0.4 / l, -1 / l, -dz * 0.4 / l];
   const e = LAP * 1.5, q = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]], to = (a, b) => O.shift(x + Math.round(a), z + Math.round(b), cm(y(Math.round(a), Math.round(b))));
-  face(B, q.map(([a, b]) => { const v = to(a, b); return [x + a + v.x, y(a, b), z + b + v.z]; }), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO);
+  face(B, q.map(([a, b]) => { const v = to(a, b); return [x + a + v.x, y(a, b), z + b + v.z]; }), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO, ex);
   // its cheeks, where the air beside it goes higher; not where the same slope goes on: they would show below it as fine lines
   for (const k of [(d + 1) % 4, (d + 3) % 4]) {
     const [sx, sz] = SIDES[k];
@@ -742,9 +742,10 @@ export function meshChunk(F, cx, cz) {
   for (let z = z0; z < z0 + CHUNK; z++) for (let x = x0; x < x0 + CHUNK; x++) {
     for (const s of F.look(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 && !(s.dive && s.wl >= s.hi) ? cm(s.wl) : null;   // (full up to its ceiling it has no surface)
-      const rb = rails(F, x, z, s), up = s.k === 2 ? [] : fineSteps(F, B, x, z, s);
       // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
-      const rim = wl === null ? null : cm(Math.ceil((wl - 0.01) / 0.4) * 0.4);
+      // (2: down in the way out all that is under water is of it, floor, steps and ceiling too)
+      const rim = wl === null && !s.dive ? null : cm(Math.ceil((s.wl - 0.01) / 0.4) * 0.4), skin = rim === null ? ZERO : [rim, s.dive ? 2 : 1, 0, 0], bare = s.dive ? skin : ZERO;
+      const rb = rails(F, x, z, s), up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, bare);
       let low = 0, high = 0, nose = 0;
       for (let d = 0; d < 8; d++) {
         const X = x + AROUND[d][0], Z = z + AROUND[d][1], col = F.look(X, Z);
@@ -763,13 +764,13 @@ export function meshChunk(F, cx, cz) {
           return Array.from({ length: ARC + 1 }, (_, k) => { const t = a + (k / ARC) * (Math.PI / 2); return [px - sx * OUT + Math.cos(t) * OUT, pz - sz * OUT + Math.sin(t) * OUT]; });
         });
         face(B, [[x + 0.5, lo, z + 0.5], ...ring.map(([q, c]) => [q, lo, c]), [ring[0][0], lo, ring[0][1]]], [0, 1, 0], [[x + 0.5, z + 0.5], ...ring, ring[0]].map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]), KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
-      } else addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? ZERO);
+      } else addFlat(x, z, lo, 1, KIND.floor, [low, 0, nose, 0], under.get(foot) ?? bare);
       const falls = over.has(head) ? -1 : soffit(F, x, z, s);
-      if (falls < 0) addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? ZERO); else slope(F, B, O, x, z, hi, falls);
+      if (falls < 0) addFlat(x, z, hi, -1, KIND.ceiling, [high, 0, 0, 0], over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare);
 
       const round = plainAt(x, z, lo, hi);
       if (round) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        const px = x + (sx > 0 ? 1 : 0), pz = z + (sz > 0 ? 1 : 0); const ex = rim === null ? ZERO : [rim, 1, 0, 0];
+        const px = x + (sx > 0 ? 1 : 0), pz = z + (sz > 0 ? 1 : 0); const ex = skin;
         const h = hollow(F, O, windows, x, z, sx, sz, lo, hi);
         if (h) {
           const X = px - sx * h.r, Z = pz - sz * h.r, a = quadrant(sx, sz);
@@ -809,7 +810,7 @@ export function meshChunk(F, cx, cz) {
             // a piece of a slanting wall. It is lit as the whole line is, and its tiles run on along it
             const nx = dx ? look : 0, nz = dx ? 0 : look, l0 = Math.hypot(right[0].x - left[0].x, right[0].z - left[0].z) || 1;
             const own = [(right[0].x - left[0].x) / l0, (right[0].z - left[0].z) / l0], turn = Math.round(Math.atan2(own[1], own[0]) / (Math.PI / 8)) * (Math.PI / 8), along = [Math.cos(turn), Math.sin(turn)], sgn = along[0] * own[0] + along[1] * own[1] < 0 ? -1 : 1, u0 = left[0].x * along[0] + left[0].z * along[1];
-            const ao = [Math.abs(ya - lo) < 0.02 ? lo : NONE, Math.abs(yb - hi) < 0.02 ? hi : -NONE, NONE, NONE], ex = rim === null ? ZERO : [rim, 1, 0, 0];
+            const ao = [Math.abs(ya - lo) < 0.02 ? lo : NONE, Math.abs(yb - hi) < 0.02 ? hi : -NONE, NONE, NONE], ex = skin;
             const put1 = (q) => {
               let m = [own[1], -own[0]];
               if (m[0] * nx + m[1] * nz < 0) m = [-m[0], -m[1]];
@@ -830,12 +831,12 @@ export function meshChunk(F, cx, cz) {
           const ca = !airAt(F, x - (dz ? 1 : 0), z - (dx ? 1 : 0), mid), cb = !airAt(F, x + (dz ? 1 : 0), z + (dx ? 1 : 0), mid);
           if (falls >= 0 && yb === hi && (falls & 1) !== (d & 1) && !cut(-1, ya, yb) && !cut(1, ya, yb)) {
             // under a slope the shadow at the top of the wall runs down with it
-            const down = SIDES[falls][0] + SIDES[falls][1] > 0, p = (n, h) => (axis === 0 ? [c, h, a + n] : [a + n, h, c]), nor = axis === 0 ? [look, 0, 0] : [0, 0, look], ex = rim === null ? ZERO : [rim, 1, 0, 0];
+            const down = SIDES[falls][0] + SIDES[falls][1] > 0, p = (n, h) => (axis === 0 ? [c, h, a + n] : [a + n, h, c]), nor = axis === 0 ? [look, 0, 0] : [0, 0, look], ex = skin;
             const at = [[-LAP, ya - LAP], [1 + LAP, ya - LAP], [1 + LAP, yb + LAP], [-LAP, yb + LAP]].map(([n, h]) => vert(B, p(n, h), nor, [a + n, h], KIND.wall, [bot, hi - 0.4 * (down ? n : 1 - n), NONE, NONE], ex));
             if ((axis === 0) === (look > 0)) B.idx.push(at[0], at[2], at[1], at[0], at[3], at[2]); else B.idx.push(at[0], at[1], at[2], at[0], at[2], at[3]);
             return;
           }
-          cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}|${rim}`, { axis, c, y0: ya, y1: yb, look, bot, top, rim }).set(a, [ca && !cut(-1, ya, yb), cb && !cut(1, ya, yb), cut(-1, ya, yb), cut(1, ya, yb)]);
+          cellsOf(walls, `${d}|${c}|${ya}|${yb}|${bot}|${top}|${skin.join()}`, { axis, c, y0: ya, y1: yb, look, bot, top, ex: skin }).set(a, [ca && !cut(-1, ya, yb), cb && !cut(1, ya, yb), cut(-1, ya, yb), cut(1, ya, yb)]);
         };
         for (const t of open) {
           const ta = cm(t.lo), tb = cm(t.hi);
@@ -881,7 +882,7 @@ export function meshChunk(F, cx, cz) {
     for (let i = 0, j = 1; i < at.length; j++) if (j >= at.length || at[j] !== at[j - 1] + 1) { fn(at[i], at[j - 1] + 1, cells.get(at[i]), cells.get(at[j - 1])); i = j; }
   };
   for (const g of walls.values()) runs(g.cells, (a0, a1, first, lastBits) => {
-    wall(B, g.axis, g.c, a0 + (first[2] || -LAP), a1 - (lastBits[3] || -LAP), g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE], g.rim === null ? ZERO : [g.rim, 1, 0, 0]);
+    wall(B, g.axis, g.c, a0 + (first[2] || -LAP), a1 - (lastBits[3] || -LAP), g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, first[0] ? a0 : NONE, lastBits[1] ? a1 : NONE], g.ex);
   });
   // greedy rectangles of equal tiles
   const rects = (cells, fn) => {
@@ -974,9 +975,13 @@ export function meshMarks(F, marks = F.marks) {
       turned(B, x, z, [[3.05, h - 0.5], [3.05, h]], -1, KIND.round, FREE, 40);
       disc(B, x, z, 3.05, 3.75, h - 0.5, -1, KIND.round, 40);
       disc(B, x, z, 3.05, 3.75, h, 1, KIND.round, 40);
+    } else if (m.out) {
+      // the way out under water: one great window in the wall at its end, let deep into it as all of them are
+      const { ux, uz } = m.out;
+      window_(B, { x, z, dx: ux, dz: uz, wide: 3.3, y0: y + 0.3, y1: y + 4.8, shape: 'capsule' }, buffer());
     } else {
-      // the way out: a glowing doorway, facing where the line comes from
-      const alongX = (m.out?.axis ?? m.across) === 0;
+      // where there was no room for that: a glowing doorway, facing where the line comes from
+      const alongX = m.across === 0;
       const put = (a0, a1, ya, yb, d, kind) => (alongX ? box(B, x + 0.5 - d, ya, z + 0.5 + a0, x + 0.5 + d, yb, z + 0.5 + a1, kind) : box(B, x + 0.5 + a0, ya, z + 0.5 - d, x + 0.5 + a1, yb, z + 0.5 + d, kind));
       put(-2.05, -1.45, y, y + 4.2, 0.3, KIND.trim);
       put(1.45, 2.05, y, y + 4.2, 0.3, KIND.trim);

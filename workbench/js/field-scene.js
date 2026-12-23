@@ -131,8 +131,8 @@ const LIGHT = `
     if (sunk <= 0.0) return colour;
     float up = ray.y, w = up > 0.001 ? min(1.0, (seaY - cameraPosition.y) / up) * dist : dist;
     vec3 body = tone(grade(camLight) * flicker * vec3(0.20, 0.62, 0.66)) * 0.8 + vec3(0.002, 0.010, 0.012);
-    vec3 through = colour * (1.0 + 0.3 * shines) * exp(-w * mix(vec3(0.17, 0.045, 0.04), vec3(0.012, 0.008, 0.016), shines));
-    return mix(colour, mix(body, through, exp(-w * mix(0.12, 0.028, shines))), sunk);
+    vec3 through = colour * (1.0 + 0.3 * shines) * exp(-w * mix(vec3(0.17, 0.045, 0.04), vec3(0.006, 0.006, 0.010), shines));
+    return mix(colour, mix(body, through, exp(-w * mix(0.12, 0.016, shines))), sunk);
   }
   // the mist between the eye and what it sees, thicker and thinner as it drifts
   vec3 misted(vec3 colour, vec3 ray, float dist, vec3 there) {
@@ -277,10 +277,12 @@ const solidMaterial = new THREE.ShaderMaterial({
       int kind = int(vKind + 0.5);
       vec3 n = normalize(vNormal);
       bool level = abs(n.y) > 0.7;
+      // down in the way out all that is under water is green, whichever way it looks
+      bool sea = vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x + 0.4 && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
       float cove = 0.0;
-      if (kind == ${KIND.wall}) { cove = coveOfWall(); n = normalize(n + vec3(0.0, -cove, 0.0)); }
+      if (sea) {} else if (kind == ${KIND.wall}) { cove = coveOfWall(); n = normalize(n + vec3(0.0, -cove, 0.0)); }
       else if (kind == ${KIND.ceiling}) { vec3 to = coveOfCeiling(); cove = min(1.0, length(to)); n = normalize(n + to); }
-      bool plaster = kind == ${KIND.ceiling} || cove > 0.0;
+      bool plaster = !sea && (kind == ${KIND.ceiling} || cove > 0.0);
       float facing = n.y > 0.7 ? 1.0 : mix(0.8 + 0.11 * n.x + 0.05 * n.z, 0.74, clamp(-n.y, 0.0, 1.0));
       vec3 ray = vWorld - cameraPosition;
       float dist = length(ray);
@@ -327,16 +329,16 @@ const solidMaterial = new THREE.ShaderMaterial({
         }
       }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
-      bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint});
+      bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint} || sea);
       float band = 0.0;
-      if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
+      if (sea) band = 1.0; else if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
 
       float shade = facing;
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
       else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
       else if (kind == ${KIND.step}) shade *= level ? 1.0 : 0.82;
       // where the tiles end, a fine shadow
-      if (kind == ${KIND.wall} && vAO.y < 9000.0) shade *= 1.0 - 0.22 * (1.0 - smoothstep(0.008, 0.02 + fwidth(vWorld.y), abs(vAO.y - vWorld.y - COVE))) * clamp(1.3 - fwidth(vWorld.y) * 40.0, 0.0, 1.0);
+      if (kind == ${KIND.wall} && !sea && vAO.y < 9000.0) shade *= 1.0 - 0.22 * (1.0 - smoothstep(0.008, 0.02 + fwidth(vWorld.y), abs(vAO.y - vWorld.y - COVE))) * clamp(1.3 - fwidth(vWorld.y) * 40.0, 0.0, 1.0);
 
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));
@@ -362,7 +364,8 @@ const solidMaterial = new THREE.ShaderMaterial({
         vec3 along2 = vec3(abs(n.z), 0.0, abs(n.x)), into = ray / dist;
         float deep = 0.34, inward = max(0.05, -dot(into, n));
         vec2 slide = vec2(dot(into, along2), into.y) / inward;
-        vec3 white = vec3(1.0, 1.0, 0.97);
+        vec3 white = mix(vec3(1.0, 1.0, 0.97), vec3(1.0, 0.96, 0.84), sunk);
+        shines = sunk;   // (through water a window is seen farther than what it lights)
         colour = white;
         if (shaped(vUv + slide * deep, vEx.xyz) > 0.0) {
           float a = 0.0, b = deep;

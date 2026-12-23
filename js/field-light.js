@@ -15,7 +15,7 @@ const FAINT = 1 / 32;   // the weight of a solid cell
 //    and divided by the weight, a point beside a wall takes the light of its own side only. haze: a byte per cell
 export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4), damp = new Float32Array(N * 2);
-  const sy = n, sz = n * ny;
+  const sy = n, sz = n * ny, drowned = new Map();   // cells of the flooded stairwell: how much their water takes of a weak light
   // (a round pit is cut out of the floor in the picture only: its air is put back here)
   const pits = new Map();
   for (const c of F.columns) if (c.kind === 'pit' && c.x > X - 9 && c.z > Z - 9 && c.x < X + n + 9 && c.z < Z + n + 9) for (let b = Math.floor(c.z - c.wide); b <= c.z + c.wide; b++) for (let a = Math.floor(c.x - c.wide); a <= c.x + c.wide; a++) if (Math.hypot(a + 0.5 - c.x, b + 0.5 - c.z) < c.wide + 0.3) pits.set(`${a},${b}`, c);
@@ -27,11 +27,12 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   };
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) airOf(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
-    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive && s.hi < s.wl ? 4 : 1);
+    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive ? 26 : s.well ? 4 : 1);
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {
       const c = k * sz + j * sy + i, a = Math.max(s.lo, Y + j * CELL_Y), b = Math.min(s.hi, Y + (j + 1) * CELL_Y);
       if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
       id[c] = m + 1; lo[c] = a; hi[c] = b;
+      if (s.dive) drowned.set(c, 10 * Math.min(1, Math.max(0, (s.wl - a) / 4)));
       src[c * 4] = e * c3[0]; src[c * 4 + 1] = e * c3[1]; src[c * 4 + 2] = e * c3[2]; src[c * 4 + 3] = M.haze;
       // (the water is warm in some places and cold in others, by the same slow field as the haze)
       if (s.wl > s.lo && a < s.wl + 0.05) { damp[c * 2] = 1; damp[c * 2 + 1] = Math.min(1, Math.max(0, (M.haze - 0.4) / 0.22)); }
@@ -52,8 +53,8 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.7 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
-  // the door out, far down in the water, is the only light there is about it: it lies along the last reach, and a little of it gets round the corner
-  for (const { out: o } of F.marks ?? []) if (o) for (let d = 1; d < 15; d++) for (let y = o.y + 0.6; y < o.y + (d < 5 ? 4 : 2.4); y += CELL_Y) give(o.x + 0.5 + o.ux * d, y, o.z + 0.5 + o.uz * d, 0.45 * Math.exp(-d / 4), lamp(1, 0.96, 0.8), o.axis ? 1 : 0, 0, o.axis ? 0 : 1);
+  // the window at the way out, far down in the water, is the only light there is about it: it lies along the last reach, and a little of it gets round the corner
+  for (const { out: o } of F.marks ?? []) if (o) for (let d = 0; d < 14; d++) for (let y = o.y + 0.6; y < o.y + 4; y += CELL_Y) give(o.x + 0.5 + o.ux * d, y, o.z + 0.5 + o.uz * d, 0.34 * Math.exp(-d / 3), lamp(1, 0.95, 0.78), o.axis ? 1 : 0, 0, o.axis ? 0 : 1);
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {
@@ -99,6 +100,9 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   for (let c = 0; c < N; c++) if (id[c]) {
     full[c] = 1;
     for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(255 * Math.sqrt(Math.min(1, (NEAR_SHARE * near[c * 4 + q] + (1 - NEAR_SHARE) * far[c * 4 + q]) / TOP)));
+    // (deep down what is dim is all but dark, and what is bright stays so)
+    const k = drowned.get(c);
+    if (k) for (let q = 0; q < 3; q++) { const v = data[c * 4 + q]; data[c * 4 + q] = Math.round((v * v) / (v + k)); }
     thick[c] = Math.round(255 * Math.min(1, far[c * 4 + 3]));
     data[c * 4 + 3] = 255;
   }
