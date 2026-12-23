@@ -66,6 +66,7 @@ export class World extends Field {
       for (const p of runs.slice(0, whole)) for (const s of wide) if (floor(p, s)) {
         const [x, z] = at(p, s), i = B.at(x - B.ox, z - B.oz), left = this.column(x, z).filter((q) => Math.abs(q.lo - o.y) >= 0.05);
         B.spans[i] = left;
+        (B.lost ??= []).push([i, o.y]);   // (the way-finding hears of it: Signs.mind)
         // (out of the area's own list too: it may be let go and taken in again)
         const lit = (q, ox, oz) => Math.floor(q.x) + ox === x && Math.floor(q.z) + oz === z && q.y > o.y && q.y < o.y + o.head + 0.1;
         B.lamps = B.lamps.filter((q) => !lit(q, B.ox, B.oz)); this.lamps = this.lamps.filter((q) => q.of !== B || !lit(q, 0, 0));

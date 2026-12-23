@@ -41,7 +41,7 @@ onmessage = ({ data }) => {
       const t = performance.now(), F = data.space ? roomOf(data.space, makeSpace(data.space, data.vary), data.seed) : new Field(data.seed, data.area), net = network(F), packed = F.pack();
       if (data.keep) take(F); else port?.postMessage({ add: packed });
       // the way to each landmark by its number, and to the borders one leaves by for the others
-      const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next };
+      const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next, lo: net.lo };
       F.marks.forEach((m, k) => { ways[m.n] = wayTo(F, net, k); });
       if (data.area) for (const side of SIDES) if ([0, 1, 2, 3].some((n) => String(sideTo(data.area.i, data.area.j, n)) === String(side))) ways[side] = wayTo(F, net, side);
       postMessage({ data: packed, net: thin, ways, dress: data.space ? null : dressing(F), seconds: (performance.now() - t) / 1000 });

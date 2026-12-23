@@ -113,7 +113,13 @@ export function wayTo(F, net, goal) {
   }
   return { to, left };
 }
-export const spanId = (F, net, x, z, y) => { const c = F.column(x, z); let k = -1; c.forEach((s, n) => { if (Math.abs(s.lo - y) < 0.9 && (k < 0 || Math.abs(s.lo - y) < Math.abs(c[k].lo - y))) k = n; }); return k < 0 ? -1 : net.first[F.at(x, z)] + k; };
+// the number of the floor at (x, z) nearest to height y, -1 where there is none
+export const spanId = (F, net, x, z, y) => {
+  let k = -1;
+  const i = F.at(x, z), c = F.column(x, z);
+  if (c.length) for (let b = net.first[i]; b < net.first[i + 1]; b++) { const by = Math.abs(net.lo[b] - y); if (by < 0.9 && (k < 0 || by < Math.abs(net.lo[k] - y)) && c.some((s) => Math.abs(s.lo - net.lo[b]) < 0.05)) k = b; }
+  return k;
+};
 // Whose way one follows at (x, z), y: of the area one stands in, `here`, unless the way of the one before it, `on`, only cuts across
 // this ground (a border winds, and what lies behind a bend may be reached over the neighbour's ground alone). Else the two would
 // send him to and fro. Both { A, net }, wayOf(part): wayTo of the goal
@@ -125,7 +131,7 @@ export function follow(on, here, x, z, y, wayOf) {
 // the place some steps on, or null at the goal
 export function ahead(net, to, a, steps) {
   const b0 = a;
-  for (let n = 0; n < steps && to[a] >= 0; n++) a = net.next[a * 4 + to[a]];
+  for (let n = 0; n < steps && to[a] >= 0; n++) { const b = net.next[a * 4 + to[a]]; if (b < 0) break; a = b; }   // (a floor on the way may be gone since)
   return a === b0 ? null : a;
 }
 
@@ -134,7 +140,19 @@ const AHEAD = 45, GONE = 100, STRAY = 18;   // metres: how near a sign one is wh
 export class Signs {
   constructor(F, net) { this.F = F; this.net = net; this.all = []; this.goal = -1; this.since = 0; this.from = null; this.low = 65535; this.head = this.tried = null; }
   // way: wayTo of the goal. seen(s): would it come into being before his eyes? -> { made, gone }, at most one made in a call
+  // floors taken away since the net was made: no step leads onto them any more
+  mind() {
+    const { F, net } = this;
+    for (this.minded ??= 0; this.minded < (F.lost?.length ?? 0); this.minded++) {
+      const [i, y] = F.lost[this.minded];
+      for (let a = net.first[i]; a < net.first[i + 1]; a++) if (Math.abs(net.lo[a] - y) < 0.05) for (let d = 0; d < 4; d++) {
+        const o = i + D4[d][0] + D4[d][1] * SIZE;
+        for (let b = net.first[o]; b < net.first[o + 1]; b++) for (let e = 0; e < 4; e++) if (net.next[b * 4 + e] === a) net.next[b * 4 + e] = -1;
+      }
+    }
+  }
   update({ x, z, y }, goal, { to, left }, seen = () => false) {
+    this.mind();
     const F = this.F, gone = [], here = spanId(F, this.net, Math.floor(x), Math.floor(z), y);
     if (goal !== this.goal) { this.goal = goal; this.since = STRAY; this.low = 65535; }
     this.all = this.all.filter((s) => { const go = Math.hypot(s.x - x, s.z - z) > GONE || (s.goal !== goal && !readsSign(F, x, z, y, s)); if (go) gone.push(s); return !go; });
@@ -164,6 +182,7 @@ export class Signs {
   }
   // the first sign from a place he is still to come to
   seed(x, z, y, goal, { to }) {
+    this.mind();
     if (this.all.some((s) => s.goal === goal)) return null;
     this.goal = goal;
     const v = spanId(this.F, this.net, x, z, y), s = v < 0 ? null : this.next(v, to);
@@ -192,7 +211,7 @@ export class Signs {
   met(ids) { const now = this.all.filter((s) => s.goal === this.goal); return now.length > 0 && ids.some((a, k) => { if (k % 4) return false; const p = this.at(a); return now.some((s) => readsSign(this.F, p.x + 0.5, p.z + 0.5, p.y, s, 30)); }); }
   // (or three to this goal about there already: that is enough, however often one comes by)
   near(s) { return this.all.filter((q) => q.goal === this.goal && Math.hypot(q.x - s.x, q.z - s.z) < 20 && Math.abs(q.y - s.y) < 2.4).length > 2 || this.all.some((q) => q.goal === this.goal ? Math.hypot(q.x - s.x, q.z - s.z) < APART && Math.abs(q.y - s.y) < 2.4 : Math.hypot(q.x - s.x, q.z - s.z) < 3 && Math.abs(q.y - s.y) < 1.5); }
-  at(a) { const i = this.net.tile[a], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return { x, z, y: this.F.column(x, z)[a - this.net.first[i]].lo }; }
+  at(a) { const i = this.net.tile[a], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return { x, z, y: this.net.lo[a] }; }
   // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it
   point(s, a, to) {
     const p = this.at(a), q = this.at(ahead(this.net, to, a, 7) ?? a), far = this.at(ahead(this.net, to, a, 12) ?? a), fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
@@ -205,7 +224,7 @@ export class Signs {
   next(v, to) {
     const F = this.F, { next } = this.net, at = (a) => this.at(a);
     const ids = [v], reads = (p, s) => readsSign(F, p.x + 0.5, p.z + 0.5, p.y, s);
-    while (ids.length < 72 && to[ids.at(-1)] >= 0) ids.push(next[ids.at(-1) * 4 + to[ids.at(-1)]]);
+    while (ids.length < 72 && to[ids.at(-1)] >= 0) { const b = next[ids.at(-1) * 4 + to[ids.at(-1)]]; if (b < 0) break; ids.push(b); }
     if (ids.length < 5) return null;
     const P = ids.map(at), here = P[0];
     if (this.all.some((s) => s.goal === this.goal && s.id !== v && reads(here, s) && P.some((p, k) => k > 2 && Math.abs(p.x + 0.5 - s.px) < 1.6 && Math.abs(p.z + 0.5 - s.pz) < 1.6 && Math.abs(p.y - s.floor) < 1.2))) return null;

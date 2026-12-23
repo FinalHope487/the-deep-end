@@ -962,6 +962,7 @@ function mirrorLamps() {
 }
 
 function place(x, y, z, yaw = 0, pitch = 0) {
+  ride = null;   // (who was on a slide is so no longer)
   const h = F.surfaceNear(x, z, y)?.h ?? y;
   player.reset(x, z, yaw, h);
   player.pitch = pitch;
@@ -1110,7 +1111,7 @@ function gatePlace(n, back = false) {
   if (!B) return null;
   const A = B, net = way.parts.find((p) => p.A === A).net, g = A.gates.find((q) => q.x + A.ox === from.x + O.ox && q.z + A.oz === from.z + O.oz), [dx, dz] = back ? from.dir.map((v) => -v) : from.dir;
   let best = null;
-  for (let q = 0; q < net.tile.length; q++) { const i = net.tile[q], x = (i % (HALF * 2)) - HALF, z = Math.floor(i / (HALF * 2)) - HALF, far = Math.hypot(x - g.x, z - g.z); if (far < 9 || far > 26 || A.foreign[i]) continue; const s = A.column(x, z)[q - net.first[i]], y = A.column(g.x, g.z)[0].lo; if (s.k !== 0 || s.wl - s.lo > 0.5 || Math.abs(s.lo - y) > 2.6 || !clear(A, x + 0.5, s.lo + 1.6, z + 0.5, g.x + 0.5, y + 1.4, g.z + 0.5) || A.blockedBy(x + 0.5, z + 0.5, s.lo)) continue; const v = -Math.abs(far - 16); if (!best || v > best.v) best = { v, x, z, s }; }
+  for (let q = 0; q < net.tile.length; q++) { const i = net.tile[q], x = (i % (HALF * 2)) - HALF, z = Math.floor(i / (HALF * 2)) - HALF, far = Math.hypot(x - g.x, z - g.z); if (far < 9 || far > 26 || A.foreign[i]) continue; const s = A.column(x, z).find((t) => Math.abs(t.lo - net.lo[q]) < 0.05), y = A.column(g.x, g.z)[0].lo; if (!s || s.k !== 0 || s.wl - s.lo > 0.5 || Math.abs(s.lo - y) > 2.6 || !clear(A, x + 0.5, s.lo + 1.6, z + 0.5, g.x + 0.5, y + 1.4, g.z + 0.5) || A.blockedBy(x + 0.5, z + 0.5, s.lo)) continue; const v = -Math.abs(far - 16); if (!best || v > best.v) best = { v, x, z, s }; }
   if (!best) best = { x: g.x, z: g.z, s: A.column(g.x, g.z)[0] };
   return { x: best.x + A.ox + 0.5, y: best.s.lo, z: best.z + A.oz + 0.5, yaw: best.x === g.x && best.z === g.z ? yawTo(dx, dz) : yawTo(g.x - best.x, g.z - best.z), pitch: 0 };
 }
@@ -1245,6 +1246,7 @@ function draw() {
   post.render(scene, camera, view, performance.now() / 1000);
 }
 function frame(now) {
+  requestAnimationFrame(frame);   // (first of all: should something in here break once, the next frame still comes)
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   const started = performance.now();
@@ -1286,7 +1288,6 @@ function frame(now) {
     frames = 0; since = now;
     if (!hud.hidden) report();
   }
-  requestAnimationFrame(frame);
 }
 
 // renders n times, then waits for the GPU once: the cost of a frame without vsync

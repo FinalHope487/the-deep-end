@@ -137,6 +137,7 @@
 | 鏡頭效果 | `/field.html?seed=28&shot=1`，`&lens=0` 關掉；設定裡也有開關 |
 | 視野與異常 | `node workbench/field-dread-check.mjs` |
 | 整片換樣的空間、圓坑 | `node workbench/field-form-check.mjs [種子] [i,j]` |
+| 高架通道盡頭被拿掉地板後，指路仍正確 | `node workbench/field-lookout-check.mjs [種子] [i,j] [i,j]` |
 | 空間樣品 | `node workbench/field-space-check.mjs` |
 | 單一 HTML | `npm run build:field`，產出 `dist/field.html` |
 | 截圖與每幀時間 | `NODE_MODULES=<有 playwright 的 node_modules> node workbench/field-shots.mjs` |
