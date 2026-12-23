@@ -53,7 +53,7 @@ const VERT = `
   void main() {
     vec4 w = instanceMatrix * vec4(position, 1.0);
     vWorld = w.xyz; vNormal = normalize(mat3(instanceMatrix) * normal); vOwn = position; vPart = aPart; vLook = aLook; vOld = aMore.x; vWater = aMore.y;
-    gl_Position = projectionMatrix * viewMatrix * w;
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (w.xyz - cameraPosition), 1.0);
   }`;
 const FRAG = (light) => `${light}
   varying vec3 vWorld, vNormal, vOwn; varying float vPart, vOld, vWater; varying vec4 vLook;

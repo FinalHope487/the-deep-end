@@ -159,7 +159,7 @@ const VERTEX = `
   centroid varying vec2 vIn;   // the uv, never from outside the face: at its very edge that would be the next tile's
   void main() {
     vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vEx = aEx;
-    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0);
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
 const SHAPE = `float shaped(vec2 p, vec3 e) { vec2 q = abs(p) - e.xy + e.z; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - e.z; }`;
@@ -385,7 +385,7 @@ const waterMaterial = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   vertexShader: `
     attribute float aDepth; varying vec3 vWorld; varying float vDepth;
-    void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
+    void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }`,
   fragmentShader: `
     ${LIGHT}
     varying vec3 vWorld; varying float vDepth;
@@ -631,7 +631,7 @@ function signSheet() {
 }
 const signMaterial = new THREE.ShaderMaterial({
   uniforms: { ...uniforms, sheet: { value: signSheet() } },
-  vertexShader: 'varying vec3 vWorld; varying vec2 vUv; void main() { vWorld = position; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+  vertexShader: 'varying vec3 vWorld; varying vec2 vUv; void main() { vWorld = position; vUv = uv; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }',
   fragmentShader: `${LIGHT} uniform sampler2D sheet; varying vec3 vWorld; varying vec2 vUv;
     void main() {
       vec3 ray = vWorld - cameraPosition; float dist = length(ray);

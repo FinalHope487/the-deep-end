@@ -752,12 +752,16 @@ export class Field {
       if (there()) return true;
       if (spills(x, z, s.lo, s.hi, s.wl)) return false;
       const above = this.floors.get(i) ?? [];
+      // a floor that is dug away is gone: never the foot or the head of a flight, nor the only way somewhere
+      const kept = (y) => { const t = this.column(x, z).find((q) => Math.abs(q.lo - y) < 0.05 && q.hi - q.lo >= HEAD); return t !== undefined && (D4.some(([dx, dz]) => this.column(x + dx, z + dz).some((q) => q.k === 3 && steps(t, q))) || needed([{ x, z, s: t }])); };
+      if (s.k < 3 && this.mass[i] !== 1 && this.h[i] > s.lo + up && kept(this.h[i])) return false;
       if (s.k < 3 && (this.mass[i] === 1 || this.h[i] > s.lo + up) && above.every((f) => f.y - SLAB - s.lo >= HEAD)) {
         this.mass[i] = 0; this.h[i] = s.lo; this.cap[i] = this.cap[from]; this.top[i] = this.top[from]; this.pool[i] = this.pool[from]; this.wl[i] = s.wl;
       } else {
         // out of rock or air, or an upper floor that stands higher comes down; air under it keeps its headroom
         const deck = above.find((f) => f.y > s.lo + up && f.y <= s.lo + 2.05), col = this.column(x, z);
         if (!col.every((t) => t.lo >= s.hi || (deck && Math.abs(t.lo - deck.y) < 0.05) || (t.lo < s.lo && s.lo - SLAB - t.lo >= HEAD))) return false;
+        if (deck && kept(deck.y)) return false;
         if (deck) { deck.head = r1(deck.head + deck.y - s.lo); deck.y = s.lo; deck.wl = s.wl; this.spans[i] = undefined; }
         else this.floor(i, { y: s.lo, head: r1(s.hi - s.lo), k: s.k, wl: s.wl });
       }

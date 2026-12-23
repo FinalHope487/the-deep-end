@@ -42,7 +42,7 @@ const VERT = `
   varying vec3 vWorld, vNormal; varying vec2 vUv, vLocal; varying vec4 vInfo;
   void main() {
     vWorld = position; vNormal = normal; vUv = uv; vLocal = aLocal; vInfo = aInfo;
-    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0);
   }`;
 const FRAG = (light) => `${light}
   uniform sampler2D sheet;
