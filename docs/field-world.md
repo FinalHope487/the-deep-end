@@ -170,6 +170,7 @@
 
 ## 還沒做
 
+- 還缺的內容（聲音、水光、特徵、回報等 25 項）見 [field-gaps.md](field-gaps.md)，等 user 選。
 - 背景音樂預設關閉，等 user 選新的。
 - 《POOLS》新空間與沒做的參考圖：16 個樣品在 `/field.html?space=<名稱>&vary=<數字>`，格式與世界相同（`js/field-patch.js`），放進去只要 `stamp()` 一行；等 user 挑。
 - 樣品的水色、霧色固定，還不能各自設定；圓洞是階梯狀八角形。
