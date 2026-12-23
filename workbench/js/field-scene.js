@@ -16,6 +16,7 @@ import { floatsMesh } from './field-floats-mesh.js';
 import { Dread } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
 import { Post } from './field-post.js';
+import { Lens } from './field-lens.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings } from './field-settings.js';
 import { openGame } from './field-game.js';
@@ -1152,6 +1153,7 @@ let last = performance.now(), frames = 0, since = last, slow = 0, lampClock = 0;
 // The longer one is about, the worse one sees, and things begin to be wrong (js/field-dread.js, field-anomaly.js). ?dread=0..1300:
 // as after so many seconds (for checks)
 const view = {}, post = new Post(renderer), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const glass = new Lens(calm);
 let dread = null, anomalies = null, went = 0;
 function unease(at, wells) {
   anomalies?.clear();
@@ -1174,6 +1176,11 @@ function worsen(dt) {
   anomalies.update(dt, { player, camera, scene, F, view, keep: kept });
   uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
   for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
+}
+// (?lens=0: none, for checks that read the picture)
+function look(dt) {
+  glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0 });
+  glass.apply(view, settings.get('lens') && query.get('lens') !== '0');
 }
 function draw() {
   aim();
@@ -1205,6 +1212,7 @@ function frame(now) {
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
   if (!game || game.playing) worsen(dt);
+  look(dt);
   chores.shift()?.();
   for (const d of dressed.values()) d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z);
   draw();
@@ -1216,6 +1224,7 @@ function frame(now) {
     stats.fps = Math.round((frames * 1000) / (now - since));
     // a machine that cannot keep up draws fewer pixels rather than fewer frames (never while a place is still loading)
     slow = ready && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
+    if (slow >= 4 && !glass.spare && settings.get('lens') && settings.get('quality') === 'auto') { glass.spare = true; slow = 0; }   // (first the costly part of the lens goes)
     if (slow >= 4 && renderer.getPixelRatio() > 0.7) { renderer.setPixelRatio(Math.max(0.7, renderer.getPixelRatio() * 0.85)); resize(); slow = 0; }
     frames = 0; since = now;
     if (!hud.hidden) report();
@@ -1242,5 +1251,5 @@ note.hidden = false;
 fillMenu();
 game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease });
 
-window.__field = { dressed, unease, view, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

@@ -473,24 +473,24 @@ function lamp(F, B, l) {
     // ao: the heights of the mouth and of the pane above it, for the daylight that grows towards the top
     turned(B, l.x, l.z, [[l.r, y], [l.r, y + h]], -1, KIND.tube, [y, y + h, NONE, NONE], 32);
     disc(B, l.x, l.z, 0, l.r, y + h, -1, KIND.lamp, 32);
-    disc(B, l.x, l.z, l.r, l.r + 0.12, y - 0.04, -1, KIND.trim, 32);
+    disc(B, l.x, l.z, l.r, l.r + 0.05, y - 0.04, -1, KIND.trim, 32);
     turned(B, l.x, l.z, [[l.r, y - 0.04], [l.r, y]], -1, KIND.trim, FREE, 32);
-    turned(B, l.x, l.z, [[l.r + 0.12, y - 0.04], [l.r + 0.12, y]], 1, KIND.trim, FREE, 32);
+    turned(B, l.x, l.z, [[l.r + 0.05, y - 0.04], [l.r + 0.05, y]], 1, KIND.trim, FREE, 32);
     return;
   }
-  // a shallow fitting under the ceiling: a steel rim and the glass in it, round or with corners
+  // a shallow fitting under the ceiling: a white rim and the glass in it, round or with corners
   const y = l.y - 0.05, e = 0.018;
   if (l.shape === 'round') {
     disc(B, l.x, l.z, 0, l.r, y, -1, KIND.lamp, 28);
-    disc(B, l.x, l.z, l.r, l.r + e, y - 0.015, -1, KIND.trim, 28);
-    turned(B, l.x, l.z, [[l.r, y - 0.015], [l.r, y]], -1, KIND.trim, FREE, 28);
-    turned(B, l.x, l.z, [[l.r + e, y - 0.015], [l.r + e, l.y]], 1, KIND.trim, FREE, 28);
+    disc(B, l.x, l.z, l.r, l.r + e, y - 0.015, -1, KIND.ceiling, 28);
+    turned(B, l.x, l.z, [[l.r, y - 0.015], [l.r, y]], -1, KIND.ceiling, FREE, 28);
+    turned(B, l.x, l.z, [[l.r + e, y - 0.015], [l.r + e, l.y]], 1, KIND.ceiling, FREE, 28);
     return;
   }
   const hx = l.hx ?? l.r, hz = l.hz ?? l.r, x0 = l.x - hx, x1 = l.x + hx, z0 = l.z - hz, z1 = l.z + hz, uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
   flat(B, x0, z0, x1, z1, y, -1, KIND.lamp);
-  for (const [a, b, c, d] of [[x0 - e, z0 - e, x1 + e, z0], [x0 - e, z1, x1 + e, z1 + e], [x0 - e, z0, x0, z1], [x1, z0, x1 + e, z1]]) flat(B, a, b, c, d, y - 0.015, -1, KIND.trim);
-  for (const [a, b, c, d, n] of [[x0 - e, z0 - e, x1 + e, z0 - e, [0, 0, -1]], [x0 - e, z1 + e, x1 + e, z1 + e, [0, 0, 1]], [x0 - e, z0 - e, x0 - e, z1 + e, [-1, 0, 0]], [x1 + e, z0 - e, x1 + e, z1 + e, [1, 0, 0]]]) face(B, [[a, y - 0.015, b], [c, y - 0.015, d], [c, l.y, d], [a, l.y, b]], n, uv, KIND.trim);
+  for (const [a, b, c, d] of [[x0 - e, z0 - e, x1 + e, z0], [x0 - e, z1, x1 + e, z1 + e], [x0 - e, z0, x0, z1], [x1, z0, x1 + e, z1]]) flat(B, a, b, c, d, y - 0.015, -1, KIND.ceiling);
+  for (const [a, b, c, d, n] of [[x0 - e, z0 - e, x1 + e, z0 - e, [0, 0, -1]], [x0 - e, z1 + e, x1 + e, z1 + e, [0, 0, 1]], [x0 - e, z0 - e, x0 - e, z1 + e, [-1, 0, 0]], [x1 + e, z0 - e, x1 + e, z1 + e, [1, 0, 0]]]) face(B, [[a, y - 0.015, b], [c, y - 0.015, d], [c, l.y, d], [a, l.y, b]], n, uv, KIND.ceiling);
 }
 
 // ---------- the underside of flights ----------
