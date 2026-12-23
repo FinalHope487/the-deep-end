@@ -300,6 +300,13 @@ function checkSolid(S, solid) {
     const air = (d) => col(Math.floor(l.x + l.nx * d), Math.floor(l.z + l.nz * d)).some((s) => s.lo < l.y && s.hi > l.y), wall = l.kind === 'wall' || l.how === 'wall';
     if (!air(0.4) || (wall && air(-0.4))) bad.lamp.push(`${l.kind ?? `sign ${l.how}`} (${l.x},${l.z}) y ${f1(l.y)}: ${!air(0.4) ? 'no air before it' : 'no wall behind it'}`);
   }
+  // a lamp in a ceiling: all of it under that ceiling and a hand's breadth clear of its edge, and clear of the other lamps
+  const hung = F.lamps.filter((l) => l.kind === 'panel');
+  for (const l of hung) {
+    const hx = (l.hx ?? l.r) + 0.3, hz = (l.hz ?? l.r) + 0.3;
+    for (let z = Math.floor(l.z - hz); z < l.z + hz; z++) for (let x = Math.floor(l.x - hx); x < l.x + hx; x++) if (!F.column(x, z).some((s) => Math.abs(s.hi - l.y) < 0.05)) { bad.lamp.push(`${l.shape} (${l.x},${l.z}) y ${f1(l.y)}: over the edge of its ceiling at (${x},${z})`); z = Infinity; break; }
+    if (hung.some((o) => o !== l && Math.abs(o.y - l.y) < 0.05 && Math.hypot(o.x - l.x, o.z - l.z) < 2.5)) bad.lamp.push(`${l.shape} (${l.x},${l.z}) y ${f1(l.y)}: right beside another`);
+  }
   for (const l of F.lamps) {
     if (l.kind === 'wall') continue;
     const c = col(Math.floor(l.x), Math.floor(l.z));

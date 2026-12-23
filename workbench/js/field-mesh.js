@@ -168,7 +168,7 @@ function layLamps(F, I) {
     if (panels.some(l, l.r, (p) => Math.abs(p.y - l.y) < 0.1 && Math.abs(p.x - l.x) < p.r + l.r && Math.abs(p.z - l.z) < p.r + l.r)) continue;
     if (skies.some(l, l.r * 1.5, (s) => Math.abs(s.y - l.y) < 0.1 && Math.hypot(s.x - l.x, s.z - l.z) < s.r + l.r * 1.5)) continue;
     panels.put(l);
-    chunkIn(I, l.x, l.z).lamps.push({ sky: false, x: l.x, z: l.z, r: l.r, y: l.y });
+    chunkIn(I, l.x, l.z).lamps.push({ ...l, sky: false });
   }
   for (const [k, c] of I.chunks) if (!c.columns.length && !c.windows.length && !c.lamps.length) I.chunks.delete(k);
 }
@@ -478,11 +478,19 @@ function lamp(F, B, l) {
     turned(B, l.x, l.z, [[l.r + 0.12, y - 0.04], [l.r + 0.12, y]], 1, KIND.trim, FREE, 32);
     return;
   }
-  for (let c = Math.floor(l.z - l.r); c < l.z + l.r; c++) for (let a = Math.floor(l.x - l.r); a < l.x + l.r; a++) {
-    if (!hasCeiling(F, a, c, l.y)) continue;
-    const x0 = Math.max(a, l.x - l.r), x1 = Math.min(a + 1, l.x + l.r), z0 = Math.max(c, l.z - l.r), z1 = Math.min(c + 1, l.z + l.r);
-    if (x1 - x0 > 0.01 && z1 - z0 > 0.01) flat(B, x0, z0, x1, z1, l.y - 0.015, -1, KIND.lamp);
+  // a shallow fitting under the ceiling: a steel rim and the glass in it, round or with corners
+  const y = l.y - 0.05, e = 0.018;
+  if (l.shape === 'round') {
+    disc(B, l.x, l.z, 0, l.r, y, -1, KIND.lamp, 28);
+    disc(B, l.x, l.z, l.r, l.r + e, y - 0.015, -1, KIND.trim, 28);
+    turned(B, l.x, l.z, [[l.r, y - 0.015], [l.r, y]], -1, KIND.trim, FREE, 28);
+    turned(B, l.x, l.z, [[l.r + e, y - 0.015], [l.r + e, l.y]], 1, KIND.trim, FREE, 28);
+    return;
   }
+  const hx = l.hx ?? l.r, hz = l.hz ?? l.r, x0 = l.x - hx, x1 = l.x + hx, z0 = l.z - hz, z1 = l.z + hz, uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  flat(B, x0, z0, x1, z1, y, -1, KIND.lamp);
+  for (const [a, b, c, d] of [[x0 - e, z0 - e, x1 + e, z0], [x0 - e, z1, x1 + e, z1 + e], [x0 - e, z0, x0, z1], [x1, z0, x1 + e, z1]]) flat(B, a, b, c, d, y - 0.015, -1, KIND.trim);
+  for (const [a, b, c, d, n] of [[x0 - e, z0 - e, x1 + e, z0 - e, [0, 0, -1]], [x0 - e, z1 + e, x1 + e, z1 + e, [0, 0, 1]], [x0 - e, z0 - e, x0 - e, z1 + e, [-1, 0, 0]], [x1 + e, z0 - e, x1 + e, z1 + e, [1, 0, 0]]]) face(B, [[a, y - 0.015, b], [c, y - 0.015, d], [c, l.y, d], [a, l.y, b]], n, uv, KIND.trim);
 }
 
 // ---------- the underside of flights ----------

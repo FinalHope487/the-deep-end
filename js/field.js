@@ -15,7 +15,7 @@ import { tuckCeilings } from './field-lids.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
-import { settleLamps, lightDark } from './field-lamps.js';
+import { hangLamps, lightDark } from './field-lamps.js';
 import { bordersOf, sameBorders, layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
 import { raiseLands, evenCrossings } from './field-layers.js';
@@ -58,7 +58,7 @@ export class Field {
     this.fillStumps();
     this.evenWalls();
     tuckCeilings(this); evenCrossings(this);
-    layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this); lightDark(this);
+    layLine(this); this.standColumns(); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
@@ -1009,7 +1009,7 @@ export class Field {
     for (const p of this.line) { const i = this.at(p.x, p.z), q = this.column(p.x, p.z).find((t) => Math.abs(t.lo - p.y) < 0.05), R = q?.k === 0 ? this.reaches[this.own[i]] : q?.k >= 4 ? this.lands[q.k - 4].reaches[this.lands[q.k - 4].own[i]] : null; if (R?.lamps === 'none') R.lamps = 'one'; }
     for (const m of this.marks) this.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: this.column(m.x, m.z).at(-1).hi, power: 1 });
     if (this.hall) { const { lx, lz } = this.hall, c = this.column(lx, lz)[0]; if (c) this.lamps.push({ kind: 'sky', x: lx, z: lz, r: 2.5, y: c.hi, power: 1 }); }   // what shines round the corner one sees first
-    for (const p of this.hall ? [0, 11, 22] : []) { const H = this.hall, x = this.start[0] + (H.axis ? 0 : H.dir * p), z = this.start[1] + (H.axis ? H.dir * p : 0), c = this.column(x, z)[0]; if (c) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: c.hi, power: 0.8 }); }   // and a row of lamps over the path
+    for (const p of this.hall ? [0, 11, 22] : []) { const H = this.hall, x = this.start[0] + (H.axis ? 0 : H.dir * p), z = this.start[1] + (H.axis ? H.dir * p : 0), c = this.column(x, z)[0]; if (c) this.lamps.push({ kind: 'panel', shape: 'round', x, z, r: 0.5, y: c.hi, power: 0.8 }); }   // and a row of lamps over the path
     const single = new Set();
     for (const [dx, dz] of D4) for (let c = -HALF + 4; c < HALF - 4; c++) {
       let run = [];
@@ -1041,30 +1041,6 @@ export class Field {
       }
       close();
     }
-    for (let j = 1; j < NC - 1; j++) for (let i = 1; i < NC - 1; i++) {
-      const x = i * CELL - HALF + 4, z = j * CELL - HALF + 4, k = this.at(x, z), v = this.u(i, j, 9981), mood = this.mood(x, z);
-      if (this.mass[k] || this.foreign[k] || this.marks.some((m) => Math.hypot(x - m.x, z - m.z) < 16)) continue;
-      const s = this.column(x, z).at(-1);
-      // the lamps of a reach hang in one even grid: close, or wide apart, or so far apart that it is dim between them. High rooms
-      // need stronger ones
-      const own = this.own[k], lit = (R) => R.lamps === 'all' ? (i + j) % 2 === 0 : R.lamps === 'one' ? i % 2 === 0 && j % 2 === 0 : i % 3 === 0 && j % 3 === 0, strong = (R, q) => (R.lamps === 'none' ? 0.7 : 1) * Math.max(1, (q.hi - q.lo) / 4.2), dark = !own && this.hall;
-      if (s && !dark && s.k < 3 && lit(this.reaches[own])) this.lamps.push({ kind: this.reaches[own].motif === 'bare' ? 'sky' : 'panel', x, z, r: this.reaches[own].motif === 'bare' ? 1.8 : 0.9, y: s.hi, power: (0.6 + 0.4 * mood.level) * strong(this.reaches[own], s) });
-      if (s && s.k >= 4 && lit(this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]])) this.lamps.push({ kind: 'panel', x, z, r: 0.9, y: s.hi, power: (0.5 + 0.5 * mood.level) * strong(this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]], s) });
-      for (const q of this.column(x, z).slice(0, -1)) if (!dark && q.k === 0 && lit(this.reaches[own])) this.lamps.push({ kind: 'panel', x, z, r: 0.7, y: q.hi, power: 0.55 * strong(this.reaches[own], q) });
-    }
-    // where the grid misses, one more: nobody stands further than this from a lamp or a skylight of his own storey
-    const hung = this.lamps.filter((l) => l.kind !== 'wall');
-    for (let z = -HALF + 6; z < HALF - 6; z += 4) for (let x = -HALF + 6; x < HALF - 6; x += 4) {
-      const k = this.at(x, z);
-      if (this.foreign[k] || this.hall?.tiles.includes(k)) continue;
-      for (const s of this.column(x, z)) {
-        const R = s.k === 0 ? this.reaches[this.own[k]] : s.k >= 4 ? this.lands[s.k - 4].reaches[this.lands[s.k - 4].own[k]] : null, far = R?.lamps === 'none' ? 15 : 11;
-        if (!R || s.hi - s.lo > 9 || hung.some((l) => Math.abs(l.y - s.hi) < 2.5 && Math.hypot(l.x - x, l.z - z) < far)) continue;
-        const l = { kind: 'panel', x, z, r: 0.8, y: s.hi, power: 0.75 * Math.max(1, (s.hi - s.lo) / 4.2) };
-        hung.push(l); this.lamps.push(l);
-      }
-    }
-    for (const c of this.chambers) if (this.u(c.x0, c.z0, 9982) < 0.6 && this.column((c.x0 + c.x1) >> 1, (c.z0 + c.z1) >> 1).length) this.lamps.push({ kind: 'panel', x: (c.x0 + c.x1) >> 1, z: (c.z0 + c.z1) >> 1, r: 0.7, y: this.column((c.x0 + c.x1) >> 1, (c.z0 + c.z1) >> 1)[0].hi, power: 0.45 });
   }
 
   // how bright, of what tint and how hazy a place is: slow fields of the position alone, so there is no line anywhere

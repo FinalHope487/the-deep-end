@@ -1,39 +1,132 @@
-// Lamps, once the grid of them hangs (light() of js/field.js): each to where it has room, and one more wherever it is dark
+// The lamps in the ceilings, and one more wherever it is still dark
 import { SIZE, HALF } from './field-size.js';
 import { wallFor } from './field-signs.js';
 
 const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-// a lamp in the ceiling keeps clear of the heads of the columns, and all of it lies in one ceiling: else it moves to the nearest
-// place that has room for it. Where there is none it goes, unless it would only have hung over an edge
-export function settleLamps(F) {
-  const under = (x, z, r, y) => { for (let c = Math.floor(z - r); c < z + r; c++) for (let a = Math.floor(x - r); a < x + r; a++) if (!F.column(a, c).some((s) => Math.abs(s.hi - y) < 0.05)) return false; return true; };
-  const by = new Map();
-  for (const c of F.columns) if (c.kind !== 'slide') { const k = `${Math.floor(c.x / 8)},${Math.floor(c.z / 8)}`; (by.get(k) ?? by.set(k, []).get(k)).push(c); }
-  const hits = (x, z, r, y) => {
-    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) for (const c of by.get(`${Math.floor(x / 8) + a},${Math.floor(z / 8) + b}`) ?? []) {
-      if (c.y1 < y - 0.3 || c.y0 > y) continue;
-      const e = (c.kind === 'funnel' ? 2.2 : (c.r ?? c.hx) + 0.05) + 0.1;
-      if (Math.hypot(Math.max(0, Math.abs(c.x - x) - r), Math.max(0, Math.abs(c.z - z) - r)) < e) return true;
-    }
-    return false;
-  };
-  const near = []; for (let c = -4; c <= 4; c++) for (let a = -4; a <= 4; a++) near.push([a, c, Math.hypot(a, c)]);
-  near.sort((p, q) => p[2] - q[2]);
-  F.moved = [0, 0];
-  const kept = [], full = (x, z, r, y) => kept.some((m) => Math.abs(m.y - y) < 0.1 && Math.abs(m.x - x) < m.r + r + 0.5 && Math.abs(m.z - z) < m.r + r + 0.5);
-  const good = (l, x, z) => !F.foreign[F.at(x, z)] && under(x, z, l.r, l.y) && !hits(x, z, l.r, l.y) && !full(x, z, l.r, l.y);
-  for (const l of F.lamps) {
-    if (l.kind === 'wall' || l.r > 2 || good(l, l.x, l.z)) { kept.push(l); continue; }
-    // (a round skylight with no room for it becomes a square lamp)
-    for (const as of l.kind === 'sky' ? [l, { ...l, kind: 'panel', r: 0.9 }] : [l]) {
-      const to = near.find(([a, c]) => good(as, l.x + a, l.z + c));
-      if (to) { F.moved[0]++; kept.push({ ...as, x: l.x + to[0], z: l.z + to[1] }); break; }
-      if (as.kind === 'sky') continue;
-      if (hits(l.x, l.z, as.r, l.y) || full(l.x, l.z, as.r, l.y)) F.moved[1]++; else kept.push(as);
+// How lamps hang: by the ceiling they are in, never by a grid of the world.
+//   A ceiling is what lies at one height without a break. The largest rectangle in it is lit first, then the next one that is
+//   still far from any lamp. In a rectangle the lamps stand in even rows along it: in the middle of the bays where columns stand,
+//   else shared out evenly, as far from the walls as half the way to the next. A narrow way has one row in its middle, a small
+//   place one lamp in its centre. One that has no room is left out: it is never put beside its row.
+//   One kind of lamp to a place: round, square or long.
+const KINDS = {
+  round: [{ shape: 'round', r: 0.5 }, { shape: 'round', r: 0.75 }], square: [{ shape: 'square', r: 0.45 }, { shape: 'square', r: 0.65 }],
+  long: [{ shape: 'long', r: 0.5, half: 1 }, { shape: 'long', r: 0.6, half: 1.5 }], sky: [{ shape: 'round', r: 0.75 }, { kind: 'sky', r: 1.6 }],
+};
+const EDGE = 0.55;   // of ceiling left beside a lamp, at least
+
+// the largest rectangle of a w x d mask, no side under 3: [x, z, w, d]
+function largest(mask, w, d) {
+  const up = new Int32Array(w + 1), stack = [];
+  let best = null, most = 0;
+  for (let z = 0; z < d; z++) {
+    for (let x = 0; x < w; x++) up[x] = mask[z * w + x] ? up[x] + 1 : 0;
+    stack.length = 0;
+    for (let x = 0; x <= w; x++) {
+      let from = x;
+      while (stack.length && stack.at(-1)[1] >= up[x]) { const [at, h] = stack.pop(); from = at; if (h >= 3 && x - at >= 3 && h * (x - at) > most) { most = h * (x - at); best = [at, z - h + 1, x - at, h]; } }
+      stack.push([from, up[x]]);
     }
   }
-  F.lamps = kept;
+  return best;
+}
+
+// the middle of the ceiling over (x, z), across and along, if there is room for a small round lamp
+function middle(F, x, z, y) {
+  const roof = (a, c) => F.column(a, c).some((q) => Math.abs(q.hi - y) < 0.05), way = (a, c, dx, dz) => { let k = 0; while (k < 8 && roof(a + dx * (k + 1), c + dz * (k + 1))) k++; return k; };
+  if (!roof(x, z)) return null;
+  let X = x + 0.5, Z = z + 0.5;
+  for (let n = 0; n < 2; n++) { const a = Math.floor(X), c = Math.floor(Z), l = way(a, c, -1, 0), m = way(a, c, 1, 0), o = way(a, c, 0, -1), p = way(a, c, 0, 1); if (l + m < 14) X = a + 0.5 + (m - l) / 2; if (o + p < 14) Z = c + 0.5 + (p - o) / 2; }
+  for (let c = Math.floor(Z - 0.9); c < Z + 0.9; c++) for (let a = Math.floor(X - 0.9); a < X + 0.9; a++) if (!roof(a, c) || F.blockedBy(a + 0.5, c + 0.5, y - 1, 0.6)) return null;
+  return F.lamps.some((l) => l.kind !== 'wall' && Math.abs(l.y - y) < 0.05 && Math.hypot(l.x - X, l.z - Z) < 3) ? null : [X, Z];
+}
+
+export function hangLamps(F) {
+  const N = SIZE * SIZE, group = new Map(), done = new Set(), chamber = new Uint8Array(N), hall = new Set(F.hall?.tiles), vast = new Set(F.vast?.tiles);
+  for (const c of F.chambers) for (let z = c.z0; z < c.z1; z++) for (let x = c.x0; x < c.x1; x++) if (F.inside(x, z)) chamber[F.at(x, z)] = 1;
+  const placeOf = (i, s) => (s.k === 0 ? F.reaches[F.own[i]] : s.k >= 4 ? F.lands[s.k - 4].reaches[F.lands[s.k - 4].own[i]] : null);
+  const spanAt = (i, y) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.column(x, z).find((s) => Math.abs(s.hi - y) < 0.05); };
+  const may = (i, s) => !F.foreign[i] && !chamber[i] && !vast.has(i) && s.k !== 3 && s.k !== 2 && s.hi - s.lo >= 1.9 && !(F.hall && s.k === 0 && !F.own[i]);
+  const posts = new Map(), sky = F.lamps.filter((l) => l.kind === 'sky');
+  for (const c of F.columns) if (c.kind !== 'slide') { const k = `${Math.floor(c.x / 8)},${Math.floor(c.z / 8)}`; (posts.get(k) ?? posts.set(k, []).get(k)).push(c); }
+  const postsIn = (x0, z0, x1, z1, y) => { const out = []; for (let b = Math.floor(z0 / 8); b <= Math.floor(z1 / 8); b++) for (let a = Math.floor(x0 / 8); a <= Math.floor(x1 / 8); a++) for (const c of posts.get(`${a},${b}`) ?? []) if (c.x > x0 && c.x < x1 && c.z > z0 && c.z < z1 && c.y1 > y - 0.3 && c.y0 < y) out.push(c); return out; };
+  const put = [];
+  const lay = (y, mask, x0, z0, w, d) => {
+    const mine = [], air = (x, z) => x >= x0 && z >= z0 && x < x0 + w && z < z0 + d && mask[(z - z0) * w + x - x0];
+    // is there room for l at its place: ceiling under all of it and a little more, no head of a column, no other lamp
+    const fits = (l) => {
+      const e = EDGE, hx = (l.hx ?? l.r) + e, hz = (l.hz ?? l.r) + e;
+      // (and daylight only where nothing is built above)
+      for (let c = Math.floor(l.z - hz); c < l.z + hz; c++) for (let a = Math.floor(l.x - hx); a < l.x + hx; a++) if (!air(a, c) || (l.kind === 'sky' && F.column(a, c).at(-1).hi > y + 0.1)) return false;
+      if (postsIn(l.x - hx - 2.5, l.z - hz - 2.5, l.x + hx + 2.5, l.z + hz + 2.5, y).some((c) => { const r = c.kind === 'funnel' ? 2.3 : (c.r ?? c.hx) + 0.1; return Math.abs(c.x - l.x) < hx - e + 0.1 + r && Math.abs(c.z - l.z) < hz - e + 0.1 + r; })) return false;
+      return !sky.some((o) => Math.abs(o.y - y) < 0.5 && Math.hypot(o.x - l.x, o.z - l.z) < o.r + 2 + Math.max(hx, hz));
+    };
+    // where the lamps go across a length: in the bays between the lines of columns, or shared out
+    const lines = (from, to, at, step) => {
+      const cut = [...new Set(at.map((v) => Math.round(v * 2) / 2))].sort((a, b) => a - b).filter((v) => v - from > 1.6 && to - v > 1.6);
+      if (cut.length) {
+        const edge = [from, ...cut, to], bays = edge.slice(1).map((v, k) => [edge[k], v]).filter(([a, b]) => b - a >= 3).map(([a, b]) => (a + b) / 2), wide = (to - from) / bays.length, skip = Math.max(1, Math.round(step / wide));
+        if (bays.length) return bays.filter((_, k) => (k - ((bays.length - 1) % skip >> 1)) % skip === 0);
+      }
+      const n = Math.max(1, Math.round((to - from) / step));
+      return Array.from({ length: n }, (_, k) => Math.round((from + ((k + 0.5) * (to - from)) / n) * 2) / 2);
+    };
+    for (let turn = 0; turn < 24; turn++) {
+      const R = largest(mask.left ??= mask.slice(), w, d);
+      if (!R) break;
+      const [a, c, W, D] = R, X0 = a + x0, Z0 = c + z0, mid = [X0 + W / 2, Z0 + D / 2];
+      for (let q = c; q < c + D; q++) mask.left.fill(0, q * w + a, q * w + a + W);
+      const i = F.at(Math.floor(mid[0]), Math.floor(mid[1])), s = spanAt(i, y), P = s && placeOf(i, s);
+      if (!P) continue;
+      const long = W >= D ? 0 : 1, thin = Math.min(W, D), high = s.hi - s.lo, kind = P.motif === 'bare' && thin >= 7 ? 'sky' : (P.lampKind ??= ['round', 'round', 'square', 'long'][Math.floor(F.u(Math.round(P.x), Math.round(P.z), 9983) * 4)]);
+      const step = (P.lamps === 'all' ? 9.5 : P.lamps === 'one' ? 12 : 15) * (thin <= 7 ? 0.8 : 1), as = KINDS[kind][thin >= 6 && high > 2.7 ? 1 : 0];
+      const inside = postsIn(X0, Z0, X0 + W, Z0 + D, y), xs = lines(X0, X0 + W, inside.map((p) => p.x), step), zs = lines(Z0, Z0 + D, inside.map((p) => p.z), step);
+      // (what lies beside a larger piece is lit by the lamps of that)
+      const all = xs.flatMap((x) => zs.map((z) => [x, z])), far = Math.min(step * 0.85, 10);
+      if (mine.length && !all.some(([x, z]) => mine.every((m) => Math.hypot(m.x - x, m.z - z) > far))) continue;
+      const mood = F.mood(Math.floor(mid[0]), Math.floor(mid[1])), power = (0.78 + 0.4 * mood.level) * (P.lamps === 'none' ? 0.75 : 1) * Math.max(1, high / 4.2) * (thin <= 4 ? 0.75 : 1);
+      for (const [x, z] of all) {
+        if (mine.some((m) => Math.hypot(m.x - x, m.z - z) < far * 0.75)) continue;
+        const { half, ...form } = as, l = { kind: 'panel', x, z, y, power, ...form, ...(half ? { hx: long ? 0.16 : half, hz: long ? half : 0.16 } : {}) };
+        if (fits(l)) mine.push(l);
+        else if (l.kind === 'sky' || l.r > 0.5) { const small = { kind: 'panel', x, z, y, power, shape: 'round', r: 0.5 }; if (kind !== 'long' && kind !== 'square' && fits(small)) mine.push(small); }
+      }
+    }
+    put.push(...mine);
+  };
+  // the ceilings one after another
+  const queue = [];
+  for (let i = 0; i < N; i++) {
+    if (F.foreign[i]) continue;
+    const X = (i % SIZE) - HALF, Z = Math.floor(i / SIZE) - HALF;
+    for (const s of F.column(X, Z)) {
+      const id = i * 1024 + (Math.round((s.hi + 40) * 10) % 1024);
+      if (done.has(id) || !may(i, s)) continue;
+      done.add(id); queue.length = 0; queue.push(i);
+      let x0 = X, x1 = X, z0 = Z, z1 = Z;
+      for (const o of queue) {
+        const x = (o % SIZE) - HALF, z = Math.floor(o / SIZE) - HALF;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+        for (const [dx, dz] of D4) {
+          if (!F.inside(x + dx, z + dz)) continue;
+          const n = F.at(x + dx, z + dz), t = spanAt(n, s.hi), key = t && n * 1024 + (Math.round((t.hi + 40) * 10) % 1024);
+          if (t && !done.has(key) && may(n, t)) { done.add(key); queue.push(n); }
+        }
+      }
+      if (queue.length < 9) continue;
+      const w = x1 - x0 + 1, d = z1 - z0 + 1, mask = new Uint8Array(w * d);
+      for (const o of queue) mask[(Math.floor(o / SIZE) - HALF - z0) * w + (o % SIZE) - HALF - x0] = 1;
+      lay(s.hi, mask, x0, z0, w, d);
+    }
+  }
+  F.lamps.push(...put);
+  // in the middle of a small room that is shut off, but not in every one
+  for (const c of F.chambers) {
+    if (F.u(c.x0, c.z0, 9982) >= 0.6) continue;
+    const x = (c.x0 + c.x1) >> 1, z = (c.z0 + c.z1) >> 1, y = F.column(x, z)[0]?.hi, m = y !== undefined && middle(F, x, z, y);
+    if (m) F.lamps.push({ kind: 'panel', shape: 'round', x: m[0], z: m[1], r: 0.35, y, power: 0.45 });
+  }
 }
 
 // Nobody stands in the dark: from every place there is a lamp, a window or a skylight not too far off as the light goes, round
@@ -58,7 +151,6 @@ export function lightDark(F, far = 14) {
   const spanOf = (x, z, y) => { if (!F.inside(x, z)) return -1; const i = F.at(x, z); for (let b = first[i]; b < first[i + 1]; b++) if (spans[b].lo - 0.1 <= y && spans[b].hi + 0.1 >= y) return b; return -1; };
   spread([...F.lamps.map((l) => spanOf(Math.floor(l.x), Math.floor(l.z), l.y - (l.kind === 'wall' ? 0 : 0.3))), ...F.windows.map((w) => spanOf(w.x, w.z, (w.y0 + w.y1) / 2))].filter((a) => a >= 0));
   const put = [], floorOf = (s) => (s.wl > s.lo ? s.wl : s.lo);
-  const flat = (x, z, y) => [[0, 0], [-1, 0], [0, -1], [-1, -1]].every(([a, c]) => F.column(x + a, z + c).some((q) => Math.abs(q.hi - y) < 0.05) && !F.blockedBy(x + a + 0.5, z + c + 0.5, y - 1, 0.6));
   for (let a = 0; a < spans.length; a++) {
     const s = spans[a], i = tile[a];
     if (dist[a] <= far || s.hi - floorOf(s) < 1.9 || F.foreign[i] || hall.has(i)) continue;
@@ -69,13 +161,14 @@ export function lightDark(F, far = 14) {
     for (let c = 0; c <= 6 && !at; c++) for (const [x, z] of [[X + c, Z + c], [X + c, Z], [X, Z + c], [X + (c >> 1), Z + c], [X + c, Z + (c >> 1)]]) {
       const b = spanOf(x, z, s.lo + 1.2);
       if (b < 0 || dist[b] <= far || F.foreign[tile[b]]) continue;
-      if (s.hi - s.lo < 7 && flat(x, z, spans[b].hi)) { at = { kind: 'panel', x, z, r: 0.7, y: spans[b].hi, power: 0.5 * Math.max(1, (spans[b].hi - spans[b].lo) / 4.2), b }; break; }
       const y = floorOf(spans[b]) + 2.05, w = spans[b].hi > y + 0.4 && D4.find(([nx, nz]) => wallFor(F, x, z, y, nx, nz));
       if (w) { const [nx, nz] = w; at = { kind: 'wall', nx, nz, y, r: 0.17, power: 0.75, x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5, b }; break; }
+      const m = s.hi - s.lo < 7 && middle(F, x, z, spans[b].hi);
+      if (m) { at = { kind: 'panel', shape: 'round', x: m[0], z: m[1], r: 0.35, y: spans[b].hi, power: 0.5 * Math.max(1, (spans[b].hi - spans[b].lo) / 4.2), b }; break; }
     }
     if (!at) continue;
     const { b, ...l } = at;
-    put.push(l); spread([b]);
+    put.push(l); F.lamps.push(l); spread([b]);
   }
-  F.lamps.push(...put); F.weak = put.length;
+  F.weak = put.length;
 }
