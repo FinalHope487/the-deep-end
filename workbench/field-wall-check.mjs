@@ -8,7 +8,7 @@ import { jogs, SIDES } from '../js/field-comb.js';
 
 const root = new URL('../', import.meta.url).href, code = readFileSync(new URL('js/field-mesh.js', import.meta.url), 'utf8').replaceAll("'/v1js/", `'${root}js/`).replaceAll("from './", `from '${root}workbench/js/`);
 const { outlines, meshChunk, indexAdd, CHUNK } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 180, WAVES = 15;
+const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 190, WAVES = 15;   // (JOGS: from one area to the next it goes from 120 to 190, and did before 2026-12-24 too: 190 was seed 42)
 let bad = 0;
 const tell = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) bad++; };
 

@@ -4,7 +4,7 @@ import { Field } from '../js/field.js';
 import { SIZE, HALF } from '../js/field-size.js';
 import { layProps, roomsOf } from '../js/field-props.js';
 import { network } from '../js/field-line.js';
-import { wayTo, Signs, readsSign, reached, spanId } from '../js/field-signs.js';
+import { wayTo, Signs, readsSign, reached, spanId, clear } from '../js/field-signs.js';
 
 const seed = Number(process.argv[2] ?? 28), D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const APART = 6, STOREY = 1.5, NEAR = 4, TRIPS = 10;
@@ -120,9 +120,36 @@ function route(a, b, left) {
   say(!close.size, `the walk there, none of one goal within ${APART} m`, `${close.size} pairs ${[...close].slice(0, 3).map(([k, d]) => `[${d.toFixed(1)} m: ${k}]`).join(' ')}`);
 }
 
+// ---- how thick they are for one who walks the main line, and every 150 m a stretch of 50 m back and on again. In view: no wall between
+{
+  const L = F.line, path = [], signs = new Signs(F, net), met = new Map(), los = (e, s) => Math.hypot(s.x - e.x, s.z - e.z) < 72 && clear(F, e.x, e.y + 1.6, e.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12);
+  L.forEach((p, k) => { path.push(p); if (k % 150 === 149) { for (let b = 1; b <= 50; b++) path.push(L[k - b]); for (let b = 49; b >= 1; b--) path.push(L[k - b]); } });
+  let goal = 0, came = 0, went = 0, most = 0, thickest = 0, many = 0, n = 0;
+  path.forEach((p, k) => {
+    const q = path[k - 1] ?? p, hx = p.x - q.x, hz = p.z - q.z, e = { x: p.x + 0.5, y: p.y, z: p.z + 0.5 };
+    while (goal < F.marks.length - 1 && reached(F.marks[goal], p.x, p.z)) goal++;
+    const seen = (s) => { const dx = s.x - e.x, dz = s.z - e.z, d = Math.hypot(dx, dz) || 1; return los(e, s) && (dx * hx + dz * hz) / d > 0.45; };
+    signs.pace = k ? 2 : Infinity;
+    for (let f = 0; f < (k ? 18 : 1); f++) {   // (as many frames to a metre)
+      const u = signs.update({ x: q.x + 0.5 + (hx * f) / 18, y: p.y, z: q.z + 0.5 + (hz * f) / 18 }, goal, ways[goal], k ? seen : undefined);
+      if (k && u.made && seen(u.made)) came++;
+      went += u.gone.filter(seen).length;
+    }
+    if (k % 2) return;
+    const now = signs.all.filter((s) => Math.hypot(s.x - e.x, s.z - e.z) < 45 && los(e, s));
+    for (const s of now) if ((e.x - s.x) * s.nx + (e.z - s.z) * s.nz > 0) met.set(s, k);
+    const c = [...met.values()].filter((at) => k - at < 30).length;
+    n++; most = Math.max(most, now.length); thickest = Math.max(thickest, c); if (c >= 4) many++;
+  });
+  say(most <= 4, 'on the main line, signs in view at once', `at most ${most} (<=4)`);
+  say(thickest <= 5 && many / n <= 0.05, 'on the main line, signs met within 30 m', `at most ${thickest} (<=5), four or more on ${((many / n) * 100).toFixed(1)}% of it (<=5%)`);
+  say(came <= 3 && !went, 'signs that come or go before one\'s eyes', `${came} came (<=3), ${went} went (0)`);
+}
+
 // ---- what they are fixed to
 const kinds = { wall: 0, hung: 0, post: 0 };
 for (const { s } of made.values()) kinds[s.how]++;
+say(kinds.wall / Math.max(1, made.size) >= 0.85, 'nearly all are on walls', `${kinds.wall} of ${made.size} (>=85%)`);
 info(`${made.size} different signs in all: ${Object.entries(kinds).map(([k, n]) => `${k} ${n} (${((n / Math.max(1, made.size)) * 100).toFixed(0)} %)`).join(', ')}`);
 
 const spanAt = (x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);

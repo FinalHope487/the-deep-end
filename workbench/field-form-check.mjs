@@ -18,11 +18,11 @@ for (const c of F.columns) if (c.kind === 'pit') for (let k = 0; k < 48; k++) {
   ok('and not over it', !F.surfaceAt(...at(-0.1)) && F.blockedBy(c.x, c.z, c.top), `${c.x},${c.z}`);
 }
 for (const f of F.forms) for (const [axis, p, from, to] of f.sheets ?? []) for (const s of [from - 1, to]) for (const q of [p, p + 1]) ok('a screen ends in the rock', axis ? solid(q, s, f.y + 1.5) : solid(s, q, f.y + 1.5), JSON.stringify([axis, p, from, to]));
-// a tile of beam goes on, or meets a wall or another beam, on two sides at least
+// a tile of beam goes on, or meets a wall or another beam, on two sides at least (the slanting underside of a flight may be as high as a beam and is none)
 for (const f of F.forms) if (f.form === 'coffers') for (let n = 0; n < SIZE * SIZE; n++) {
   if (F.own[n] !== f.k) continue;
   const x = (n % SIZE) - SIZE / 2, z = Math.floor(n / SIZE) - SIZE / 2, low = (a, c) => !F.column(a, c).some((s) => s.lo < f.hi - 0.2 && s.hi > f.hi - 0.2), s = F.column(x, z)[0];
-  if (s && Math.abs(s.lo - f.y) < 3 && s.hi < f.hi - 0.9 && s.hi === f.low) ok('no beam ends in the air', [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, c]) => low(x + a, z + c)).length >= 2, `${x},${z}`);
+  if (s && Math.abs(s.lo - f.y) < 3 && s.hi < f.hi - 0.9 && s.hi === f.low && !F.column(x, z).some((t) => t.k === 3 && Math.abs(t.lo - s.hi - 0.4) < 0.05)) ok('no beam ends in the air', [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, c]) => low(x + a, z + c)).length >= 2, `${x},${z}`);
 }
 console.log(seed, i, j, F.forms.map((f) => f.form).join(' '), '| pits', F.columns.filter((c) => c.kind === 'pit').length, '| FAILS', fails);
 process.exit(fails ? 1 : 0);

@@ -7,13 +7,14 @@
 //   lane     the main line from the start past four landmarks, kept clear of mass. Nothing on the floor shows it
 // Worked out once for a square of SIZE metres. Every column is a stack of spans of air { lo, hi, wl }, read by mesh, light
 // and player alike. Pure data.
-import { combWalls, jogs, SIDES } from './field-comb.js';
+import { blindSlots, combWalls, jogs, SIDES } from './field-comb.js';
 import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
 import { tuckCeilings } from './field-lids.js';
 import { digExit } from './field-exit.js';
 import { growForms, standForms } from './field-forms.js';
+import { hollowFlights } from './field-under.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
@@ -30,6 +31,7 @@ const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]], NEXT = [1, -1, SIZE, -SIZE];   //
 const R = 0.3;
 const r1 = (v) => Math.round(v * 10) / 10;
 
+const BLOCK = 5;   // m: what stands out from a wall, or back into it, by less than this and is not wider either, is evened out
 export class Field {
   // area: null for one closed world, else one square of many, js/field-areas.js areaPlan: which borders have another beyond
   // them, which landmarks stand here, whether the main line begins here, and the borders it comes and goes by
@@ -58,8 +60,13 @@ export class Field {
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings();   // (again: each moves what the other looks at)
     for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
     this.fillStumps();
+    // jogs first, then whole blocks; then, only about the places that moved, the slits those have left; then the jogs of it all
+    const about = (list) => { const out = new Set(); for (const i of list) for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) out.add(i + a + c * SIZE); return out; };
     this.evenWalls();
-    tuckCeilings(this); evenCrossings(this); growForms(this);
+    const moved = this.evenWalls(BLOCK);
+    for (let near = this.fillSlits(about(moved)), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);
+    this.evenWalls(3, true);
+    tuckCeilings(this); evenCrossings(this); hollowFlights(this); growForms(this);
     layLine(this); this.standColumns(); standForms(this); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this); digExit(this);
   }
 
@@ -619,9 +626,15 @@ export class Field {
     };
   }
 
+  // is it the steps of a flight that lie over span s, a slab above it? That air is no nook and no jog in a wall, though its ceiling
+  // comes down step by step: shut, it would stand as a block under half a flight, and the slant of its underside would break off
+  underFlight(x, z, s) { return this.column(x, z).some((t) => t.k === 3 && t.lo > s.lo && t.lo - s.hi < SLAB + 0.05); }
+
   // The last word on walls: at the height of the eye over every floor the outline of what is solid has no small jogs
   // (js/field-comb.js), whichever part of the making left them. It never fills what is the only way somewhere
-  evenWalls() {
+  // -> the tiles that were changed
+  evenWalls(least = 3, slots = least > 3) {
+    const all = [];
     const needed = this.needs(), heights = new Map(), hall = this.byHall(), { vista, agreed, foreign } = this;
     this.filled ??= new Map(); this.evened = 0;
     for (let i = 0; i < N; i++) for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) if (s.k !== 3 && s.hi - s.lo >= HEAD) heights.set(s.lo, (heights.get(s.lo) ?? 0) + 1);
@@ -631,23 +644,33 @@ export class Field {
     const ys = [...heights].filter((e) => e[1] >= 8).map((e) => e[0]).sort((a, b) => a - b), plans = ys.map((y) => ({ y, solid: new Uint8Array(N).fill(1), near: null }));
     const look = (i, tell) => { const c = this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF); for (const q of plans) { let v = 1; for (const s of c) if (s.lo < q.y + 1.5 && s.hi > q.y + 1.5) { v = 0; break; } if (tell && q.solid[i] !== v) q.next.push(i); q.solid[i] = v; } };
     for (let i = 0; i < N; i++) look(i, false);
-    for (let round = 0; round < 3; round++) { for (const q of plans) { q.near = round ? q.next : null; q.next = []; }
+    for (let round = 0; round < (least > 3 ? 1 : 3); round++) { for (const q of plans) { q.near = round ? q.next : null; q.next = []; }
      for (const plan of plans) {
       const { y, solid, near } = plan, eye = y + 1.5, at = (i) => this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF).find((s) => s.lo < eye && s.hi > eye), moved = [];
       if (near && !near.length) continue;
       const fill = (i) => {
         const s = at(i);
-        if (!s || !own(i) || s.k === 3 || Math.abs(s.lo - y) > 1.7 || this.marks.some((m) => Math.hypot((i % SIZE) - HALF - m.x, Math.floor(i / SIZE) - HALF - m.z) < 10)) return false;
+        if (!s || !own(i) || s.k === 3 || this.underFlight((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF, s) || Math.abs(s.lo - y) > 1.7 || this.marks.some((m) => Math.hypot((i % SIZE) - HALF - m.x, Math.floor(i / SIZE) - HALF - m.z) < 10)) return false;
         return true;
       };
+      let deck = null;   // the floor the tiles that were asked for last are to carry
       const may = (list) => {
-        // (what is filled is solid up to its ceiling: where the wall beside it is only a cliff, it would stand up over the floor above)
-        const tiles = new Set(list), top = Math.max(...list.map((i) => at(i).hi));
-        for (const i of list) for (const d of [1, -1, SIZE, -SIZE]) if (!tiles.has(i + d) && solid[i + d] && this.column(((i + d) % SIZE) - HALF, Math.floor((i + d) / SIZE) - HALF).some((t) => t.lo > eye && t.lo < top - 0.5)) return false;
-        if (needed(list.map((i) => ({ x: (i % SIZE) - HALF, z: Math.floor(i / SIZE) - HALF, s: at(i) })))) return false;
+        // What is filled is solid up to its ceiling. Where the wall beside it is only a cliff, with a floor on top, it would stand up over
+        // that floor: there it is filled up to the floor's height only, and the floor above gets the straight edge
+        const tiles = new Set(list), top = Math.max(...list.map((i) => at(i).hi)), over = [];
+        let from = -1;
+        for (const i of list) for (const d of [1, -1, SIZE, -SIZE]) if (!tiles.has(i + d) && solid[i + d]) for (const t of this.column(((i + d) % SIZE) - HALF, Math.floor((i + d) / SIZE) - HALF)) if (t.lo > eye && t.lo < top - 0.5) { over.push(t); from = i + d; }
+        deck = null;
+        if (over.length) {
+          const t = over[0];
+          if (least === 3 || over.some((q) => Math.abs(q.lo - t.lo) > 0.05 || q.k === 3 || q.wl > q.lo) || list.some((i) => at(i).hi - t.lo < 2.4)) return false;
+          if (t.k < 4 && !(t.k === 0 && list.every((i) => at(i).k === 0 && this.mass[i] === 0 && !this.keep[i] && Math.abs(this.h[i] - at(i).lo) < 0.05))) return false;
+          deck = { y: t.lo, k: t.k, own: t.k ? this.lands?.[t.k - 4]?.own[from] : this.own[from] };
+        }
+        if (needed(list.map((i) => ({ x: (i % SIZE) - HALF, z: Math.floor(i / SIZE) - HALF, s: at(i) })), least > 3 ? 1500 : 6000)) return false;   // (no way round close by: then it counts as needed)
         return true;
       };
-      const keep = (list) => { for (const i of list) { (this.filled.get(i) ?? this.filled.set(i, []).get(i)).push(at(i).lo); this.spans[i] = undefined; this.evened++; moved.push(i); } };
+      const keep = (list) => { for (const i of list) { const s = at(i); if (deck?.k === 0) { this.h[i] = deck.y; this.cap[i] = r1(s.hi - deck.y); this.pool[i] = 0; this.wl[i] = NaN; this.own[i] = deck.own; } else (this.filled.get(i) ?? this.filled.set(i, []).get(i)).push(s.lo); if (deck?.k) { this.floor(i, { y: deck.y, head: r1(s.hi - deck.y), k: deck.k, wl: NaN }); if (this.lands?.[deck.k - 4]) this.lands[deck.k - 4].own[i] = deck.own; } this.spans[i] = undefined; this.evened++; moved.push(i); } };
       // cut out of whole rock only, for a dry floor like the one beside it, and into nothing else
       const beside = (i) => [1, -1, SIZE, -SIZE].map((d) => (solid[i + d] ? null : at(i + d))).find((s) => s && s.k !== 3 && s.wl !== s.wl && Math.abs(s.lo - y) < 0.01);
       const cut = (i) => own(i) && !hall[i] && !this.shut?.has(i) && !this.keep[i];
@@ -667,10 +690,14 @@ export class Field {
         if (this.filled.has(i)) this.filled.set(i, this.filled.get(i).filter((q) => Math.abs(q - s.lo) > 0.05));
         this.spans[i] = undefined; this.evened++; moved.push(i);
       };
-      combWalls(solid, SIZE, { fill, cut, may, mayCut, keep, done, near });
-      for (const i of moved) look(i, true);
+      // (before the outlines are gone over, which then even what this leaves)
+      if (slots) for (const list of blindSlots(solid, SIZE)) { const r = !list.every(fill) ? 'not allowed' : !may(list) ? 'guard' : 'filled'; if (r === 'filled') { keep(list); for (const i of list) solid[i] = 1; } }
+      const by = combWalls(solid, SIZE, { fill, cut, may, mayCut, keep, done, near, least });
+      (this.evenings ??= []).push([least, y, by]);
+      for (const i of moved) { look(i, true); all.push(i); }
      }
     }
+    return all;
   }
 
   // No cracks a metre wide in corners and no such trenches between a floor and a wall. A crack is a floor shut in on two
@@ -872,7 +899,7 @@ export class Field {
         const run = [{ x, z, s }], own = new Set([key(x, z, s)]);
         let ok = true, opens = 0;
         for (const o of run) {
-          if (run.length > 10) { ok = false; break; }
+          if (run.length > 10 || this.underFlight(o.x, o.z, o.s)) { ok = false; break; }
           for (const [dx, dz] of D4) {
             const X = o.x + dx, Z = o.z + dz;
             for (const t of this.column(X, Z)) {
@@ -1069,8 +1096,13 @@ export class Field {
   // the body (column) it is solid
   look(x, z) {
     const c = this.column(x, z), u = c.length && this.inside(x, z) ? this.hollows?.get(this.at(x, z)) : null;
-    if (!u || u.y - SLAB - u.lo < 0.3 || Math.abs(c[0].lo - u.y) > 0.05) return c;
-    return (u.look ??= [{ lo: u.lo, hi: r1(u.y - SLAB), wl: u.wl, k: 0, ghost: true }, ...c]);
+    if (!u || u.y - SLAB - u.lo < 0.3) return c;
+    if (u.look) return u.look;
+    const n = c.findIndex((t) => Math.abs(t.lo - u.y) < 0.05);
+    if (n < 0 || (n && c[n - 1].hi > u.lo)) return c;
+    const all = [...c.slice(0, n), { lo: u.lo, hi: r1(u.y - SLAB), wl: u.wl, k: 0, ghost: true }, ...c.slice(n)];
+    if (this.flat) u.look = all;   // (while the world is made the column may still change)
+    return all;
   }
 
   column(x, z) {

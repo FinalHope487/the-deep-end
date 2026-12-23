@@ -27,6 +27,7 @@ import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings } from './field-settings.js';
 import { openGame } from './field-game.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
+import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
@@ -229,18 +230,22 @@ const solidMaterial = new THREE.ShaderMaterial({
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
+    // is a straightened wall beside this floor or ceiling, and how far off is it? (field-mesh.js, beside)
+    bool slanted() { return vAO.y > 0.5 && vAO.y < 4.5; }
+    vec2 fromSlant() { int k = int(vAO.y + 0.5) - 1; return vec2((k & 1) == 1 ? 1.0 : -1.0, (k & 2) == 2 ? 1.0 : -1.0); }
+    float offSlant() { return (dot(fromSlant(), vWorld.xz) - vAO.w) * 0.70711; }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
       vec2 f = fract(vIn);
-      int walls = int(vAO.x + 0.5), rails = int(vAO.y + 0.5), nose = int(vAO.z + 0.5);
+      int walls = int(vAO.x + 0.5), nose = int(vAO.z + 0.5);
       float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
       for (int i = 0; i < 4; i++) {
         if (has(walls, i)) s *= 1.0 - strength * near(d[i], 0.75);
-        if (has(rails, i)) s *= 1.0 - 0.36 * near(d[i] - 0.15, 0.5);
         // the edge of a tread: a darker band
         if (floorFace && has(nose, i) && d[i] < 0.085) s *= 0.74;
       }
+      if (slanted()) s *= 1.0 - strength * near(max(0.0, offSlant()), 0.75);
       // a solid corner touching only diagonally
       for (int i = 0; i < 4; i++) {
         int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3;
@@ -255,8 +260,7 @@ const solidMaterial = new THREE.ShaderMaterial({
     }
     // Where a wall meets the ceiling the plaster comes down it in a hollow curve. Both faces stay flat: only their light bends, from
     // each side to the same slant where they meet. -> how far into the curve (0 at its edge, 1 at the seam)
-    const float COVE = 0.34;
-    float coveOfWall() { return vAO.y < 9000.0 ? 1.0 - clamp((vAO.y - vWorld.y) / COVE, 0.0, 1.0) : 0.0; }
+    const float COVE = ${COVE};
     vec3 coveOfCeiling() {   // as a slant away from the walls about the tile
       vec2 f = fract(vIn), to = vec2(0.0);
       int walls = int(vAO.x + 0.5);
@@ -264,6 +268,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (has(walls, 1)) to.y -= 1.0 - clamp((1.0 - f.y) / COVE, 0.0, 1.0);
       if (has(walls, 2)) to.x += 1.0 - clamp(f.x / COVE, 0.0, 1.0);
       if (has(walls, 3)) to.y += 1.0 - clamp(f.y / COVE, 0.0, 1.0);
+      if (slanted()) to += fromSlant() * 0.70711 * (1.0 - clamp(offSlant() / COVE, 0.0, 1.0));
       // round an upright corner of the wall, and in the piece outside its arc
       for (int i = 0; i < 4; i++) {
         int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3;
@@ -274,14 +279,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (vEx.w > 3.5) to += normalize(vWorld.xz - vEx.xy);
       return vec3(to.x, 0.0, to.y);
     }
-    float wallShade() {
-      float s = 1.0;
-      if (vAO.x > -9000.0) s *= 1.0 - 0.45 * near(vWorld.y - vAO.x, 0.75);
-      if (vAO.y < 9000.0) s *= 1.0 - 0.38 * near(vAO.y - vWorld.y, 0.9);
-      if (vAO.z > -9000.0) s *= 1.0 - 0.3 * near(vUv.x - vAO.z, 0.6);
-      if (vAO.w > -9000.0) s *= 1.0 - 0.3 * near(vAO.w - vUv.x, 0.6);
-      return s;
-    }
+    ${WALL_SHADE}
     void main() {
       ${HOLE}
       int kind = int(vKind + 0.5);
@@ -289,8 +287,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       bool level = abs(n.y) > 0.7;
       // down in the way out all that is under water is green, whichever way it looks
       bool sea = vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x + 0.4 && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
-      float cove = 0.0;
-      if (sea) {} else if (kind == ${KIND.wall}) { cove = coveOfWall(); n = normalize(n + vec3(0.0, -cove, 0.0)); }
+      float cove = 0.0, high = kind == ${KIND.wall} ? COVE * runsOut().y : 0.0;
+      if (sea) {} else if (kind == ${KIND.wall}) { cove = coveOfWall(high); n = normalize(n + vec3(0.0, -cove, 0.0)); }
       else if (kind == ${KIND.ceiling}) { vec3 to = coveOfCeiling(); cove = min(1.0, length(to)); n = normalize(n + to); }
       bool plaster = !sea && (kind == ${KIND.ceiling} || cove > 0.0);
       float facing = n.y > 0.7 ? 1.0 : mix(0.8 + 0.11 * n.x + 0.05 * n.z, 0.74, clamp(-n.y, 0.0, 1.0));
@@ -298,14 +296,16 @@ const solidMaterial = new THREE.ShaderMaterial({
       float dist = length(ray);
       vec3 L = lightAt(vWorld + n * vec3(0.55, 0.45, 0.55));
       // three tiles to a metre, and on walls one to a step's rise; fade out before they shimmer
-      vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * vec2(3.0, 2.5);
+      vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * ${WALL_TILES};
       if (crawl > 0.0 && !level) q += crawl * 0.3 * vec2(sin(time * 0.13 + vUv.y * 0.9), sin(time * 0.09 + vUv.x * 0.6));
       vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
       vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
-      float fade = clamp(1.35 - max(fw.x, fw.y) * 2.6, 0.0, 1.0);
+      // (each way by itself: on a wall seen aslant the upright joints close up long before the level ones, which must stay)
+      vec2 fades = clamp(1.35 - fw * 2.6, 0.0, 1.0);
+      float fade = min(fades.x, fades.y);
       // a joint thinner than a pixel is only as dark as its share of that pixel: far walls close into calm planes
-      float share = min(1.0, 0.045 / max(fw.x, fw.y));
-      float grout = fade * share * (1.0 - min(line.x, line.y));
+      vec2 share = min(vec2(1.0), 0.045 / fw), joints = fades * share * (1.0 - line);
+      float grout = max(joints.x, joints.y);
       vec2 cell = floor(q);
       float speck = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
       float speck2 = fract(sin(dot(cell, vec2(39.346, 11.135))) * 24634.6345) - 0.5;
@@ -319,7 +319,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       }
       // glaze: no two tiles are set quite alike, and each is rounded off at its edge
       vec3 along = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x)), up = level ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-      vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fade * share;
+      vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fades * share;
       // (far away the tiles run together: a soft light on the wall, not single squares lit or dark)
       float even = 1.0 - 0.85 * smoothstep(5.0, 16.0, dist);
       // the light water throws on the walls and the ceiling about it. It is a share of the light there: none where it is dark
@@ -348,7 +348,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
       else if (kind == ${KIND.step}) shade *= level ? 1.0 : 0.82;
       // where the tiles end, a fine shadow
-      if (kind == ${KIND.wall} && !sea && vAO.y < 9000.0) shade *= 1.0 - 0.22 * (1.0 - smoothstep(0.008, 0.02 + fwidth(vWorld.y), abs(vAO.y - vWorld.y - COVE))) * clamp(1.3 - fwidth(vWorld.y) * 40.0, 0.0, 1.0);
+      if (kind == ${KIND.wall} && !sea && vAO.y < 9000.0) shade *= 1.0 - 0.22 * (1.0 - smoothstep(0.008, 0.02 + fwidth(vWorld.y), abs(vAO.y - vWorld.y - high))) * clamp(high * 10.0, 0.0, 1.0) * clamp(1.3 - fwidth(vWorld.y) * 40.0, 0.0, 1.0);
 
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));
@@ -675,7 +675,7 @@ for (const B of meshMarks(F)) addMark(B);
 // They grow ahead of the player (js/field-signs.js)
 // parts: for each area { A, net, ways, signs }
 const EXIT = 3, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
-const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: new Signs(A, net) });
+const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: Object.assign(new Signs(A, net), { pace: 2 }) });
 partOf(data, F.areas[0]);
 const wayOf = ({ A, ways }) => ways[way.goal] ?? (A.area ? ways[sideTo(A.area.i, A.area.j, way.goal)] : undefined);
 const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
@@ -747,6 +747,7 @@ function signpost() {
     const { A, signs } = p, local = (s) => ({ ...s, x: s.x + A.ox, z: s.z + A.oz }), to = wayOf(p);
     if (!to) continue;
     const { made, gone } = signs.update({ x: player.x - A.ox, z: player.z - A.oz, y: player.floorH }, way.goal, to, ready && !way.fresh ? (s) => inView(local(s)) : undefined);
+    signs.pace = way.fresh ? Infinity : 2;
     gone.forEach(pull);
     if (made) { way.fresh = false; plant(made, A); }
     // beyond the border too the first one is there before one gets to it

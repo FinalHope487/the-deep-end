@@ -14,13 +14,15 @@ import { fileURLToPath } from 'node:url';
 
 const self = fileURLToPath(import.meta.url), ROOT = join(dirname(self), '..'), LOCK = 'workbench/field-guard.json';
 // what decides the map and its shape in the picture; whatever these import is found from there. Light, colours and sound are not in it
-const ENTRIES = ['js/field-world.js', 'js/field-murals.js', 'js/field-floats.js', 'js/field-line.js', 'workbench/js/field-mesh.js', 'workbench/js/field-art.js'];
+const ENTRIES = ['js/field-world.js', 'js/field-murals.js', 'js/field-floats.js', 'js/field-line.js', 'workbench/js/field-mesh.js', 'workbench/js/field-art.js', 'workbench/js/field-wall-shade.js'];
 // areas that between them hold a hall, slides, atria, the main line from end to end and a border. closed: one world by itself, as the checks use it
 const JOBS = [
   { areas: [[28, 0, 0], [28, 1, 0]], joined: true },
   { areas: [[67, 1, 0], [42, 0, -1], [28]] },
 ];
-const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28']];
+const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0']];
+// asked every time, even when the map is the same: does every wall look like one face, joints and shade?
+const ALWAYS = ['field-face-check', '28,0,0', '4'];
 const BLOCK = 32, git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
 
 // ---------- which files it hangs on ----------
@@ -129,12 +131,13 @@ const run = (job) => new Promise((done, fail) => {
   let got = null;
   p.on('message', (m) => { got = m; }); p.on('exit', (code) => (got ? done(got) : fail(new Error(`could not make ${JSON.stringify(job.areas)} (exit ${code})`))));
 });
+const check = ([c, ...a]) => new Promise((r) => { let t = ''; const p = spawn(process.execPath, ['--no-warnings', `workbench/${c}.mjs`, ...a], { cwd: ROOT, windowsHide: true }); p.stdout.on('data', (d) => { t += d; }); p.stderr.on('data', (d) => { t += d; }); p.on('exit', (v) => r([v, t])); });
 async function goodMap() {
   let n = 0, bad = 0;
   const next = async () => {
     while (n < CHECKS.length) {
       const [c, ...a] = CHECKS[n++];
-      const [code, text] = await new Promise((r) => { let t = ''; const p = spawn(process.execPath, ['--no-warnings', `workbench/${c}.mjs`, ...a], { cwd: ROOT, windowsHide: true }); p.stdout.on('data', (d) => { t += d; }); p.stderr.on('data', (d) => { t += d; }); p.on('exit', (v) => r([v, t])); });
+      const [code, text] = await check([c, ...a]);
       console.log(`${code === 0 ? 'PASS' : 'FAIL'} ${c} ${a.join(' ')}`);
       if (code !== 0) { bad++; console.log(text.split('\n').filter((l) => /FAIL|Error/.test(l)).slice(0, 5).join('\n')); }
     }
@@ -176,7 +179,10 @@ else {
   if (accept && (why ?? '').length < 8) { console.log('say why the map is to change: --accept="..."'); process.exit(2); }
   install();   // (another installer may have written the hook anew)
   const lock = existsSync(join(ROOT, LOCK)) ? JSON.parse(readFileSync(join(ROOT, LOCK), 'utf8')) : { accepted: [], node: process.version, sources: {}, prints: {} };
-  const now = Object.assign({}, ...(await Promise.all(JOBS.map(run)))), lines = compare(lock.prints, now), same = !lines.length;
+  const [made, even] = await Promise.all([Promise.all(JOBS.map(run)), check(ALWAYS)]);
+  console.log(`${even[0] === 0 ? 'PASS' : 'FAIL'} ${ALWAYS.join(' ')}`);
+  if (even[0] !== 0) { console.log(even[1].split('\n').filter((l) => /FAIL|Error|^ {3}/.test(l)).slice(0, 8).join('\n')); process.exit(1); }
+  const now = Object.assign({}, ...made), lines = compare(lock.prints, now), same = !lines.length;
   if (JSON.stringify(blobs(files)) !== JSON.stringify(ids)) { console.log('FAIL the sources changed while it ran: run it again'); process.exit(1); }
   const save = () => writeFileSync(join(ROOT, LOCK), `${JSON.stringify({ ...lock, sources: ids }, null, 1)}\n`);
   console.log(`${same ? 'PASS the map is the same' : 'the map has CHANGED'}: ${Object.keys(now).length} places, ${files.length} sources, ${((Date.now() - t) / 1000).toFixed(0)} s`);

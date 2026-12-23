@@ -5,7 +5,7 @@
 import { SIZE, HALF, SLAB } from './field-size.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], AXES = [[0, 2, 1, 3], [2, 0, 1, 3], [1, 3, 0, 2], [3, 1, 0, 2]];
-const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 40, LIP = 0.35;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch; a step too small to be meant
+const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 150, FAR = 6, LIP = 0.35;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch, and how far it may go to join another; a step too small to be meant
 
 export function tuckCeilings(F) {
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -115,8 +115,16 @@ export function tuckCeilings(F) {
     }
     return { of, plates };
   };
+  // how many separate openings has this piece, where the air goes on past its edge? With one it is no way through, only a low alcove
+  const openings = (P, of) => {
+    const rim = new Map();
+    for (const [x, z, s] of P.tiles) if (D4.some(([dx, dz]) => { const t = next(s, x + dx, z + dz); return t && of.get(t) !== P; })) rim.set(F.at(x, z), [x, z]);
+    let n = 0;
+    while (rim.size) { n++; const list = [rim.values().next().value]; rim.delete(F.at(...list[0])); for (const [x, z] of list) for (let c = -1; c <= 1; c++) for (let a = -1; a <= 1; a++) { const i = F.at(x + a, z + c), o = rim.get(i); if (o) { rim.delete(i); list.push(o); } } }
+    return n;
+  };
   let merged = 0;
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 10; pass++) {
     const { of, plates } = pieces();
     let changed = 0;
     for (const P of plates.filter((q) => q.tiles.length < PATCH).sort((a, b) => a.tiles.length - b.tiles.length)) {
@@ -127,10 +135,10 @@ export function tuckCeilings(F) {
         if ([0, 1].some((d) => [d, d + 2].every((k) => { for (let n = 1, at = s; n <= 7; n++) { const t = next(at, x + D4[k][0] * n, z + D4[k][1] * n); if (!t) return true; if (Math.abs(t.hi - at.hi) > LEDGE) return false; at = t; } return false; }))) across++;
         for (const [dx, dz] of D4) { const t = next(s, x + dx, z + dz), Q = t && of.get(t); if (Q && Q !== P && !Q.gone && Q.tiles.length > P.tiles.length) edge.set(Q, (edge.get(Q) ?? 0) + 1); }
       }
-      if (across > P.tiles.length * 0.6) continue;
+      if (across > P.tiles.length * 0.6 && openings(P, of) > 1) continue;
       for (const [Q] of [...edge].sort((a, b) => b[1] - a[1])) {
         const y = Q.hi;
-        if (Math.abs(y - P.hi) > 3.2 || !P.tiles.every(([x, z, s]) => (y > s.hi ? lift(x, z, s, y).top >= y - 0.01 : lowers(x, z, s, y)))) continue;
+        if (Math.abs(y - P.hi) > FAR || !P.tiles.every(([x, z, s]) => (y > s.hi ? lift(x, z, s, y).top >= y - 0.01 : lowers(x, z, s, y)))) continue;
         for (const [x, z, s] of P.tiles) if (y > s.hi) raise(x, z, s, y); else s.hi = y;
         P.gone = Q.gone = true; changed++;   // (each piece once a pass: the next pass sees the new ones)
         break;
