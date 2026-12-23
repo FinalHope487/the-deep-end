@@ -533,6 +533,8 @@ export function meshSigns(signs, rectOf, exit) {
 // body still meets the square tiles; no point moves further than SHIFT
 const SHIFT = 0.36, LOOK = 3, RUN = 3, SLANT = 3, WEIGHT = [[1], [2, 1], [2, 2, 1], [4, 3, 2, 1]], STILL = { x: 0, z: 0, moved: false };
 const TURN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+// which way the wall runs at a point: a bend has a direction of its own, a slant is as flat as each of its pieces
+const way = (v, own) => (v.tx === undefined ? own : [v.tx, v.tz]);
 export function outlines(F, windows) {
   const air = new Map(), done = new Map(), corners = new Map();
   const open = (x, z, y) => { const k = `${x},${z},${y}`; let v = air.get(k); if (v === undefined) air.set(k, v = F.look(x, z).some((s) => s.lo < y && s.hi > y)); return v; };
@@ -789,10 +791,10 @@ export function meshChunk(F, cx, cz) {
           if (ends.some((q) => q.v.moved)) {
             // a piece of a slanting wall. It is lit as the whole line is, and its tiles run on along it
             const nx = dx ? look : 0, nz = dx ? 0 : look, l0 = Math.hypot(right[0].x - left[0].x, right[0].z - left[0].z) || 1;
-            const own = [(right[0].x - left[0].x) / l0, (right[0].z - left[0].z) / l0], lead = ends.find((q) => q.v.moved).v, turn = Math.round(Math.atan2(lead.tz, lead.tx) / (Math.PI / 8)) * (Math.PI / 8), along = [Math.cos(turn), Math.sin(turn)], sgn = along[0] * own[0] + along[1] * own[1] < 0 ? -1 : 1, u0 = left[0].x * along[0] + left[0].z * along[1];
+            const own = [(right[0].x - left[0].x) / l0, (right[0].z - left[0].z) / l0], [tx0, tz0] = way(ends.find((q) => q.v.moved).v, own), turn = Math.round(Math.atan2(tz0, tx0) / (Math.PI / 8)) * (Math.PI / 8), along = [Math.cos(turn), Math.sin(turn)], sgn = along[0] * own[0] + along[1] * own[1] < 0 ? -1 : 1, u0 = left[0].x * along[0] + left[0].z * along[1];
             const ao = [Math.abs(ya - lo) < 0.02 ? lo : NONE, Math.abs(yb - hi) < 0.02 ? hi : -NONE, NONE, NONE], ex = rim === null ? ZERO : [rim, 1, 0, 0];
             const put1 = (q) => {
-              let [tx, tz] = q.v.moved ? [q.v.tx, q.v.tz] : own, m = [tz, -tx];
+              let [tx, tz] = way(q.v, own), m = [tz, -tx];
               if (m[0] * nx + m[1] * nz < 0) m = [-m[0], -m[1]];
               if (m[0] * nx + m[1] * nz < 0.05) m = [nx, nz];
               return vert(B, [q.x, q.y + (q.y === ya ? -LAP : q.y === yb ? LAP : 0), q.z], [m[0], 0, m[1]], [u0 + q.n * sgn * l0, q.y], KIND.wall, ao, ex);
