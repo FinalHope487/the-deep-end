@@ -36,6 +36,13 @@
 |---|---|
 | 8080 | 手動試玩（`node tools/serve.mjs 8080`，`.claude/launch.json` 的 `deep-end`） |
 | 8090 | Playwright 專用，測試自己起、跑完關 |
+| 8093 | 給 user 玩的連續世界（`.claude/launch.json` 的 `field`） |
+| 8097 | 協作 session 走查與截圖 |
+
+- 開伺服器一律有閒置上限。`tools/serve.mjs` 與 `workbench/serve.mjs` 預設 30 分鐘沒人用就自己關，用 `--idle=<分鐘>` 調整。不要用 `--idle=0`，除非 user 要求常駐。理由：忘記關的伺服器會一直占用記憶體，也一直對外開著。
+- 用其他工具起伺服器時，用 `timeout 60m <指令>` 包住，達到同樣效果。
+- 自己開的伺服器，用完當輪就關，不等閒置上限。關 8093 時一併關掉手機用的轉接：`tailscale serve --http=8093 off`。
+- 長時間檢查一次只跑一輪，最多同時 2 項。開新的一輪前先停掉舊的。理由：兩輪疊著跑會開出十幾個 `sh.exe` 和好幾 GB 的 `node`，拖慢 user 的電腦。
 
 ## 專案專屬工具
 

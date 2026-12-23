@@ -1,5 +1,6 @@
 // Static server for the viewer (Node built-ins only).
-//   node workbench/serve.mjs [--lan | --host=<address>] [--port=8080]
+//   node workbench/serve.mjs [--lan | --host=<address>] [--port=8080] [--idle=<minutes>]
+// Closes by itself after 30 minutes without use (tools/idle.mjs).
 // Default: 127.0.0.1 only. --lan: all interfaces, and the LAN URL(s) are printed for a phone on the same network.
 // --host=<address>: that address (plus this PC's loopback) only, e.g. the PC's VPN (Tailscale) address: a phone on the VPN reaches it, the Wi-Fi does not.
 import http from 'node:http';
@@ -8,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PARAMS, checkPreset } from './js/params.js';
+import { ALIVE, closeWhenIdle } from '../tools/idle.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -16,10 +18,12 @@ const lan = args.includes('--lan');
 const host = (args.find((a) => a.startsWith('--host=')) || '').slice(7);
 const remote = lan || host !== ''; // other devices can reach the server
 const port = Number((args.find((a) => a.startsWith('--port=')) || '').slice(7)) || 8080;
+const used = closeWhenIdle(args);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp3': 'audio/mpeg' };
 const roots = [['/vendor/', path.join(repo, 'tools', 'vendor')], ['/pictures/', path.join(repo, 'pictures')], ['/v1js/', path.join(repo, 'js')], ['/audio/', path.join(repo, 'audio')], ['/', here]];
 
 const server = http.createServer((req, res) => {
+  if (used(req, res)) return;
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (url === '/presets.json') { // the preset ids of each kind, read from looks/<kind>/*.json (the panel switch lists them)
     const out = {};
@@ -44,6 +48,7 @@ const server = http.createServer((req, res) => {
     if (prefix === '/' && (f.startsWith(path.join(here, 'out')) || f === path.join(here, 'serve.mjs') || f === path.join(here, 'shots.mjs'))) break;
     if (!fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    if (path.extname(f) === '.html') { res.end(fs.readFileSync(f, 'utf8') + ALIVE); return; }
     fs.createReadStream(f).pipe(res);
     return;
   }
