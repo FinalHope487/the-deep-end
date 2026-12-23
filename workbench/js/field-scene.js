@@ -269,8 +269,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
       bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint});
       float band = 0.0;
-      if (kind == ${KIND.wall} && vEx.y > 1.5) band = 1.0;
-      else if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
+      if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x + 0.4);
 
       float shade = facing;
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
