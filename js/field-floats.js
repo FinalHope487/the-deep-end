@@ -21,10 +21,10 @@ export function layFloats(F, { most = 12, ropes = 2 } = {}) {
     }
     return true;
   };
-  const spots = [];
+  const spots = [], dry = F.marks.some((m) => m.out && !m.out.wet);   // the way down to the door was dug into dry ground: nothing begins to float there
   for (let z = -HALF + 4; z < HALF - 4; z++) for (let x = -HALF + 4; x < HALF - 4; x++) {
     if (F.foreign[F.at(x, z)]) continue;
-    for (const s of F.column(x, z)) if (s.wl > s.lo + 0.15 && s.hi > s.wl + 0.8) spots.push([x, z, s.wl, r()]);
+    for (const s of F.column(x, z)) if (s.wl > s.lo + 0.15 && s.hi > s.wl + 0.8 && !(s.dive && dry)) spots.push([x, z, s.wl, r()]);
   }
   spots.sort((a, b) => a[3] - b[3]);
 

@@ -49,6 +49,7 @@ const uniforms = {
   volMix: { value: 0 }, volHave: { value: 0 },
   // how badly one sees by now (js/field-dread.js)
   farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
+  sunk: { value: 0 }, seaY: { value: 0 },   // is the eye under water, and how high that stands
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
   paneAt: { value: Array.from({ length: PANES }, () => new THREE.Vector4()) }, paneSize: { value: Array.from({ length: PANES }, () => new THREE.Vector2()) }, paneCount: { value: 0 },
@@ -59,7 +60,7 @@ const LIGHT = `
   precision highp sampler3D;
   uniform sampler3D volA, volB, wetA, wetB;
   uniform vec3 atA, atB, volSize, camLight;
-  uniform float mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
+  uniform float sunk, seaY, mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
   uniform vec4 dead[4];
   uniform float deadK[4];
   // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
@@ -123,9 +124,20 @@ const LIGHT = `
     float a = abs(sin(w.x * 1.27 + 1.3 * sin(w.y * 0.83 + t * 0.7))), b = abs(sin(w.y * 1.41 + 1.3 * sin(w.x * 0.91 - t * 0.6))), c = abs(sin((w.x + w.y) * 0.97 + 1.1 * sin((w.x - w.y) * 0.71 + t)));
     return pow(1.0 - a, sharp) + pow(1.0 - b, sharp) + 0.8 * pow(1.0 - c, sharp);
   }
+  // seen through water: red goes first, then all of it, and the water itself takes the light of where one is. shines: 0..1, it
+  // gives light of its own and is seen farther off
+  float shines = 0.0;
+  vec3 drowned(vec3 colour, vec3 ray, float dist) {
+    if (sunk <= 0.0) return colour;
+    float up = ray.y, w = up > 0.001 ? min(1.0, (seaY - cameraPosition.y) / up) * dist : dist;
+    vec3 body = tone(grade(camLight) * flicker * vec3(0.20, 0.62, 0.66)) * 0.8 + vec3(0.002, 0.010, 0.012);
+    vec3 through = colour * (1.0 + 0.3 * shines) * exp(-w * mix(vec3(0.17, 0.045, 0.04), vec3(0.012, 0.008, 0.016), shines));
+    return mix(colour, mix(body, through, exp(-w * mix(0.12, 0.028, shines))), sunk);
+  }
   // the mist between the eye and what it sees, thicker and thinner as it drifts
   vec3 misted(vec3 colour, vec3 ray, float dist, vec3 there) {
-    if (mistK <= 0.0 || volHave <= 0.0) return colour;
+    colour = drowned(colour, ray, dist);
+    if (mistK <= 0.0 || volHave <= 0.0 || sunk > 0.5) return colour;
     float len = min(dist, 26.0), sum = 0.0, start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     for (int i = 0; i < 4; i++) {
       vec3 p = cameraPosition + ray / dist * len * (float(i) + start) * 0.25;
@@ -370,7 +382,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         haze *= 0.4;
       } else if (kind == ${KIND.door}) {
         colour = vec3(1.0, 0.93, 0.74) * (0.9 + 0.1 * sin(vWorld.y * 1.7 - time * 1.4));
-        haze *= 0.3;
+        haze *= 0.3; shines = 1.0;
       } else if (kind == ${KIND.sphere}) {
         float rim = 1.0 - abs(dot(n, ray / dist));
         colour = tone(vec3(0.95) * (0.7 + 0.3 * n.y) * (L * 1.3 + 0.16)) + 0.16 * rim * rim;
@@ -1047,7 +1059,7 @@ function places() {
   if (found) return found;
   let stair = null, deep = null, high = null, hall = null;   // stair: the longest climb, the darker ones counted short
   for (const [x, z, s] of everySpan()) {
-    if (s.wl === s.wl && s.hi - s.lo > 1.9 && s.wl !== F.areas[0].vast?.wl && (!deep || s.wl - s.lo > deep.depth)) deep = { x, z, s, depth: s.wl - s.lo };
+    if (s.wl === s.wl && s.hi - s.lo > 1.9 && s.wl !== F.areas[0].vast?.wl && !s.dive && (!deep || s.wl - s.lo > deep.depth)) deep = { x, z, s, depth: s.wl - s.lo };
     if (!reachable(s)) continue;
     if (!high || s.lo > high.s.lo + 0.01 || (Math.abs(s.lo - high.s.lo) < 0.01 && s.far < high.s.far)) high = { x, z, s };
     // a straight flight: from a foot, up while each tile is no lower than the last
@@ -1117,7 +1129,7 @@ function startPlace() {
   return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(...way), pitch: 0 };
 }
 function markPlace(n) {
-  const m = F.marks[n], [x, y, z] = m.at, foot = F.column(m.x, m.z)[0]?.lo ?? y;
+  const m = F.marks[n], [x, y, z] = m.at, foot = m.out ? y - 6 : F.column(m.x, m.z)[0]?.lo ?? y;
   let px = x, pz = z;
   // where the line's end is right under the thing, a few steps back along the line
   if (Math.hypot(m.x - x, m.z - z) < 6) for (let k = m.step; k >= 0; k--) {
@@ -1254,15 +1266,29 @@ function worsen(dt) {
   if ((keepIn -= dt) <= 0) { keepIn = 0.5; kept = keepOff(); }
   dread.update(dt, { moved, wells: way.goal });
   dread.apply(view);
-  anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.rest });
+  anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.rest || player.dive });
   arrivals.apply(view);
   uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
   for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
+}
+// the eye goes under where the floor leads down into the water (js/field-exit.js), and comes up again
+let deepDown = 0;
+function under() {
+  const [, y] = lens, is = player.dive && y < player.wl ? 1 : 0;
+  uniforms.sunk.value = is; uniforms.seaY.value = player.wl === player.wl ? player.wl : 0;
+  if (is !== deepDown) { deepDown = is; if (audio.ready) { audio.setUnder(is); audio.play('splash1', 0.3, is ? 0.5 : 0.8); } if (!is) glass.wet = 1; }
+  else if (is && audio.ready && !audio.thick) audio.setUnder(1);   // (the sound was begun, or begun again, down there)
+  return is;
 }
 // (?lens=0: none, for checks that read the picture)
 function look(dt) {
   glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0 });
   glass.apply(view, settings.get('lens') && query.get('lens') !== '0');
+  // under water: soft and swimming, and dark towards the edges
+  const k = under();
+  if (k > 0) { view.swim = Math.max(view.swim ?? 0, k); view.soft = (view.soft ?? 0) + 0.5 * k; view.bloom = (view.bloom ?? 0) + 0.8 * k; view.vignette = Math.min(0.55, (view.vignette ?? 0) + 0.3 * k); view.wet = 0; }
+  // (it is dark enough down there: failing eyes do not take what little is left)
+  if (k > 0) { uniforms.dim.value = (view.dim ?? 0) * (1 - 0.75 * k); uniforms.farK.value = Math.max(uniforms.farK.value, 0.7); }
   uniforms.mistK.value = glass.spare || settings.get('quality') === 'low' ? 0 : 1;
 }
 function draw() {

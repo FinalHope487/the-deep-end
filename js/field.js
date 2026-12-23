@@ -12,6 +12,7 @@ import { hash2, mulberry32 } from './rng.js';
 import { Regions } from './regions.js';
 import { laySlides } from './field-slides.js';
 import { tuckCeilings } from './field-lids.js';
+import { digExit } from './field-exit.js';
 import { growForms, standForms } from './field-forms.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
@@ -59,7 +60,7 @@ export class Field {
     this.fillStumps();
     this.evenWalls();
     tuckCeilings(this); evenCrossings(this); growForms(this);
-    layLine(this); this.standColumns(); standForms(this); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this);
+    layLine(this); this.standColumns(); standForms(this); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this); digExit(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
@@ -67,7 +68,7 @@ export class Field {
   pack() {
     const o = { ...this }; delete o.regions; delete o.keep; delete o.stairMask; delete o.shut; o.lands = this.lands.map(({ n, y, area, reaches, own }) => ({ n, y, area, reaches, own }));
     const first = new Uint32Array(N + 1), all = [];
-    for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, s.line ? 1 : 0); }
+    for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, (s.line ? 1 : 0) + (s.dive ? 2 : 0)); }
     first[N] = all.length / 7;
     delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids; delete o.agreed; delete o.sill; delete o.vista;
     o.flat = { first, all: Float64Array.from(all) };
@@ -76,7 +77,7 @@ export class Field {
   static from(data) { const F = Object.assign(Object.create(Field.prototype), data); if (F.flat) F.spans = new Array(N); return F; }
   unpack(i) {
     const { first, all } = this.flat, out = [];
-    for (let a = first[i]; a < first[i + 1]; a++) { const [lo, hi, wl, k, far, home, line] = all.subarray(a * 7, a * 7 + 7); out.push({ lo, hi, wl, k, ...(far < 0 ? {} : { far, home, line: line === 1 }) }); }
+    for (let a = first[i]; a < first[i + 1]; a++) { const [lo, hi, wl, k, far, home, line] = all.subarray(a * 7, a * 7 + 7); out.push({ lo, hi, wl, k, ...(far < 0 ? {} : { far, home, line: (line & 1) === 1 }), ...(line & 2 ? { dive: true } : {}) }); }
     return (this.spans[i] = out);
   }
 
@@ -953,7 +954,7 @@ export class Field {
       if (m.n === 3) {
         const from = this.line[Math.max(0, this.line.length - 5)];
         m.across = Math.abs(from.x - m.x) >= Math.abs(from.z - m.z) ? 0 : 1;   // the door is gone through along x, or along z
-        const posts = (across) => [-1.75, 1.75].map((q) => ({ x: m.x + 0.5 + (across ? q : 0), z: m.z + 0.5 + (across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark' }));
+        const posts = (across) => [-1.75, 1.75].map((q) => ({ x: m.x + 0.5 + (across ? q : 0), z: m.z + 0.5 + (across ? 0 : q), hx: 0.3, hz: 0.3, y0: s.lo, y1: s.lo + 4.2, kind: 'mark', gate: true }));
         const free = (list) => this.line.slice(-9).every((p) => list.every((c) => Math.abs(p.x + 0.5 - c.x) >= c.hx + R + 0.1 || Math.abs(p.z + 0.5 - c.z) >= c.hz + R + 0.1));   // (with room to spare, or one brushes against them)
         if (!free(posts(m.across)) && free(posts(1 - m.across))) m.across = 1 - m.across;
         if (free(posts(m.across))) for (const c of posts(m.across)) this.add(c);
@@ -1118,7 +1119,7 @@ export class Field {
       if (s.hi - s.lo < HEAD || (limit && (d > this.stepUp + 1e-3 || -d > this.stepDown + 1e-3 || this.blockedBy(x, z, s.lo)))) continue;
       if (Math.abs(d) < bd) { bd = Math.abs(d); best = s; }
     }
-    return best && { h: best.lo, wl: best.wl, up: false };
+    return best && { h: best.lo, wl: best.wl, up: false, dive: best.dive };
   }
   blockedAt(x, z, y) { return !this.column(Math.floor(x), Math.floor(z)).some((s) => Math.abs(s.lo - y) <= 1 && s.hi >= Math.max(y, s.lo) + BODY); }
   railHit() { return false; }

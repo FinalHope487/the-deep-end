@@ -29,7 +29,7 @@ export function layMurals(F, { art, odd = 0, gap = 17, most = 60, moved = () => 
   for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) {
     if (F.foreign[F.at(x, z)]) continue;
     for (const s of F.column(x, z)) {
-      if (s.hi - s.lo < 2.6) continue;
+      if (s.hi - s.lo < 2.6 || s.dive) continue;   // (none in the flooded stairwell)
       for (let d = 0; d < 4; d++) { const [dx, dz] = WAYS[d]; if (!air(x + dx, z + dz, s.lo - 0.1, s.lo + 2.6)) faces.push([x, z, d, s, r()]); }
     }
   }

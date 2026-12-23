@@ -27,7 +27,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   };
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) airOf(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
-    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = AIR / high ** 0.35;
+    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive && s.hi < s.wl ? 4 : 1);
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {
       const c = k * sz + j * sy + i, a = Math.max(s.lo, Y + j * CELL_Y), b = Math.min(s.hi, Y + (j + 1) * CELL_Y);
       if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
@@ -52,6 +52,8 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.7 * l.power, t, 1, 0, 1); continue; }
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
+  // the door out, far down in the water, is the only light there is about it: it lies along the last reach, and a little of it gets round the corner
+  for (const { out: o } of F.marks ?? []) if (o) for (let d = 1; d < 15; d++) for (let y = o.y + 0.6; y < o.y + (d < 5 ? 4 : 2.4); y += CELL_Y) give(o.x + 0.5 + o.ux * d, y, o.z + 0.5 + o.uz * d, 0.45 * Math.exp(-d / 4), lamp(1, 0.96, 0.8), o.axis ? 1 : 0, 0, o.axis ? 0 : 1);
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {

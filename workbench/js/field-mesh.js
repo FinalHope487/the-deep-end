@@ -741,7 +741,7 @@ export function meshChunk(F, cx, cz) {
   const lost = (x, z, sx, sz, y) => F.look(x + sx, z + sz).some((t) => t.lo < y - 0.3 && t.hi > y && juts(x + sx, z + sz, -sx, -sz, cm(t.lo), cm(t.hi)) === y);
   for (let z = z0; z < z0 + CHUNK; z++) for (let x = x0; x < x0 + CHUNK; x++) {
     for (const s of F.look(x, z)) {
-      const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 ? cm(s.wl) : null;
+      const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 && !(s.dive && s.wl >= s.hi) ? cm(s.wl) : null;   // (full up to its ceiling it has no surface)
       const rb = rails(F, x, z, s), up = s.k === 2 ? [] : fineSteps(F, B, x, z, s);
       // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
       const rim = wl === null ? null : cm(Math.ceil((wl - 0.01) / 0.4) * 0.4);
@@ -864,6 +864,12 @@ export function meshChunk(F, cx, cz) {
       if (wl !== null) {
         const depth = cm(wl - lo);
         const p = bentTile(x, z, wl);
+        if (s.dive && !p) {
+          // over the steps that lead down into it the depth goes evenly from one to the next, and one sees some way down
+          const at = (a, c) => { let n = 0, sum = 0; for (const [i, k] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) { const t = F.look(a + i, c + k).find((q) => q.dive && q.hi > q.wl); if (t) { n++; sum += t.wl - t.lo; } } return 0.3 + Math.max(0, sum / n - 0.5) * 0.4; };
+          waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, at(x, z), at(x + 1, z), at(x + 1, z + 1), at(x, z + 1));
+          continue;
+        }
         if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(depth); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
       }
     }
@@ -937,8 +943,8 @@ export const forgetIndex = (F) => indexes.delete(F);
 export function meshMarks(F, marks = F.marks) {
   return marks.map((m) => {
     const n = m.n;
-    const B = buffer(), x = m.x, z = m.z, col = F.look(x, z);
-    const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = cm(s.lo), top = cm(s.hi);
+    const B = buffer(), { x, z } = m.out ?? m, col = F.look(x, z);
+    const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = m.out ? cm(m.out.y) : cm(s.lo), top = cm(s.hi);
     if (n === 0) {
       // a thick round core, banded every few metres
       const ao = [y, top, NONE, NONE];
@@ -970,7 +976,7 @@ export function meshMarks(F, marks = F.marks) {
       disc(B, x, z, 3.05, 3.75, h, 1, KIND.round, 40);
     } else {
       // the way out: a glowing doorway, facing where the line comes from
-      const alongX = m.across === 0;
+      const alongX = (m.out?.axis ?? m.across) === 0;
       const put = (a0, a1, ya, yb, d, kind) => (alongX ? box(B, x + 0.5 - d, ya, z + 0.5 + a0, x + 0.5 + d, yb, z + 0.5 + a1, kind) : box(B, x + 0.5 + a0, ya, z + 0.5 - d, x + 0.5 + a1, yb, z + 0.5 + d, kind));
       put(-2.05, -1.45, y, y + 4.2, 0.3, KIND.trim);
       put(1.45, 2.05, y, y + 4.2, 0.3, KIND.trim);

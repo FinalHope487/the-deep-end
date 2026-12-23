@@ -57,7 +57,7 @@ function free(F, x, z, y) {
 // where a sign may stand for one who comes from (vx, vz) and passes p, best kind first
 function* places(F, p, vx, vz) {
   const s = floorAt(F, p.x, p.z, p.y);
-  if (!s) return;
+  if (!s || (s.dive && s.hi <= s.wl)) return;   // (down in the flooded stairwell there is one way only, and it is to be found in the dark)
   const facing = D4.map(([x, z]) => [x, z, (x * (vx - p.x) + z * (vz - p.z)) / (Math.hypot(vx - p.x, vz - p.z) || 1)]).filter((d) => d[2] > 0.35).sort((a, b) => b[2] - a[2]);
   const base = { goal: 0, floor: p.y, px: p.x + 0.5, pz: p.z + 0.5 };
   const before = (nx, nz, side, most, gain) => {

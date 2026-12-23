@@ -7,6 +7,7 @@ const BODY_GAP = 0.25;   // widest gap between two checked points of a wider bod
 export const WALK_SPEED = 3.3;
 export const RUN_SPEED = 6;
 export const WATER_SHALLOW_MUL = 0.75, WATER_DEEP_MUL = 0.55;   // pace in ankle-deep water and in the deepest wading
+const DIVE_MUL = 0.68;   // on the bed of a flooded stairwell
 const WATER_EYE_DROP = 0.13;   // wading eye sits this far below "standing on the water surface"
 const SLIDE_SPEED = 3.4;
 export const CLIMB_SPEED = 1.3;   // m/s up or down a ladder
@@ -70,7 +71,7 @@ export class Player {
     if (len > 1) { mx /= len; mz /= len; }
     this.moving = len > 0.05;
     this.running = this.moving && move.run;
-    const speed = (this.running ? RUN_SPEED : WALK_SPEED) * (this.inWater ? waterMul(this.waterDepth) : 1);   // chest-deep water is slow going
+    const speed = (this.running ? RUN_SPEED : WALK_SPEED) * (this.dive ? Math.max(DIVE_MUL, waterMul(this.waterDepth)) : this.inWater ? waterMul(this.waterDepth) : 1);   // chest-deep water is slow going
     this.speed = speed;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     // forward = (-sin, -cos), right = (cos, -sin)
@@ -107,10 +108,10 @@ export class Player {
 
   settle(world, dt) {
     const s = world.surfaceAt(this.x, this.z, this.floorH) || world.surfaceNear(this.x, this.z, this.floorH);
-    if (s) { this.floorH = s.h; this.wl = s.wl; }
+    if (s) { this.floorH = s.h; this.wl = s.wl; this.dive = s.dive === true; }   // dive: one walks down into it, eyes and all
     this.inWater = this.wl === this.wl && this.floorH < this.wl - 0.04;
     // wading eye: as if standing on the surface; in water over 0.4 m it sinks until, at 1.4 m, it is 10-20 cm over the water
-    const target = this.inWater ? Math.max(this.floorH + EYE, this.wl + EYE - WATER_EYE_DROP - (EYE - WATER_EYE_DROP - 0.15) * deepFrac(this.wl - this.floorH)) : this.floorH + EYE;
+    const target = this.inWater && !this.dive ? Math.max(this.floorH + EYE, this.wl + EYE - WATER_EYE_DROP - (EYE - WATER_EYE_DROP - 0.15) * deepFrac(this.wl - this.floorH)) : this.floorH + EYE;
     this.y = dt > 0 ? this.y + (target - this.y) * Math.min(1, dt * 12) : target;
   }
 

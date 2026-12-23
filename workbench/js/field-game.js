@@ -91,7 +91,8 @@ export async function openGame(asked = null) {
       game.distance += player.distance - walked; walked = player.distance;
       if ((since += dt) > EVERY) { since = 0; game.keep(); }
       const m = F.marks.find((q) => q.n === EXIT);
-      if (m && Math.abs(player.floorH - m.y) < 1.2 && Math.hypot(player.x - m.x - 0.5, player.z - m.z - 0.5) < 1.5) finish();
+      const o = m?.out ?? m;   // (the door itself: it mostly lies under water, js/field-exit.js)
+      if (o && Math.abs(player.floorH - o.y) < 1.2 && Math.hypot(player.x - o.x - 0.5, player.z - o.z - 0.5) < 1.5) finish();
     };
     // behind the title the view drifts a little
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;

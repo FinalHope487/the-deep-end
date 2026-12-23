@@ -139,6 +139,7 @@
 | 整片換樣的空間、圓坑 | `node workbench/field-form-check.mjs [種子] [i,j]` |
 | 高架通道盡頭被拿掉地板後，指路仍正確 | `node workbench/field-lookout-check.mjs [種子] [i,j] [i,j]` |
 | 到達的名字、鐘聲、燈光與視野 | `node workbench/field-arrive-check.mjs` |
+| 水下出口：走得到、走得回、沒頂、最後才看到門 | `node workbench/field-exit-check.mjs [種子…]` |
 | 空間樣品 | `node workbench/field-space-check.mjs` |
 | 單一 HTML | `npm run build:field`，產出 `dist/field.html` |
 | 截圖與每幀時間 | `NODE_MODULES=<有 playwright 的 node_modules> node workbench/field-shots.mjs` |
@@ -184,6 +185,14 @@
 - 音效裝置出錯或時鐘停住超過 3 秒時，`js/audio.js` 會自己重建。
 - 用 Git Bash 的 `timeout` 結束 Playwright 會回報「Target crashed」，那是整組行程被結束，不是遊戲當機。
 - 門檻（`NEED`）的理由寫在 `workbench/field-check.mjs`。走得到的比例只算乾地：深池底與只能看的大廳本來就不給進。
+
+## 水下出口
+
+- 出口在水下（user 2026-12-23：「抵達出口時是要往水裡走的」「從一個充滿水的樓梯間往下摸黑走一段距離才看到發光的出口」）。最後一個地標附近的池底往下成寬階，水一階階淹過腰、胸、眼睛，接著是有天花的樓梯間、轉角、暗廊、再一個轉角，最後 14 公尺才看到門。全長約 40～50 公尺。
+- 程式在 `js/field-exit.js`，在整張地圖完成後才挖。只動用到的格；原本走得到的地方仍走得到，否則換位置。都找不到位置時，門照舊立在地面上。
+- 這些格的 `dive` 為真：走在水底，眼睛跟著身體下水，不浮在水面。水不會造成傷害，也沒有憋氣。其他深水照舊不能進。
+- Gemini 諮詢後採用：入水前就看得見水下的階梯與扶手、不全黑、單一路線。沒採用：縮短到一個彎、改成天光井，因為 user 要的是摸黑一段才看到光。
+- 光只來自上方天光與門本身。水下只有入口一塊牌，之後只有一條路。視野隨時間變暗的效果在水下減輕，否則手機上會全黑。
 
 ## 到達與手機
 

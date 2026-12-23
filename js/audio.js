@@ -111,7 +111,7 @@ export class AudioSys {
     // limiter: stacked splashes + reverb used to clip into harsh distortion
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.2;
-    this.master.connect(comp); comp.connect(ctx.destination);
+    this.master.connect(comp); comp.connect(ctx.destination); this.limit = comp; this.thick = null;
     this.verb = ctx.createConvolver();
     this.verb.buffer = makeImpulse(ctx, 1.8, 2.6);
     this.verbSend = ctx.createGain();
@@ -140,7 +140,7 @@ export class AudioSys {
   // one asks of it piles up unheard. So this one is let go, and after a while a new one is made; the decoded sounds are kept
   restart(ctx) {
     if (!ctx || ctx !== this.ctx) return;
-    this.ready = false; this.ctx = null; this.master = null; this.ring = null; this.guideSrc = null; this.guideName = '';
+    this.ready = false; this.ctx = null; this.master = null; this.thick = null; this.ring = null; this.guideSrc = null; this.guideName = '';
     ctx.onerror = null;
     ctx.close().catch(() => {});
     if (this.lost++ < 5) setTimeout(() => this.unlock(), 2000 * this.lost);
@@ -214,6 +214,15 @@ export class AudioSys {
   }
 
   // the size of the place one is in: a narrow way answers short and close, a hall for seconds. Goes over slowly from one to the other
+  // k 0..1: how far the ears are under water. Everything goes through it, so nothing is put in the way before it is first needed
+  setUnder(k) {
+    if (!this.master || (!k && !this.thick)) return;
+    if (!this.thick) {
+      this.thick = this.ctx.createBiquadFilter(); this.thick.type = 'lowpass'; this.thick.frequency.value = 20000; this.thick.Q.value = 0.4;
+      this.master.disconnect(); this.master.connect(this.thick); this.thick.connect(this.limit);
+    }
+    this.thick.frequency.setTargetAtTime(20000 * (420 / 20000) ** k, this.ctx.currentTime, 0.09);
+  }
   setRoom(room) {
     if (!this.ready) return;
     if (!this.ring) {

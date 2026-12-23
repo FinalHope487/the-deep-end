@@ -25,7 +25,7 @@ export class World extends Field {
       const X = a || c ? Math.floor(x) + a + 0.5 : x, Z = a || c ? Math.floor(z) + c + 0.5 : z;
       for (const s of this.column(Math.floor(X), Math.floor(Z))) {
         const d = Math.hypot(X - x, Z - z) + Math.abs(s.lo - y) * 2;
-        if (s.hi - s.lo >= 1.9 && d < (best?.d ?? 14) && !(s.wl - s.lo > 1.4) && !this.blockedBy(X, Z, s.lo)) best = { d, x: X, y: s.lo, z: Z };
+        if (s.hi - s.lo >= 1.9 && d < (best?.d ?? 14) && (s.dive || !(s.wl - s.lo > 1.4)) && !this.blockedBy(X, Z, s.lo)) best = { d, x: X, y: s.lo, z: Z };
       }
     }
     return best;
@@ -90,7 +90,7 @@ export class World extends Field {
     for (const c of A.columns.filter(mine)) { const m = moved(c); this.columns.push(m); }
     for (const [k, list] of A.by) { const x = (k % (HALF * 2)) - HALF + ox, z = Math.floor(k / (HALF * 2)) - HALF + oz, i = this.at(x, z); this.by.set(i, [...(this.by.get(i) ?? []), ...list.map(moved)]); }
     this.windows.push(...A.windows.filter(mine).map(moved)); this.lamps.push(...A.lamps.filter(mine).map(moved));
-    this.marks.push(...A.marks.map((m) => ({ ...moved(m), at: [m.at[0] + ox, m.at[1], m.at[2] + oz] })));
+    this.marks.push(...A.marks.map((m) => ({ ...moved(m), at: [m.at[0] + ox, m.at[1], m.at[2] + oz], ...(m.out ? { out: moved(m.out), foot: [m.foot[0] + ox, m.foot[1], m.foot[2] + oz] } : {}) })));
     this.chambers.push(...A.chambers.map((c) => ({ ...c, x0: c.x0 + ox, x1: c.x1 + ox, z0: c.z0 + oz, z1: c.z1 + oz, door: moved(c.door), of: A })));
     this.shafts.push(...A.shafts.map(moved));
     this.arches.push(...(A.arches ?? []).map(moved));
