@@ -70,6 +70,8 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   for (const [step, bit] of [[1, 1], [sz, 4], [sy, 2]]) spread(near, step, bit, NEAR);
   const far = near.slice();
   for (let r = 0; r < 3; r++) { spread(far, 1, 1, FAR); spread(far, sz, 4, FAR); spread(far, sy, 2, FAR_Y); }
+  // (the last pass runs along rows: a row with a lamp in it would stand out against the next one, a wall black beside a bright one)
+  spread(far, 1, 1, NEAR); spread(far, sz, 4, NEAR);
   spread(near, 1, 1, NEAR); spread(near, sz, 4, NEAR);
   const data = new Uint8Array(N * 4), thick = new Uint8Array(N), full = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (id[c]) {
