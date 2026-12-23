@@ -205,20 +205,24 @@ function wind(F, s) {
 // every so often, till they stand on something that is reached. Straight ones win; some pieces get several
 function link(F, r) {
   for (let round = 0; round < 6; round++) {
-    const got = F.reach(false), seen = new Set(), pieces = [];
-    const spanAt = (i, y) => { const c = F.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF), n = c.findIndex((s) => Math.abs(s.lo - y) < 0.05); return n < 0 ? null : { n, s: c[n] }; };
-    for (const [i, list] of F.floors) for (const f of list) {
-      const key = i * 64 + Math.round((f.y + 24) * 10) * N * 64;
-      if (seen.has(key) || f.k < 3) continue;
-      const mine = [[i, f.y]]; seen.add(key);
+    const got = F.reach(false), seen = new Uint32Array(N), pieces = [], key = (i, y) => i * 64 + Math.round((y + 24) * 10) * N * 64;   // seen: a bit for each floor of the tile
+    const see = (i, list, y) => { for (let m = 0; m < list.length; m++) if (Math.round((list[m].y + 24) * 10) === Math.round((y + 24) * 10)) seen[i] |= 1 << m; };   // (two may lie at one height)
+    for (const [i, list] of F.floors) for (let m = 0; m < list.length; m++) {
+      if (seen[i] >>> m & 1 || list[m].k < 3) continue;
+      const mine = [[i, list[m].y]]; see(i, list, list[m].y);
       let done = false;
       for (const [a, y] of mine) {
-        const me = spanAt(a, y);
-        if (!me) continue;
-        if (got[a] >>> me.n & 1) done = true;
-        for (const [dx, dz] of D4) for (const o of F.floors.get(a + dx + dz * SIZE) ?? []) if (Math.abs(o.y - y) <= STEP + 0.01) { const k = (a + dx + dz * SIZE) * 64 + Math.round((o.y + 24) * 10) * N * 64; if (!seen.has(k)) { seen.add(k); mine.push([a + dx + dz * SIZE, o.y]); } }
+        const col = F.column((a % SIZE) - HALF, Math.floor(a / SIZE) - HALF);
+        let n = 0;
+        while (n < col.length && Math.abs(col[n].lo - y) >= 0.05) n++;
+        if (n === col.length) continue;
+        if (got[a] >>> n & 1) done = true;
+        for (let k = 0; k < 4; k++) {
+          const j = a + D4[k][0] + D4[k][1] * SIZE, there = F.floors.get(j);
+          if (there) for (let q = 0; q < there.length; q++) if (!(seen[j] >>> q & 1) && Math.abs(there[q].y - y) <= STEP + 0.01) { see(j, there, there[q].y); mine.push([j, there[q].y]); }
+        }
       }
-      if (mine.filter(([a]) => !F.foreign[a]).length > 250) pieces.push({ mine, done, keys: new Set(mine.map(([a, y]) => a * 64 + Math.round((y + 24) * 10) * N * 64)) });
+      if (mine.reduce((c, [a]) => c + (F.foreign[a] ? 0 : 1), 0) > 250) pieces.push({ mine, done, keys: round > 1 ? new Set(mine.map(([a, y]) => key(a, y))) : null });
     }
     // every land gets more than one way down: the first round for all, later ones for those still cut off
     const todo = pieces.filter((p) => (round === 0 ? true : !p.done));
@@ -227,7 +231,7 @@ function link(F, r) {
       const want = round === 0 ? 1 + Math.round(p.mine.length / 2600) : 1;
       let made = 0;
       // what it may come down to: ground one gets to; later any other piece, which may have a way down of its own
-      const lands = (o, m, y) => got[o] >>> m & 1 || (round > 1 && !p.keys.has(o * 64 + Math.round((y + 24) * 10) * N * 64));
+      const lands = (o, m, y) => got[o] >>> m & 1 || (round > 1 && !p.keys.has(key(o, y)));
       for (let t = 0; t < (round ? 1100 : 400) * want && made < want; t++) {
         const [i, y] = p.mine[Math.floor(r() * p.mine.length)], d = Math.floor(r() * 4), w = 3 + Math.floor(r() * (round ? 2 : 4));
         if (stair(F, r, i, y, d, w, round, lands)) made++;

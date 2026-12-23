@@ -23,7 +23,7 @@ import { sitesOf, PITCH } from './field-areas.js';
 export { SIZE, HALF, STEP, TERRACE, SLAB };
 export const STEP_UP = 0.45, STEP_DOWN = 0.7, BODY = 1.75, HEAD = 1.9;
 const CELL = 8, B = 4, NC = SIZE / CELL, NB = SIZE / B, N = SIZE * SIZE;
-const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]], NEXT = [1, -1, SIZE, -SIZE];   // the four tiles beside one, and how far off in the arrays
 const R = 0.3;
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -459,31 +459,31 @@ export class Field {
 
   // the ground a body gets to from the start, floors left aside
   flood() {
-    const got = new Uint8Array(N), s = this.at(...this.start), q = [s];
-    got[s] = 1;
-    for (const i of q) for (const [dx, dz] of D4) {
-      const o = i + dx + dz * SIZE, d = this.h[o] - this.h[i];
-      if (this.mass[o] || got[o] || d > STEP_UP + 1e-3 || -d > STEP_DOWN + 1e-3) continue;
-      got[o] = 1; q.push(o);
+    const got = new Uint8Array(N), s = this.at(...this.start), q = new Uint32Array(N), { h, mass } = this;
+    got[s] = 1; q[0] = s;
+    for (let n = 0, end = 1; n < end; n++) for (let k = 0, i = q[n]; k < 4; k++) {
+      const o = i + NEXT[k], d = h[o] - h[i];
+      if (mass[o] || got[o] || d > STEP_UP + 1e-3 || -d > STEP_DOWN + 1e-3) continue;
+      got[o] = 1; q[end++] = o;
     }
     return got;
   }
 
   // every span a body gets to from the start: Map tile -> bits, bit n the n-th span of column()
   reach(solids = true) {
-    const got = new Uint32Array(N), s = this.at(...this.start), first = this.column(...this.start), q = [[s, 0, first[0]]];
+    const got = new Uint32Array(N), s = this.at(...this.start), q = [s * 32];   // q: tile * 32 + number of the span
     got[s] = 1;
-    for (const [i, , a] of q) {
-      const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
-      if (solids) for (const [X, Z, n, b] of this.climbs(x, z, a)) { const o = this.at(X, Z); if (!(got[o] >>> n & 1)) { got[o] |= 1 << n; q.push([o, n, b]); } }
-      for (const [dx, dz] of D4) {
-        const o = i + dx + dz * SIZE;
-        this.column(x + dx, z + dz).forEach((b, n) => {
-          const d = b.lo - a.lo;
-          if (got[o] >>> n & 1 || d > STEP_UP + 1e-3 || -d > STEP_DOWN + 1e-3 || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < HEAD) return;
-          if (solids && this.blockedBy(x + dx + 0.5, z + dz + 0.5, b.lo)) return;
-          got[o] |= 1 << n; q.push([o, n, b]);
-        });
+    for (let e = 0; e < q.length; e++) {
+      const i = q[e] >>> 5, x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, a = this.column(x, z)[q[e] & 31];
+      if (solids && this.ladders?.length) for (const [X, Z, n] of this.climbs(x, z, a)) { const o = this.at(X, Z); if (!(got[o] >>> n & 1)) { got[o] |= 1 << n; q.push(o * 32 + n); } }
+      for (let k = 0; k < 4; k++) {
+        const o = i + NEXT[k], X = x + D4[k][0], Z = z + D4[k][1], c = this.column(X, Z);
+        for (let n = 0; n < c.length; n++) {
+          const b = c[n], d = b.lo - a.lo;
+          if (got[o] >>> n & 1 || d > STEP_UP + 1e-3 || -d > STEP_DOWN + 1e-3 || Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < HEAD) continue;
+          if (solids && this.blockedBy(X + 0.5, Z + 0.5, b.lo)) continue;
+          got[o] |= 1 << n; q.push(o * 32 + n);
+        }
       }
     }
     return got;
@@ -518,7 +518,8 @@ export class Field {
   // is lost: to the lowest of theirs, at least 2.8 m over the highest floor and at most 5.2 m over the lowest water or floor.
   // What rises higher is left to the shafts and to where a land looks out. Necks, sills, flights and what hangs low stay as they are
   levelCeilings() {
-    this.lids = new Map(); this.spans = new Array(N);   // tile -> [[floor height, ceiling]]
+    for (const i of this.lids?.keys() ?? []) this.spans[i] = undefined;
+    this.lids = new Map();   // tile -> [[floor height, ceiling]]
     const shaft = new Uint8Array(N);
     for (const q of this.shafts) for (let z = q.z; z < q.z + q.w; z++) for (let x = q.x; x < q.x + q.w; x++) if (this.inside(x, z)) shaft[this.at(x, z)] = 1;
     const own = (k) => (k === 0 ? this.own : this.lands[k - 4].own), surface = (s) => (s.wl > s.lo ? s.wl : s.lo);
@@ -590,17 +591,24 @@ export class Field {
     this.filled ??= new Map();   // tile -> floor heights whose air is solid after all
     const down = STEP_DOWN + 1e-3, up = STEP_UP + 1e-3;
     const steps = (s, t) => t.lo - s.lo <= up && s.lo - t.lo <= down && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD;
-    const beside = (x, z, y) => { const c = this.column(x, z); return c.some((t) => t.lo - y <= up && y - t.lo <= down && t.hi >= y + 1) ? 'floor' : c.some((t) => t.lo < y - down && t.hi >= y + 1) ? 'drop' : 'wall'; };
+    const beside = (x, z, y) => {
+      let is = 'wall';
+      for (const t of this.column(x, z)) if (t.hi >= y + 1) { if (t.lo - y <= up && y - t.lo <= down) return 'floor'; if (t.lo < y - down) is = 'drop'; }
+      return is;
+    };
     // (not a neighbour's, not what both work out, and nothing that touches a neighbour's)
-    const mine = (x, z) => { const i = this.at(x, z); return Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !this.vista?.[i] && !this.agreed?.[i] && !this.foreign[i] && D4.every(([a, c]) => !this.foreign[i + a + c * SIZE]); };
+    const open = new Uint8Array(N), { vista, agreed, foreign } = this;
+    for (let z = 4 - HALF; z < HALF - 4; z++) for (let x = 4 - HALF; x < HALF - 4; x++) { const i = this.at(x, z); open[i] = vista?.[i] || agreed?.[i] || foreign[i] || foreign[i + 1] || foreign[i - 1] || foreign[i + SIZE] || foreign[i - SIZE] ? 0 : 1; }
+    const mine = (x, z) => open[this.at(x, z)] === 1;
     // what is one tile of a slit at (x, z): { kind, x, z, y, axis, s } (s: the floor in the crack, or the floor beside the trench)
     const items = (x, z) => {
       const out = [];
       for (const s of this.column(x, z)) {
         if (s.hi - s.lo < HEAD || s.k === 3) continue;
-        D4.filter((d) => d[0] + d[1] > 0).forEach(([dx, dz]) => { if (beside(x + dx, z + dz, s.lo) === 'wall' && beside(x - dx, z - dz, s.lo) === 'wall') out.push({ kind: 'crack', x, z, y: s.lo, axis: dx ? 0 : 1, s }); });
+        for (let k = 0; k < 4; k += 2) { const dx = D4[k][0], dz = D4[k][1]; if (beside(x + dx, z + dz, s.lo) === 'wall' && beside(x - dx, z - dz, s.lo) === 'wall') out.push({ kind: 'crack', x, z, y: s.lo, axis: dx ? 0 : 1, s }); }
       }
-      for (const [dx, dz] of D4) for (const t of this.column(x + dx, z + dz)) if (t.hi - t.lo >= HEAD && t.k !== 3 && beside(x, z, t.lo) === 'drop' && beside(x - dx, z - dz, t.lo) !== 'drop') out.push({ kind: 'trench', x, z, y: t.lo, axis: dx ? 0 : 1, s: t });
+      // (no trench without a way down)
+      if (this.column(x, z).length) for (const [dx, dz] of D4) for (const t of this.column(x + dx, z + dz)) if (t.hi - t.lo >= HEAD && t.k !== 3 && beside(x, z, t.lo) === 'drop' && beside(x - dx, z - dz, t.lo) !== 'drop') out.push({ kind: 'trench', x, z, y: t.lo, axis: dx ? 0 : 1, s: t });
       return out;
     };
     const runOf = (first) => {
@@ -614,17 +622,26 @@ export class Field {
       return run;
     };
     // are these floors the only way between two of the places they lead to?
+    const stamp = new Uint32Array(N);
+    let asks = 0;
     const needed = (run, far = 6000) => {
       const id = (x, z, y) => this.at(x, z) * 1024 + Math.round((y + 40) * 10) % 1024, inRun = new Set(run.map((o) => id(o.x, o.z, o.s.lo))), exits = new Map();
       for (const o of run) for (const [dx, dz] of D4) for (const t of this.column(o.x + dx, o.z + dz)) if (steps(o.s, t) && !inRun.has(id(o.x + dx, o.z + dz, t.lo))) exits.set(id(o.x + dx, o.z + dz, t.lo), [o.x + dx, o.z + dz, t]);
       if (exits.size < 2) return false;
-      const [first, ...rest] = exits.keys(), left = new Set(rest), got = new Set([first]), q = [exits.get(first)];
+      // (a tile's spans it has been to: 8 bits under the number of the asking)
+      asks++;
+      const been = (i, n) => { const v = stamp[i] >>> 8 === asks ? stamp[i] : asks * 256; if (v >>> n & 1) return true; stamp[i] = v | 1 << n; return false; };
+      for (const o of run) this.column(o.x, o.z).forEach((t, n) => { if (inRun.has(id(o.x, o.z, t.lo))) been(this.at(o.x, o.z), n); });
+      const [first, ...rest] = exits.keys(), left = new Set(rest), [X, Z, S] = exits.get(first), q = [this.at(X, Z)], air = [S];
+      been(q[0], this.column(X, Z).indexOf(S));
       for (let n = 0; n < q.length && left.size && n < far; n++) {
-        const [x, z, s] = q[n];
-        for (const [dx, dz] of D4) for (const t of this.column(x + dx, z + dz)) {
-          const k = id(x + dx, z + dz, t.lo);
-          if (got.has(k) || inRun.has(k) || !steps(s, t)) continue;
-          got.add(k); left.delete(k); q.push([x + dx, z + dz, t]);
+        const i = q[n], x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, a = air[n];
+        for (let k = 0; k < 4; k++) {
+          const c = this.column(x + D4[k][0], z + D4[k][1]);
+          for (let m = 0; m < c.length; m++) {
+            if (!steps(a, c[m]) || been(i + NEXT[k], m)) continue;
+            left.delete(id(x + D4[k][0], z + D4[k][1], c[m].lo)); q.push(i + NEXT[k]); air.push(c[m]);
+          }
         }
       }
       return left.size > 0;
@@ -976,9 +993,13 @@ export class Field {
   }
 
   column(x, z) {
-    if (!this.inside(x, z)) return [];
-    const i = this.at(x, z);
-    if (this.spans?.[i]) return this.spans[i];
+    if (x < -HALF || z < -HALF || x >= HALF || z >= HALF) return [];
+    const i = (z + HALF) * SIZE + x + HALF;
+    return (this.spans && this.spans[i]) || this.build(i);
+  }
+
+  // (on its own, so that column() stays small: it is asked tens of millions of times while a world is made)
+  build(i) {
     if (this.flat) return this.unpack(i);
     const air = [], ground = this.mass[i] === 1 ? null : this.mass[i] === 2 ? this.massTop[i] : this.h[i];
     let cuts = [];

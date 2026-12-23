@@ -13,12 +13,20 @@ export function tuckCeilings(F) {
   const mine = (x, z) => { const i = F.at(x, z); return Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 4 && !F.vista?.[i] && !F.foreign[i] && !F.sill?.has(i); };
   const own = (x, z) => mine(x, z) && !F.agreed?.[F.at(x, z)];
   // the same air one tile on
-  const next = (s, x, z) => F.column(x, z).find((t) => Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= 1.5 && Math.abs(t.lo - s.lo) < 2.5);
+  const next = (s, x, z) => {
+    const c = F.column(x, z);
+    for (let n = 0; n < c.length; n++) { const t = c[n]; if (Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= 1.5 && Math.abs(t.lo - s.lo) < 2.5) return t; }
+  };
   // is this one tile of the smooth underside of a flight: a step up on one side, a step down on the other?
-  const slopes = (s, x, z) => [0, 1].some((d) => {
-    const [a, b] = [d, d + 2].map((k) => next(s, x + D4[k][0], z + D4[k][1]));
-    return a && b && Math.abs(Math.abs(a.hi - s.hi) - 0.4) < 0.06 && Math.abs(a.hi + b.hi - 2 * s.hi) < 0.06;
-  });
+  const slopes = (s, x, z) => {
+    for (let d = 0; d < 2; d++) {
+      const a = next(s, x + D4[d][0], z + D4[d][1]);
+      if (!a || Math.abs(Math.abs(a.hi - s.hi) - 0.4) >= 0.06) continue;
+      const b = next(s, x - D4[d][0], z - D4[d][1]);
+      if (b && Math.abs(a.hi + b.hi - 2 * s.hi) < 0.06) return true;
+    }
+    return false;
+  };
   // what ends the run of this ceiling in direction d, and after how many tiles (a slope is one run)
   const end = (x, z, s, d) => {
     for (let n = 1, at = s; n <= DEEP + 1; n++) {
