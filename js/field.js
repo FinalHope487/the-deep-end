@@ -54,6 +54,7 @@ export class Field {
     if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1); }
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings();   // (again: each moves what the other looks at)
     for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
+    this.fillStumps();
     tuckCeilings(this); evenCrossings(this);
     layLine(this); this.standColumns(); laySlides(this); this.light(); settleLamps(this); wallLamps(this); lightDark(this);
   }
@@ -559,6 +560,30 @@ export class Field {
   // facing sides, two tiles long or more: it is filled, or, where it is the only way somewhere, made two metres wide. A trench
   // is a drop seen from a floor beside it with floor or wall beyond: the floor is carried on over it. The ways through the
   // gates, which a neighbour works out too, and what touches a neighbour's ground are left alone
+  // A small piece of ground that stands high over all about it and that no way leads up to is left over from cutting the land:
+  // a block with a railing round its top. It becomes a pier up to the ceiling. (An island in a pool, a hand over the water, stays)
+  fillStumps() {
+    const got = this.reach(false), seen = new Set();
+    this.stumps = 0;
+    for (let z = -HALF + 4; z < HALF - 4; z++) for (let x = -HALF + 4; x < HALF - 4; x++) {
+      const i = this.at(x, z), s = this.column(x, z)[0];
+      if (!s || s.k !== 0 || got[i] & 1 || seen.has(i)) continue;
+      const piece = [i]; let whole = true, least = 99;
+      seen.add(i);
+      for (const o of piece) {
+        const X = (o % SIZE) - HALF, Z = Math.floor(o / SIZE) - HALF, t = this.column(X, Z)[0];
+        if (Math.max(Math.abs(X), Math.abs(Z)) > HALF - 6 || this.foreign[o] || this.agreed?.[o] || this.keep[o] || this.vista?.[o] || this.sill?.has(o) || t.wl > t.lo) whole = false;
+        for (const [dx, dz] of D4) {
+          const e = this.at(X + dx, Z + dz), col = this.column(X + dx, Z + dz), n = col.findIndex((u) => Math.abs(u.lo - t.lo) < 0.75 && Math.min(u.hi, t.hi) - Math.max(u.lo, t.lo) > 0.9);
+          if (n < 0) { const u = col.find((q) => q.lo < t.lo && q.hi > t.lo + 1); if (u) least = Math.min(least, t.lo - (u.wl > u.lo ? u.wl : u.lo)); } else if (n > 0 || got[e] & 1) whole = false; else if (!seen.has(e)) { seen.add(e); piece.push(e); }
+        }
+      }
+      if (!whole || piece.length > 90 || least < 0.6 || least === 99) continue;
+      for (const o of piece) { (this.filled.get(o) ?? this.filled.set(o, []).get(o)).push(this.column((o % SIZE) - HALF, Math.floor(o / SIZE) - HALF)[0].lo); this.spans[o] = undefined; }
+      this.stumps++;
+    }
+  }
+
   // near: only about these tiles. -> the tiles it changed, with those round them
   fillSlits(near) {
     const lately = new Set();
