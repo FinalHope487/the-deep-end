@@ -138,6 +138,7 @@
 | 視野與異常 | `node workbench/field-dread-check.mjs` |
 | 整片換樣的空間、圓坑 | `node workbench/field-form-check.mjs [種子] [i,j]` |
 | 高架通道盡頭被拿掉地板後，指路仍正確 | `node workbench/field-lookout-check.mjs [種子] [i,j] [i,j]` |
+| 到達的名字、鐘聲、燈光與視野 | `node workbench/field-arrive-check.mjs` |
 | 空間樣品 | `node workbench/field-space-check.mjs` |
 | 單一 HTML | `npm run build:field`，產出 `dist/field.html` |
 | 截圖與每幀時間 | `NODE_MODULES=<有 playwright 的 node_modules> node workbench/field-shots.mjs` |
@@ -184,9 +185,15 @@
 - 用 Git Bash 的 `timeout` 結束 Playwright 會回報「Target crashed」，那是整組行程被結束，不是遊戲當機。
 - 門檻（`NEED`）的理由寫在 `workbench/field-check.mjs`。走得到的比例只算乾地：深池底與只能看的大廳本來就不給進。
 
+## 到達與手機
+
+- 進到一區會浮現名字並響一聲輕音（同一處 5 分鐘內不重複）。名字由種子與區的座標決定，周圍八區不重複。設定可關。
+- 到達地標：燈光 2 秒沉到約三成、環境聲安靜，鐘聲響起時名字出現、燈光回來，之後約 40 秒視野清楚且沒有新異常。燈光只乘在 `flicker` 上，每秒變化小於 1.4，不會閃；系統設為減少動態時幅度更小。
+- 按下開始到能動約 2.2～2.5 秒。黑幕中每秒只畫 10 張，並等 GPU 做完（`drawn()`）才亮起。原本畫面被蓋住時會不受限地一直畫，塞滿 GPU，亮起時停 1～2.7 秒。
+- 手機按開始時進全螢幕，遊玩時螢幕不休眠，到地標與滑梯落水時震動。設定裡沒有支援的項目不顯示。
+
 ## 還沒做
 
-- 按下開始後的黑幕比需要的久 1～2.7 秒（桌機，2026-12-23 量到）：`settled()` 只知道 CPU 做完，GPU 還在消化起點的貼圖與新材質，黑幕要等它才淡出。提前啟動第二個 worker 試過，無效。可試：標題畫面時先把起點的東西送上 GPU。
 - 還缺的內容（聲音、水光、特徵、回報等 25 項）見 [field-gaps.md](field-gaps.md)，等 user 選。
 - 背景音樂預設關閉，等 user 選新的。
 - 《POOLS》新空間與沒做的參考圖：16 個樣品在 `/field.html?space=<名稱>&vary=<數字>`，格式與世界相同（`js/field-patch.js`），放進去只要 `stamp()` 一行；等 user 挑。

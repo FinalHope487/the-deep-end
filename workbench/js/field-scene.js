@@ -18,6 +18,8 @@ import { Dread } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
 import { Post } from './field-post.js';
 import { Lens } from './field-lens.js';
+import { Arrivals } from './field-arrive.js';
+import { fullscreen, shake, awake } from './field-phone.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings } from './field-settings.js';
 import { openGame } from './field-game.js';
@@ -757,10 +759,29 @@ function listen(dt) {
   audio.setGuide(l && settings.get('music') ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
   // four times as far off as it is, so that it is not at one's ear
   audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
-  sounds.update(dt, { player, F, view, D: dread?.D ?? 0, anomalies });
+  sounds.still = arrivals.still;
+  sounds.update(dt, { player, F, view, D: (dread?.D ?? 0) * (1 - arrivals.relief), anomalies });
 }
 // who has got to a landmark is led to the next
-function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reached(m, player.x, player.z)) way.goal++; }
+function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reached(m, player.x, player.z)) arrivals.mark(way.goal++); }
+// the name of a place, for a few seconds
+const placeEl = document.getElementById('place');
+let unsaid = 0;
+function say(name, sub) {
+  if (shot || !settings.get('names')) return;
+  placeEl.firstElementChild.textContent = name; placeEl.lastElementChild.textContent = sub;
+  placeEl.classList.add('on');
+  clearTimeout(unsaid);
+  unsaid = setTimeout(() => placeEl.classList.remove('on'), sub ? 5200 : 3600);
+}
+// a bell: deep and long for a landmark, one soft note for an area
+function ring(rate, full) {
+  if (!audio.ready) return;
+  audio.play('pickup', full ? 0.34 : 0.13, rate);
+  if (full) audio.play('pickup', 0.3, rate / 2);
+}
+const arrivals = new Arrivals(seed, { say, ring, shake, calm: matchMedia('(prefers-reduced-motion: reduce)').matches });
+settings.watch('names', (v) => { if (!v) placeEl.classList.remove('on'); });
 function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, F.marks.length); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
 
 // ---------- areas come and go ----------
@@ -908,6 +929,7 @@ function glide(dt, lx, ly) {
   ride = null;
   player.teleport(F, land.x, land.z, player.yaw, land.y); player.y = y;
   if (land.wl > land.y) audio.splash();
+  shake(40);
   if (game) game.slides++;
 }
 
@@ -1164,6 +1186,7 @@ settings.onOpen((open, clicked) => {
   if (open) { held = held || Boolean(document.pointerLockElement) || performance.now() - letGoAt < 100; input.setEnabled(false); input.exitLock(); input.consumeLook(); return; }
   if (game && !game.playing) { held = false; return; }   // (the title is behind it)
   input.setEnabled(true);
+  if (clicked) fullscreen();
   if (held && clicked) input.requestLock();
   held = false;
 });
@@ -1230,7 +1253,8 @@ function worsen(dt) {
   if ((keepIn -= dt) <= 0) { keepIn = 0.5; kept = keepOff(); }
   dread.update(dt, { moved, wells: way.goal });
   dread.apply(view);
-  anomalies.update(dt, { player, camera, scene, F, view, keep: kept });
+  anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.relief > 0.2 });
+  arrivals.apply(view);
   uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
   for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
 }
@@ -1245,6 +1269,19 @@ function draw() {
   if (dread) camera.rotation.z += view.sway ?? 0;
   post.render(scene, camera, view, performance.now() / 1000);
 }
+let drew = 0;
+// resolves once the GPU is done with what it was given, so that a place does not stand still when it comes out of the dark
+async function drawn() {
+  const gl = renderer.getContext(), until = performance.now() + 5000, pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+  for (let n = 0; n < 2; n++) {
+    await pause(120);
+    const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!mark) return;
+    gl.flush();
+    while (gl.getSyncParameter(mark, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() < until) await pause(16);
+    gl.deleteSync(mark);
+  }
+}
 function frame(now) {
   requestAnimationFrame(frame);   // (first of all: should something in here break once, the next frame still comes)
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -1258,7 +1295,7 @@ function frame(now) {
     if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
     board(move);
   }
-  if (!game || game.playing) { lead(); areasAbout(); game?.step(dt); }
+  if (!game || game.playing) { lead(); arrivals.update(dt, F.areaAt(Math.floor(player.x), Math.floor(player.z))?.area); areasAbout(); game?.step(dt); }
   signpost();
   climbSmoothly(dt);
   stream(false);
@@ -1271,10 +1308,12 @@ function frame(now) {
   if ((lampClock += dt) > 0.4) { lampClock = 0; mirrorLamps(); }
   relight(dt);
   if (!game || game.playing) worsen(dt);
+  awake(Boolean(game?.playing) && !settings.open);
   look(dt);
   chores.shift()?.();
   for (const d of dressed.values()) d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z);
-  draw();
+  // (behind the dark nobody sees it, and a picture that is not shown is not held to the pace of the screen: it would only pile up)
+  if (!game?.dark || now - drew > 100) { drew = now; draw(); }
   stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
   stats.triangles = renderer.info.render.triangles;
   stats.chunks = built.size;
@@ -1307,7 +1346,7 @@ if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2]
 else if (!game) go(startPlace());
 note.hidden = false;
 fillMenu();
-game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease });
+game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
 
-window.__field = { dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

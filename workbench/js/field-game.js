@@ -2,6 +2,7 @@
 // the body; it asks `game.playing` each frame. With ?seed= the game is played in that world; with ?at= or ?shot=1 (for checks)
 // there is no title and one is set down at once. A save of another world is never written over by such a visit.
 import { settings } from './field-settings.js';
+import { fullscreen } from './field-phone.js';
 import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-save.js';
 import { PITCH, awayFrom } from '/v1js/field-areas.js';
 
@@ -17,12 +18,13 @@ export async function openGame(asked = null) {
   const load = () => (mine ? loadSave() : held), drop = () => { if (mine) dropSave(); else held = null; };
   const store = (s) => { if (mine) keepSave(s); else held = parseSave(JSON.stringify({ v: 1, ...s })); };
   const save = fresh || !mine ? null : stored, seed = asked ?? save?.seed ?? newSeed();
-  const game = { title, seed, playing: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
+  const game = { title, seed, playing: false, dark: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
   const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
   title.show({ save: card(save) });
   title.progress('正在注水…');
 
-  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), riding(), hint(), touch, unease(seconds, landmarks) }
+  // world: { player, input, way, F, make(i, j), making(), go(place), settled(), start(), view(), riding(), hint(), touch, unease(seconds, landmarks),
+  // drawn(): resolves when the picture is there, begin(): one is set down, out(): one has got to the way out }
   game.attach = (world) => {
     const { player, input, way, F } = world, home = world.view();
     let since = 0, walked = 0, busy = false, ended = false;
@@ -39,8 +41,10 @@ export async function openGame(asked = null) {
     async function enter(at, goal) {
       if (busy) return;
       busy = true;
+      fullscreen();
       if (!world.touch) input.requestLock();
       await title.fade(true);
+      game.dark = true;
       title.hide();
       if (at) {
         // (the border wanders: near it the ground may be the next area's)
@@ -53,6 +57,9 @@ export async function openGame(asked = null) {
       world.unease(game.seconds, way.goal);   // one sees as badly as when one left
       walked = player.distance;
       await wait(world.settled);
+      await world.drawn();
+      game.dark = false;
+      world.begin();
       game.playing = true; busy = false;
       if (!settings.open) input.setEnabled(true);
       game.keep();
@@ -70,7 +77,7 @@ export async function openGame(asked = null) {
     });
 
     async function finish() {
-      leave(); busy = true; drop();
+      world.out(); leave(); busy = true; drop();
       settings.show(false);
       await title.white(true);
       ended = true; busy = false;

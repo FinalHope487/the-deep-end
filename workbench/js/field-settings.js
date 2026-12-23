@@ -16,6 +16,9 @@ const KINDS = {
   music: ['field-music', flag(false)],   // off unless asked for: it does not suit the place yet
   quality: ['field-quality', oneOf(['auto', 'high', 'mid', 'low'], 'auto')],
   lens: ['field-lens', flag(true)],   // bent and soft towards the edges (field-lens.js)
+  names: ['field-names', flag(true)],
+  full: ['field-full', flag(touch)],
+  shake: ['field-shake', flag(true)],
   sense: ['field-sense', number(0.3, 2.5, 1)],
   info: ['field-info', flag(false)],
   hint: ['field-hint', oneOf(['on', 'off', 'seen', 'first'], 'first')],   // first: show it this once

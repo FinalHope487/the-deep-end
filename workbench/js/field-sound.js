@@ -21,7 +21,8 @@ const PLANT = 90;   // m from one plant room to the next
 export class Sounds {
   constructor(audio, seed) {
     this.audio = audio; this.seed = seed >>> 0; this.ctx = null; this.slots = [];
-    this.lookIn = 0; this.hush = 1; this.walked = 0; this.wasMoving = false;
+    this.lookIn = 0; this.hush = 1; this.still = 1;   // still: what is left of it all at a landmark (field-arrive.js)
+    this.walked = 0; this.wasMoving = false;
     this.next = 40; this.due = []; this.heard = []; this.of = null; this.told = 0; this.time = 0;
   }
 
@@ -131,7 +132,7 @@ export class Sounds {
     }
     // it goes quiet when someone stands there, and with the current
     const figure = anomalies?.live.some((e) => e.entry.kind === 'figure') ? 0.25 : 1, power = clamp((view.flicker ?? 1) * 1.6 - 0.6);
-    this.hush += (figure - this.hush) * Math.min(1, dt * 0.7);
+    this.hush += (figure * this.still - this.hush) * Math.min(1, dt * (this.still < 1 ? 2.5 : 0.7));
     for (const s of this.slots) {
       if (!s.src) continue;
       const L = LOOPS[s.kind], moved = !s.want || !s.at || s.want.x !== s.at.x || s.want.z !== s.at.z || s.want.y !== s.at.y;

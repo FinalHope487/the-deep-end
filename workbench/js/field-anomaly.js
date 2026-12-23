@@ -77,7 +77,7 @@ export class Anomalies {
     this.time += dt;
     this.remember(dt, ctx);
     for (const kind of this.queued.splice(0)) this.start(kind, ctx, true);
-    this.schedule(dt, ctx);
+    if (!ctx.rest) this.schedule(dt, ctx);   // (rest: a while without anything new)
     for (let i = this.live.length - 1; i >= 0; i--) {
       const e = this.live[i];
       e.t += dt;
