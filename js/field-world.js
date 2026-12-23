@@ -56,6 +56,18 @@ export class World extends Field {
       if (!C || (B !== A && C !== A)) continue;
       const at = (p, s) => (o.axis ? [o.side + s + B.ox, p + B.oz] : [p + B.ox, o.side + s + B.oz]), floor = (p, s) => { const t = at(p, s); return this.areaAt(...t) === B && this.column(...t).some((q) => Math.abs(q.lo - o.y) < 0.05); };
       const shut = (p, s) => !this.column(...at(p, s)).some((q) => q.lo < o.y + o.head && q.hi > o.y), last = (s) => { for (let n = 0; n < o.to - o.from; n++) { const p = ahead > 0 ? o.to - 1 - n : o.from + n; if (floor(p, s)) return p; } return null; };
+      // (the other side has laid its half after all: it goes on)
+      const wide = [...Array(o.w).keys()], runs = [...Array(o.to - o.from).keys()].map((n) => (ahead > 0 ? o.to - 1 - n : o.from + n));   // from the border inwards
+      if (wide.some((s) => { const p = last(s); return p !== null && !shut(p + ahead, s); })) continue;
+      // the border has corners: a strip of the other's ground beside the last metres would stand out into the way as a stub of wall.
+      // It ends where it still has its whole breadth
+      const whole = runs.findIndex((p) => wide.every((s) => floor(p, s)));
+      if (whole < 0) continue;
+      for (const p of runs.slice(0, whole)) for (const s of wide) if (floor(p, s)) {
+        const [x, z] = at(p, s), i = B.at(x - B.ox, z - B.oz), left = this.column(x, z).filter((q) => Math.abs(q.lo - o.y) >= 0.05);
+        B.spans[i] = left;
+        this.lamps = this.lamps.filter((q) => !(q.of === B && Math.floor(q.x) === x && Math.floor(q.z) === z && q.y > o.y && q.y < o.y + o.head + 0.1));
+      }
       // in the middle of the wall, with a metre of it to either side
       const places = [...Array(o.w).keys()].sort((a, b) => Math.abs(a - (o.w - 1) / 2) - Math.abs(b - (o.w - 1) / 2));
       for (const s of places) {
