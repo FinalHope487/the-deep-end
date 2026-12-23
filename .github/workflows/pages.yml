@@ -1,4 +1,4 @@
-# Publish the delivery single-file build (dist/index.html) and legacy/archived versions to GitHub Pages on every push to main.
+# Publish the page to choose a version from (dist/index.html: the endless and the delivery game in one file) and legacy/archived versions to GitHub Pages on every push to main.
 name: pages
 
 on:
@@ -26,8 +26,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # default page: f2e791a v1render delivery single-file HTML (dist/index.html)
-      - run: node tools/build-delivery.mjs --out dist
+      # default page: choose between the endless game and the f2e791a v1render delivery game (dist/index.html)
+      - run: node workbench/field-build.mjs
+      - run: node tools/build-picker.mjs --out dist
       # previous main build, opened with ?v=latest
       - uses: actions/checkout@v4
         with:

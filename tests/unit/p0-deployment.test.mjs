@@ -30,9 +30,9 @@ test('[P0-D02] Pages runs on main and uploads the built dist directory', () => {
   requireMatch(/^\s+path:\s*dist\/?\s*$/m, 'Pages artifact must be dist');
 });
 
-test('[P0-D02] version copy runs after delivery build and before Pages upload', () => {
-  const build = position(/^\s*-\s*run:\s*node\s+tools\/build-delivery\.mjs\s+--out\s+dist\s*$/m,
-    'delivery root release build step');
+test('[P0-D02] version copy runs after the front page build and before Pages upload', () => {
+  const build = position(/^\s*-\s*run:\s*node\s+tools\/build-picker\.mjs\s+--out\s+dist\s*$/m,
+    'front page release build step');
   const upload = position(/^\s*-\s*uses:\s*actions\/upload-pages-artifact@v3\s*$/m,
     'Pages upload step');
   const segment = text.slice(build, upload);
@@ -52,15 +52,16 @@ test('[P0-D02] version copy runs after delivery build and before Pages upload', 
     `[P0-D02] optional versions/ folder is not checked before copying; segment=${segment}`);
 });
 
-test('[P0-D02] publishing preserves delivery root, all legacy pins/paths, and deployment order', () => {
-  const delivery = position(/node\s+tools\/build-delivery\.mjs\s+--out\s+dist\b/, 'delivery root build');
+test('[P0-D02] publishing preserves the front page, all legacy pins/paths, and deployment order', () => {
+  const endless = position(/node\s+workbench\/field-build\.mjs\s*$/m, 'endless game build');
+  const front = position(/node\s+tools\/build-picker\.mjs\s+--out\s+dist\b/, 'front page build');
   const latest = position(/node\s+latest-src\/tools\/build\.mjs\s+--out\s+dist\/legacy\/latest\b/, 'legacy latest build');
   const preCol = position(/node\s+legacy-src\/tools\/build\.mjs\s+--out\s+dist\/legacy\/pre-column\b/, 'legacy pre-column build');
   const noCol = position(/node\s+nocol-src\/tools\/build\.mjs\s+--out\s+dist\/legacy\/no-colonnade\b/, 'legacy no-colonnade build');
   const upload = position(/actions\/upload-pages-artifact@v3/, 'Pages upload');
   const deploy = position(/actions\/deploy-pages@v4/, 'Pages deployment');
-  assert.ok(delivery < latest && latest < preCol && preCol < noCol && noCol < upload && upload < deploy,
-    `[P0-D02] step order invalid: delivery=${delivery}, latest=${latest}, preCol=${preCol}, noCol=${noCol}, upload=${upload}, deploy=${deploy}`);
+  assert.ok(endless < front && front < latest && latest < preCol && preCol < noCol && noCol < upload && upload < deploy,
+    `[P0-D02] step order invalid: endless=${endless}, front=${front}, latest=${latest}, preCol=${preCol}, noCol=${noCol}, upload=${upload}, deploy=${deploy}`);
   requireMatch(/ref:\s*2495187e80331e448d8cd2e026414e4ea8f7ac15/,
     'legacy latest source revision pin missing or changed');
   requireMatch(/ref:\s*b2683e67f5d04c7aee4cadab6b395c0e58bb3692/,
@@ -71,6 +72,8 @@ test('[P0-D02] publishing preserves delivery root, all legacy pins/paths, and de
     'no-colonnade patch application missing');
   assert.doesNotMatch(text, /nocol-src\/tools\/build\.mjs\s+--out\s+dist\s*$/m,
     '[P0-D02] no-colonnade must not overwrite root dist/index.html');
+  assert.doesNotMatch(text, /tools\/build-delivery\.mjs\s+--out\s+dist\s*$/m,
+    '[P0-D02] the delivery game alone must not overwrite the front page');
   assert.doesNotMatch(text, /^\s*-\s*run:\s*node\s+tools\/build\.mjs\s*(?:--out\s+dist)?\s*$/m,
     '[P0-D02] legacy tools/build.mjs must not overwrite root dist/index.html');
   assert.doesNotMatch(text, /\brm\s+(?:-rf|-fr)\s+(?:versions|dist)(?:\s|\/|$)/m,
