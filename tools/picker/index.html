@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>深水區 The Deep End</title>
+<meta name="description" content="池核（poolcore）空間的第一人稱探索網頁。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23bfe6f2'/%3E%3C/svg%3E">
+<script>
+  // ?play=new and ?play=old start a game. Any other question in the address is an older link: those all belong to the old one
+  (function () {
+    var q = new URLSearchParams(location.search), play = q.get('play');
+    window.__play = play === 'new' || play === 'old' ? play : location.search.length > 1 ? 'old' : '';
+    if (window.__play) document.documentElement.className = 'starting';
+  })();
+</script>
+<style>
+  :root { --ink: #1d2a30; --soft: #50636b; --page: #eef5f7; --focus: #1f7796; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e8f1f4; --soft: #a9bcc3; --page: #10191d; --focus: #6fcbe8; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; min-height: 100%; background: var(--page); color: var(--ink);
+    font: 16px/1.6 "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  h1 { margin: 0; padding: clamp(14px, 3vh, 30px) 16px; text-align: center; font-weight: 300; font-size: clamp(22px, 3.4vw, 34px); line-height: 1.2; letter-spacing: 0.3em; text-indent: 0.3em; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px; }
+  a { display: flex; flex-direction: column; min-width: 0; min-height: 0; color: inherit; text-decoration: none; }
+  a img { flex: 1; min-height: 140px; width: 100%; object-fit: cover; }
+  a div { padding: clamp(12px, 2.4vh, 24px) clamp(12px, 3vw, 40px) clamp(16px, 3.4vh, 36px); min-height: clamp(150px, 24vh, 220px); }
+  h2 { margin: 0 0 6px; font-size: clamp(18px, 2.2vw, 26px); font-weight: 600; line-height: 1.35; }
+  p { margin: 0; color: var(--soft); font-size: clamp(14px, 1.3vw, 17px); max-width: 32em; }
+  a:hover h2, a:active h2 { text-decoration: underline; text-underline-offset: 0.25em; text-decoration-thickness: 1px; }
+  a:focus-visible { outline: 4px solid var(--focus); outline-offset: -4px; }
+  #wait { display: none; }
+  .starting body > :not(#wait) { display: none; }
+  .starting #wait { display: grid; place-items: center; height: 100%; margin: 0; letter-spacing: 0.12em; }
+  @media (max-height: 480px) { h1 { padding: 8px; font-size: 20px; } a img { min-height: 80px; } a div { min-height: 0; padding-block: 8px 12px; } p { line-height: 1.45; } }
+</style>
+</head>
+<body>
+<p id="wait" role="status">載入中…</p>
+<h1>深水區</h1>
+<main>
+  <a href="?play=new"><img alt="" src="<!--NEW_PICTURE-->"><div><h2>無盡版</h2><p>上下好幾層、往四面一直延伸的泳池。可以溜滑梯，跟著路牌找到出口。</p></div></a>
+  <a href="?play=old"><img alt="" src="<!--OLD_PICTURE-->"><div><h2>原版</h2><p>一座有四個區域的泳池建築。循著遠處的光和聲音走過每一區，找到發光的出口。</p></div></a>
+</main>
+<noscript>這個作品需要開啟 JavaScript。</noscript>
+<!--GAMES-->
+<script>
+  // (only when the page has been read to its end: before that the browser would add the game to this page and not put it in its place)
+  if (window.__play) addEventListener('load', function () {
+    setTimeout(function () {
+      var game = JSON.parse(document.getElementById('game-' + window.__play).textContent);
+      document.open(); document.write(game); document.close();
+    }, 0);
+  });
+</script>
+</body>
+</html>

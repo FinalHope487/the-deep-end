@@ -4,6 +4,7 @@
 
 - 線上遊玩：https://finalhope487.github.io/the-deep-end/
 - 交件版是 Pages 首頁與 `main` 開發基準。執行 `npm run build:delivery` 產生 [單檔遊戲](dist/index.html)，可直接開啟，音效與 Three.js 已內嵌。
+- 選版本的進入畫面：`npm run build:field` 後執行 `npm run build:picker`，把無盡版與原版包進同一個 `dist/index.html`。選擇寫在網址（`?play=new`、`?play=old`），其他舊網址參數直接進原版。畫面在 `tools/picker/`。這會取代 `build:delivery` 產生的同名檔，而 Pages 目前仍發布原版，換成這個要改 `.github/workflows/pages.yml`。
 - 工作臺開發用 `node workbench/serve.mjs`，開啟 `/?v1render=28`。發布入口使用同一套渲染與遊戲邏輯。
 - 舊存檔請用 [原首頁](https://finalhope487.github.io/the-deep-end/?v=no-colonnade) 或 [原主線](https://finalhope487.github.io/the-deep-end/?v=latest) 開啟。交件版分開儲存進度，避免把舊座標套到新地圖。另保留 [柱廊前版本](https://finalhope487.github.io/the-deep-end/?v=pre-column)。
 
