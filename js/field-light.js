@@ -9,11 +9,12 @@ const AIR = 0.004;      // the air gives off next to nothing: where no lamp, win
 const FAINT = 1 / 32;   // the weight of a solid cell
 
 // box: { x, y, z } its corner (world metres; x and z whole, y a multiple of CELL_Y), n: cells along x and z, ny: cells up
-// -> { ...box, n, ny, data, haze }  data: RGBA bytes, x first, then y, then z, as a WebGL 3D texture of size (n, ny, n) wants
+// -> { ...box, n, ny, data, haze, wet }  wet: two bytes a cell, how near the air there is to a surface of water, and how much mist hangs in it;
+//    both spread as the light does, so neither goes through a wall.  data: RGBA bytes, x first, then y, then z, as a WebGL 3D texture of size (n, ny, n) wants
 //    them. a: weight, 1 in air and next to nothing in what is solid; r, g, b: weight * sqrt(light / TOP). Read between cells
 //    and divided by the weight, a point beside a wall takes the light of its own side only. haze: a byte per cell
 export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
-  const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4);
+  const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4), damp = new Float32Array(N * 2);
   const sy = n, sz = n * ny;
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) F.look(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
@@ -23,6 +24,8 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
       if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
       id[c] = m + 1; lo[c] = a; hi[c] = b;
       src[c * 4] = e * c3[0]; src[c * 4 + 1] = e * c3[1]; src[c * 4 + 2] = e * c3[2]; src[c * 4 + 3] = M.haze;
+      // (the water is warm in some places and cold in others, by the same slow field as the haze)
+      if (s.wl > s.lo && a < s.wl + 0.05) { damp[c * 2] = 1; damp[c * 2 + 1] = Math.min(1, Math.max(0, (M.haze - 0.4) / 0.22)); }
     }
   });
   // lamps and windows: into the cells of air just before them
@@ -66,6 +69,14 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     for (let c = step; c < N; c++) if (id[c] && open[c - step] & bit) { const p = c * 4; for (let q = p; q < p + 4; q++) f[q] = a * f[q - s4] + b * f[q]; }
     for (let c = N - 1 - step; c >= 0; c--) if (open[c] & bit) { const p = c * 4; for (let q = p; q < p + 4; q++) f[q] = a * f[q + s4] + b * f[q]; }
   };
+  // the same for what comes off the water: its light goes up walls and ceilings some metres, mist stays low
+  const rise = (step, bit, a0, a1) => {
+    for (let c = step; c < N; c++) if (id[c] && open[c - step] & bit) { const q = c * 2, p = (c - step) * 2; damp[q] = a0 * damp[p] + (1 - a0) * damp[q]; damp[q + 1] = a1 * damp[p + 1] + (1 - a1) * damp[q + 1]; }
+    for (let c = N - 1 - step; c >= 0; c--) if (open[c] & bit) { const q = c * 2, p = (c + step) * 2; damp[q] = a0 * damp[p] + (1 - a0) * damp[q]; damp[q + 1] = a1 * damp[p + 1] + (1 - a1) * damp[q + 1]; }
+  };
+  rise(1, 1, 0.7, 0.55); rise(sz, 4, 0.7, 0.55); rise(sy, 2, 0.82, 0.45); rise(1, 1, 0.5, 0.4); rise(sz, 4, 0.5, 0.4);
+  const wet = new Uint8Array(N * 2);
+  for (let c = 0; c < N; c++) if (id[c]) { wet[c * 2] = 255 * Math.min(1, damp[c * 2] * 2.6); wet[c * 2 + 1] = 255 * Math.min(1, damp[c * 2 + 1] * 1.8); }
   const near = src.slice();
   for (const [step, bit] of [[1, 1], [sz, 4], [sy, 2]]) spread(near, step, bit, NEAR);
   const far = near.slice();
@@ -89,7 +100,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     if (m) { data[c * 4] = r / m; data[c * 4 + 1] = g / m; data[c * 4 + 2] = b / m; thick[c] = h / m; full[c] = ring + 1; }
   }
   for (let c = 0; c < N; c++) if (!id[c]) { for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(data[c * 4 + q] * FAINT); data[c * 4 + 3] = full[c] ? Math.round(255 * FAINT) : 0; }
-  return { x: X, y: Y, z: Z, n, ny, data, haze: thick, id };
+  return { x: X, y: Y, z: Z, n, ny, data, haze: thick, wet, id };
 }
 
 // the tints of the reference pictures, one running over into the next: t 0..1

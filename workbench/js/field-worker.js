@@ -48,7 +48,7 @@ onmessage = ({ data }) => {
     } else if (data.port) { port = data.port; port.onmessage = (e) => { take(Field.from(e.data.add)); }; } else if (data.drop) { const A = W.get(...data.drop); if (A) { W.drop(A); indexDrop(W, A); } } else if (data.mesh) mesh(data);
     else {
       const { id: _id, ...box } = lightBox(W, data.box, data.n, data.ny);
-      postMessage({ box }, [box.data.buffer, box.haze.buffer]);
+      postMessage({ box }, [box.data.buffer, box.haze.buffer, box.wet.buffer]);
     }
   } catch (err) { postMessage({ error: String(err?.stack ?? err) }); }
 };

@@ -45,6 +45,27 @@ function makeImpulse(ctx, seconds, decay) {
   return buf;
 }
 
+// the ring of a tiled place of another size: high tones die first, the more the longer it rings
+function tiled(ctx, seconds, decay, dull) {
+  const buf = makeImpulse(ctx, seconds, decay);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0, last = 0; i < d.length; i++) d[i] = last += (d[i] - last) * (1 - dull * Math.sqrt(i / d.length));
+  }
+  return buf;
+}
+// 0 in a narrow way .. 1 in a hall, from how far it is to the walls, how wide across and how high (m)
+export function roomSize({ open, across, high }) {
+  const side = Math.cbrt(Math.min(across, 30) * Math.min(open * 2, 40) * Math.min(high, 20));
+  return Math.min(1, Math.max(0, Math.log(side / 3) / Math.log(26 / 3)));
+}
+// the shares of the short, the middle and the long ring; together always 1
+export function ringOf(size) {
+  const up = (a, b) => { const t = Math.min(1, Math.max(0, (size - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const short = 1 - up(0.05, 0.45), long = up(0.55, 0.95);
+  return { short, mid: 1 - short - long, long };
+}
+
 function decodeBase64Audio(b64) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -66,6 +87,8 @@ export class AudioSys {
     this.failed = 0;
     this.stood = 0;     // how long the clock of the context has not moved
     this.lost = 0;      // times the sound device was lost
+    this.wades = false; // whether a step in water sounds as deep as it is
+    this.ring = null;   // the shares of three rings, once setRoom has been asked for
   }
 
   // must be called from a user gesture (mobile autoplay rules)
@@ -110,7 +133,7 @@ export class AudioSys {
   // one asks of it piles up unheard. So this one is let go, and after a while a new one is made; the decoded sounds are kept
   restart(ctx) {
     if (!ctx || ctx !== this.ctx) return;
-    this.ready = false; this.ctx = null; this.master = null; this.guideSrc = null; this.guideName = '';
+    this.ready = false; this.ctx = null; this.master = null; this.ring = null; this.guideSrc = null; this.guideName = '';
     ctx.onerror = null;
     ctx.close().catch(() => {});
     if (this.lost++ < 5) setTimeout(() => this.unlock(), 2000 * this.lost);
@@ -183,6 +206,28 @@ export class AudioSys {
     if (this.master) this.master.gain.setTargetAtTime(v * 0.7, this.ctx.currentTime, 0.05);
   }
 
+  // the size of the place one is in: a narrow way answers short and close, a hall for seconds. Goes over slowly from one to the other
+  setRoom(room) {
+    if (!this.ready) return;
+    if (!this.ring) {
+      this.ring = {};
+      for (const [name, seconds, decay, dull] of [['short', 0.55, 2.2, 0.45], ['long', 5.2, 3.2, 0.88]]) {
+        const verb = this.ctx.createConvolver(), send = this.ctx.createGain();
+        verb.buffer = tiled(this.ctx, seconds, decay, dull); send.gain.value = 0;
+        this.dry.connect(send); send.connect(verb); verb.connect(this.master); this.ring[name] = send;
+      }
+    }
+    this.ring.now = ringOf(roomSize(room));
+  }
+
+  // one step in water of this depth (m): a patter over wet tiles, a splash, or the slow shove of someone wading
+  wade(depth) {
+    const splash = 'splash' + [1, 3, 4][(Math.random() * 3) | 0], off = Math.random() * 0.1;
+    if (depth < 0.2) { this.play('step' + ((Math.random() * 5) | 0), 0.28, 0.95 + off); this.play(splash, 0.05, 1.35 + off); return; }
+    const deep = Math.min(1, (depth - 0.2) / 0.9);
+    this.play(splash, 0.1 + 0.08 * deep, 1.05 - 0.4 * deep + off);
+  }
+
   suspend() { this.ctx?.suspend(); }
   resume() { this.ctx?.resume(); }
 
@@ -225,7 +270,9 @@ export class AudioSys {
     if (this.stood > 0.5) { if (this.stood > 3) this.restart(this.ctx); return; }
     this.ease(this.dripGain.gain, 0.45 * (1 - tension) + 0.08, 0.5);
     this.ease(this.droneGain.gain, 0.65 * tension, 0.5);
-    this.ease(this.verbSend.gain, 0.3 + 0.5 * tension, 0.5);
+    const ring = 0.3 + 0.5 * tension, now = this.ring?.now;
+    this.ease(this.verbSend.gain, ring * (now?.mid ?? 1), 0.5);
+    if (now) { this.ease(this.ring.short.gain, ring * 1.1 * now.short, 0.5); this.ease(this.ring.long.gain, ring * 1.5 * now.long, 0.5); }
     this.dripTimer -= dt;
     if (this.dripTimer <= 0) { this.dripTimer = dripGap(); this.drip(); }
 
@@ -251,7 +298,8 @@ export class AudioSys {
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
         this.stepTimer = (player.running ? 1.76 : 1.5) / Math.max(0.5, player.speed || 3);   // one stride (1.5 m walking, 1.76 m running) at the pace the body really moves
-        if (player.inWater) this.play('splash' + [1, 3, 4][(Math.random() * 3) | 0], 0.12, 1 + Math.random() * 0.1);
+        if (player.inWater && this.wades) this.wade(player.waterDepth);
+        else if (player.inWater) this.play('splash' + [1, 3, 4][(Math.random() * 3) | 0], 0.12, 1 + Math.random() * 0.1);
         else this.play('step' + ((Math.random() * 5) | 0), 0.5, 0.9 + Math.random() * 0.2);
       }
     } else this.stepTimer = 0.1;

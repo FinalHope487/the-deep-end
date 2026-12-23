@@ -42,7 +42,7 @@ camera.rotation.order = 'YXZ';
 const NEUTRAL = [0.16, 0.17, 0.17, 0.3];   // rgb and haze while there is no box for this place yet
 const uniforms = {
   time: { value: 0 }, fogFar: { value: RADIUS * 1.02 }, expo: { value: 1.6 },
-  volA: { value: null }, volB: { value: null }, atA: { value: new THREE.Vector3() }, atB: { value: new THREE.Vector3() }, volSize: { value: new THREE.Vector3(1, 1, 1) },
+  volA: { value: null }, volB: { value: null }, wetA: { value: null }, wetB: { value: null }, mistK: { value: 1 }, atA: { value: new THREE.Vector3() }, atB: { value: new THREE.Vector3() }, volSize: { value: new THREE.Vector3(1, 1, 1) },
   volMix: { value: 0 }, volHave: { value: 0 },
   // how badly one sees by now (js/field-dread.js)
   farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
@@ -54,9 +54,9 @@ const uniforms = {
 // one light and one haze for walls, water and the background
 const LIGHT = `
   precision highp sampler3D;
-  uniform sampler3D volA, volB;
+  uniform sampler3D volA, volB, wetA, wetB;
   uniform vec3 atA, atB, volSize, camLight;
-  uniform float volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
+  uniform float mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
   uniform vec4 dead[4];
   uniform float deadK[4];
   // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
@@ -101,6 +101,34 @@ const LIGHT = `
     float deep = max(dist - start * 0.4, 0.0);
     float veil = 0.55 * h * h * deep / (deep + 18.0 * farK);
     return 1.0 - (1.0 - smoothstep(start, end, dist)) * (1.0 - veil);
+  }
+  // near water: x how much of its light gets there, y how much mist hangs there
+  vec2 wetIn(sampler3D wet, sampler3D vol, vec3 at, vec3 p) {
+    vec3 u = (p - at) / volSize;
+    vec2 rim = min(u.xz, 1.0 - u.xz) * volSize.xz;
+    return textureLod(wet, u, 0.0).rg / max(textureLod(vol, u, 0.0).a, 0.12) * smoothstep(1.0, 10.0, min(rim.x, rim.y));
+  }
+  vec2 wetAt(vec3 p) {
+    vec2 w = wetIn(wetA, volA, atA, p);
+    if (volMix > 0.0) w = mix(w, wetIn(wetB, volB, atB, p), volMix);
+    return min(w, 1.0) * volHave;
+  }
+  // the net of light that ripples throw: bright threads that part and close again. sharp: narrow ones
+  float net(vec2 p, float sharp) {
+    float t = time * 0.6;
+    vec2 w = p + 0.55 * vec2(sin(p.y * 1.31 + t) + sin(p.x * 0.67 - t * 0.8), sin(p.x * 1.13 - t * 0.9) + sin(p.y * 0.59 + t * 0.7));
+    float a = abs(sin(w.x * 1.27 + 1.3 * sin(w.y * 0.83 + t * 0.7))), b = abs(sin(w.y * 1.41 + 1.3 * sin(w.x * 0.91 - t * 0.6))), c = abs(sin((w.x + w.y) * 0.97 + 1.1 * sin((w.x - w.y) * 0.71 + t)));
+    return pow(1.0 - a, sharp) + pow(1.0 - b, sharp) + 0.8 * pow(1.0 - c, sharp);
+  }
+  // the mist between the eye and what it sees, thicker and thinner as it drifts
+  vec3 misted(vec3 colour, vec3 ray, float dist, vec3 there) {
+    if (mistK <= 0.0 || volHave <= 0.0) return colour;
+    float len = min(dist, 26.0), sum = 0.0, start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    for (int i = 0; i < 4; i++) {
+      vec3 p = cameraPosition + ray / dist * len * (float(i) + start) * 0.25;
+      sum += wetAt(p).y * (0.5 + 0.5 * sin(p.x * 0.52 + time * 0.11 + 1.7 * sin(p.z * 0.37 - time * 0.07)) * sin(p.z * 0.61 - time * 0.09 + 1.3 * sin(p.y * 1.4 + p.x * 0.29)));
+    }
+    return mix(colour, tone(mix(grade(camLight) * flicker * (1.0 - 0.92 * dim), there, 0.35) * vec3(1.5, 1.55, 1.56) + 0.004), 0.75 * (1.0 - exp(-sum * 0.25 * len * 0.13)) * mistK);
   }
   uniform vec4 lampAt[${LAMPS}], paneAt[${PANES}];
   uniform vec2 paneSize[${PANES}];
@@ -267,6 +295,22 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fade * share;
       // (far away the tiles run together: a soft light on the wall, not single squares lit or dark)
       float even = 1.0 - 0.85 * smoothstep(5.0, 16.0, dist);
+      // the light water throws on the walls and the ceiling about it. It is a share of the light there: none where it is dark
+      if (dist < 34.0 && n.y < 0.5 && (plaster || kind == ${KIND.wall} || kind == ${KIND.round})) {
+        float off = wetAt(vWorld + n * 0.6).x * (1.0 - smoothstep(20.0, 34.0, dist));
+        if (off > 0.01) {
+          // (seen from two fixed sides and run together where a wall turns: laid along the wall itself it would whirl round every column)
+          float side = n.x * n.x / max(n.x * n.x + n.z * n.z, 0.0001), threads = 0.0;
+          if (level) threads = net(vWorld.xz * 0.95, 2.6);
+          else {
+            if (side > 0.02) threads += side * net(vec2(vWorld.z, vWorld.y * 0.6 + 7.0) * 1.05, 2.6);
+            if (side < 0.98) threads += (1.0 - side) * net(vec2(vWorld.x + 11.0, vWorld.y * 0.6) * 1.05, 2.6);
+          }
+          // it comes and goes in patches
+          float patchy = 0.5 + 0.5 * sin(vWorld.x * 0.31 + time * 0.13 + 1.4 * sin(vWorld.z * 0.23)) * sin(vWorld.z * 0.27 - time * 0.11 + vWorld.y * 0.4);
+          L *= 1.0 + off * (0.12 + 0.42 * patchy) * (threads - 0.75);
+        }
+      }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
       bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint});
       float band = 0.0;
@@ -371,7 +415,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         colour = tone(L * vec3(0.95, 1.0, 1.0)) * mix(0.34, 1.15, smoothstep(-0.3, 0.9, n.y)) + 0.5 * glints(vWorld, r, 0.12);
       }
       colour = mix(colour, hazeColour(L, look, dist), haze);
-      gl_FragColor = vec4(dither(colour), 1.0);
+      gl_FragColor = vec4(dither(misted(colour, ray, dist, L)), 1.0);
     }`,
 });
 
@@ -404,6 +448,12 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 body = mix(vec3(0.24, 0.44, 0.42), vec3(0.012, 0.07, 0.075), smoothstep(0.1, 1.3, vDepth));
       vec3 colour = tone(body * (L * 0.95 + 0.002));
       float alpha = mix(0.34, 0.93, smoothstep(0.1, 1.5, vDepth));
+      // on the bed of shallow water the same net, where the look through the surface meets it
+      float bed = (1.0 - smoothstep(12.0, 26.0, dist)) * smoothstep(0.04, 0.25, vDepth) * exp(-vDepth * 0.9);
+      if (bed > 0.01) {
+        float lines = net((vWorld.xz - v.xz / max(v.y, 0.3) * vDepth * 0.7) * 1.5, 5.0) * bed;
+        colour += tone(L * vec3(0.85, 1.0, 0.96)) * lines * 0.24; alpha = min(0.95, alpha + lines * 0.12);
+      }
       vec3 r = reflect(-v, n);
       // the mirror takes its light from a way along the reflected look
       // (it stops where it meets a wall, or it would fetch the colour of the place behind)
@@ -422,7 +472,7 @@ const waterMaterial = new THREE.ShaderMaterial({
       colour = mix(colour, mirror, k);
       alpha = clamp(max(alpha, k) + smoothstep(0.075, 0.11, gx + gz) * 0.1 * calm, 0.0, 0.95);
       float f = hazeAmount(dist);
-      gl_FragColor = vec4(dither(mix(colour, hazeColour(L, -v, dist), f)), mix(alpha, 1.0, f));
+      gl_FragColor = vec4(dither(misted(mix(colour, hazeColour(L, -v, dist), f), ray, dist, L)), mix(alpha, 1.0, f));
     }`,
 });
 
@@ -480,26 +530,27 @@ uniforms.volSize.value.set(VN, VY * CELL_Y, VN);
 const off = (b, p) => [Math.max(Math.abs(p.x - b.x - VN / 2), Math.abs(p.z - b.z - VN / 2)), Math.abs(p.y - b.y - (VY * CELL_Y) / 2)];
 const covers = (b, p) => { const [h, v] = off(b, p); return h < 30 && v < 16; };
 
-function texture(box) {
-  const t = new THREE.Data3DTexture(box.data, box.n, box.ny, box.n);
+function texture(box, data = box.data) {
+  const t = new THREE.Data3DTexture(data, box.n, box.ny, box.n);
+  if (data === box.wet) t.format = THREE.RGFormat;
   t.minFilter = t.magFilter = THREE.LinearFilter;
   t.unpackAlignment = 1;
   t.needsUpdate = true;
   return t;
 }
 function show(slot, b) {
-  const [vol, at] = slot === 'old' ? ['volA', 'atA'] : ['volB', 'atB'];
+  const [vol, at, wet] = slot === 'old' ? ['volA', 'atA', 'wetA'] : ['volB', 'atB', 'wetB'];
   light[slot] = b;
-  uniforms[vol].value = b?.tex ?? null;
+  uniforms[vol].value = b?.tex ?? null; uniforms[wet].value = b?.damp ?? null;
   if (b) uniforms[at].value.set(b.x, b.y, b.z);
 }
 function receive(box) {
   light.pending = false;
   const p = camera.position;
   if (!covers(box, p)) return;   // jumped away while it was made
-  const b = { ...box, tex: texture(box) };
+  const b = { ...box, tex: texture(box), damp: texture(box, box.wet) };
   if (light.old && covers(light.old, p)) { show('next', b); light.mix = 0; return; }
-  light.old?.tex.dispose(); light.next?.tex.dispose();
+  for (const b of [light.old, light.next]) { b?.tex.dispose(); b?.damp.dispose(); }
   show('next', null); show('old', b);
   light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
 }
@@ -542,7 +593,7 @@ function relight(dt) {
   ask();
   if (light.next) {
     light.mix = shot ? 1 : Math.min(1, light.mix + dt);
-    if (light.mix >= 1) { light.old.tex.dispose(); const b = light.next; show('next', null); show('old', b); light.mix = 0; }
+    if (light.mix >= 1) { light.old.tex.dispose(); light.old.damp.dispose(); const b = light.next; show('next', null); show('old', b); light.mix = 0; }
   }
   if (light.old && covers(light.old, p)) light.have = Math.min(1, light.have + dt / 0.4);
   else light.have = 0;
@@ -695,6 +746,8 @@ if (!shot) for (const e of ['pointerup', 'touchend', 'click', 'keydown']) addEve
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
 function listen(dt) {
   if (!audio.ready) return;
+  audio.wades = true;
+  if (glass.room) audio.setRoom(glass.room, dt);
   const { goal } = way, part = way.parts.includes(way.on) ? way.on : null, A = part?.A, net = part?.net, to = part && wayOf(part)?.to;
   const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
   if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5 + A.ox, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 + A.oz }; }
@@ -1181,6 +1234,7 @@ function worsen(dt) {
 function look(dt) {
   glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0 });
   glass.apply(view, settings.get('lens') && query.get('lens') !== '0');
+  uniforms.mistK.value = glass.spare || settings.get('quality') === 'low' ? 0 : 1;
 }
 function draw() {
   aim();
