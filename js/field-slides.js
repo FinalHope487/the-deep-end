@@ -54,7 +54,7 @@ function backTo(F) {
 // Most pools cannot be left again. One that a slide ends in gets a steel ladder up its side: from the bed about span l of tile
 // (x, z) the nearest straight bit of rim with a deck above that one gets to and back from. -> { x, z, nx, nz, bed, h0, h1 } | null
 // (h0 is where a climber's feet are when the head is just out of the water)
-function ladderFrom(F, x, z, l, got, back) {
+function ladderFrom(F, x, z, l, got, back, tubes) {
   const seen = new Set([F.at(x, z)]), q = [[x, z]];
   const deck = (X, Z, dx, dz, s) => {
     const list = F.column(X + dx, Z + dz), n = list.findIndex((t) => t.lo - s.lo > 0.7 && t.lo - s.lo < 4 && t.lo - s.wl < 0.7 && t.hi - t.lo >= HEAD && s.hi >= t.lo + HEAD), i = F.inside(X + dx, Z + dz) ? F.at(X + dx, Z + dz) : 0;
@@ -65,6 +65,7 @@ function ladderFrom(F, x, z, l, got, back) {
     if (Math.hypot(X - x, Z - z) > 2.5 && !F.blockedBy(X + 0.5, Z + 0.5, s.lo)) for (const [dx, dz] of D4) {
       const t = deck(X, Z, dx, dz, s);
       if (!t || ![-1, 1].every((k) => { const a = X + dz * k, c = Z + dx * k; return F.column(a, c).some((w) => Math.abs(w.lo - s.lo) < 0.05) && deck(a, c, dx, dz, s)?.lo === t.lo; })) continue;
+      if ([0, 1].some((k) => through(tubes, X + dx * k + 0.5, Z + dz * k + 0.5, s.lo, t.lo + 1.9, k ? 1.6 : 0.7))) continue;   // no tube where one climbs, and room to go on at the top
       return { x: X + 0.5 + dx * 0.5, z: Z + 0.5 + dz * 0.5, nx: -dx + 0, nz: -dz + 0, bed: s.lo, h0: r2(Math.max(s.lo, s.wl - 1.45)), h1: t.lo };
     }
     if (q.length < 1400) for (const [dx, dz] of D4) {
@@ -87,12 +88,18 @@ function level(F, [x, y, z]) {
   return true;
 }
 
+// does one of these tubes go through the upright from y0 to y1 at (x, z), w metres about it?
+const through = (tubes, x, z, y0, y1, w) => tubes.some((pts) => pts.some((p) => p[1] - R < y1 && p[1] + R > y0 && Math.hypot(p[0] - x, p[2] - z) < R + w));
+
 // posts under it, from what lies below: in the middle of a tile, or whoever goes by from tile to tile would catch on them
 function postsOf(F, pts, r) {
   const out = [], off = (k) => Math.hypot(pts[k][0] - Math.floor(pts[k][0]) - 0.5, pts[k][2] - Math.floor(pts[k][2]) - 0.5);
   for (let first = 6; first < pts.length - 5; first += 11) {
-    let k = first;
-    for (let q = first; q < Math.min(first + 8, pts.length - 4); q++) if (off(q) < off(k)) k = q;
+    // (not through its own coils further down, nor through another)
+    const clear = (q) => { const X = Math.floor(pts[q][0]), Z = Math.floor(pts[q][2]), y = pts[q][1], f = F.column(X, Z).find((t) => t.lo <= y && t.hi >= y); return !f || !through([pts.slice(0, Math.max(0, q - 9)), pts.slice(q + 10), ...F.slides.map((t) => t.pts)], X + 0.5, Z + 0.5, f.lo, y - r, 0.2); };
+    let k = -1;
+    for (let q = first; q < Math.min(first + 8, pts.length - 4); q++) if ((k < 0 || off(q) < off(k)) && clear(q)) k = q;
+    if (k < 0) continue;
     const [x, y, z] = pts[k], X = Math.floor(x), Z = Math.floor(z), s = F.column(X, Z).find((q) => q.lo <= y && q.hi >= y);
     if (!s || off(k) > 0.22 || y - r - s.lo < 0.6 || !level(F, [x, s.lo + 0.4, z]) || busy(F, X, Z, s.lo, 3)) continue;
     const a = pts[k - 1], b = pts[k + 1], flat = Math.hypot(b[0] - a[0], b[2] - a[2]), up = Math.hypot(flat, b[1] - a[1]) / flat;   // (a tube aslant is thicker from below)
@@ -169,8 +176,9 @@ export function laySlides(F) {
     // it never comes near itself, nor another
     for (let k = 0; k < pts.length && ok; k += 2) for (let q = k + 14; q < pts.length; q += 2) if (Math.hypot(pts[k][0] - pts[q][0], pts[k][1] - pts[q][1], pts[k][2] - pts[q][2]) < R * 2 + 0.35) { ok = false; break; }
     if (ok && F.slides.some((s) => s.pts.some((p) => pts.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 2.4)))) ok = false;
+    if (ok && (F.slides.some((s) => s.posts.some(([x, z, y0, y1]) => through([pts], x, z, y0, y1, 0.2))) || F.ladders.some((q) => [-0.5, 0.5].some((k) => through([pts], q.x + q.nx * k, q.z + q.nz * k, q.bed, q.h1 + 1.9, k < 0 ? 1.6 : 0.7))))) ok = false;
     if (!ok || low.length > 26 || !low.every((p) => level(F, p)) || low.some(([x, y, z]) => busy(F, x, z, y - R, 3.5))) continue;
-    const ladder = free ? null : ladderFrom(F, lx, lz, l, got, back);
+    const ladder = free ? null : ladderFrom(F, lx, lz, l, got, back, [pts, ...F.slides.map((s) => s.pts)]);
     if (!free && !ladder) continue;
     // where it is low the body goes round it; nothing may be cut off by that
     const solid = solidsOf(F, low, R).filter((c) => Math.abs(c.x - land[0]) > 0.85 || Math.abs(c.z - land[1]) > 0.85), posts = postsOf(F, pts, R);
