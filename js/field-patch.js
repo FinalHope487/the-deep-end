@@ -39,7 +39,7 @@ export function stamp(F, name, patch, X, Z, turn = 0, Y = 0) {
     F.spans[i] = air.map((s) => ({ lo: r1(s.lo + Y), hi: r1(s.hi + Y), wl: s.wl === undefined ? NaN : Math.round((s.wl + Y) * 100) / 100, k: s.k ?? 0 }));
     F.mass[i] = air.length ? 0 : 1; F.pool[i] = air[0]?.wl === undefined ? 0 : 1; F.cap[i] = NaN; F.wl[i] = F.spans[i][0]?.wl ?? NaN;
     if (air.length) { F.h[i] = F.spans[i][0].lo; F.top[i] = F.spans[i][0].hi; }
-    F.hollows?.delete(i); F.walk && (F.walk[i] = 2);
+    F.hollows?.delete(i); F.thick?.delete(i); F.walk && (F.walk[i] = 2);
   }
   const outside = (c) => !mine.has(F.at(Math.floor(c.x), Math.floor(c.z)));
   for (const list of ['columns', 'windows', 'lamps', 'arches']) F[list] = F[list].filter(outside);

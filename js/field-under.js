@@ -4,11 +4,11 @@
 // too, down to the floor there is about it. A flight that is solid all along, or goes through the rock, stays as it is.
 import { SIZE, HALF, SLAB } from './field-size.js';
 
-const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], N = SIZE * SIZE, ROOM = 2.1, DEEP = 4, r1 = (v) => Math.round(v * 10) / 10;
+const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], N = SIZE * SIZE, ROOM = 2.1, DEEP = 4, HEAD = 1.9, STEP = 0.71, LANDING = 48, r1 = (v) => Math.round(v * 10) / 10;
+const inner = (x, z) => Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 6;
 
 export function hollowFlights(F) {
   const own = (i) => !F.foreign[i] && !F.agreed?.[i] && !F.keep[i] && !F.vista?.[i] && [1, -1, SIZE, -SIZE].every((d) => !F.foreign[i + d]);
-  const inside = (x, z) => Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 6;
   // the air next under the steps at height y, and how thick what is between them is
   const below = (x, z, y) => { let b = null; for (const t of F.look(x, z)) if (t.hi <= y + 0.01 && (!b || t.hi > b.hi)) b = t; return b; };
   const thick = (x, z, y) => { const b = below(x, z, y); return b ? y - b.hi : 99; };
@@ -42,10 +42,10 @@ export function hollowFlights(F) {
     return here && there ? Math.abs(wl - t.wl) > 0.02 : here ? t.lo < wl - 0.02 : there && lo < t.wl - 0.02;
   }));
   const queue = [], asked = new Set();
-  const ask = (x, z, y, deep) => { const k = `${x},${z},${r1(y)}`; if (asked.has(k) || !inside(x, z) || !own(F.at(x, z)) || thick(x, z, y) < 0.5 || stays(x, z, y)) return; asked.add(k); queue.push([x, z, y, deep]); };
+  const ask = (x, z, y, deep) => { const k = `${x},${z},${r1(y)}`; if (asked.has(k) || !inner(x, z) || !own(F.at(x, z)) || thick(x, z, y) < 0.5 || stays(x, z, y)) return; asked.add(k); queue.push([x, z, y, deep]); };
   for (let i = 0; i < N; i++) {
     const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF;
-    if (!inside(x, z)) continue;
+    if (!inner(x, z)) continue;
     for (const s of F.column(x, z)) if (s.k === 3 && thick(x, z, s.lo) > 0.5 && side(x, z, s.lo) && D4.some(([dx, dz]) => { const t = flight(x + dx, z + dz, s.lo); return t && thick(x + dx, z + dz, t.lo) < 0.5; })) ask(x, z, s.lo, 0);
   }
   let made = 0;
@@ -76,4 +76,50 @@ export function hollowFlights(F) {
     for (const [dx, dz] of D4) { const t = flight(x + dx, z + dz, y); if (!t) continue; if (side(x + dx, z + dz, t.lo)) ask(x + dx, z + dz, t.lo, 0); else if (deep < DEEP && Math.abs(t.lo - y) < 0.05) ask(x + dx, z + dz, t.lo, deep + 1); }
   }
   F.hollowed = made;
+}
+
+// Where a flight turns, the slant of the lower part begins a step below the underside of the landing: the landing is made a step
+// thicker, so that it ends at one height with the lower part and the upper part ends at its side. What is seen there is what the body
+// meets: the ceiling comes down for both, and the flat lamps in it with it. Left out where one could then no longer go under it.
+// -> F.thick: tile -> [[the ceiling under it before, the ceiling now]]
+export function thickenLandings(F) {
+  const near = (a, b) => Math.abs(a - b) < 0.05, beneath = (x, z, hi) => F.look(x, z).find((t) => near(t.hi, hi));
+  const step = (x, z, y) => F.column(x, z).some((t) => near(t.lo, y) && (t.k === 3 || (t.k !== 2 && beneath(x, z, y - SLAB)?.ghost)));
+  // (one still stands there, and still comes in from every side one came in from, a step up too)
+  const enters = (s, t, hi) => Math.abs(s.lo - t.lo) <= STEP && Math.min(s.hi, hi) - Math.max(s.lo, t.lo) >= HEAD - 0.01;
+  const fits = (x, z, t, hi) => t.ghost || (hi - (t.wl > t.lo ? t.wl : t.lo) >= HEAD && D4.every(([dx, dz]) => F.column(x + dx, z + dz).every((s) => !enters(s, t, t.hi) || enters(s, t, hi))));
+  const seen = new Set(), thick = new Map();
+  for (let i = 0; i < N; i++) {
+    const x0 = (i % SIZE) - HALF, z0 = Math.floor(i / SIZE) - HALF;
+    if (!inner(x0, z0)) continue;
+    for (const { lo: y } of F.column(x0, z0)) {
+      const name = (x, z) => `${x},${z},${r1(y)}`;
+      if (seen.has(name(x0, z0)) || !step(x0, z0, y) || !beneath(x0, z0, y - SLAB)) continue;
+      const list = [[x0, z0]], down = new Set(), up = new Set(), heads = [];
+      seen.add(name(x0, z0));
+      for (const [x, z] of list) for (let d = 0; d < 4; d++) {
+        const X = x + D4[d][0], Z = z + D4[d][1];
+        if (step(X, Z, y - SLAB) && beneath(X, Z, y - 2 * SLAB)) down.add(d);
+        if (step(X, Z, y + SLAB)) { up.add(d); if (beneath(X, Z, y) && !beneath(X + D4[d][0], Z + D4[d][1], y + SLAB)) heads.push([X, Z]); }   // (its first step, with rock behind it)
+        if (!seen.has(name(X, Z)) && step(X, Z, y) && beneath(X, Z, y - SLAB)) { seen.add(name(X, Z)); list.push([X, Z]); }
+      }
+      // (a step of a straight flight is none, though another flight goes by beside it)
+      if (list.some(([x, z]) => D4.some(([dx, dz]) => step(x + dx, z + dz, y + SLAB) && step(x - dx, z - dz, y - SLAB)))) continue;
+      if (list.length > LANDING || ![...down].some((d) => [...up].some((u) => u !== (d + 2) % 4))) continue;
+      const hi = r1(y - 2 * SLAB), all = [...list.map(([x, z]) => [x, z, beneath(x, z, y - SLAB)]), ...heads.map(([x, z]) => [x, z, beneath(x, z, y)]).filter(([x, z, t]) => fits(x, z, t, hi))];
+      // The flight's own wall beside it has its underside at the same height: it comes down with it, or a ledge would be left. Where that is
+      // the ceiling of a room, or a long wall, only what is one tile wide right beside the landing does
+      const mine = new Set(all.map(([x, z]) => `${x},${z}`)), rim = [], most = all.length + 4, level = (x, z) => (mine.has(`${x},${z}`) ? null : beneath(x, z, y - SLAB));
+      for (let n = 0; n < list.length + rim.length && rim.length <= most; n++) { const [x, z] = list[n] ?? rim[n - list.length]; for (const [dx, dz] of D4) { const u = level(x + dx, z + dz); if (u) { mine.add(`${x + dx},${z + dz}`); rim.push([x + dx, z + dz, u, dx, dz, n < list.length]); } } }
+      // A flat lamp comes down with the ceiling it is in. Where it lies across the edge of what comes down the wall stays up, or all of it
+      const walls = rim.length <= most ? rim : rim.filter(([x, z, , dx, dz, next]) => next && !beneath(x + dx, z + dz, y - SLAB));
+      const lampsOf = (tiles) => F.lamps.filter((l) => l.y > hi - 0.35 && l.y < y + 0.1 && tiles.some(([x, z]) => Math.abs(l.x - x - 0.5) < 0.5 + (l.hx ?? l.r) && Math.abs(l.z - z - 0.5) < 0.5 + (l.hz ?? l.r)));
+      const flush = (l, tiles) => { const hx = l.hx ?? l.r, hz = l.hz ?? l.r; if (l.kind !== 'panel') return false; for (let Z = Math.floor(l.z - hz); Z < l.z + hz; Z++) for (let X = Math.floor(l.x - hx); X < l.x + hx; X++) if (!tiles.some(([x, z, t]) => x === X && z === Z && near(t.hi, l.y))) return false; return true; };
+      const whole = [[...all, ...walls], all].find((tiles) => tiles.every(([x, z, t]) => !F.foreign[F.at(x, z)] && fits(x, z, t, hi)) && lampsOf(tiles).every((l) => flush(l, tiles)));
+      if (!whole) continue;
+      for (const l of lampsOf(whole)) l.y = hi;
+      for (const [x, z, t] of whole) { const at = F.at(x, z), had = thick.get(at) ?? thick.set(at, []).get(at); if (!had.some(([h]) => near(h, t.hi))) had.push([t.hi, hi]); if (!t.ghost) F.column(x, z).find((s) => near(s.lo, t.lo)).hi = hi; }   // (the span itself: it knows its way to the line by now)
+    }
+  }
+  F.thick = thick;
 }

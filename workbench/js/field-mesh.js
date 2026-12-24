@@ -530,10 +530,10 @@ function lamp(F, B, l) {
 
 // ---------- the underside of flights ----------
 // a ceiling that comes down by one step to each next tile is one smooth slope: the side it falls to, or -1
-const ceilingAt = (F, x, z, y) => F.look(x, z).some((q) => Math.abs(q.hi - y) < 0.05);
+const ceilingAt = (F, x, z, y) => F.look(x, z).some((q) => Math.abs((q.was ?? q.hi) - y) < 0.05);   // (was: of a thickened landing)
 export function soffit(F, x, z, s) {
   // (under the foot of a flight it goes on down to the floor)
-  if (s.hi - s.lo < 2.2 && !s.ghost) return -1;
+  if ((s.hi - s.lo < 2.2 && !s.ghost) || s.was !== undefined) return -1;
   for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if ((ceilingAt(F, x + dx, z + dz, s.hi - 0.4) || (s.ghost && s.hi - s.lo < 0.75 && !airAt(F, x + dx, z + dz, s.lo + 0.1))) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
   // the first metre under a landing at the head of a flight carries the slant on, up to the landing's own underside
   const over = (X, Z, hi) => F.column(X, Z).some((t) => (t.k === 3 || (s.ghost && t.k !== 2)) && Math.abs(t.lo - hi - 0.4) < 0.05);   // (in the hollow under a flight by the heights alone: its lower steps can be plain floor)

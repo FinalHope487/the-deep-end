@@ -40,8 +40,8 @@ export function layProps(F, { moved = () => false, murals = [] } = {}) {
   const line = new Set(F.line.map((p) => `${p.x},${p.z},${Math.round(p.y * 10)}`)), onLine = (x, z, y) => line.has(`${x},${z},${Math.round(y * 10)}`);
   const inner = (x, z) => x >= -HALF + 6 && z >= -HALF + 6 && x < HALF - 6 && z < HALF - 6 && !F.foreign[F.at(x, z)];
   // the floor of (x, z) at height y, dry, with room to stand and nothing on it
-  const floor = (x, z, y) => { const s = inner(x, z) && F.column(x, z).find((q) => Math.abs(q.lo - y) < 0.02); return s && !(s.wl > s.lo) && s.k !== 2 && s.k !== 3 && !s.well && s.hi - y >= 2.4 && !F.blockedBy(x + 0.5, z + 0.5, y, 0.5) ? s : null; };
-  const air = (x, z, y0, y1) => F.column(x, z).some((s) => s.lo < y1 && s.hi > y0);
+  const floor = (x, z, y) => { const s = inner(x, z) && F.before(x, z).find((q) => Math.abs(q.lo - y) < 0.02); return s && !(s.wl > s.lo) && s.k !== 2 && s.k !== 3 && !s.well && s.hi - y >= 2.4 && !F.blockedBy(x + 0.5, z + 0.5, y, 0.5) ? s : null; };
+  const air = (x, z, y0, y1) => F.before(x, z).some((s) => s.lo < y1 && s.hi > y0);
 
   // does a thing hang or stand where it would be?
   const things = [...F.windows.map((w) => [w.x + 0.5, w.z + 0.5, 1.9, w.y0 - 0.2, w.y1]), ...F.lamps.filter((l) => l.nx !== undefined).map((l) => [l.x, l.z, 0.9, l.y - 0.4, l.y + 0.4]),
@@ -56,9 +56,9 @@ export function layProps(F, { moved = () => false, murals = [] } = {}) {
   const spaceOf = (x, z, s) => { const R = siteOf(F.at(x, z), s); if (!R) return null; const k = `${Math.round(R.x)},${Math.round(R.z)},${s.k}`; return spaces.get(k) ?? spaces.set(k, { x: R.x, z: R.z, wall: [], edge: [], free: [] }).get(k); };
   const clear = (x, z, d, y, deep) => { const [dx, dz] = D4[d]; for (let k = 0; k < deep; k++) if (!floor(x - dx * k, z - dz * k, y)) return false; return !onLine(x, z, y); };
   const wallAt = (x, z, d, y) => { const [dx, dz] = D4[d], px = x + (dx > 0 ? 1 : 0), pz = z + (dz > 0 ? 1 : 0); return !air(x + dx, z + dz, y - 0.05, y + 2.9) && ![0, 1].some((k) => [y + 0.1, y + 1.2, y + 2.4].some((h) => moved(px + (dz ? k : 0), pz + (dx ? k : 0), h))) && !taken(x + 0.5 + dx * 0.5, z + 0.5 + dz * 0.5, y, y + 2.4); };
-  const edgeAt = (x, z, d, y) => { const [dx, dz] = D4[d]; return inner(x + dx, z + dz) && F.column(x + dx, z + dz).some((s) => s.wl > s.lo + 0.5 && s.wl <= y + 0.02 && s.wl > y - 0.9 && s.hi > y + 2) && !taken(x + 0.5, z + 0.5, y, y + 2.4); };
+  const edgeAt = (x, z, d, y) => { const [dx, dz] = D4[d]; return inner(x + dx, z + dz) && F.before(x + dx, z + dz).some((s) => s.wl > s.lo + 0.5 && s.wl <= y + 0.02 && s.wl > y - 0.9 && s.hi > y + 2) && !taken(x + 0.5, z + 0.5, y, y + 2.4); };
   const seen = new Set();
-  for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) for (const s of F.foreign[F.at(x, z)] ? [] : F.column(x, z)) {
+  for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) for (const s of F.foreign[F.at(x, z)] ? [] : F.before(x, z)) {
     if (!floor(x, z, s.lo)) continue;
     const S = spaceOf(x, z, s), y = s.lo;
     if (!S) continue;
@@ -77,7 +77,7 @@ export function layProps(F, { moved = () => false, murals = [] } = {}) {
   const parts = (made) => {
     const y = made[0].y, xs = made.map((q) => q.x), zs = made.map((q) => q.z), x0 = Math.floor(Math.min(...xs)) - 4, x1 = Math.floor(Math.max(...xs)) + 4, z0 = Math.floor(Math.min(...zs)) - 4, z1 = Math.floor(Math.max(...zs)) + 4;
     const bodies = bodiesOf([...made, ...out.filter((q) => Math.abs(q.y - y) < 3 && q.x > x0 - 2 && q.x < x1 + 2 && q.z > z0 - 2 && q.z < z1 + 2)], 0, 0), hit = (x, z) => bodies.some((b) => (b.r === undefined ? Math.abs(x - b.x) < b.hx + 0.3 && Math.abs(z - b.z) < b.hz + 0.3 : Math.hypot(x - b.x, z - b.z) < b.r + 0.3));
-    const stand = (x, z, h) => F.column(x, z).find((s) => Math.abs(s.lo - h) < 0.45 && s.hi - s.lo >= 1.9 && !F.blockedBy(x + 0.5, z + 0.5, s.lo));
+    const stand = (x, z, h) => F.before(x, z).find((s) => Math.abs(s.lo - h) < 0.45 && s.hi - s.lo >= 1.9 && !F.blockedBy(x + 0.5, z + 0.5, s.lo));
     const count = (with_) => { const got = new Map(); let n = 0, lost = 0; for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
       const s = stand(x, z, y); if (!s || got.has(`${x},${z}`)) continue;
       if (with_ && hit(x + 0.5, z + 0.5)) { lost++; if (onLine(x, z, s.lo)) return Infinity; continue; }

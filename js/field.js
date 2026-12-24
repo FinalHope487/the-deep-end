@@ -15,7 +15,7 @@ import { tuckCeilings } from './field-lids.js';
 import { digExit } from './field-exit.js';
 import { growForms, standForms } from './field-forms.js';
 import { ALL } from './styles/index.js';
-import { hollowFlights } from './field-under.js';
+import { hollowFlights, thickenLandings } from './field-under.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
@@ -69,7 +69,7 @@ export class Field {
     for (let near = this.fillSlits(about(moved)), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);
     this.evenWalls(3, true);
     tuckCeilings(this); evenCrossings(this); hollowFlights(this); growForms(this);
-    layLine(this); this.standColumns(); standForms(this); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this); digExit(this);
+    layLine(this); this.standColumns(); standForms(this); laySlides(this); this.light(); hangLamps(this); wallLamps(this); lightDark(this); digExit(this); thickenLandings(this);
   }
 
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
@@ -1097,6 +1097,18 @@ export class Field {
   // what there is to see: column(), and the wedge of air under the foot of a flight, down to the floor. Nobody fits in there, so to
   // the body (column) it is solid
   look(x, z) {
+    const all = this.wedged(x, z), thick = this.thick?.size && all.length && this.inside(x, z) ? this.thick.get(this.at(x, z)) : null;
+    if (!thick) return all;
+    if (all.thick) return all.thick;
+    // (was: the ceiling before the landing where a flight turns was made thicker; the hollow that is only seen comes down here)
+    const out = all.map((s) => { const t = thick.find((h) => Math.abs(h[s.ghost ? 0 : 1] - s.hi) < 0.05); return t ? { ...s, hi: t[1], was: t[0] } : s; }).filter((s) => s.hi - s.lo > 0.05);
+    if (this.flat) all.thick = out;
+    return out;
+  }
+  // column(), with the ceilings there were before those landings: by them the pictures and the furniture of an area are dealt, or one lower
+  // ceiling would deal all of them anew
+  before(x, z) { return this.thick?.has(this.at(x, z)) ? this.look(x, z).filter((s) => !s.ghost).map((s) => (s.was === undefined ? s : { ...s, hi: s.was })) : this.column(x, z); }
+  wedged(x, z) {
     const c = this.column(x, z), u = c.length && this.inside(x, z) ? this.hollows?.get(this.at(x, z)) : null;
     if (!u || u.y - SLAB - u.lo < 0.3) return c;
     if (u.look) return u.look;

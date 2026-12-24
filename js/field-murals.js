@@ -21,11 +21,12 @@ export function layMurals(F, { art, odd = 0, gap = 17, most = 60, moved = () => 
   let seed = (F.seed ^ 0x6d757261) >>> 0;
   const r = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const inner = (x, z) => x >= -HALF + 6 && z >= -HALF + 6 && x < HALF - 6 && z < HALF - 6;
-  const air = (x, z, y0, y1) => F.column(x, z).some((s) => s.lo < y1 && s.hi > y0);
+  // (a landing where a flight turns was made thicker last, js/field-under.js: the marks are dealt by the ceilings before that, for the same reason)
+  const air = (x, z, y0, y1) => F.before(x, z).some((s) => s.lo < y1 && s.hi > y0);
   // The stairwell down to the way out is dug last. What hangs elsewhere is drawn as if it were not there, or one doorway less wall
   // would deal all of an area's marks anew; only where a mark would hang in that doorway is it seen (flat)
-  const rest = (x, z) => F.column(x, z).filter((s) => !s.well);
-  const floorAt = (x, z, y) => F.column(x, z).find((s) => Math.abs(s.lo - y) < 0.05);
+  const rest = (x, z) => F.before(x, z).filter((s) => !s.well);
+  const floorAt = (x, z, y) => F.before(x, z).find((s) => Math.abs(s.lo - y) < 0.05);
 
   // every tile face of wall a mark could hang on, in a shuffled order
   const faces = [];
@@ -106,5 +107,6 @@ export function layMurals(F, { art, odd = 0, gap = 17, most = 60, moved = () => 
       if (flat(X, Z, d, s.lo, by - b.h / 2, by + b.h / 2, 1) && !inTheWay(cx + ax * way, cz + az * way, by - b.h / 2, by + b.h / 2)) hang(beside, X, Z, d, by);
     }
   }
-  return out;
+  // (and one that such a landing now covers is left out)
+  return out.filter((m) => { const x = Math.floor(m.x + m.nx * 0.5), z = Math.floor(m.z + m.nz * 0.5), top = m.y + m.h / 2; for (let k = -1; k <= 1; k++) if (F.thick?.get(F.at(x + k * Math.abs(m.nz), z + k * Math.abs(m.nx)))?.some(([was, hi]) => hi < top + 0.3 && was > m.y)) return false; return true; });
 }
