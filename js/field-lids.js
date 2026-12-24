@@ -3,9 +3,12 @@
 // ceilings, whatever they came from: such a rest takes the height of the air beside it. A lintel (wall on both sides), a
 // passage, and what is wider than a few metres stay. It works on the finished spans, so nothing may lay floors after it
 import { SIZE, HALF, SLAB } from './field-size.js';
+import { combWalls } from './field-comb.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], AXES = [[0, 2, 1, 3], [2, 0, 1, 3], [1, 3, 0, 2], [3, 1, 0, 2]];
 const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 150, FAR = 6, LIP = 0.35;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch, and how far it may go to join another; a step too small to be meant
+
+const HIGH = { from: -6, to: 38, step: 2.4 };   // m: the heights at which high walls are gone over
 
 export function tuckCeilings(F) {
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -55,7 +58,8 @@ export function tuckCeilings(F) {
   for (const [s, y] of down) s.hi = Math.min(s.hi, y);
 
   // how high the air s of tile (x, z), the n-th from below, may go when y is wanted: not into the floor above it, nor past the
-  // floor of air beside it that it does not touch yet (that would break a hole in the side of an upper storey, or of its pool)
+  // floor of air beside it that it does not touch yet (that would break a hole in the side of an upper storey, or of its pool). A
+  // flight is open at its sides anyway: beside one a low piece of ceiling would hang as a box, so there it may go right up
   const got = F.reach(false);
   const lift = (x, z, s, y) => {
     const i = F.at(x, z), col = F.column(x, z), n = col.indexOf(s), over = col[n + 1];
@@ -63,7 +67,7 @@ export function tuckCeilings(F) {
     // (a floor above that nobody can get to goes)
     const bare = over && over.lo - SLAB < y && !(got[i] >>> (n + 1) & 1) && over.hi >= y - 0.05 && over.k >= 3 && !(over.wl > over.lo);
     if (over && !bare) top = Math.min(top, over.lo - SLAB);
-    for (const [dx, dz] of D4) for (const t of F.column(x + dx, z + dz)) if (t.lo >= s.hi - 0.01) top = Math.min(top, t.lo - SLAB);
+    for (const [dx, dz] of D4) for (const t of F.column(x + dx, z + dz)) if (t.lo >= s.hi - 0.01 && !(t.k === 3 && y >= t.lo + 2.2)) top = Math.min(top, t.lo - SLAB);
     return { top: r1(top), bare: bare && top > over.lo - SLAB };
   };
   const raise = (x, z, s, y) => {
@@ -149,6 +153,50 @@ export function tuckCeilings(F) {
   }
   hanging();
 
+  // High up a wall is mostly the side of a lower ceiling. Where that edge goes in and out every few metres piers stand out from the
+  // wall that nothing on the floor asks for: it is evened as the walls are at the height of the eye (field.js, evenWalls), but here
+  // only ceilings move, never a floor. Coming down is preferred: nothing gets taller than it need be
+  const evened = { down: 0, up: 0 };
+  for (let y = HIGH.from; y < HIGH.to; y += HIGH.step) {
+    const solid = new Uint8Array(SIZE * SIZE).fill(1), near = new Set(), at = (i) => F.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF), spot = (i) => [(i % SIZE) - HALF, Math.floor(i / SIZE) - HALF];
+    const here = (i) => at(i).find((s) => s.lo < y && s.hi > y), under = (i) => at(i).findLast((s) => s.hi <= y);
+    for (let i = 0; i < solid.length; i++) if (here(i)) solid[i] = 0;
+    for (const [x, z] of all) { const i = F.at(x, z), s = solid[i] ? null : here(i); if (s && y - s.lo > 3 && D4.some(([dx, dz]) => { const t = next(s, x + dx, z + dz); return t && t.hi < y; })) near.add(i); }
+    if (!near.size) continue;
+    let goal = 0;
+    // the ceiling most of the list lies beside, on the other side of the edge
+    const beside = (list, way) => {
+      const seen = new Map(), inside = new Set(list);
+      for (const i of list) { const [x, z] = spot(i), s = way < 0 ? here(i) : under(i); for (const [dx, dz] of D4) { const j = F.at(x + dx, z + dz), t = !inside.has(j) && s && next(s, x + dx, z + dz); if (t && (way < 0 ? t.hi < y : t.hi > y) && t.k !== 3) seen.set(t.hi, (seen.get(t.hi) ?? 0) + 1); } }
+      return [...seen].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
+    };
+    const fits = (list, way) => {
+      goal = beside(list, way);
+      // (nor may it wall up the edge of an upper storey that looks out into this air)
+      const looks = (i) => { const [x, z] = spot(i), s = here(i); return D4.some(([dx, dz]) => F.column(x + dx, z + dz).some((t) => t.lo > goal - 1.9 && t.lo < s.hi - 0.3 && t.lo > s.lo + 1.7)); };
+      return goal !== undefined && !(way < 0 && list.some(looks)) && list.every((i) => { const [x, z] = spot(i), s = way < 0 ? here(i) : under(i); return way < 0 ? lowers(x, z, s, goal) : lift(x, z, s, goal).top >= goal - 0.01; });
+    };
+    const free = (i) => { const [x, z] = spot(i); return own(x, z); };
+    combWalls(solid, SIZE, {
+      least: 6, most: 20, dear: 1, near,
+      fill: (i) => { const s = free(i) && here(i); return Boolean(s) && s.k !== 3 && y - s.lo > 3; },
+      cut: (i) => { const s = free(i) && under(i); return Boolean(s) && s.k !== 3 && y - s.hi < 14; },
+      may: (list) => fits(list, -1), mayCut: (list) => fits(list, 1),
+      keep: (list) => { for (const i of list) { here(i).hi = goal; evened.down++; } },
+      done: (i) => { const [x, z] = spot(i); if (raise(x, z, under(i), goal)) evened.up++; },
+    });
+  }
+
+  // A hole at the foot of a wall, too low to stand in, down into the storey below: nobody meant it. The ceiling below comes down
+  // behind it, a lintel's breadth
+  let holes = 0;
+  for (const [x, z] of all) if (own(x, z)) for (const s of F.column(x, z)) {
+    if (s.k === 3) continue;
+    let y = s.hi;
+    for (const [dx, dz] of D4) for (const t of F.column(x + dx, z + dz)) if (t.lo - s.lo > 1.7 && s.hi - t.lo > 0.05 && s.hi - t.lo < 1.9 && t.hi - t.lo >= 1.9) y = Math.min(y, r1(t.lo - SLAB));
+    if (y < s.hi && y - (s.wl > s.lo ? s.wl : s.lo) >= 2.3 && D4.every(([dx, dz]) => { const t = next(s, x + dx, z + dz); return !t || y - t.lo >= 2.3; })) { s.hi = y; holes++; }
+  }
+
   // last, the lips: two pieces that differ by a hand's breadth or two are meant as one ceiling. The higher one comes down to the
   // lower, or, where it may not, the lower one goes up
   let lips = 0;
@@ -164,5 +212,5 @@ export function tuckCeilings(F) {
       }
     }
   }
-  F.tucked = { down: down.length, up: count, merged, lips };
+  F.tucked = { down: down.length, up: count, merged, lips, evened, holes };
 }

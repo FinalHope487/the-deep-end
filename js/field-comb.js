@@ -45,10 +45,10 @@ const slot = (at, n) => { const p = at(n), a = at(n - 1), b = at(n + 1); return 
 // cut away? near: look only about these tiles. may(list), mayCut(list): may these be, all at once? keep(list): they are filled now. done(i, from): called for each tile cut
 // away, with an open tile beside it. Every change must leave fewer jogs than there were: so it comes to an end, and never eats its
 // way along a slant
-export function combWalls(solid, size, { fill, cut, may = () => true, mayCut = () => true, keep = () => {}, done = () => {}, near = null, least = LEAST, most = 24 }) {
+export function combWalls(solid, size, { fill, cut, may = () => true, mayCut = () => true, keep = () => {}, done = () => {}, near = null, least = LEAST, most = 24, dear = least > LEAST ? 2 : 1 }) {
   // least: with more than the three metres of a jog this is the coarse comb. It goes after whole blocks and bays that make a wall
   // stand out and back every few metres, and after blind slots. What stands free on all sides is a pillar and stays
-  // most: tiles it may fill in one go
+  // most: tiles it may fill in one go. dear: how many tiles it would sooner cut than fill one
   const coarse = least > LEAST, pillar = (parts, out) => coarse && !out && parts.length === 4 && parts.every((q) => q.after === 1);
   const wrong = (at, n) => jog(at, n, least) || notch(at, n, least) || (coarse && slot(at, n));
   const D = SIDES(size), ok = (i) => solid[i] === 1, tally = { filled: 0, cut: 0, left: 0 }, stamp = new Uint32Array(solid.length);
@@ -104,7 +104,7 @@ export function combWalls(solid, size, { fill, cut, may = () => true, mayCut = (
         else if (p.after === 1) plans.push({ cut: strip(last, -f, a.n, -e, p.n) }, { fill: strip(p.i + f, f, b.n, e, p.n), on: e });   // it steps back after this piece, along a; before it b stands out
         else plans.push({ cut: strip(p.i, -f, b.n, e, p.n) }, { fill: strip(last + f, f, a.n, -e, p.n), on: -e });
         // (the coarse comb would sooner take rock away than fill up a space: twice as much of it, if need be)
-        const weigh = (q) => (q.cut ? q.cut.length / (coarse ? 2 : 1) : q.fill.length);
+        const weigh = (q) => (q.cut ? q.cut.length / dear : q.fill.length);
         plans.sort((s, t) => weigh(s) - weigh(t));
         let made = null;
         for (const q of plans) {
