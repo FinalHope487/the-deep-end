@@ -56,6 +56,13 @@
   details { border-top: 1px solid var(--line); padding: 10px 0; }
   summary { cursor: pointer; min-height: 28px; }
   details ul { margin: 8px 0 0; padding-left: 1.2em; color: var(--ink-soft); font-size: 14px; }
+  .tip { margin: 4px 0 8px; color: var(--ink-soft); font-size: 14px; }
+  .style { cursor: default; }
+  .style label { display: flex; align-items: center; gap: 12px; flex: 1; cursor: pointer; }
+  .opt.style input[type=checkbox] { flex: none; }
+  .style small { display: block; color: var(--ink-soft); font-size: 13px; line-height: 1.4; }
+  .btn.look { flex: none; min-height: 44px; padding: 0 14px; font-size: 14px; letter-spacing: 0; }
+  #styles-apply { width: 100%; margin-top: 10px; }
   #jump { width: 100%; margin-top: 8px; }
   .row { display: flex; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
   .btn { flex: 1; min-height: 44px; font: inherit; letter-spacing: 0.1em; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
@@ -127,6 +134,12 @@
     <label class="opt"><span>畫質</span><select id="quality" data-setting="quality"><option value="auto">自動</option><option value="high">高</option><option value="mid">中</option><option value="low">低</option></select></label>
     <label class="opt"><span>鏡頭效果（魚眼與柔邊）</span><input id="lens" data-setting="lens" type="checkbox"></label>
     <label class="opt"><span>各區色調</span><input id="gel" data-setting="gel" type="checkbox"></label>
+    <details>
+      <summary>空間風格 <output data-read="styles"></output></summary>
+      <p class="tip">勾選世界裡要出現哪些空間。改完按「套用」，世界會重新產生，你會回到原來的位置附近。</p>
+      <div id="styles"></div>
+      <button id="styles-apply" class="btn primary" type="button" hidden>套用並重新產生</button>
+    </details>
     <label class="opt"><span>顯示地名</span><input id="names" data-setting="names" type="checkbox"></label>
     <label class="opt"><span>全螢幕</span><input id="full" data-setting="full" type="checkbox"></label>
     <label class="opt"><span>震動</span><input id="shake" data-setting="shake" type="checkbox"></label>

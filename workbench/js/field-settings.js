@@ -1,6 +1,8 @@
 // The settings of /field.html: what is kept in localStorage, and the panel that changes it. field-scene.js reads `settings`
 // and watches it; nothing here knows about the world. A stored value that makes no sense is the default, and a browser that
 // will not store anything still has its settings for as long as the page is open
+import { STYLES, ALL } from '/v1js/styles/index.js';
+
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
@@ -8,6 +10,8 @@ const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, in
 const number = (lo, hi, or) => ({ or, read: (s) => (s !== null && s.trim() !== '' && Number(s) >= lo && Number(s) <= hi ? Number(s) : or), write: String });
 const flag = (or) => ({ or, read: (s) => (s === 'on' ? true : s === 'off' ? false : or), write: (v) => (v ? 'on' : 'off') });
 const oneOf = (list, or) => ({ or, read: (s) => (list.includes(s) ? s : or), write: String });
+// which of a list are left out: kept so, and not which are in, or a new one would never show itself
+const without = (list) => ({ or: [], read: (s) => (s ?? '').split(',').filter((v) => list.includes(v)), write: (v) => v.join() });
 // name: [the key it is kept under, what it may be]. field-bright, field-sound and field-music are as they always were
 const KINDS = {
   bright: ['field-bright', number(0.6, 3, touch ? 1.3 : 1)],   // a phone starts brighter
@@ -17,6 +21,7 @@ const KINDS = {
   quality: ['field-quality', oneOf(['auto', 'high', 'mid', 'low'], 'auto')],
   lens: ['field-lens', flag(true)],   // bent and soft towards the edges (field-lens.js)
   gel: ['field-gel', flag(true)],   // every place in a colour of its own (js/field-themes.js)
+  plain: ['field-styles-off', without(ALL)],   // styles of open space (js/styles/) not to be made; asked for once, when the world is
   names: ['field-names', flag(true)],
   full: ['field-full', flag(touch)],
   shake: ['field-shake', flag(true)],
@@ -89,8 +94,36 @@ function fill(name) {
     else el.value = values[name];
   }
   const read = panel.querySelector(`[data-read="${name}"]`);
+  if (name === 'plain') fillStyles();
   if (read) read.textContent = name === 'volume' ? `${Math.round(values[name] * 100)}%` : values[name].toFixed(1);
 }
+// The styles, one row each: in or out, and a way to go and look. The world is made with those that were in when it began, so a
+// change waits for the button under them. The page says what the two do (stylesAre); &styles=a,b (or none) in the address overrules
+const asked = query.has('styles') ? query.get('styles').split(',').filter((id) => ALL.includes(id)) : null;
+const wanted = () => ALL.filter((id) => !values.plain.includes(id)), styleBox = document.getElementById('styles'), apply = document.getElementById('styles-apply'), rows = new Map();
+export const made = asked ?? wanted();   // what this world has been made with
+let visit = null;
+for (const id of ALL) {
+  const { name, from, about } = STYLES[id], row = document.createElement('div'), label = document.createElement('label'), tick = document.createElement('input'), text = document.createElement('span'), small = document.createElement('small'), look = document.createElement('button');
+  row.className = 'opt style'; tick.type = 'checkbox'; tick.disabled = asked !== null; look.type = 'button'; look.className = 'btn look'; look.textContent = '去看'; look.setAttribute('aria-label', `去看${name}`);
+  small.textContent = `${about}（${from}）`; text.append(name, small); label.append(tick, text); row.append(label, look); styleBox.append(row);
+  tick.addEventListener('change', () => settings.set('plain', tick.checked ? values.plain.filter((v) => v !== id) : [...values.plain, id]));
+  look.addEventListener('click', () => { if (visit?.(id)) settings.show(false, true); else { look.textContent = '附近沒有'; setTimeout(() => { look.textContent = '去看'; }, 1600); } });
+  rows.set(id, { tick, look });
+}
+function fillStyles() {
+  const now = asked ?? wanted();
+  for (const [id, { tick }] of rows) tick.checked = now.includes(id);
+  document.querySelector('[data-read="styles"]').textContent = `${now.length}／${ALL.length}`;
+  apply.hidden = String(now) === String(made);
+}
+fillStyles();
+// again(): make the world anew where one stands. go(id): take one to the nearest of that style, false where there is none.
+export function stylesAre({ again, go, can }) {
+  visit = go; apply.addEventListener('click', again);
+  openers.push((on) => { if (on) for (const [id, { look }] of rows) look.hidden = !made.includes(id) || !can(); });
+}
+
 for (const el of controls) {
   const name = el.dataset.setting;
   el.addEventListener(el.type === 'range' ? 'input' : 'change', () => settings.set(name, el.type === 'checkbox' ? (name === 'hint' ? (el.checked ? 'on' : 'off') : el.checked) : el.value));

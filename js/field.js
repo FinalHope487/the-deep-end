@@ -14,6 +14,7 @@ import { laySlides } from './field-slides.js';
 import { tuckCeilings } from './field-lids.js';
 import { digExit } from './field-exit.js';
 import { growForms, standForms } from './field-forms.js';
+import { ALL } from './styles/index.js';
 import { hollowFlights } from './field-under.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { layLine } from './field-line.js';
@@ -35,8 +36,9 @@ const BLOCK = 5;   // m: what stands out from a wall, or back into it, by less t
 export class Field {
   // area: null for one closed world, else one square of many, js/field-areas.js areaPlan: which borders have another beyond
   // them, which landmarks stand here, whether the main line begins here, and the borders it comes and goes by
-  constructor(seed, area = null, hall = 0) {
+  constructor(seed, area = null, hall = 0, styles = ALL) {
     if (seed === null) return;
+    this.styles = new Set(styles);   // which kinds of open space there may be (js/styles/index.js)
     this.base = seed >>> 0; this.area = area; this.ox = area ? area.i * PITCH : 0; this.oz = area ? area.j * PITCH : 0;
     this.seed = area ? hash2(this.base, area.i, area.j, 9300) : this.base;
     this.foreign = new Uint8Array(N); this.keep = new Uint8Array(N); this.gates = []; this.hall = null;   // foreign: a neighbour's; keep: what both have agreed on
@@ -56,7 +58,7 @@ export class Field {
     const open = this.vast ? this.mass.reduce((n, m, i) => n + (m || this.vista[i] ? 0 : 1), 0) : 0;
     this.join();
     // a hall that cuts the area apart is no good: the next best place for it, and after a few none at all
-    if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1); }
+    if (this.vast) { const got = this.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || this.gates.some((g) => !got[this.at(g.x, g.z)])) return new Field(seed, area, hall + 1, styles); }
     this.pourWater(); this.raiseCeiling(); this.spans = new Array(N); raiseLands(this); this.prune(); this.evenTops(); this.levelCeilings(); this.fillSlits(); this.levelCeilings();   // (again: each moves what the other looks at)
     for (let near = this.fillSlits(), n = 0; near.size && n < 5; n++) near = this.fillSlits(near);   // (what is filled may leave another slit beside it)
     this.fillStumps();

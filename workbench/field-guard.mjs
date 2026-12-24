@@ -15,12 +15,14 @@ import { fileURLToPath } from 'node:url';
 const self = fileURLToPath(import.meta.url), ROOT = join(dirname(self), '..'), LOCK = 'workbench/field-guard.json';
 // what decides the map and its shape in the picture; whatever these import is found from there. Light, colours and sound are not in it
 const ENTRIES = ['js/field-world.js', 'js/field-murals.js', 'js/field-floats.js', 'js/field-line.js', 'workbench/js/field-mesh.js', 'workbench/js/field-art.js', 'workbench/js/field-wall-shade.js'];
-// areas that between them hold a hall, slides, atria, the main line from end to end and a border. closed: one world by itself, as the checks use it
+// areas that between them hold a hall, slides, atria, the main line from end to end and a border. closed: one world by itself, as the checks use it.
+// These are made with the first styles of open space only (js/styles/index.js), so that the ground the others stand on is watched by itself;
+// 'styles': with all of them
 const JOBS = [
-  { areas: [[28, 0, 0], [28, 1, 0]], joined: true },
+  { areas: [[28, 0, 0], [28, 1, 0], [67, 1, 0, 'styles']], joined: true },
   { areas: [[67, 1, 0], [42, 0, -1], [28]] },
 ];
-const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0']];
+const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0'], ['field-form-check', '28', '--each']];
 // asked every time, even when the map is the same: does every wall look like one face, joints and shade?
 const ALWAYS = ['field-face-check', '28,0,0', '4'];
 const BLOCK = 32, git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -93,15 +95,15 @@ function print(F, mesh, more, x0, z0, w, d) {
 
 // ---------- one process: some areas, and perhaps what they are side by side ----------
 async function make({ areas, joined }) {
-  const [{ Field, SIZE, HALF }, { World }, { areaPlan, PITCH }, { layMurals }, { layFloats }, { ART }, { howFar, between }] = await Promise.all(['js/field.js', 'js/field-world.js', 'js/field-areas.js', 'js/field-murals.js', 'js/field-floats.js', 'workbench/js/field-art.js', 'js/field-size.js'].map((f) => import(new URL(`../${f}`, import.meta.url))));
+  const [{ Field, SIZE, HALF }, { World }, { areaPlan, PITCH }, { layMurals }, { layFloats }, { ART }, { howFar, between }, { ROUNDS, ALL }] = await Promise.all(['js/field.js', 'js/field-world.js', 'js/field-areas.js', 'js/field-murals.js', 'js/field-floats.js', 'workbench/js/field-art.js', 'js/field-size.js', 'js/styles/index.js'].map((f) => import(new URL(`../${f}`, import.meta.url))));
   const root = new URL('../', import.meta.url).href, code = readFileSync(join(ROOT, 'workbench/js/field-mesh.js'), 'utf8').replaceAll("'/v1js/", `'${root}js/`).replaceAll("from './", `from '${root}workbench/js/`);
   const mesh = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`), out = {}, made = [];
-  for (const [seed, i, j] of areas) {
-    const F = new Field(seed, i === undefined ? null : areaPlan(i, j)), O = mesh.outlines(F, F.windows);
-    made.push(F);
+  for (const [seed, i, j, styles] of areas) {
+    const F = new Field(seed, i === undefined ? null : areaPlan(i, j), 0, styles ? ALL : ROUNDS[0]), O = mesh.outlines(F, F.windows);
+    if (!styles) made.push(F);
     // (as workbench/js/field-worker.js dresses an area)
     const more = { murals: layMurals(F, { art: ART, odd: F.area ? between(0.06, 0.8, howFar(F.ox, F.oz)) : 0.06, moved: (x, z, y) => O.shift(x, z, y).moved }), floats: layFloats(F) };
-    out[i === undefined ? `${seed} closed` : `${seed} area ${i},${j}`] = print(F, mesh, more, -HALF, -HALF, SIZE, SIZE);
+    out[i === undefined ? `${seed} closed` : `${seed} area ${i},${j}${styles ? ' with all styles' : ''}`] = print(F, mesh, more, -HALF, -HALF, SIZE, SIZE);
   }
   if (joined) { const W = new World(); for (const F of made) W.add(F); out[`${areas[0][0]} border`] = print(W, mesh, {}, PITCH / 2 - 48, -HALF, 96, SIZE); }
   return out;

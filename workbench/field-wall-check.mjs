@@ -8,7 +8,7 @@ import { jogs, SIDES } from '../js/field-comb.js';
 
 const root = new URL('../', import.meta.url).href, code = readFileSync(new URL('js/field-mesh.js', import.meta.url), 'utf8').replaceAll("'/v1js/", `'${root}js/`).replaceAll("from './", `from '${root}workbench/js/`);
 const { outlines, meshChunk, indexAdd, CHUNK } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 190, WAVES = 15;   // (JOGS: from one area to the next it goes from 120 to 190, and did before 2026-12-24 too: 190 was seed 42)
+const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 132, WAVES = 15;   // (JOGS: from one area to the next it goes from 80 to 132, seeds 42 and 67)
 let bad = 0;
 const tell = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) bad++; };
 
@@ -35,12 +35,12 @@ function waves(F, O) {
   return { points: seen.size, list };
 }
 function steps(F) {
-  const N = SIZE * SIZE, got = F.reach(false), heights = new Map(), list = [], col = (o) => F.column((o % SIZE) - HALF, Math.floor(o / SIZE) - HALF);
+  const N = SIZE * SIZE, got = F.reach(false), heights = new Map(), list = [], told = new Set(), col = (o) => F.column((o % SIZE) - HALF, Math.floor(o / SIZE) - HALF);
   for (let o = 0; o < N; o++) col(o).forEach((s, n) => { if (s.k !== 3 && got[o] >>> n & 1) heights.set(s.lo, (heights.get(s.lo) ?? 0) + 1); });
   for (const [y, many] of heights) if (many >= 8) {
     const solid = new Uint8Array(N), eye = y + 1.5;
     for (let o = 0; o < N; o++) solid[o] = col(o).some((s) => s.lo < eye && s.hi > eye) ? 0 : 1;
-    for (const p of jogs(solid, SIZE)) { const o = p.i + SIDES(SIZE)[p.k], n = col(o).findIndex((s) => Math.abs(s.lo - y) < 0.05); if (n >= 0 && got[o] >>> n & 1 && !F.foreign[o]) list.push([(o % SIZE) - HALF + F.ox, y, Math.floor(o / SIZE) - HALF + F.oz]); }
+    for (const p of jogs(solid, SIZE)) { const o = p.i + SIDES(SIZE)[p.k], n = col(o).findIndex((s) => Math.abs(s.lo - y) < 0.05); if (n >= 0 && got[o] >>> n & 1 && !F.foreign[o] && !told.has(o)) { told.add(o); list.push([(o % SIZE) - HALF + F.ox, y, Math.floor(o / SIZE) - HALF + F.oz]); } }   // (a wall along two floors a step apart is one wall: each place counts once)
   }
   return list;
 }

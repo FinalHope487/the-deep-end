@@ -34,7 +34,7 @@ function largest(mask, w, d) {
 
 // the middle of the ceiling over (x, z), across and along, if there is room for a small round lamp
 function middle(F, x, z, y) {
-  const roof = (a, c) => F.column(a, c).some((q) => Math.abs(q.hi - y) < 0.05), way = (a, c, dx, dz) => { let k = 0; while (k < 8 && roof(a + dx * (k + 1), c + dz * (k + 1))) k++; return k; };
+  const roof = (a, c) => F.column(a, c).some((q) => Math.abs(q.hi - y) < 0.05 && !(q.k === 0 && F.covered?.has(F.at(a, c)))), way = (a, c, dx, dz) => { let k = 0; while (k < 8 && roof(a + dx * (k + 1), c + dz * (k + 1))) k++; return k; };
   if (!roof(x, z)) return null;
   let X = x + 0.5, Z = z + 0.5;
   for (let n = 0; n < 2; n++) { const a = Math.floor(X), c = Math.floor(Z), l = way(a, c, -1, 0), m = way(a, c, 1, 0), o = way(a, c, 0, -1), p = way(a, c, 0, 1); if (l + m < 14) X = a + 0.5 + (m - l) / 2; if (o + p < 14) Z = c + 0.5 + (p - o) / 2; }
@@ -47,7 +47,7 @@ export function hangLamps(F) {
   for (const c of F.chambers) for (let z = c.z0; z < c.z1; z++) for (let x = c.x0; x < c.x1; x++) if (F.inside(x, z)) chamber[F.at(x, z)] = 1;
   const placeOf = (i, s) => (s.k === 0 ? F.reaches[F.own[i]] : s.k >= 4 ? F.lands[s.k - 4].reaches[F.lands[s.k - 4].own[i]] : null);
   const spanAt = (i, y) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.column(x, z).find((s) => Math.abs(s.hi - y) < 0.05); };
-  const may = (i, s) => !F.foreign[i] && !chamber[i] && !vast.has(i) && s.k !== 3 && s.k !== 2 && s.hi - s.lo >= 1.9 && !(F.hall && s.k === 0 && !F.own[i]);
+  const may = (i, s) => !F.foreign[i] && !chamber[i] && !vast.has(i) && s.k !== 3 && s.k !== 2 && s.hi - s.lo >= 1.9 && !(s.k === 0 && F.covered?.has(i)) && !(F.hall && s.k === 0 && !F.own[i]);
   const posts = new Map(), sky = F.lamps.filter((l) => l.kind === 'sky');
   for (const c of F.columns) if (c.kind !== 'slide') { const k = `${Math.floor(c.x / 8)},${Math.floor(c.z / 8)}`; (posts.get(k) ?? posts.set(k, []).get(k)).push(c); }
   const postsIn = (x0, z0, x1, z1, y) => { const out = []; for (let b = Math.floor(z0 / 8); b <= Math.floor(z1 / 8); b++) for (let a = Math.floor(x0 / 8); a <= Math.floor(x1 / 8); a++) for (const c of posts.get(`${a},${b}`) ?? []) if (c.x > x0 && c.x < x1 && c.z > z0 && c.z < z1 && c.y1 > y - 0.3 && c.y0 < y) out.push(c); return out; };

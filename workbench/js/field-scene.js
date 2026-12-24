@@ -24,7 +24,8 @@ import { Lens } from './field-lens.js';
 import { Arrivals } from './field-arrive.js';
 import { fullscreen, shake, awake } from './field-phone.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
-import { settings } from './field-settings.js';
+import { settings, made as styles, stylesAre } from './field-settings.js';
+import { viewOf } from '/v1js/field-forms.js';
 import { openGame } from './field-game.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
@@ -543,7 +544,7 @@ worker.onerror = (e) => fail(e.message || 'worker error');
 const ENDLESS = Boolean(game) || query.has('areas');
 const data = await new Promise((resolve) => {
   worker.onmessage = ({ data: m }) => { if (m.data) resolve(m); else fail(m.error); };
-  worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, keep: true, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) });
+  worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, styles, keep: true, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) });
 });
 clearInterval(ticking);
 note.textContent = '鋪設磁磚中…';
@@ -842,7 +843,7 @@ function make(i, j) {
     next.maker.onmessage = ({ data: m }) => { if (m.data) takeIn(m); else fail(m.error); };
   }
   next.making = [i, j]; next.began = performance.now();
-  next.maker.postMessage({ seed, area: areaPlan(i, j) });
+  next.maker.postMessage({ seed, area: areaPlan(i, j), styles });
 }
 const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUNK - area.i * PITCH) - (PITCH + CHUNK) / 2), Math.max(0, Math.abs((b.cz + 0.5) * CHUNK - area.j * PITCH) - (PITCH + CHUNK) / 2));
 // what hangs on the walls and floats on the water of an area (field-worker.js works out what and where)
@@ -1181,6 +1182,22 @@ function hallPlace() {
   const S = F.areas[0].vast.sills.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)), m = S.from + ((S.to - S.from) % 4 >> 1) + 2.5 + 4 * Math.floor((S.to - S.from) / 8), d = S.axis ? [0, S.dir] : [S.dir, 0], { ox, oz } = F.areas[0];
   return { x: (S.axis ? m : S.p + 0.5) - d[0] * 1.6 + ox, z: (S.axis ? S.p + 0.5 : m) - d[1] * 1.6 + oz, y: S.y, yaw: facing(...d), pitch: -0.05 };
 }
+// the nearest open space of a style, from where one can see it; null: none in the areas that are there
+function stylePlace(id) {
+  const all = F.areas.flatMap((A) => (A.forms ?? []).filter((f) => f.form === id).map((f) => ({ A, f, d: Math.hypot(f.x + A.ox - player.x, f.z + A.oz - player.z) }))).sort((a, b) => a.d - b.d);
+  for (const { A, f } of all) { const p = viewOf(A, f); if (p) return { ...p, x: p.x + A.ox, z: p.z + A.oz }; }
+  return null;
+}
+stylesAre({
+  can: () => !game || game.playing,
+  go: (id) => { const p = stylePlace(id); if (p) go(p); return p !== null; },
+  again: () => {
+    if (game) { game.anewHere(); return; }
+    const to = new URL(location.href);
+    if (!space) to.searchParams.set('at', [player.x, player.floorH, player.z, player.yaw].map((v) => v.toFixed(2)).join());
+    location.replace(to);
+  },
+});
 function fillMenu() {
   jump.replaceChildren();
   for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
@@ -1414,5 +1431,5 @@ note.hidden = false;
 fillMenu();
 game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
 
-window.__field = { LIGHT, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { stylePlace, LIGHT, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
 requestAnimationFrame(frame);

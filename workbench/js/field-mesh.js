@@ -12,6 +12,7 @@ import { COLOURS } from '/v1js/field-slides.js';
 import { funnelOf } from '/v1js/field-size.js';
 import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-signs.js';
 import { SPACES } from '/v1js/spaces/index.js';
+import { STYLES } from '/v1js/styles/index.js';
 import { turner } from '/v1js/field-patch.js';
 export const CHUNK = 16;
 export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11, slide: 12 };
@@ -291,7 +292,7 @@ function slide(B, s) {
 
 // a round arch between two piers: its two faces from the curve up to the ceiling, and the underside
 function arch(B, a) {
-  const n = 16, rise = Math.min(1.3, a.top - a.y - 2.2), foot = a.top - rise - 0.2, p = (k) => { const t = Math.PI * (1 - k / n); return [Math.cos(t) * a.half, foot + Math.sin(t) * rise]; }, spot = (u, y, d) => (a.axis ? [a.x + u, y, a.z + d] : [a.x + d, y, a.z + u]), out = (d) => (a.axis ? [0, 0, d] : [d, 0, 0]);
+  const n = 16, rise = Math.min(a.rise ?? 1.3, a.top - a.y - 2.2), foot = a.top - rise - 0.2, p = (k) => { const t = Math.PI * (1 - k / n); return [Math.cos(t) * a.half, foot + Math.sin(t) * rise]; }, spot = (u, y, d) => (a.axis ? [a.x + u, y, a.z + d] : [a.x + d, y, a.z + u]), out = (d) => (a.axis ? [0, 0, d] : [d, 0, 0]);
   const put = (u, y) => [(a.axis ? a.x : a.z) + u, y];
   for (let k = 0; k < n; k++) {
     const [u, y] = p(k), [v, w] = p(k + 1), m = Math.PI * (1 - (k + 0.5) / n), inn = [-Math.cos(m), -Math.sin(m) * 1.1];
@@ -436,7 +437,7 @@ function flareOf(F, c) {
 const solidPost = (F, c, x, z) => F.by.get(F.at(x, z))?.some((o) => o !== c && o.hx === 0.5 && o.x === x + 0.5 && o.z === z + 0.5 && o.y0 <= c.y0 + 0.01 && o.y1 >= c.y1 - 0.01);
 
 function column(F, B, c) {
-  if (['core', 'mark', 'hung', 'slide'].includes(c.kind)) return;   // drawn with the landmarks, and with the slides
+  if (['core', 'mark', 'hung', 'slide', 'slab'].includes(c.kind)) return;   // drawn with the landmarks, the slides, and by the styles
   const y0 = cm(c.y0), y1 = cm(c.y1), x = Math.floor(c.x), z = Math.floor(c.z);
   // air goes on above its head: it needs a top
   const open = F.look(x, z).some((s) => s.lo < y1 - 0.05 && s.hi > y1 + 0.05);
@@ -1018,10 +1019,10 @@ export function meshChunk(F, cx, cz) {
   for (const q of F.slides ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) slide(B, q);
   for (const q of F.ladders ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) ladder(B, q);
   for (const q of F.arches ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) arch(B, q);
-  // what a patch draws itself: turned and put where the patch is. A normal for the whole face, or one for each point
-  for (const q of F.patches ?? []) if (SPACES[q.name]?.dress && Math.floor(q.x / CHUNK) === cx && Math.floor(q.z / CHUNK) === cz) {
+  // what a patch, or a style of open space, draws itself: turned and put where the patch is. A normal for the whole face, or one for each point
+  for (const q of F.patches ?? []) if ((SPACES[q.name] ?? STYLES[q.name])?.dress && Math.floor(q.x / CHUNK) === cx && Math.floor(q.z / CHUNK) === cz) {
     const T = turner(q, q.X, q.Z, q.turn), at = ([x, y, z]) => { const [a, c] = T.point(x, z); return [a, y + q.Y, c]; }, to = ([x, y, z]) => { const [a, c] = T.way(x, z); return [a, y, c]; };
-    SPACES[q.name].dress((p, n, uvs, kind, ao = FREE, ex = ZERO) => {
+    (SPACES[q.name] ?? STYLES[q.name]).dress((p, n, uvs, kind, ao = FREE, ex = ZERO) => {
       const each = Array.isArray(n[0]), first = B.pos.length / 3;
       face(B, p.map(at), to(each ? n[0] : n), uvs, kind, kind === KIND.floor || kind === KIND.ceiling ? ZERO : ao, ex);
       if (each) n.forEach((m, k) => B.nor.splice((first + k) * 3, 3, ...to(m)));

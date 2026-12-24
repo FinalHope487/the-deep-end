@@ -54,7 +54,7 @@ export function layMurals(F, { art, odd = 0, gap = 17, most = 60, moved = () => 
     }
     return true;
   };
-  const inTheWay = (cx, cz, y0, y1) => F.windows.some((q) => Math.hypot(q.x + 0.5 - cx, q.z + 0.5 - cz) < 1.8 && q.y0 < y1 + 0.3 && q.y1 > y0 - 0.3)
+  const inTheWay = (cx, cz, y0, y1) => F.taken?.some((q) => Math.hypot(q.x - cx, q.z - cz) < 1.6) || F.windows.some((q) => Math.hypot(q.x + 0.5 - cx, q.z + 0.5 - cz) < 1.8 && q.y0 < y1 + 0.3 && q.y1 > y0 - 0.3)
     || F.lamps.some((l) => l.nx !== undefined && Math.hypot(l.x - cx, l.z - cz) < 1.6 && Math.abs(l.y - (y0 + y1) / 2) < 1.4)
     || F.arches.some((a) => Math.hypot(a.x - cx, a.z - cz) < 3 && y1 > a.y - 0.3)
     || F.marks.some((m) => Math.hypot(m.x - cx, m.z - cz) < 9)

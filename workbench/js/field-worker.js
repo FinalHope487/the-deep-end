@@ -40,7 +40,7 @@ function mesh(job) {
 onmessage = ({ data }) => {
   try {
     if (data.seed !== undefined) {
-      const t = performance.now(), F = data.space ? roomOf(data.space, makeSpace(data.space, data.vary), data.seed) : new Field(data.seed, data.area), net = network(F), packed = F.pack();
+      const t = performance.now(), F = data.space ? roomOf(data.space, makeSpace(data.space, data.vary), data.seed) : new Field(data.seed, data.area, 0, data.styles), net = network(F), packed = F.pack();
       if (data.keep) take(F); else port?.postMessage({ add: packed });
       // the way to each landmark by its number, and to the borders one leaves by for the others
       const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next, lo: net.lo };

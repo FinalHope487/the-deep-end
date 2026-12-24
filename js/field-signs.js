@@ -44,6 +44,7 @@ export function wallFor(F, x, z, y, nx, nz) {
   const X = x + 0.5 - nx * 0.42, Z = z + 0.5 - nz * 0.42;
   const { lamps, windows } = thingsAt(F, x, z);
   if (taken(F, X, Z, y - 0.35, y + 0.35, 0.6)) return false;
+  if (F.taken?.some((q) => Math.hypot(q.x - X, q.z - Z) < 1.4)) return false;   // (a pipe on it: js/styles/)
   if (lamps.some((l) => l.nx === nx && l.nz === nz && Math.hypot(l.x - X, l.z - Z) < 1.6 && Math.abs(l.y - y) < 0.7)) return false;
   for (let k = -1; k <= 1; k++) {
     const a = x + (nz ? k : 0), c = z + (nx ? k : 0);

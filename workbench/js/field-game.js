@@ -7,17 +7,19 @@ import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-sa
 import { PITCH, awayFrom } from '/v1js/field-areas.js';
 
 const AGAIN = 'field-again', EXIT = 3, EVERY = 5;   // seconds between two saves
-const once = { take() { try { const v = sessionStorage.getItem(AGAIN); sessionStorage.removeItem(AGAIN); return v; } catch { return null; } }, set() { try { sessionStorage.setItem(AGAIN, '1'); } catch { /* then the title waits for a click */ } } };
+// a word to the page after a reload: begin anew (AGAIN), or go on from this very place (HERE)
+const HERE = 'field-here';
+const once = { take(key) { try { const v = sessionStorage.getItem(key); sessionStorage.removeItem(key); return v; } catch { return null; } }, set(key, v = '1') { try { sessionStorage.setItem(key, v); } catch { /* then the title waits for a click */ } } };
 
 export async function openGame(asked = null) {
   const { title } = await import('./field-title.js');
-  const fresh = once.take() !== null, stored = loadSave();
+  const fresh = once.take(AGAIN) !== null, back = parseSave(once.take(HERE)), stored = loadSave();
   // the one save is this world's to write unless it holds another; then what is kept lasts as long as the page
   const mine = asked === null || !stored || stored.seed === asked;
   let held = null;
   const load = () => (mine ? loadSave() : held), drop = () => { if (mine) dropSave(); else held = null; };
   const store = (s) => { if (mine) keepSave(s); else held = parseSave(JSON.stringify({ v: 1, ...s })); };
-  const save = fresh || !mine ? null : stored, seed = asked ?? save?.seed ?? newSeed();
+  const save = back ?? (fresh || !mine ? null : stored), seed = asked ?? save?.seed ?? newSeed();
   const game = { title, seed, playing: false, dark: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
   const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
   title.show({ save: card(save) });
@@ -67,7 +69,9 @@ export async function openGame(asked = null) {
       world.hint();
     }
     const leave = () => { game.keep(); game.playing = false; input.setEnabled(false); input.exitLock(); };
-    const anew = () => { drop(); once.set(); location.reload(); };
+    const anew = () => { drop(); once.set(AGAIN); location.reload(); };
+    // the same world made again with other styles (field-settings.js), and one stands where one stood
+    game.anewHere = () => { if (game.playing) { game.keep(); once.set(HERE, JSON.stringify({ v: 1, ...tally() })); } location.reload(); };
 
     title.on({
       start: () => enter(null, 0),
@@ -103,6 +107,7 @@ export async function openGame(asked = null) {
 
     wait(world.settled).then(() => {
       if (fresh) { enter(null, 0); return; }
+      if (back) { enter(back.at, back.goal); return; }
       title.ready();
       if (save?.at) { const [[i, j]] = squares(save.at); if (!F.get(i, j) && !world.making()) world.make(i, j); }   // ready by the time one goes on
     });

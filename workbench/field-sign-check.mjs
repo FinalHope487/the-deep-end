@@ -26,8 +26,9 @@ function step(signs, p, goal, close) {
   const key = `${s.x},${s.y},${s.z},${s.nx},${s.nz},${s.goal}`;
   if (!made.has(key)) made.set(key, { s, at });
   for (const q of signs.all) {
-    const d = Math.hypot(q.x - s.x, q.z - s.z);
-    if (q !== s && q.goal === s.goal && d < APART && Math.abs(q.floor - s.floor) < STOREY) close.set(`${where(q)} / ${where(s)}`, d);
+    // (two on either side of a wall are as far apart as the way round it: docs/field-world.md)
+    const d = Math.hypot(q.x - s.x, q.z - s.z), near = () => clear(F, q.x + q.nx * 0.3, q.y, q.z + q.nz * 0.3, s.x + s.nx * 0.3, s.y, s.z + s.nz * 0.3) || (signs.round(q).get(s.id) ?? 99) < 26;
+    if (q !== s && q.goal === s.goal && d < APART && Math.abs(q.floor - s.floor) < STOREY && near()) close.set(`${where(q)} / ${where(s)}`, d);
   }
 }
 let thick = 0;   // the most signs of one goal within 20 m of the walker, on his storey
