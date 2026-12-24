@@ -60,12 +60,6 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：無程式碼變動；僅避免在舊路線投入重工。
 **做後回退代價**：若要重啟 `/?journey=` 補修，直接自現有 `workbench/js/journey-*.js` 繼續開發即可，無遺失。
 
-### [next] 無盡版有一座樓梯底下露出舊水坑（2026-12-24）
-**具體細節**：種子 28 起點區 `(34..35, 168..170)`，圓井風格填平了旁邊的水池，樓梯底下 6 格沒跟著填，看得到一個水坑。只影響看，走不進去。其他世界也可能有。
-**怎麼做**：`js/field-forms.js` 的 `underFlights` 已會處理，目前只用在第二批風格；拿掉 `turn > 0 &&` 就套用到全部。會改到已定案的地圖，所以等 user 同意。
-**會改變什麼**：種子 28 起點區 1 個區塊的地板、水面；地圖要重新定版。
-**做後回退代價**：`git revert` 該 commit（含 `workbench/field-guard.json`），再重建 `dist/`。存檔不受影響。
-
 ### [next] 還原房間的池子掉進去爬不出來（2026-12-15）
 **具體細節**：`pool20`、`pool5`、`pool1`（舊房）的池底比走道低 1.2–1.35 m，超過 `mid` 的跨步高度 0.35 m；原圖只有池梯（`ladder` 不能爬）或沒有出水口，`node workbench/route-check.mjs pool20` 報 NO WAY BACK。單看畫面不影響，接進 `?world=` 就會卡住。
 **怎麼做**：二選一，user 決定：讓池梯可以爬（新功能），或在畫面外加出水階梯（每間房各改）。

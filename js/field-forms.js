@@ -79,7 +79,7 @@ export function growForms(F) {
           R.form = form; Object.assign(R, reach);
           if (under) { F.covered ??= new Set(); for (const i of under) F.covered.add(i); }   // no lamp hangs there: the style draws something under that ceiling
           F.forms.push({ form, k: P.k, x: Math.round(R.x), z: Math.round(R.z), y: P.y, hi: P.hi, n: P.list.length, line: P.line, ...rest });
-          if (turn > 0 && !style.level) underFlights(F, was);   // (the first round is on the settled map, which stays as it is)
+          if (!style.level) underFlights(F, was);
           got = now;
         }
         break;

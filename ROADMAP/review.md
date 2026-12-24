@@ -10,6 +10,7 @@
 
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
+| 無盡版樓梯底：斜面接到牆、不留方洞，並補平種子 28 起點區的舊水坑（地圖重新定版） | 2026-12-24 | 本 commit | 在 `/field.html?seed=28&areas=1&at=31.0,0,167.0,-2.1,-0.35` 看樓梯底下：斜面直接接到牆，地上是平的地磚。`node workbench/field-guard.mjs` 通過。 |
 | `/?v1render=28` 視覺問題修復（6 項：高牆橫帶與拱門標籤、跨高差牆角圓角直條破洞、樓梯外側三角缺口、矩形池岸、水面頂點平滑漸層、乾／濕圓柱腳鋪地與方牆封口及水面覆蓋、池邊牆水線切分） | 2026-12-20 | 本 commit | `npm run lint` 0 錯誤；`node --test tests/unit/v1-clean-regions.test.mjs tests/unit/world.test.mjs tests/unit/player.test.mjs` 7/7 通過；幾何不變量檢查：`vertCeilCount: 0`、`poolAboveWaterCount: 0`、`cylChecked: 199 / cylMissingFloor: 0`、`rampSideTris: 36 / expectedTris: 36`、`totalPools: 59 / nonRectPools: 0`；Playwright 真瀏覽器實測 `/?v1render=28`：`errors: []`、`cylNearWater: 89 / cylMissingWater: 0`、`sharedCornersChecked: 15050 / discontinuousCorners: 0`，並已人工檢視大廳南／北／西、乾／濕圓柱、樓梯側面與區域 2 實拍截圖（待 user 驗收）。 |
 | [四區整合世界](../workbench/README.md#四區整合世界) | 2026-12-19 | `36f93c4`、`1ef27ba`、本 commit | Z1 已接 `court` 池庭風格、Z2 已接 `shore` 池岸風格，支援 `&pace=short|normal|long`（房間 ID `journey-s<seed>-p<pace>-r<i>`）。[旅程檢查](../workbench/journey.md#驗證指令)用 `--no-bake` 通過 81/81（`normal` 1,024/1,024、`short`/`long` 各 64/64；Seed 28 實走 `short` 238.9 m / 11 房、`normal` 345.1 m 含支線 / 15 房、`long` 464 m / 23 房）；`feel-check` 45/45。試走時留意換房等待、黑池引路與各區距離。 |
 | [封閉雙層路線對照](../workbench/README.md#三主題試走) | 2026-12-19 | 本 commit（`feat(workbench): 讓封閉房有不同走法`） | 依序走 28、48、29，跟 16 比較繞回入口、折返和涉水的差異。 |

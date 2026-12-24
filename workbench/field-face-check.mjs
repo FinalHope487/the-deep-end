@@ -93,9 +93,10 @@ for (let q = 0; q < SIZE * SIZE; q++) {
   if (F.foreign[q]) continue;
   const x = (q % SIZE) - HALF, z = Math.floor(q / SIZE) - HALF;
   for (const s of F.column(x, z)) {
-    // the undersides of two tiles of a flight meet at one height
+    // the undersides of two tiles of a flight meet at one height (over a hollow that is only seen, by the heights alone: the lower steps of a flight can be plain floor)
     const low = (X, Z, y, dx, dz) => { const t = F.look(X, Z).find((c) => Math.abs(y - c.hi - 0.4) < 0.05); if (!t) return null; const d = soffit(F, X, Z, t); if (d >= 0 && !(dx * [1, 0, -1, 0][d] + dz * [0, 1, 0, -1][d])) return null; return t.hi - (d < 0 ? 0 : 0.4 * (0.5 + 0.5 * (dx * [1, 0, -1, 0][d] + dz * [0, 1, 0, -1][d]))); };
-    if (s.k === 3) for (const [dx, dz] of D4.slice(0, 2)) for (const t of F.column(x + dx, z + dz)) if (t.k === 3 && Math.abs(t.lo - s.lo) < 0.45) { const a = low(x, z, s.lo, dx, dz), b = low(x + dx, z + dz, t.lo, -dx, -dz); if (a !== null && b !== null && Math.abs(a - b) > 0.05) bad.flight.push({ at: [x + 0.5, s.lo, z + 0.5], how: `underside steps ${Math.abs(a - b).toFixed(1)}`, k: 1, n: [0, 1, 0] }); }
+    const seen = (X, Z, y) => F.look(X, Z).some((c) => c.ghost && Math.abs(y - c.hi - 0.4) < 0.05);
+    for (const [dx, dz] of D4.slice(0, 2)) for (const t of F.column(x + dx, z + dz)) if (((s.k === 3 && t.k === 3) || (s.k !== 2 && t.k !== 2 && seen(x, z, s.lo) && seen(x + dx, z + dz, t.lo))) && Math.abs(t.lo - s.lo) < 0.45) { const a = low(x, z, s.lo, dx, dz), b = low(x + dx, z + dz, t.lo, -dx, -dz); if (a !== null && b !== null && Math.abs(a - b) > 0.05) bad.flight.push({ at: [x + 0.5, s.lo, z + 0.5], how: `underside steps ${Math.abs(a - b).toFixed(1)}`, k: 1, n: [0, 1, 0] }); }
     // (a landing against the rock is the rock's: there the flight ends at a wall)
     const goes = (dx, dz, e) => F.column(x + dx, z + dz).some((t) => t.k === 3 && Math.abs(t.lo - s.lo - e) < 0.05);
     if (s.k !== 3 || !D4.some(([dx, dz]) => goes(dx, dz, 0.4) && goes(-dx, -dz, -0.4)) || under(x, z, s.lo) < 0.9 || !D4.some(([dx, dz]) => F.look(x + dx, z + dz).some((t) => t.k !== 3 && t.lo < s.lo - 0.85 && t.hi > s.lo - 0.45))) continue;

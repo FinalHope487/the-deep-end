@@ -536,7 +536,7 @@ export function soffit(F, x, z, s) {
   if (s.hi - s.lo < 2.2 && !s.ghost) return -1;
   for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if ((ceilingAt(F, x + dx, z + dz, s.hi - 0.4) || (s.ghost && s.hi - s.lo < 0.75 && !airAt(F, x + dx, z + dz, s.lo + 0.1))) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
   // the first metre under a landing at the head of a flight carries the slant on, up to the landing's own underside
-  const over = (X, Z, hi) => F.column(X, Z).some((t) => t.k === 3 && Math.abs(t.lo - hi - 0.4) < 0.05);
+  const over = (X, Z, hi) => F.column(X, Z).some((t) => (t.k === 3 || (s.ghost && t.k !== 2)) && Math.abs(t.lo - hi - 0.4) < 0.05);   // (in the hollow under a flight by the heights alone: its lower steps can be plain floor)
   if (over(x, z, s.hi)) for (let d = 0; d < 4; d++) {
     const [dx, dz] = SIDES[d], t = F.look(x + dx, z + dz).find((q) => Math.abs(q.hi - s.hi + 0.4) < 0.05);
     if (t && over(x + dx, z + dz, t.hi) && ceilingAt(F, x + dx * 2, z + dz * 2, t.hi - 0.4) && soffit(F, x + dx, z + dz, t) === d) return d;
@@ -554,7 +554,7 @@ function slope(F, B, O, x, z, hi, d, ex) {
     if (!airAt(F, x + sx, z + sz, hi - 0.05) || F.look(x + sx, z + sz).some((s) => Math.abs(s.hi - hi) < 0.02 && soffit(F, x + sx, z + sz, s) === d)) continue;
     const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => { const v = O.shift(sx ? c : x + Math.round(t), sx ? z + Math.round(t) : c, cm(y(sx ? 0 : Math.round(t), sx ? Math.round(t) : 0))); return sx ? [c + v.x, h, z + t + v.z] : [x + t + v.x, h, c + v.z]; }, low = (dx || dz) > 0 ? 1 : 0;
     const t = F.look(x + sx, z + sz).find((q) => q.lo < hi - 0.05 && q.hi > hi - 0.05);
-    face(B, [p(low ? -e : 0, hi + e), p(low ? 1 : 1 + e, hi + e), p(low, hi - 0.4 - e)], [sx, 0, sz], [[low ? -e : 0, hi + e], [low ? 1 : 1 + e, hi + e], [low, hi - 0.4 - e]].map(([t, h]) => [(sx ? z : x) + t, h]), KIND.wall, t ? [cm(t.lo), cm(t.hi), NONE, NONE] : FREE);
+    face(B, [p(low ? -e : 0, hi + e), p(low ? 1 : 1 + e, hi + e), p(low, hi - 0.4 - e)], [sx, 0, sz], [[low ? -e : 0, hi + e], [low ? 1 : 1 + e, hi + e], [low, hi - 0.4 - e]].map(([t, h]) => [(sx ? z : x) + t, h]), KIND.wall, t ? [cm(t.lo), t.ghost && Math.abs(t.hi - hi) < 0.05 ? -NONE : cm(t.hi), NONE, NONE] : FREE);   // (in a hollow under a flight it goes on from the flight's own side: no cove at its top)
   }
 }
 
