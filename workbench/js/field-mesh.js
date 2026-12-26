@@ -819,34 +819,53 @@ export function outlines(F, windows, free = false) {
   const partAt = (x, z, y) => { const k = `${x},${z}`; let v = done.get(k); if (!v) done.set(k, v = parts(x, z)); return v.find((q) => y > q.from - 0.015 && y < q.to + 0.015); };
   const shift = (x, z, y) => partAt(x, z, y)?.v ?? STILL;
   // Where a slant ends, or meets another, the corner is rounded: the outline leaves its two sides BOW before the corner and goes over
-  // in an arc. One tile lies within the angle: what the arc takes off that one goes to the others, at every height alike.
-  // -> { tile, air: is that one air, pts: the arc, mid, r, at: { way (as in TURN): where the arc begins on that side }, from, to } or null
+  // in an arc. One tile lies within the angle, or two where a slant runs into a straight wall (the point lies on one line of the
+  // squares then): what the arc takes off such a tile goes to the one across the wall, at every height alike.
+  // -> { tile, gain: the tile across, air: is `tile` air, pts: the arc, mid, r, at: { way (as in TURN): where the arc begins on that
+  // side }, parts: what each tile within takes, the same shape of thing with its own stretch of the arc; from, to } or null
   const spot = (x, z, y) => { const v = shift(x, z, y); return [x + v.x, z + v.z, v.moved]; };
   const sides = (x, z, y) => { const e = ends(x, z, y); return e.length === 2 ? e.map((d) => spot(x + TURN[d][0], z + TURN[d][1], y)) : null; };
   const angle = ([x, z], [a, b]) => { const u = [a[0] - x, a[1] - z], v = [b[0] - x, b[1] - z], l = Math.hypot(...u), m = Math.hypot(...v); return l < 0.05 || m < 0.05 ? 0 : Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / l / m))); };
   const turned = (x, z, y) => { const q = sides(x, z, y); return q && Math.PI - angle(spot(x, z, y), q) > 0.2; };
   const bow = (x, z, q) => {
     const y = q.mid, e = ends(x, z, y);
-    if (q.mixed || q.held || q.to - q.from < 0.2 || e.length !== 2 || (e[0] ^ e[1]) === 2 || corner(x, z, y) || pane(x, z, y)) return null;
+    if (q.mixed || q.held || q.to - q.from < 0.2 || e.length !== 2 || corner(x, z, y) || pane(x, z, y)) return null;
     const near = e.map((d) => [x + TURN[d][0], z + TURN[d][1]]), E = spot(x, z, y), P = near.map(([a, c]) => spot(a, c, y));
     if (![E, ...P].some((v) => v[2]) || near.some(([a, c], k) => [q.from + 0.05, q.to - 0.05].some((h) => { const v = spot(a, c, h); return v[0] !== P[k][0] || v[1] !== P[k][1]; }))) return null;
     const about = [[0, 0], [-1, 0], [0, -1], [-1, -1]].map(([a, c]) => [x + a, z + c]);
     if (about.some(([a, c]) => F.look(a, c).some((t) => (t.dive || t.ghost) && t.lo < q.to + 0.5 && t.hi > q.from - 0.5) || railsAt(F, a, c, q.to))) return null;
     const phi = angle(E, P), l = P.map((v) => Math.hypot(v[0] - E[0], v[1] - E[1])), u = P.map((v, k) => [(v[0] - E[0]) / l[k], (v[1] - E[1]) / l[k]]), across = (a, c) => a[0] * c[1] - a[1] * c[0];
-    if (phi < 0.5 || Math.PI - phi < 0.2 || across(u[0], u[1]) * across(TURN[e[0]], TURN[e[1]]) <= 0) return null;
+    const onLine = (e[0] ^ e[1]) === 2;
+    if (phi < 0.5 || Math.PI - phi < 0.2 || (!onLine && across(u[0], u[1]) * across(TURN[e[0]], TURN[e[1]]) <= 0)) return null;
     // (where a side's shadows run out towards its other end, enough of it is left for that)
     const t = Math.min(BOW, ...l.map((v, k) => v * (uneven(F, ...near[k], q.from, q.to, q.from, q.to) ? 0.6 : turned(...near[k], y) ? 0.46 : 0.92)));
     if (t < 0.1) return null;
     const rad = t * Math.tan(phi / 2), half = [u[0][0] + u[1][0], u[0][1] + u[1][1]], h = Math.hypot(...half), far = t / Math.cos(phi / 2), mid = [E[0] + (half[0] / h) * far, E[1] + (half[1] / h) * far];
-    const tile = [0, 1].map((k) => (k ? z : x) + Math.min(0, TURN[e[0]][k] + TURN[e[1]][k]));
-    // (the tile is drawn out from its middle: that has to lie well within what is left of it)
-    if (((tile[0] + 0.5 - E[0]) * half[0] + (tile[1] + 0.5 - E[1]) * half[1]) / h < far - rad + 0.1) return null;
+    // the squares within the angle, and across the wall from each. On a line of the squares there are two, one for each side, and
+    // they meet on the edge that goes from the point into the angle
+    const square = (a, c) => [x + Math.min(0, TURN[a][0] + TURN[c][0]), z + Math.min(0, TURN[a][1] + TURN[c][1])];
+    const beyond = (e[0] + 1) % 4, i = !onLine ? null : half[0] * TURN[beyond][0] + half[1] * TURN[beyond][1] > 0 ? beyond : beyond ^ 2;
+    const tiles = onLine ? [square(e[0], i), square(e[1], i)] : [square(e[0], e[1])], gains = onLine ? [square(e[0], i ^ 2), square(e[1], i ^ 2)] : [square(e[0] ^ 2, e[1] ^ 2)];
+    // (a tile is drawn out from its middle: that has to lie well within what is left of it)
+    if (tiles.some((m) => ((m[0] + 0.5 - E[0]) * half[0] + (m[1] + 0.5 - E[1]) * half[1]) / h < far - rad + 0.1)) return null;
     const a0 = Math.atan2(E[1] + u[0][1] * t - mid[1], E[0] + u[0][0] * t - mid[0]), turn = (Math.PI - phi) * -Math.sign(across(u[0], u[1])), n = Math.max(3, Math.ceil(Math.abs(turn) / 0.2));
     const pts = Array.from({ length: n + 1 }, (_, k) => [mid[0] + Math.cos(a0 + (turn * k) / n) * rad, mid[1] + Math.sin(a0 + (turn * k) / n) * rad]);
-    return { tile, air: open(...tile, y), corner: [E[0], E[1]], pts, mid, r: rad, u, at: { [e[0]]: pts[0], [e[1]]: pts[n] }, laid: tilesRound(u, rad, [pts[0], pts[n]]), from: q.from, to: q.to };
+    const w = { tile: tiles[0], gain: gains[0], air: open(...tiles[0], y), corner: [E[0], E[1]], pts, mid, r: rad, u, at: { [e[0]]: pts[0], [e[1]]: pts[n] }, laid: tilesRound(u, rad, [pts[0], pts[n]]), from: q.from, to: q.to };
+    if (!onLine) return { ...w, parts: [w] };
+    // where that edge crosses the arc (the arc as drawn, in straight bits)
+    const Q = spot(x + TURN[i][0], z + TURN[i][1], y), d = [Q[0] - E[0], Q[1] - E[1]];
+    for (let k = 0; k < n; k++) {
+      const s = [pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]], o = [pts[k][0] - E[0], pts[k][1] - E[1]], c = across(d, s), f = across(o, d) / c;
+      if (!c || f < 0 || f > 1 || across(o, s) / c <= 0) continue;
+      const M = [pts[k][0] + s[0] * f, pts[k][1] + s[1] * f];
+      return { ...w, parts: [{ ...w, pts: [...pts.slice(0, k + 1), M], at: { [e[0]]: pts[0], [i]: M } }, { ...w, tile: tiles[1], gain: gains[1], pts: [M, ...pts.slice(k + 1)], at: { [i]: M, [e[1]]: pts[n] } }] };
+    }
+    return null;
   };
   const round = (x, z, y) => { const q = partAt(x, z, y); if (!q) return null; if (q.bow === undefined) q.bow = bow(x, z, q); return q.bow; };
-  return { shift, corner, bends, round };
+  // what the arc about point (X, Z) does to tile (x, z): takes off it, or gives it
+  const part = (X, Z, y, x, z) => round(X, Z, y)?.parts.find((p) => (p.tile[0] === x && p.tile[1] === z) || (p.gain[0] === x && p.gain[1] === z));
+  return { shift, corner, bends, round, part };
 }
 
 // ---------- rounded corners ----------
@@ -955,7 +974,7 @@ export function meshChunk(F, cx, cz) {
 
   // the corners of the tile (x, z) at height y that are rounded where slants end: those taken off it, and those across which it gets a bit
   const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
-  const bows = (x, z, y) => CORNERS.map(([a, c]) => { const w = O.round(x + a, z + c, y); return w && (w.tile[0] === x && w.tile[1] === z ? { w, off: true } : w.tile[0] === x + 2 * a - 1 && w.tile[1] === z + 2 * c - 1 ? { w, off: false } : null); });
+  const bows = (x, z, y) => CORNERS.map(([a, c]) => { const w = O.part(x + a, z + c, y, x, z); return w ? { w, off: w.tile[0] === x && w.tile[1] === z } : null; });
   // what is left of a tile: its outline, [x, z, and the same two within the square tile, by which it is shaded]
   const left = (x, z, y, cuts) => CORNERS.flatMap(([a, c], n) => {
     const v = O.shift(x + a, z + c, y), e = 0.001, own = [a ? 1 - e : e, c ? 1 - e : e];
@@ -1072,7 +1091,7 @@ export function meshChunk(F, cx, cz) {
       const seen = [], round = plainAt(x, z, lo, hi), topOf = (h) => (Math.abs(h - hi) < 0.02 ? hi : h - lo <= 0.45 && h < hi - 0.05 ? LIP + h + 0.22 : -NONE);
       // the arcs where slants end, seen from this tile: from the one within the angle, or if that is rock from the one across
       for (const [n, [a, c]] of CORNERS.entries()) for (const h of new Set([lo + 0.1, ...O.bends(x + a, z + c).filter((q) => q >= lo && q < hi - 0.1).map((q) => q + 0.1)])) {
-        const w = O.round(x + a, z + c, h), mine = w && (w.air ? w.tile[0] === x && w.tile[1] === z : w.tile[0] === x + 2 * a - 1 && w.tile[1] === z + 2 * c - 1);
+        const w = O.round(x + a, z + c, h), mine = w && (w.air ? w.tile : w.gain).every((v, k) => v === (k ? z : x));
         if (!mine || (seen[n] ??= new Set()).has(w)) continue;
         seen[n].add(w);
         const ya = Math.max(lo, w.from), yb = Math.min(hi, w.to);
