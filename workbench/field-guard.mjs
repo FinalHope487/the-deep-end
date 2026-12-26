@@ -162,7 +162,7 @@ function commit() {
   return 1;
 }
 function install() {
-  const dir = git('rev-parse', '--path-format=absolute', '--git-path', 'hooks').trim(), line = '[ ! -f workbench/field-guard.mjs ] || node workbench/field-guard.mjs --commit || exit 1   # field-guard';
+  const dir = join(git('rev-parse', '--path-format=absolute', '--git-common-dir').trim(), 'hooks'), line = '[ ! -f workbench/field-guard.mjs ] || node workbench/field-guard.mjs --commit || exit 1   # field-guard';
   mkdirSync(dir, { recursive: true });
   for (const name of ['pre-commit', 'pre-merge-commit']) {
     const f = join(dir, name), was = existsSync(f) ? readFileSync(f, 'utf8') : '#!/bin/sh\n';
