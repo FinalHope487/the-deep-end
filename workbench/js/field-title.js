@@ -6,6 +6,7 @@ import { settings } from './field-settings.js';
 const $ = (id) => document.getElementById(id);
 const screen = $('title'), over = $('end'), fadeEl = $('fade'), whiteEl = $('white');
 const primary = $('title-go'), again = $('title-fresh'), saved = $('title-save');
+const bars = [$('title-load'), $('fade-load')];
 const actions = $('title-actions'), confirm = $('title-confirm');
 
 let handlers = {}, save = null, busy = null, shown = false;
@@ -47,10 +48,16 @@ export const title = {
     title.white(false);
     (busy === null ? primary : $('title-settings')).focus();
   },
-  progress(text) { busy = String(text); paint(); },
+  // what is being loaded, in words, and how far on it is (0..1): under the button and in the dark. The button waits until ready()
+  loading(text, share) {
+    for (const el of bars) { el.hidden = false; el.firstElementChild.textContent = text; el.lastElementChild.style.setProperty('--at', share); el.setAttribute('aria-valuenow', Math.round(share * 100)); }
+  },
+  wait() { busy = '載入中…'; paint(); },
+  failed(text) { busy = text; title.loading(text, 0); paint(); },
   ready() {
     const waiting = busy !== null;
     busy = null;
+    bars[0].hidden = true;
     paint();
     if (waiting && !screen.hidden && !settings.open && confirm.hidden) primary.focus();
   },

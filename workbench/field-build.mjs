@@ -2,13 +2,15 @@
 //   node workbench/field-build.mjs
 // The modules are not merged: each one is carried as text and becomes a blob: module when the page opens, its imports
 // pointing at the blobs of the modules it asks for. So names, live bindings and top-level await stay as they are. The
-// only things rewritten are the specifiers and the one line that starts the worker. The sounds go in as base64.
+// only things rewritten are the specifiers and the one line that starts the worker. The sounds go in as base64, and so do
+// the areas a new game begins in (workbench/field-worlds.mjs; made on the first build after the map's code has changed).
 // A page opened from a file may not start a module worker (Chrome refuses it). The worker is therefore a classic one,
 // which makes blobs of its own modules, holds what it is sent until they have run, and hands it on.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
+import { worlds, worldsVersion } from './field-worlds.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (msg) => { console.error('field-build: ' + msg); process.exit(1); };
@@ -51,10 +53,14 @@ const entry = add('workbench/js/field-scene.js');
 const audio = {};
 for (const f of [...read('js/audio.js').matchAll(/'([\w-]+\.mp3)'/g)].map((m) => m[1])) audio[f] = readFileSync(join(ROOT, 'audio', f)).toString('base64');
 
+const begun = { version: worldsVersion() };
+for (const [seed, file] of await worlds()) begun[seed] = readFileSync(file).toString('base64');
+
 // (modules were pushed after what they ask for, so the order of the list is the order to make them in)
 const json = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
 const boot = `(function () {
   globalThis.__DEEPEND_ASSETS__ = { audio: ${json(audio)} };
+  globalThis.__fieldWorlds = ${json(begun)};
   var sources = ${json(mods)};
   // every module after the ones it asks for, so their addresses are known
   function blobs(list) {
@@ -86,4 +92,4 @@ html = html.replace('</body>', () => `<script>\n${boot}\n</script>\n</body>`);
 
 mkdirSync(join(ROOT, 'dist'), { recursive: true });
 writeFileSync(join(ROOT, 'dist', 'field.html'), html);
-console.log(`dist/field.html  ${(Buffer.byteLength(html) / 1048576).toFixed(2)} MiB  (${mods.length} modules, ${Object.keys(audio).length} sounds)`);
+console.log(`dist/field.html  ${(Buffer.byteLength(html) / 1048576).toFixed(2)} MiB  (${mods.length} modules, ${Object.keys(audio).length} sounds, ${Object.keys(begun).length - 1} worlds)`);

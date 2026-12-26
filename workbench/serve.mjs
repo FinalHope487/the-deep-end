@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PARAMS, checkPreset } from './js/params.js';
 import { ALIVE, closeWhenIdle } from '../tools/idle.mjs';
+import { worldFile, worldsVersion } from './field-worlds.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -37,6 +38,13 @@ const server = http.createServer((req, res) => {
       .map((id) => ({ id, picture: fs.existsSync(path.join(repo, 'pictures', `${id.replace(/-rebuild$/, '')}.jpg`)) ? `${id.replace(/-rebuild$/, '')}.jpg` : null }));
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(out));
+    return;
+  }
+  if (url === '/worlds/version') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end(worldsVersion()); return; }
+  if (/^\/worlds\/\d+$/.test(url)) { // where a new game of /field.html begins, if it has been made before (node workbench/field-worlds.mjs)
+    const f = worldFile(url.slice(8)), there = fs.existsSync(f);
+    res.writeHead(there ? 200 : 204, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(there ? fs.readFileSync(f) : undefined);
     return;
   }
   if (url.startsWith('/looks-api/')) { looksApi(url.slice(11), req, res); return; }

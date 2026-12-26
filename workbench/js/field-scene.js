@@ -27,6 +27,10 @@ import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings, made as styles, stylesAre } from './field-settings.js';
 import { viewOf } from '/v1js/field-forms.js';
 import { openGame } from './field-game.js';
+import { startArea, worldVersion } from './field-start.js';
+import { areaKey, keptArea, keepArea } from './field-kept.js';
+import { Loading, Making, told } from './field-progress.js';
+import { ALL } from '/v1js/styles/index.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
@@ -34,7 +38,7 @@ const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
 const space = query.get('space');   // one of js/spaces/ alone
 const game = query.has('at') || shot || space ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
-const seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
+let seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 5, PANES = 4;
 
@@ -529,27 +533,53 @@ addEventListener('resize', resize);
 resize();
 
 // ---------- the world ----------
-const worker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' });
-const began = performance.now();
-const ticking = setInterval(() => { note.textContent = `生成世界中… ${((performance.now() - began) / 1000).toFixed(1)} 秒（約需 6 秒以上）`; }, 100);
+const secs = () => performance.now() / 1000, began = performance.now();
+// what is being loaded, and how far on it is: on the title, in the dark one is set down out of, or on the bare page
+const loading = new Loading();
+function showLoading() {
+  const at = loading.read(secs());
+  if (!at) return;
+  if (game) game.title.loading(told(at), at.share); else note.textContent = `${told(at)}…`;
+}
+setInterval(showLoading, 100);
 function fail(why) {
-  clearInterval(ticking);
+  loading.end();
   note.hidden = false;
   note.textContent = '載入失敗，詳見主控台';
-  game?.title.progress('載入失敗，請重新整理');
+  game?.title.failed('載入失敗，請重新整理');
   console.error('field:', why);
 }
-worker.onerror = (e) => fail(e.message || 'worker error');
 // ?areas=...: the world without end, one area after another, each made when one comes near it; else one closed square
 const ENDLESS = Boolean(game) || query.has('areas');
-const data = await new Promise((resolve) => {
-  worker.onmessage = ({ data: m }) => { if (m.data) resolve(m); else fail(m.error); };
-  worker.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, styles, keep: true, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) });
-});
-clearInterval(ticking);
-note.textContent = '鋪設磁磚中…';
+let worker = null;
+// the area a world begins in, from a new worker: made before if it is one of those a new game begins in, else made now
+async function firstArea() {
+  worker?.terminate();
+  loading.begin('fetch', secs());
+  const frozen = ENDLESS && !space && String(styles) === String(ALL) ? await startArea(seed) : null, own = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), making = new Making(secs());
+  worker = own;
+  if (!frozen) loading.begin('make', secs(), making);
+  return new Promise((resolve) => {
+    own.onerror = (e) => fail(e.message || 'worker error');
+    own.onmessage = ({ data: m }) => { if (own !== worker) return; if (m.box) receive(m.box); else if (m.mesh) arrived.push(m); else if (m.to) making.step(m.from, m.to, secs()); else if (m.data) resolve(m); else fail(m.error); };
+    own.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, styles, keep: true, frozen, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) }, frozen ? [frozen] : []);
+  });
+}
+// The shaders take seconds to be made ready, and whoever draws with one that is not waits for it, page and all. So they are asked for
+// early, those of the walls and the water before there is a world, and nothing is drawn until they are there
+let painted = false;
+async function paint(...more) {
+  painted = false;
+  await Promise.race([Promise.all([[scene, camera], ...more].map(([what, by]) => renderer.compileAsync(what, by))), new Promise((done) => { setTimeout(done, 20000); })]);
+  painted = true;
+}
+{
+  const some = new THREE.Group(), none = new THREE.BufferGeometry();
+  for (const m of [solidMaterial, depthMaterial, waterMaterial, glowMaterial]) some.add(new THREE.Mesh(none, m));
+  renderer.compile(some, camera, scene); renderer.compile(sky, camera, scene);
+}
 const F = new World();
-F.add(Field.from(data.data));
+const first = await firstArea();
 
 // ---------- the box of light ----------
 // One box is shown (old), a newer one fades in over it (next). Boxes are asked of the worker one at a time
@@ -583,7 +613,6 @@ function receive(box) {
   show('next', null); show('old', b);
   light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
 }
-worker.onmessage = ({ data: m }) => { if (m.box) receive(m.box); else if (m.mesh) arrived.push(m); else fail(m.error); };
 function ask() {
   const p = camera.position;
   if (light.pending || light.next) return;
@@ -644,7 +673,8 @@ const lit = () => Boolean(light.old && !light.next && light.have >= 1 && covers(
 // ---------- chunks ----------
 const built = new Map();   // key -> { cx, cz, meshes, tris }
 // Chunks are meshed beside the page, a few at a time, and only put into the scene here: one alone takes longer than a frame
-let wanted = [], arrived = [], streamedAt = null, ready = false;
+let wanted = [], streamedAt = null, ready = false, whole = false, still = false;   // ready: all close by is there, whole: all in sight; still: there is no world
+const arrived = [];
 const asked = new Map(), buildTimes = [];   // asked: key -> how many areas had come
 
 function geometry(B, names) {
@@ -668,8 +698,7 @@ function addSolid(B) {
   return [addMesh(g, solidMaterial), addMesh(g, depthMaterial, -1)];
 }
 const hard = [];   // the landmarks, for the eye to keep off
-const addMark = (B) => { addSolid(B); hard.push({ grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
-for (const B of meshMarks(F)) addMark(B);
+const addMark = (B) => { hard.push({ meshes: addSolid(B), grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
 
 // ---------- the signs ----------
 // painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
@@ -677,7 +706,6 @@ for (const B of meshMarks(F)) addMark(B);
 // parts: for each area { A, net, ways, signs }
 const EXIT = 3, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
 const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: Object.assign(new Signs(A, net), { pace: 2 }) });
-partOf(data, F.areas[0]);
 const wayOf = ({ A, ways }) => ways[way.goal] ?? (A.area ? ways[sideTo(A.area.i, A.area.j, way.goal)] : undefined);
 const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
 function signSheet() {
@@ -816,7 +844,8 @@ function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.li
 // Made beside the page one at a time, the one ahead first, as soon as one is within reach of it; what was built along its border
 // before is built again. One that is far behind is let go: made again it is the same. The two with the landmarks stay
 const SEEN = RADIUS + 15, LINGER = 70, KEPT = new Set(['0,0', '1,0']);
-const next = { maker: null, making: null, began: 0, seconds: data.seconds, hitch: 0, made: 1, gone: 0, last: null };
+const next = { maker: null, making: null, on: null,   // (on: how far on it is)
+  began: 0, seconds: first.seconds, hitch: 0, made: 1, gone: 0, last: null };
 // the slower the device, the earlier it has to begin: what one runs while two areas are made
 const reach = () => Math.min(170, Math.max(SEEN, RADIUS * 0.4 + next.seconds * 6 * 2));
 function areasAbout() {
@@ -836,14 +865,17 @@ function areasAbout() {
 }
 function make(i, j) {
   if (!next.maker) {
-    next.maker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' });
+    const own = next.maker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' });
     const link = new MessageChannel();
     worker.postMessage({ port: link.port1 }, [link.port1]); next.maker.postMessage({ port: link.port2 }, [link.port2]);
     next.maker.onerror = (e) => fail(e.message || 'worker error');
-    next.maker.onmessage = ({ data: m }) => { if (m.data) takeIn(m); else fail(m.error); };
+    own.onmessage = ({ data: m }) => { if (own !== next.maker) return;   // (of a world that is gone)
+      if (m.data) takeIn(m); else if (m.bytes) keepArea(m.key, m.bytes); else if (m.to) next.on.step(m.from, m.to, secs()); else fail(m.error); };
   }
-  next.making = [i, j]; next.began = performance.now();
-  next.maker.postMessage({ seed, area: areaPlan(i, j), styles });
+  next.making = [i, j]; next.began = performance.now(); next.on = new Making(secs());
+  // (made here before? Then it only has to be read; if not, its bytes come back to be kept)
+  const { maker } = next, job = { seed, area: areaPlan(i, j), styles };
+  worldVersion().then((v) => { const key = areaKey(v, job.seed, i, j, styles); return keptArea(key).then((frozen) => maker.postMessage({ ...job, frozen, key }, frozen ? [frozen] : [])); });
 }
 const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUNK - area.i * PITCH) - (PITCH + CHUNK) / 2), Math.max(0, Math.abs((b.cz + 0.5) * CHUNK - area.j * PITCH) - (PITCH + CHUNK) / 2));
 // what hangs on the walls and floats on the water of an area (field-worker.js works out what and where)
@@ -872,8 +904,44 @@ function undress(A) {
   if (d.floats) { scene.remove(d.floats.group); d.floats.dispose(); }
   if (d.props) { scene.remove(d.props.group); d.props.dispose(); }
 }
-dress(F.areas[0], data.dress);
-while (chores.length) chores.shift()();
+// the area a world begins in is there: all that hangs on it at once
+function found(m) {
+  F.add(Field.from(m.data));
+  for (const B of meshMarks(F)) addMark(B);
+  partOf(m, F.areas[0]); dress(F.areas[0], m.dress);
+  while (chores.length) chores.shift()();
+}
+found(first);
+// another world in the place of this one, on the same page: nothing of the old one is left, and both workers begin anew
+async function renew(to) {
+  still = true;
+  seed = to;
+  const coming = firstArea();
+  next.maker?.terminate();
+  Object.assign(next, { maker: null, making: null, on: null, made: 1, gone: 0, last: null });
+  for (const s of [...way.shown.keys()]) pull(s);
+  for (const A of [...dressed.keys()]) undress(A);
+  for (const b of built.values()) remove(b);
+  for (const m of hard) remove(m);
+  for (const list of [chores, hard, arrived, wanted, way.parts]) list.length = 0;
+  built.clear(); asked.clear();
+  Object.assign(way, { goal: 0, on: null, sound: null, fresh: true });
+  for (const b of [light.old, light.next]) { b?.tex.dispose(); b?.damp.dispose(); }
+  show('old', null); show('next', null);
+  Object.assign(light, { mix: 0, have: 0, pending: false, stale: false, seen: null, adapted: null });
+  anomalies?.clear(); anomalies = dread = null;
+  for (const [name, u] of Object.entries({ farK: 1, nearK: 1, dim: 0, flicker: 1, crawl: 0 })) uniforms[name].value = u;
+  uniforms.deadK.value.fill(0);
+  for (const k of Object.keys(view)) delete view[k];
+  ride = null; places.found = null; soon = null; ready = whole = false; gel.x = NaN; gel.theme = null;
+  sounds.seed = arrivals.seed = seed; arrivals.begin();
+  Object.assign(F, new World());
+  const m = await coming;
+  found(m); next.seconds = m.seconds;
+  paint();
+  still = false;
+  fillMenu();
+}
 function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
   F.add(A); partOf(m, A); dress(A, m.dress);
@@ -896,7 +964,7 @@ const remove = (b) => { for (const m of b.meshes) { scene.remove(m); m.geometry.
 function build({ mesh: [cx, cz], areas, made }) {
   const t = performance.now(), key = `${cx},${cz}`, meshes = [];
   if (asked.get(key) === areas) asked.delete(key);
-  if (chunkDistance(cx, cz, player.x, player.z) > RADIUS + KEEP) return;
+  if (tooFar(cx, cz)) return;
   if (made.solid.idx.length) meshes.push(...addSolid(made.solid));
   if (made.glow.idx.length) meshes.push(addMesh(geometry(made.glow, SOLID), glowMaterial, 3));
   if (made.water.idx.length) meshes.push(addMesh(geometry(made.water, WATER), waterMaterial, 2));
@@ -908,18 +976,36 @@ function build({ mesh: [cx, cz], areas, made }) {
 }
 
 const chunkDistance = (cx, cz, x, z) => Math.hypot(Math.max(cx * CHUNK - x, 0, x - (cx + 1) * CHUNK), Math.max(cz * CHUNK - z, 0, z - (cz + 1) * CHUNK));
+// One can go as soon as the tiles close by are laid. The haze stands where they end and draws back as more are: so nobody sees them come
+const NEAR = game ? Math.min(48, RADIUS) : RADIUS;
+let soon = null, sight = RADIUS;   // soon: where one will be set down next: what is close to that is laid after all that is in sight
+const tooFar = (cx, cz) => chunkDistance(cx, cz, player.x, player.z) > RADIUS + KEEP && !(soon && chunkDistance(cx, cz, soon.x, soon.z) <= NEAR);
+function squaresAbout(x, z, r) {
+  const n = Math.ceil(r / CHUNK) + 1, px = Math.floor(x / CHUNK), pz = Math.floor(z / CHUNK), list = [];
+  for (let cz = pz - n; cz <= pz + n; cz++) for (let cx = px - n; cx <= px + n; cx++) { const d = chunkDistance(cx, cz, x, z); if (d <= r) list.push([d, cx, cz]); }
+  return list.sort((a, b) => a[0] - b[0]);
+}
+// how many of the squares close by are there, and how far one may see before the first that is not
+function laid() {
+  const near = squaresAbout(player.x, player.z, NEAR), there = near.filter(([, cx, cz]) => built.has(`${cx},${cz}`)).length;
+  return [there, near.length];
+}
+function openUp(dt) {
+  if (whole) sight = Math.min(RADIUS, sight + dt * 40);
+  else if (ready) {
+    const gapAt = squaresAbout(player.x, player.z, RADIUS).find(([, cx, cz]) => !built.has(`${cx},${cz}`))?.[0] ?? RADIUS;
+    sight += (Math.max(Math.min(sight, NEAR), gapAt) - sight) * Math.min(1, dt * 1.5);
+  } else sight = NEAR;
+  uniforms.fogFar.value = sight * 1.02;
+}
 function stream(force) {
   if (!force && streamedAt && Math.hypot(player.x - streamedAt[0], player.z - streamedAt[1]) < 4) return;
   streamedAt = [player.x, player.z];
-  const n = Math.ceil(RADIUS / CHUNK) + 1, px = Math.floor(player.x / CHUNK), pz = Math.floor(player.z / CHUNK), list = [];
-  for (let cz = pz - n; cz <= pz + n; cz++) for (let cx = px - n; cx <= px + n; cx++) {
-    const d = chunkDistance(cx, cz, player.x, player.z);
-    if (d <= RADIUS) list.push([d, cx, cz]);
-  }
-  list.sort((a, b) => a[0] - b[0]);
+  const list = squaresAbout(player.x, player.z, RADIUS);
+  if (soon) list.push(...squaresAbout(soon.x, soon.z, NEAR).filter(([, cx, cz]) => chunkDistance(cx, cz, player.x, player.z) > RADIUS));
   wanted = list.filter(([, cx, cz]) => missing(cx, cz));
   for (const [key, b] of built) {
-    if (chunkDistance(b.cx, b.cz, player.x, player.z) <= RADIUS + KEEP) continue;
+    if (!tooFar(b.cx, b.cz)) continue;
     remove(b);
     built.delete(key);
   }
@@ -1026,7 +1112,7 @@ function place(x, y, z, yaw = 0, pitch = 0) {
   leadFrom(progress());
   streamedAt = null;
   stream(true);
-  ready = false;
+  ready = whole = false; sight = NEAR;
   aim();
   mirrorLamps();
   if (light.old && !covers(light.old, camera.position)) light.have = 0;
@@ -1075,9 +1161,8 @@ function atria() {
   return { atrium, balcony };
 }
 
-let found = null;
 function places() {
-  if (found) return found;
+  if (places.found) return places.found;
   let stair = null, deep = null, high = null, hall = null;   // stair: the longest climb, the darker ones counted short
   for (const [x, z, s] of everySpan()) {
     if (s.wl === s.wl && s.hi - s.lo > 1.9 && s.wl !== F.areas[0].vast?.wl && !s.dive && (!deep || s.wl - s.lo > deep.depth)) deep = { x, z, s, depth: s.wl - s.lo };
@@ -1141,7 +1226,7 @@ function places() {
     out.push({ id: 'window', name: '大窗', ...spot(x, z, s, yawTo(-pane.dx, -pane.dz), Math.min(0.45, Math.atan2((pane.y0 + pane.y1) / 2 - s.lo - 1.6, k))) });
     break;
   }
-  found = out;
+  places.found = out;
   return out;
 }
 
@@ -1199,6 +1284,7 @@ stylesAre({
   },
 });
 function fillMenu() {
+  if (document.getElementById('dev').hidden) return;   // (looking for the places takes a while)
   jump.replaceChildren();
   for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }
@@ -1365,6 +1451,7 @@ async function drawn() {
 }
 function frame(now) {
   requestAnimationFrame(frame);   // (first of all: should something in here break once, the next frame still comes)
+  if (still) { last = now; return; }   // (between two worlds, in the dark)
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   const started = performance.now();
@@ -1381,8 +1468,14 @@ function frame(now) {
   climbSmoothly(dt);
   stream(false);
   // while something is missing from the view it may take more of the frame
-  const whole = work(ready ? BUDGET : 14);
-  if (whole && !ready) { ready = true; note.classList.remove('loading'); note.hidden = true; if (!game) hintOnce(); }
+  const all = work(ready ? BUDGET : 14);
+  if (!whole) whole = all;
+  if (!ready) {
+    const [there, of] = laid();
+    loading.laid(there, of);
+    if (there === of || whole) { ready = true; note.classList.remove('loading'); note.hidden = true; if (!game) { loading.end(); hintOnce(); } }
+  }
+  openUp(dt);
   uniforms.time.value = now / 1000;
   aim();
   listen(dt);
@@ -1396,7 +1489,7 @@ function frame(now) {
   for (const d of dressed.values()) { d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z); d.props?.update(player.x, player.z); }
   colourIn(dt);
   // (behind the dark nobody sees it, and a picture that is not shown is not held to the pace of the screen: it would only pile up)
-  if (!game?.dark || now - drew > 100) { drew = now; draw(); }
+  if (painted && (!game?.dark || now - drew > 100)) { drew = now; draw(); }
   stats.frameMs += (performance.now() - started - stats.frameMs) * 0.05;
   stats.triangles = renderer.info.render.triangles;
   stats.chunks = built.size;
@@ -1404,7 +1497,7 @@ function frame(now) {
   if (now - since >= 500) {
     stats.fps = Math.round((frames * 1000) / (now - since));
     // a machine that cannot keep up draws fewer pixels rather than fewer frames (never while a place is still loading)
-    slow = ready && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
+    slow = whole && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
     if (slow >= 4 && !glass.spare && settings.get('lens') && settings.get('quality') === 'auto') { glass.spare = true; slow = 0; }   // (first the costly part of the lens goes)
     if (slow >= 4 && renderer.getPixelRatio() > 0.7) { renderer.setPixelRatio(Math.max(0.7, renderer.getPixelRatio() * 0.85)); resize(); slow = 0; }
     frames = 0; since = now;
@@ -1429,7 +1522,10 @@ if (at && at.length >= 3 && at.every(Number.isFinite)) place(at[0], at[1], at[2]
 else if (!game) go(startPlace());
 note.hidden = false;
 fillMenu();
-game?.attach({ player, input, way, F, make, making: () => next.making, go, settled: () => ready && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
+// (told of on the title until the first picture is lit, and by the game whenever it sets one down)
+const load = (plan) => { if (!plan) loading.end(); else { loading.begin(plan === 'area' ? 'make' : plan, secs(), plan === 'area' ? next.on : null); showLoading(); } };
+game?.attach({ player, input, way, F, make, making: () => next.making, load, renew, soon: (p) => { soon = p; stream(true); }, go, settled: () => ready && painted && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
 
-window.__field = { stylePlace, LIGHT, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { stylePlace, LIGHT, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return whole && painted; }, get near() { return ready; }, get lightReady() { return lit(); } };
+paint([post.quad, post.camera]);
 requestAnimationFrame(frame);

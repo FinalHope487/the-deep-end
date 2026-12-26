@@ -109,6 +109,13 @@
   #fade { z-index: 8; background: #061318; transition: opacity 0.6s ease; }
   #white { z-index: 5; background: #f1f8fa; transition: opacity 2s ease; }
   #fade.on, #white.on { opacity: 1; pointer-events: auto; }
+  /* how far on the loading is; in the dark only when it takes longer than a moment */
+  .load small { display: block; font: 13px/1.6 var(--font); color: #b9d3da; text-align: center; font-variant-numeric: tabular-nums; }
+  .load i { display: block; height: 4px; margin-top: 6px; border-radius: 2px; overflow: hidden; background: rgba(220, 240, 245, 0.18); }
+  .load i::before { content: ""; display: block; height: 100%; border-radius: 2px; background: #6fc0da; transform-origin: 0 50%; transform: scaleX(var(--at, 0)); transition: transform 0.25s linear; }
+  #fade { display: grid; place-items: center; }
+  #fade .load { width: min(260px, 70vw); opacity: 0; transition: opacity 0.3s ease; }
+  #fade.on .load { opacity: 1; transition-delay: 0.9s; }
   details a { color: var(--accent); display: inline-block; }
   @media (prefers-reduced-motion: reduce) {
     #fade, #white, #title::before { transition-duration: 0.01s; }
@@ -185,6 +192,7 @@
   <div class="stack">
     <div id="title-actions" class="stack">
       <button id="title-go" class="btn primary" type="button">開始</button>
+      <div id="title-load" class="load" role="progressbar" aria-label="載入進度" aria-valuemin="0" aria-valuemax="100" hidden><small></small><i></i></div>
       <small id="title-save" hidden></small>
       <button id="title-fresh" class="btn" type="button" hidden>重新開始</button>
       <button id="title-settings" class="btn" type="button">設定</button>
@@ -206,7 +214,7 @@
   </div>
 </section>
 <div id="white"></div>
-<div id="fade"></div>
+<div id="fade"><div id="fade-load" class="load" role="progressbar" aria-label="載入進度" aria-valuemin="0" aria-valuemax="100" hidden><small></small><i></i></div></div>
 <div id="note" class="loading" role="status">載入中…</div>
 <div id="joy" class="joy" hidden><i></i></div>
 <script type="module" src="/js/field-scene.js"></script>
