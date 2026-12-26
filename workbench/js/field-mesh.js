@@ -656,14 +656,15 @@ export function soffit(F, x, z, s) {
   return -1;
 }
 // (its corners are moved with the walls that stand there, or a gap would open between them)
-function slope(F, B, O, x, z, hi, d, ex) {
+function slope(F, B, O, x, z, hi, d, ex, level) {
   const [dx, dz] = SIDES[d], y = (px, pz) => hi - 0.4 * (dx ? (dx > 0 ? px : 1 - px) : dz > 0 ? pz : 1 - pz), l = Math.hypot(1, 0.4), n = [-dx * 0.4 / l, -1 / l, -dz * 0.4 / l];
   const e = LAP * 1.5, q = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]], to = (a, b) => O.shift(x + Math.round(a), z + Math.round(b), cm(y(Math.round(a), Math.round(b))));
   face(B, q.map(([a, b]) => { const v = to(a, b); return [x + a + v.x, y(a, b), z + b + v.z]; }), n, q.map(([a, b]) => [x + a, z + b]), KIND.ceiling, ZERO, ex);
   // its cheeks, where the air beside it goes higher; not where the same slope goes on: they would show below it as fine lines
+  // (it does not under the head of a column or a skylight: there the ceiling stays level, see `level`)
   for (const k of [(d + 1) % 4, (d + 3) % 4]) {
     const [sx, sz] = SIDES[k];
-    if (!airAt(F, x + sx, z + sz, hi - 0.05) || F.look(x + sx, z + sz).some((s) => Math.abs(s.hi - hi) < 0.02 && soffit(F, x + sx, z + sz, s) === d)) continue;
+    if (!airAt(F, x + sx, z + sz, hi - 0.05) || F.look(x + sx, z + sz).some((s) => Math.abs(s.hi - hi) < 0.02 && !level.has(`${x + sx},${z + sz},${cm(s.hi)}`) && soffit(F, x + sx, z + sz, s) === d)) continue;
     const c = sx ? x + (sx > 0 ? 1 : 0) : z + (sz > 0 ? 1 : 0), p = (t, h) => { const v = O.shift(sx ? c : x + Math.round(t), sx ? z + Math.round(t) : c, cm(y(sx ? 0 : Math.round(t), sx ? Math.round(t) : 0))); return sx ? [c + v.x, h, z + t + v.z] : [x + t + v.x, h, c + v.z]; }, low = (dx || dz) > 0 ? 1 : 0;
     const t = F.look(x + sx, z + sz).find((q) => q.lo < hi - 0.05 && q.hi > hi - 0.05);
     face(B, [p(low ? -e : 0, hi + e), p(low ? 1 : 1 + e, hi + e), p(low, hi - 0.4 - e)], [sx, 0, sz], [[low ? -e : 0, hi + e], [low ? 1 : 1 + e, hi + e], [low, hi - 0.4 - e]].map(([t, h]) => [(sx ? z : x) + t, h]), KIND.wall, t ? [cm(t.lo), t.ghost && Math.abs(t.hi - hi) < 0.05 ? -NONE : cm(t.hi), NONE, NONE] : FREE);   // (in a hollow under a flight it goes on from the flight's own side: no cove at its top)
@@ -1109,7 +1110,7 @@ export function meshChunk(F, cx, cz) {
         face(B, [[x + 0.5, lo, z + 0.5], ...ring.map(([q, c]) => [q, lo, c]), [ring[0][0], lo, ring[0][1]]], [0, 1, 0], [[x + 0.5, z + 0.5], ...ring, ring[0]].map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]), KIND.floor, foots, under.get(foot) ?? ZERO);
       } else roundFlat(x, z, lo, 1, KIND.floor, foots, under.get(foot) ?? bare);
       const falls = over.has(head) ? -1 : soffit(F, x, z, s);
-      if (falls < 0) roundFlat(x, z, hi, -1, KIND.ceiling, beside(x, z, hi - 0.1, high), over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare);
+      if (falls < 0) roundFlat(x, z, hi, -1, KIND.ceiling, beside(x, z, hi - 0.1, high), over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare, over);
 
       const seen = [], round = plainAt(x, z, lo, hi), topOf = (h) => (Math.abs(h - hi) < 0.02 ? hi : h - lo <= 0.45 && h < hi - 0.05 ? LIP + h + 0.22 : -NONE);
       // the arcs where slants end, seen from this tile: from the one within the angle, or if that is rock from the one across
@@ -1138,6 +1139,13 @@ export function meshChunk(F, cx, cz) {
           for (const t of gusset(px, pz, X, Z, OUT, a)) {
             level(B, t, lo, 1, KIND.floor, [X, Z, 0, 4]); if (high === hi) level(B, t, hi, -1, KIND.ceiling, [X, Z, 0, 4]);
             if (wl !== null) { const base = W.pos.length / 3; for (const [q, c] of t) { W.pos.push(q, wl, c); W.depth.push(cm(wl - lo)); } W.idx.push(base, base + 1, base + 2); }
+          }
+          // (that bit of ceiling is level: where the underside of a flight comes down beside it, what is left between them is closed)
+          if (high === hi) for (const [i, k] of [[0, sz], [sx, 0]]) {
+            const t = same(F, x + i, z + k, lo, hi), d = t && !over.has(`${x + i},${z + k},${hi}`) ? soffit(F, x + i, z + k, t) : -1;
+            if (d < 0 || SIDES[d][0] !== i || SIDES[d][1] !== k) continue;
+            const q = [px + i * OUT, pz + k * OUT];
+            face(B, [[px, hi, pz], [q[0], hi, q[1]], [q[0], hi - 0.4 * OUT, q[1]]], [i ? 0 : sx, 0, k ? 0 : sz], [[i ? px : pz, hi], [i ? q[0] : q[1], hi], [i ? q[0] : q[1], hi - 0.4 * OUT]], KIND.wall, [lo, topOf(hi), NONE, NONE], ex);
           }
         }
       }
