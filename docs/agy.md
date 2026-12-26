@@ -21,7 +21,19 @@ Codex 負責計畫、授權核對、獨立驗收與 Git。agy 負責限範圍實
 | `npm run --silent agy:usage -- sample` | 查歷次用量、毫秒與合計 |
 | `npm run --silent agy:resume -- sample` | 有續接授權且符合委派程序時，依序讀取同目錄的 `feedback-1.md`、`feedback-2.md`，沿用記錄的對話 ID |
 
-沿用本機預設模型和工具權限。停用斜線命令展開，單次限 30 分鐘。不自動重試、不自動提交。原有 `npm run --silent agy` 是單次提示入口，不經調度器。
+沿用本機預設模型和工具權限。停用斜線命令展開，單次限 30 分鐘。不自動重試、不自動提交。原有 `npm run --silent agy` 是單次提示入口，不經調度器，見下節。
+
+## 單次提示入口
+
+在專案根目錄使用已登入且可從 PATH 執行的 `agy`。Codex、Claude Code 或腳本取得本次額度授權後，可執行下列命令。
+
+```sh
+npm run --silent agy -- "只回覆 OK，不使用工具，不讀寫檔案。"
+```
+
+每次傳入一個提示字串。先檢查退出碼，再將 stdout 解析為 JSON。確認 `status` 為 `SUCCESS` 後讀取 `response`，失敗時查看 stderr 與 `error`。診斷訊息請勿併入 stdout。
+
+入口沿用本機預設模型與工具權限，停用斜線指令及技能展開，逾時為 5 分鐘。這不保證唯讀。只傳可信任的提示，勿將外部輸入拼入 shell 指令。詳見 [Google 非互動模式說明](https://antigravity.google/docs/cli/headless/)。
 
 ## 驗收與復原
 

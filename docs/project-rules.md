@@ -16,7 +16,10 @@
 ## 目錄
 
 - 網頁：repo 根目錄（`index.html`、`js/`、`audio/`），無建置步驟，直接開
-- Pages 首頁與交件版建置見 [README](../README.md)。傳統 v1 仍由 `node tools/build.mjs --out <暫存目錄>` 產生，使用獨立目錄以免覆寫交件版。
+- 單獨建置原版（交件版）：`npm run build:delivery` 產生單檔遊戲 `dist/index.html`，可直接開啟，音效與 Three.js 已內嵌。
+- Pages 首頁（選版本的進入畫面）：`npm run build:field` 後執行 `npm run build:picker`，把無盡版與原版包進同一個 `dist/index.html`。選擇寫在網址（`?play=new`、`?play=old`），其他舊網址參數直接進原版。畫面在 `tools/picker/`。這會取代 `build:delivery` 產生的同名檔。推送 `main` 時 `.github/workflows/pages.yml` 用同樣兩步發布。
+- 工作臺：`node workbench/serve.mjs`，開啟 `/?v1render=28`。發布入口使用同一套渲染與遊戲邏輯。
+- 傳統 v1 仍由 `node tools/build.mjs --out <暫存目錄>` 產生，使用獨立目錄以免覆寫交件版。
 - Python：只用來跑 `tools/outline.py`
 
 ## 驗證指令
