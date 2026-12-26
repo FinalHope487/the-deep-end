@@ -12,13 +12,13 @@ import { COVE } from './js/field-wall-shade.js';
 
 // MIRRORS is the sum of the shader's slant(), slants(), flatShade() and coveOfCeiling(), comments and spaces left out. look() below
 // does their sums over again: after changing them there, change them here too, then put the new sum here.
-const MIRRORS = 4237229809;
-// The places there were of each kind. "patch" (what a rounded corner cuts off or adds) is not all false alarms: at some of them a
-// straight edge shows above the arc, so they are counted like the rest.
+const MIRRORS = 3060167698;
+// The places there were of each kind. "patch" is what a rounded corner cuts off or adds: where another corner is near, or at a narrow
+// wedge, the shadows still go to the sharp corner (field-mesh.js, told) and a straight edge shows above the arc.
 const HAD = {
-  '28,0,0': { 'ceiling patch': 1749, 'ceiling corner': 316, 'ceiling slant': 79, 'ceiling other': 52, 'ceiling arc': 16, 'floor corner': 303, 'floor other': 50, 'floor slant': 7, 'floor patch': 4 },
-  '1,0,0': { 'ceiling patch': 1818, 'ceiling corner': 288, 'ceiling slant': 77, 'ceiling other': 120, 'ceiling arc': 5, 'floor corner': 304, 'floor other': 93, 'floor slant': 6, 'floor patch': 1 },
-  '7,0,0': { 'ceiling patch': 1669, 'ceiling corner': 239, 'ceiling slant': 68, 'ceiling other': 96, 'ceiling arc': 10, 'floor corner': 358, 'floor other': 71, 'floor slant': 3, 'floor patch': 0 },
+  '28,0,0': { 'ceiling patch': 111, 'ceiling corner': 315, 'ceiling slant': 21, 'ceiling other': 52, 'ceiling arc': 16, 'floor corner': 303, 'floor other': 50, 'floor slant': 7, 'floor patch': 0 },
+  '1,0,0': { 'ceiling patch': 60, 'ceiling corner': 288, 'ceiling slant': 13, 'ceiling other': 120, 'ceiling arc': 5, 'floor corner': 304, 'floor other': 93, 'floor slant': 6, 'floor patch': 1 },
+  '7,0,0': { 'ceiling patch': 73, 'ceiling corner': 238, 'ceiling slant': 10, 'ceiling other': 96, 'ceiling arc': 10, 'floor corner': 358, 'floor other': 71, 'floor slant': 3, 'floor patch': 0 },
 };
 
 const args = process.argv.slice(2), jobs = args.filter((q) => q[0] !== '-'), loud = args.includes('-v'), given = args.find((q) => q.startsWith('--mesh='));
@@ -33,26 +33,43 @@ writeFileSync(tmp, readFileSync(own, 'utf8').replaceAll("'/v1js/", "'../../js/")
 let M;
 try { M = await import(tmp.href); } finally { rmSync(tmp); }
 
-const C = Number(COVE), clamp = (v) => Math.min(1, Math.max(0, v)), near = (d, r) => { const k = 1 - clamp(d / r); return k * k; };
+const OUT = M.OUT ?? 0.5, C = Number(COVE), clamp = (v) => Math.min(1, Math.max(0, v)), near = (d, r) => { const k = 1 - clamp(d / r); return k * k; };
 const EVEN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // what the shader makes of a point: the slant of the cove (a ceiling's only), and the shade
 function look(floor, w, [u, v], ao, ex) {
-  const fx = u - Math.floor(u), fz = v - Math.floor(v), walls = Math.round(ao[0]), nose = Math.round(ao[2]), has = (n) => walls >> n & 1;
+  const fx = u - Math.floor(u), fz = v - Math.floor(v), nose = Math.round(ao[2]), has = (n) => walls >> n & 1;
+  let walls = Math.round(ao[0]);
   const mid = [w[0] - Math.floor(u) - 0.5, w[2] - Math.floor(v) - 0.5];
   const slant = (line, ends, at, p) => {
     if (line < 1 || line > 8) return [0, 0, 99, 0];
     const even = line > 4, K = even ? 1 : 0.70711, a = even ? EVEN[line - 5] : [line - 1 & 1 ? 1 : -1, line - 1 & 2 ? 1 : -1], run = [a[1], -a[0]];
     const off = (a[0] * p[0] + a[1] * p[1] - at) * K, t = (run[0] * mid[0] + run[1] * mid[1]) * K * K;
-    const past = (t - Math.min(((ends >> 5) - 16) / 4, Math.max(((ends & 31) - 16) / 4, t))) / K;
+    const past = (t - Math.min(((ends >> 5 & 31) - 16) / 4, Math.max(((ends & 31) - 16) / 4, t))) / K;
     if (!past) return [a[0] * K, a[1] * K, off, 0];
     const q = [0, 1].map((n) => (a[n] * off + run[n] * past) * K), l = Math.hypot(...q);
     return [q[0] / Math.max(l, 0.001), q[1] / Math.max(l, 0.001), l, Math.abs(past)];
   };
   const more = walls > 0 ? walls >> 8 : 0, line = Math.round(ao[1]);
   const S = [slant(line & 15, nose >> 4, ao[3], [w[0], w[2]]), slant(more & 15, line >> 4, ((more >> 4) - 16) / 2, mid)];
-  if (S[0][3] || S[1][3]) S[S[0][2] > S[1][2] ? 0 : 1][2] = 99;
+  const cut = (line >> 14) / 100;
+  let bent = false;
+  if (cut) {
+    const way = (n) => (n > 4 ? EVEN[n - 5] : [n - 1 & 1 ? 0.70711 : -0.70711, n - 1 & 2 ? 0.70711 : -0.70711]), n = way(line & 15), m = way(more & 15), k = (q) => ((q & 15) > 4 ? 1 : 0.70711);
+    const d = n[0] * w[0] + n[1] * w[2] - ao[3] * k(line), g = m[0] * mid[0] + m[1] * mid[1] - ((more >> 4) - 16) / 2 * k(more), c = n[0] * m[0] + n[1] * m[1], h = 1 - c * c, r = cut * Math.sqrt((1 + c) / (1 - c));
+    const e = [0, 1].map((i) => (m[i] - c * n[i]) / Math.sqrt(h)), q = [0, 1].map((i) => ((d - c * g) * n[i] + (g - c * d) * m[i]) / h + r * n[i] + cut * e[i]);
+    if (q[0] * e[0] + q[1] * e[1] > 0 && q[0] * (n[0] - c * m[0]) + q[1] * (n[1] - c * m[1]) > 0) { const l = Math.hypot(...q); S[0] = [q[0] / l, q[1] / l, Math.max(0, l - r), 0]; S[1][2] = 99; bent = true; } else for (const v of S) if (v[2] < -0.02) v[2] = 99;
+  }
+  if (!bent && (S[0][3] || S[1][3])) S[S[0][2] > S[1][2] ? 0 : 1][2] = 99;
   const strength = floor ? 0.46 : 0.36, d = [1 - fx, 1 - fz, fx, fz];
   let s = 1, tx = 0, tz = 0;
+  if (walls >= 0) for (let i = 0; i < 4; i++) {
+    if (!(nose >> 14 + i & 1)) continue;
+    const a = i === 0 || i === 3 ? 0 : 2, b = i < 2 ? 1 : 3, own = has(a) ? a : has(b) ? b : has(4 + i) ? 4 + i : -1, cx = a === 0 ? 1 : 0, cz = b === 1 ? 1 : 0;
+    const wx = (cx * 2 - 1) * (own === b || own < 0 ? -1 : 1), wz = (cz * 2 - 1) * (own === a || own < 0 ? -1 : 1), px = fx - cx - wx * OUT, pz = fz - cz - wz * OUT;
+    if (px * wx > 0 || pz * wz > 0) continue;
+    const l = Math.hypot(px, pz), far = Math.max(0, l - OUT), t = (1 - clamp(far / C)) / l;
+    s *= 1 - strength * near(far, 0.75); tx += px * t; tz += pz * t; if (own >= 0) walls &= ~(1 << own);
+  }
   for (let i = 0; i < 4; i++) {
     if (has(i)) s *= 1 - strength * near(d[i], 0.75);
     if (floor && nose >> i & 1 && d[i] < 0.085) s *= 0.74;
@@ -142,7 +159,7 @@ for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
     const either = (test) => [f.A, f.B].some(test);
     let arc = false;
     for (let c = -1; c <= 2 && !arc; c++) for (let d = -1; d <= 2 && !arc; d++) { const w = O.round(Math.floor(f.x) + d, Math.floor(f.z) + c, f.y + (f.A.sort === 'floor' ? 0.05 : -0.05)); if (w && Math.hypot(w.corner[0] - f.x, w.corner[1] - f.z) < 1.2) arc = true; }
-    const kind = either((T) => T.ex[0][3] === 4) ? 'patch' : either((T) => T.ao[0][1] > 0.5) ? 'slant' : arc ? 'arc' : either((T) => (Math.round(T.ao[0][0]) & 255) >> 4) ? 'corner' : 'other';
+    const kind = either((T) => T.ex[0][3] === 4 || (T.ao[0][0] === 0 && T.ao[0][2] >= 16384)) ? 'patch' : either((T) => T.ao[0][1] > 0.5) ? 'slant' : arc ? 'arc' : either((T) => (Math.round(T.ao[0][0]) & 255) >> 4) ? 'corner' : 'other';
     (kinds[`${f.A.sort} ${kind}`] ??= []).push(f);
   }
   console.log(`[${job}] ${pieces.floor} floor and ${pieces.ceiling} ceiling pieces, ${found.size} places`);

@@ -3,8 +3,8 @@
 // railings, windows, lamps) is added on top and never lies in the same plane as another face looking the same way.
 //
 // Every vertex carries: pos, nor, uv (metres), kind, ao (vec4) and ex (vec4).
-//   flat faces (floor, ceiling): ao = [wall bits (8), then a second line (4) and its offset (5), line (4) and the ends of the second, stair nose bits (4) and ends, offset] (see `beside`); ex = [cx, cz, r, shape]
-//     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight), 4 the piece outside a rounded corner: as dark as
+//   flat faces (floor, ceiling): ao = [wall bits (8), then a second line (4) and its offset (5), line (4), the ends of the second (10) and how much is rounded off between the two (6), stair nose bits (4), ends (10) and rounded corners (4, see `arcsOf`), offset] (see `beside`); ex = [cx, cz, r, shape]
+//     shape 1 soft shadow of a round column, 2 of a square one, 3 a round hole (skylight), 4 the piece outside the arc of a slant: as dark as
 //     the tiles beside it are where they touch the wall
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
@@ -872,7 +872,8 @@ export function outlines(F, windows, free = false) {
 // ---------- rounded corners ----------
 // Upright edges are rounded, where two whole walls meet: what the body bumps into stays the square corner, a hand's breadth off.
 // A corner is judged by its own tiles only, so that both walls, and both chunks, come to the same radius
-const OUT = 0.5, IN = 0.5, WIDE_IN = 0.95, ARC = 7;
+export const OUT = 0.5;
+const IN = 0.5, WIDE_IN = 0.95, ARC = 7;
 const same = (F, x, z, lo, hi) => F.look(x, z).find((t) => cm(t.lo) === lo && cm(t.hi) === hi);
 const shut = (F, x, z, y0, y1) => !F.look(x, z).some((t) => t.lo < y1 - 0.02 && t.hi > y0 + 0.02);
 const windowBy = (windows, px, pz, y0, y1) => windows.some((w) => w.y0 < y1 && w.y1 > y0 && Math.hypot(w.x + 0.5 - px, w.z + 0.5 - pz) < 0.9 + w.wide / 2 + WIDE_IN);
@@ -922,7 +923,7 @@ function quarter(B, cx, cz, r, from, y0, y1, out, [px, pz], ao, ex) {
 }
 // the level piece between a square corner (px, pz) and the arc round (cx, cz), as triangles [[x, z] x 3]
 const gusset = (px, pz, cx, cz, r, from) => Array.from({ length: ARC }, (_, k) => [[px, pz], ...[k, k + 1].map((q) => { const t = from + (q / ARC) * (Math.PI / 2); return [cx + Math.cos(t) * r, cz + Math.sin(t) * r]; })]);
-const level = (B, tri, y, up, kind, ex = ZERO) => face(B, tri.map(([a, c]) => [a, y, c]), [0, up, 0], tri.map(([a, c]) => [a, c]), kind, ZERO, ex);
+const level = (B, tri, y, up, kind, ex = ZERO, ao = ZERO, uv = tri) => face(B, tri.map(([a, c]) => [a, y, c]), [0, up, 0], uv, kind, ao, ex);
 // the angle a quarter begins at that lies towards (sx, sz) of its middle
 const quadrant = (sx, sz) => (sx > 0 ? (sz > 0 ? 0 : 1.5) : sz > 0 ? 0.5 : 1) * Math.PI;
 
@@ -990,7 +991,11 @@ export function meshChunk(F, cx, cz) {
     const cuts = bows(x, z, y);
     if (cuts.some((q) => q?.off)) { const ring = left(x, z, y, cuts), m = CORNERS.map(([a, c]) => O.shift(x + a, z + c, y)).reduce((q, w) => [q[0] + w.x / 8, q[1] + w.z / 8], [x + 0.5, z + 0.5]); face(B, [[m[0], y, m[1]], ...ring.map(([a, c]) => [a, y, c]), [ring[0][0], y, ring[0][1]]], [0, up, 0], [[x + 0.5, z + 0.5], ...ring.map((q) => [q[2], q[3]]), [ring[0][2], ring[0][3]]], kind, ao, ex); } else addFlat(x, z, y, up, kind, ao, ex);
     // (under a wall that stands there it is as dark as at the foot of any)
-    for (const { w, tris } of gains(cuts)) for (const t of tris) level(B, t, y, up, kind, Math.abs((up > 0 ? w.from : w.to) - y) < 0.02 ? [...w.mid, 0, 4] : ZERO);
+    // (where the tile knows the arc, by how far it is from that, as the tile itself)
+    const by = [ao[0] - (ao[0] & 255), ao[1], ao[2] & 16368, ao[3]], mid = [x + 0.5, z + 0.5];
+    for (const { w, tris } of gains(cuts)) for (const t of tris) {
+      if (Math.abs((up > 0 ? w.from : w.to) - y) > 0.02) level(B, t, y, up, kind); else if (ao.bow && ao.bow.corner[0] === w.corner[0] && ao.bow.corner[1] === w.corner[1]) level(B, t, y, up, kind, ex, by, [mid, mid, mid]); else level(B, t, y, up, kind, [...w.mid, 0, 4]);
+    }
   };
   // The upright face of such an arc, y0 to y1. The joints of the two sides run on into it, with a whole number of tiles between them
   const bowWall = (w, y0, y1, ao, ex) => {
@@ -1005,12 +1010,26 @@ export function meshChunk(F, cx, cz) {
     }
   };
 
+  // Can the tiles about the rounded corner at (x, z) be told of its arc? Each has room for one corner only, so not where another is
+  // near, unless at the other end of a straight wall of its own (each tile then sees to the nearer); nor at a narrow
+  // wedge, whose arc begins too far off. There the shadows go to the sharp corner
+  const faces = (w, v) => !v.air && w.u.some((u) => (Math.abs(u[0]) > 0.999 || Math.abs(u[1]) > 0.999) && Math.abs(u[0] * (v.corner[1] - w.corner[1]) - u[1] * (v.corner[0] - w.corner[0])) < 0.01 && u[0] * (v.corner[0] - w.corner[0]) + u[1] * (v.corner[1] - w.corner[1]) > 0);
+  const told = (x, z, h) => {
+    const w = O.round(x, z, h);
+    if (!w || w.air) return false;
+    if (w.told === undefined) {
+      w.told = w.u[0][0] * w.u[1][0] + w.u[0][1] * w.u[1][1] < 0.5;
+      for (let c = -3; c <= 3 && w.told; c++) for (let a = -3; a <= 3 && w.told; a++) { const v = O.round(x + a, z + c, h); if (v && v !== w && Math.hypot(v.corner[0] - w.corner[0], v.corner[1] - w.corner[1]) < 2.5 && !faces(w, v)) w.told = false; }
+    }
+    return w.told;
+  };
   // The shadow and the hollow plaster along a straightened wall go by the line the wall is drawn on, not by the squares the ground
   // is made of: those would leave a dark spot at every step of them. For the tile (x, z) with its face at height y, the wall being
   // looked for at height h: [bits, line, nose and ends, offset]: line 1-4 which way that wall looks (1, +1 to the east, +2 to the south),
   // or 5-8 one of SIDES for a straight wall,
   // offset where it lies: x and z, each with the sign of that way, add up to it there. At a corner there are two
-  // walls: the second is packed in with the bits and the line, its offset from the middle of the tile, in halves
+  // walls: the second is packed in with the bits and the line, its offset from the middle of the tile, in halves. If the corner they
+  // make is rounded, how far from it the arc begins (cm) goes with them, and `bow` of what comes back is that corner
   const beside = (x, z, h, bits, nose = 0) => {
     if (!bits) return [0, 0, nose, 0];
     let rest = null;
@@ -1048,12 +1067,45 @@ export function meshChunk(F, cx, cz) {
       lines.push({ sx, sz, mid: sx * (x + 0.5) + sz * (z + 0.5), off, from, to, along, gap, line: 1 + (sx > 0 ? 1 : 0) + (sz > 0 ? 2 : 0), ends: end(from) + 32 * end(to) });
     }
     lines.sort((m, n) => m.gap - n.gap);
+    // (two slants, one from either end of a short straight wall: this tile lies before that, at the nearer end)
+    if (lines.length > 1) for (let c = 0; c <= 1; c++) for (let a = 0; a <= 1; a++) {
+      const X = x + a, Z = z + c, w = O.round(X, Z, h);
+      if (!w || !told(X, Z, h) || Math.hypot(w.corner[0] - x - 0.5, w.corner[1] - z - 0.5) > 0.51) continue;
+      const mine = lines.filter((q) => Math.abs(q.sx * w.corner[0] + q.sz * w.corner[1] - q.off) < 0.01);
+      if (mine.length === 1) { lines.length = 0; lines.push(mine[0]); rest = null; }
+    }
+    if (lines.length === 1 && !rest) {
+      // a tile that sees one of the walls of a rounded corner has to know the other, or it would go round a sharp end there
+      const [q] = lines, mid = [x + 0.5, z + 0.5];
+      let w = null, best = Infinity;
+      for (let c = -1; c <= 2; c++) for (let a = -1; a <= 2; a++) {
+        const v = O.round(x + a, z + c, h), gap = v ? Math.hypot(v.corner[0] - mid[0], v.corner[1] - mid[1]) : Infinity;
+        if (gap < best && Math.abs(q.sx * v.corner[0] + q.sz * v.corner[1] - q.off) < 0.01 && told(x + a, z + c, h)) { best = gap; w = v; }
+      }
+      const u = w?.u.find((v) => Math.abs(q.sx * v[0] + q.sz * v[1]) > 0.1);
+      if (u) {
+        const out = Math.sign(u[1] * (w.mid[0] - w.corner[0]) - u[0] * (w.mid[1] - w.corner[1])), n = [-u[1] * out, u[0] * out].map(Math.round), even = !n[0] || !n[1];
+        // (as far as it goes, up to 2 m)
+        let long = even ? 0 : 2;
+        while (long < 2 && !airAt(F, Math.floor(w.corner[0] + u[0] * (long + 0.25) - n[0] * 0.25), Math.floor(w.corner[1] + u[1] * (long + 0.25) - n[1] * 0.25), h)) long += 0.5;
+        const t = [0, long].map((l) => (n[1] * (w.corner[0] + u[0] * l - mid[0]) - n[0] * (w.corner[1] + u[1] * l - mid[1])) / (even ? 1 : 2)).sort((m, k) => m - k);
+        lines.push({ line: even ? 5 + SIDES.findIndex((d) => d[0] === n[0] && d[1] === n[1]) : 1 + (n[0] > 0 ? 1 : 0) + (n[1] > 0 ? 2 : 0), mid: n[0] * mid[0] + n[1] * mid[1], off: n[0] * w.corner[0] + n[1] * w.corner[1], ends: end(t[0]) + 32 * end(t[1]), away: n });
+        // (the squares of rock behind it are that wall)
+        for (let d = 0; d < 8; d++) { const X = x + AROUND[d][0] + 0.5 - w.corner[0], Z = z + AROUND[d][1] + 0.5 - w.corner[1], on = X * u[0] + Z * u[1], r = n[0] * X + n[1] * Z; if (on > 0 && on < long && r < 0 && r > -1) bits &= ~(1 << d); }
+      }
+    }
     if (!lines.length) return [bits, 0, nose, 0];
     if (lines.length === 1 && rest) { lines.push(rest); for (let d = 0; d < 8; d++) if (AROUND[d][0] * rest.away[0] + AROUND[d][1] * rest.away[1] < 0) bits &= ~(1 << d); }
     const [one, two] = lines;
     // what is left of the squares: rock that is not of this wall
     for (const { sx, sz, off, from, to, along } of lines.slice(0, 2).filter((q) => q.sx)) for (let d = 0; d < 8; d++) if (bits >> d & 1) { const X = x + AROUND[d][0] + 0.5, Z = z + AROUND[d][1] + 0.5, r = (sx * X + sz * Z - off) / Math.SQRT2, q = along(X, Z); if (r < 0.4 && q > from - 0.1 && q < to + 0.1) bits &= ~(1 << d); }
-    return [two ? bits + 256 * (two.line + 16 * (Math.round((two.off - two.mid) * 2) + 16)) : bits, one.line + (two ? 16 * two.ends : 0), nose + 16 * one.ends, one.off];
+    let bow = null;
+    const on = (q, [X, Z]) => Math.abs((q.sx ?? q.away[0]) * X + (q.sz ?? q.away[1]) * Z - q.off) < 0.01;
+    if (two) for (let c = -1; c <= 2 && !bow; c++) for (let a = -1; a <= 2 && !bow; a++) { const w = O.round(x + a, z + c, h); if (w && told(x + a, z + c, h) && on(one, w.corner) && on(two, w.corner) && [0, 1].every((k) => { const p = w.pts[k ? w.pts.length - 1 : 0]; return on(one, p) || on(two, p); })) bow = w; }
+    const cut = bow ? Math.round(Math.hypot(bow.pts[0][0] - bow.corner[0], bow.pts[0][1] - bow.corner[1]) * 100) : 0;
+    const ao = [two ? bits + 256 * (two.line + 16 * (Math.round((two.off - two.mid) * 2) + 16)) : bits, one.line + (two ? 16 * two.ends : 0) + 16384 * cut, nose + 16 * one.ends, one.off];
+    ao.bow = bow;
+    return ao;
   };
 
   // may the corners round this span be rounded? (not beside steps and galleries)
@@ -1063,6 +1115,18 @@ export function meshChunk(F, cx, cz) {
     if (top === null || !plainAt(x, z, lo, hi) || !plainAt(x + sx, z, lo, hi) || !plainAt(x, z + sz, lo, hi)) return null;
     const deck = top < hi && F.look(x + sx, z + sz).find((t) => cm(t.lo) === top);
     return deck && (deck.k === 3 || climbs(F, x + sx, z + sz, deck).length) ? null : top;
+  };
+  // Which corners of the tile (x, z) meet a jutting corner of the walls that is rounded: the shadow on its floor (up) or ceiling goes
+  // round the arc there, not round the square corner. bits: the rock about it (AROUND); one bit for each corner in the order of its last four
+  const arcsOf = (x, z, lo, hi, bits, up) => {
+    let arcs = 0;
+    for (let i = 0; i < 4; i++) {
+      const [sx, sz] = AROUND[4 + i], a = bits >> (sx > 0 ? 0 : 2) & 1, b = bits >> (sz > 0 ? 1 : 3) & 1, c = bits >> 4 + i & 1;
+      if (a + b + c !== 1) continue;
+      const top = a ? juts(x, z + sz, sx, -sz, lo, hi) : b ? juts(x + sx, z, -sx, sz, lo, hi) : juts(x, z, sx, sz, lo, hi);
+      if (up ? top !== null : top === hi) arcs |= 1 << i;
+    }
+    return arcs;
   };
   // is this corner of a deck tile taken off?
   const lost = (x, z, sx, sz, y) => F.look(x + sx, z + sz).some((t) => t.lo < y - 0.3 && t.hi > y && juts(x + sx, z + sz, -sx, -sz, cm(t.lo), cm(t.hi)) === y);
@@ -1097,7 +1161,8 @@ export function meshChunk(F, cx, cz) {
         if (!col.some((t) => t.lo <= s.hi - 0.2 && t.hi >= s.hi - 0.2)) high |= 1 << d;
         if (d < 4 && col.some((t) => !t.ghost && s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01 && !(t.wl > t.lo + 0.02))) nose |= 1 << d;
       }
-      const foots = beside(x, z, lo + 0.1, low, nose), foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
+      const lit = (h, bits, up, n) => { const ao = beside(x, z, h, bits, n); ao[2] += 16384 * arcsOf(x, z, lo, hi, ao[0] & 255, up); return ao; };
+      const foots = lit(lo + 0.1, low, true, nose), foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
       const off = s.k === 3 || up.length || up.drawn ? [] : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => lost(x, z, sx, sz, lo));
       if (off.includes(true)) {
         // the tile without the corners that are rounded off
@@ -1110,7 +1175,7 @@ export function meshChunk(F, cx, cz) {
         face(B, [[x + 0.5, lo, z + 0.5], ...ring.map(([q, c]) => [q, lo, c]), [ring[0][0], lo, ring[0][1]]], [0, 1, 0], [[x + 0.5, z + 0.5], ...ring, ring[0]].map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]), KIND.floor, foots, under.get(foot) ?? ZERO);
       } else roundFlat(x, z, lo, 1, KIND.floor, foots, under.get(foot) ?? bare);
       const falls = over.has(head) ? -1 : soffit(F, x, z, s);
-      if (falls < 0) roundFlat(x, z, hi, -1, KIND.ceiling, beside(x, z, hi - 0.1, high), over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare, over);
+      if (falls < 0) roundFlat(x, z, hi, -1, KIND.ceiling, lit(hi - 0.1, high, false, 0), over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare, over);
 
       const seen = [], round = plainAt(x, z, lo, hi), topOf = (h) => (Math.abs(h - hi) < 0.02 ? hi : h - lo <= 0.45 && h < hi - 0.05 ? LIP + h + 0.22 : -NONE);
       // the arcs where slants end, seen from this tile: from the one within the angle, or if that is rock from the one across
@@ -1136,8 +1201,11 @@ export function meshChunk(F, cx, cz) {
         if (high !== null) {
           const X = px + sx * OUT, Z = pz + sz * OUT, a = quadrant(-sx, -sz);
           quarter(B, X, Z, OUT, a, lo - LAP, high + (high === hi ? LAP : 0), 1, [px, pz], [lo, topOf(high), NONE, NONE], ex);
+          // (what it adds to the floor and the ceiling lies in the square of the rock: shaded from there, with the shadow of a column too)
+          const own = `${x + sx},${z + sz}`, e = 0.001, i = sx < 0 ? (sz < 0 ? 0 : 3) : sz < 0 ? 1 : 2, ao = [0, 0, 16384 << i, 0];
           for (const t of gusset(px, pz, X, Z, OUT, a)) {
-            level(B, t, lo, 1, KIND.floor, [X, Z, 0, 4]); if (high === hi) level(B, t, hi, -1, KIND.ceiling, [X, Z, 0, 4]);
+            const uv = t.map(([q, c]) => [sx > 0 ? Math.max(px + e, q) : Math.min(px - e, q), sz > 0 ? Math.max(pz + e, c) : Math.min(pz - e, c)]);
+            level(B, t, lo, 1, KIND.floor, under.get(`${own},${lo}`), ao, uv); if (high === hi) level(B, t, hi, -1, KIND.ceiling, over.get(`${own},${hi}`), ao, uv);
             if (wl !== null) { const base = W.pos.length / 3; for (const [q, c] of t) { W.pos.push(q, wl, c); W.depth.push(cm(wl - lo)); } W.idx.push(base, base + 1, base + 2); }
           }
           // (that bit of ceiling is level: where the underside of a flight comes down beside it, what is left between them is closed)

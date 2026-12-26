@@ -32,7 +32,7 @@ import { areaKey, keptArea, keepArea } from './field-kept.js';
 import { Loading, Making, told } from './field-progress.js';
 import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
-import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
+import { meshMarks, meshSigns, CHUNK, KIND, OUT } from './field-mesh.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
 const query = new URLSearchParams(location.search);
@@ -254,11 +254,12 @@ const solidMaterial = new THREE.ShaderMaterial({
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
     // The straightened walls beside this floor or ceiling, two at a corner (field-mesh.js, beside): the way from the nearest of each to
     // here, how far that is, and how far past its end; 99 off where there is none
+    vec2 wallWay(int line) { return line > 4 ? vec2(line == 5 ? 1.0 : line == 7 ? -1.0 : 0.0, line == 6 ? 1.0 : line == 8 ? -1.0 : 0.0) : vec2((line - 1 & 1) == 1 ? 0.70711 : -0.70711, (line - 1 & 2) == 2 ? 0.70711 : -0.70711); }
     vec4 slant(int line, int ends, float at, vec2 p) {   // (at and p from the same place)
       bool even = line > 4;   // (a straight one)
       vec2 away = even ? vec2(line == 5 ? 1.0 : line == 7 ? -1.0 : 0.0, line == 6 ? 1.0 : line == 8 ? -1.0 : 0.0) : vec2((line - 1 & 1) == 1 ? 1.0 : -1.0, (line - 1 & 2) == 2 ? 1.0 : -1.0), run = vec2(away.y, -away.x);
       float k = even ? 1.0 : 0.70711, off = (dot(away, p) - at) * k, t = dot(run, vWorld.xz - floor(vIn) - 0.5) * k * k;
-      float past = (t - clamp(t, float((ends & 31) - 16) * 0.25, float((ends >> 5) - 16) * 0.25)) / k;
+      float past = (t - clamp(t, float((ends & 31) - 16) * 0.25, float((ends >> 5 & 31) - 16) * 0.25)) / k;
       if (past == 0.0) return vec4(away * k, off, 0.0);
       vec2 to = (away * off + run * past) * k;
       return vec4(to / max(length(to), 0.001), length(to), abs(past));
@@ -269,9 +270,36 @@ const solidMaterial = new THREE.ShaderMaterial({
       int bits = int(vAO.x + 0.5) >> 8, line = int(vAO.y + 0.5);
       one = slant(line & 15, int(vAO.z + 0.5) >> 4, vAO.w, vWorld.xz);
       if (bits == 0) return;
-      two = slant(bits & 15, line >> 4, float((bits >> 4) - 16) * 0.5, vWorld.xz - floor(vIn) - 0.5);
+      vec2 p = vWorld.xz - floor(vIn) - 0.5;
+      float at = float((bits >> 4) - 16) * 0.5;
+      two = slant(bits & 15, line >> 4, at, p);
+      if (line >> 14 > 0) {
+        // The corner between the two is rounded: beyond where its arc begins on both, how far that is. n: the way each wall looks,
+        // d: how far off its line is, e: the way along it to the corner, r: of the arc
+        vec2 n = wallWay(line & 15), m = wallWay(bits & 15);
+        float d = dot(n, vWorld.xz) - vAO.w * ((line & 15) > 4 ? 1.0 : 0.70711), g = dot(m, p) - at * ((bits & 15) > 4 ? 1.0 : 0.70711), c = dot(n, m), s = 1.0 - c * c, cut = float(line >> 14) * 0.01, r = cut * sqrt((1.0 + c) / (1.0 - c));
+        vec2 e = (m - c * n) / sqrt(s), q = ((d - c * g) * n + (g - c * d) * m) / s + r * n + cut * e;
+        if (dot(q, e) > 0.0 && dot(q, n - c * m) > 0.0) { float l = length(q); one = vec4(q / l, max(0.0, l - r), 0.0); two.z = 99.0; return; }
+        // (behind one of them, by the other: the back of a narrow wedge)
+        if (one.z < -0.02) one.z = 99.0;
+        if (two.z < -0.02) two.z = 99.0;
+      }
       // round the end of one only the nearest counts; within an angle both do
       if (one.w > 0.0 || two.w > 0.0) { if (one.z > two.z) one.z = 99.0; else two.z = 99.0; }
+    }
+    // At corner i of a tile, if the wall that juts out there is rounded (field-mesh.js, arcsOf) and this place looks to its arc: the
+    // way from that to here and how far it is, and those walls without the one the arc stands for
+    bool arcAt(int i, inout int walls, out vec3 arc) {
+      if (vAO.x < 0.0 || !has(int(vAO.z + 0.5) >> 14, i)) return false;
+      int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3, own = has(walls, a) ? a : has(walls, b) ? b : has(walls, 4 + i) ? 4 + i : -1;
+      vec2 at = vec2(a == 0 ? 1.0 : 0.0, b == 1 ? 1.0 : 0.0), way = at * 2.0 - 1.0;
+      if (own == a) way.y = -way.y; else if (own == b) way.x = -way.x; else if (own < 0) way = -way;   // (-1: in the square of the jutting wall itself)
+      vec2 q = fract(vIn) - at - way * ${OUT.toFixed(2)};
+      if (q.x * way.x > 0.0 || q.y * way.y > 0.0) return false;
+      float l = length(q);
+      arc = vec3(q / l, max(0.0, l - ${OUT.toFixed(2)}));
+      if (own >= 0) walls &= ~(1 << own);
+      return true;
     }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
@@ -279,6 +307,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       int walls = int(vAO.x + 0.5), nose = int(vAO.z + 0.5);
       float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
+      vec3 arc;
+      for (int i = 0; i < 4; i++) if (arcAt(i, walls, arc)) s *= 1.0 - strength * near(arc.z, 0.75);
       for (int i = 0; i < 4; i++) {
         if (has(walls, i)) s *= 1.0 - strength * near(d[i], 0.75);
         // the edge of a tread: a darker band
@@ -304,6 +334,8 @@ const solidMaterial = new THREE.ShaderMaterial({
     vec3 coveOfCeiling() {   // as a slant away from the walls about the tile
       vec2 f = fract(vIn), to = vec2(0.0);
       int walls = int(vAO.x + 0.5);
+      vec3 arc;
+      for (int i = 0; i < 4; i++) if (arcAt(i, walls, arc)) to += arc.xy * (1.0 - clamp(arc.z / COVE, 0.0, 1.0));
       if (has(walls, 0)) to.x -= 1.0 - clamp((1.0 - f.x) / COVE, 0.0, 1.0);
       if (has(walls, 1)) to.y -= 1.0 - clamp((1.0 - f.y) / COVE, 0.0, 1.0);
       if (has(walls, 2)) to.x += 1.0 - clamp(f.x / COVE, 0.0, 1.0);
