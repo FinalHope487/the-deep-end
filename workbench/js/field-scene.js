@@ -45,7 +45,17 @@ const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUD
 const note = document.getElementById('note'), hud = document.getElementById('hud'), jump = document.getElementById('jump'), joyEl = document.getElementById('joy');
 
 // ---------- picture ----------
-const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view'), antialias: true, powerPreference: 'high-performance' });
+// Smooth edges cost a graphics chip that shares the computer's memory up to half of a frame, and they are had or not from the start on:
+// so such a one goes without, unless a quality is chosen
+function smoothEdges() {
+  const quality = settings.get('quality');
+  if (shot || touch || quality !== 'auto') return quality !== 'low';
+  const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' }), info = gl?.getExtension('WEBGL_debug_renderer_info');
+  const name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return !/Intel(?!.*\bArc\b)|Radeon(?!.*\bRX\b).*Graphics/i.test(name);
+}
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view'), antialias: smoothEdges(), powerPreference: 'high-performance' });
 renderer.setPixelRatio(shot ? 1 : Math.min(devicePixelRatio, touch ? 1.25 : 1.5));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 400);
@@ -584,7 +594,7 @@ const first = await firstArea();
 // ---------- the box of light ----------
 // One box is shown (old), a newer one fades in over it (next). Boxes are asked of the worker one at a time
 const VN = touch ? 96 : 128, VY = touch ? 48 : 56;
-const light = { old: null, next: null, mix: 0, have: 0, pending: false, seen: null, adapted: null };
+const light = { old: null, next: null, coming: null, mix: 0, have: 0, pending: false, seen: null, adapted: null };
 uniforms.volSize.value.set(VN, VY * CELL_Y, VN);
 const off = (b, p) => [Math.max(Math.abs(p.x - b.x - VN / 2), Math.abs(p.z - b.z - VN / 2)), Math.abs(p.y - b.y - (VY * CELL_Y) / 2)];
 const covers = (b, p) => { const [h, v] = off(b, p); return h < 30 && v < 16; };
@@ -603,19 +613,40 @@ function show(slot, b) {
   uniforms[vol].value = b?.tex ?? null; uniforms[wet].value = b?.damp ?? null;
   if (b) uniforms[at].value.set(b.x, b.y, b.z);
 }
+// A whole box at once holds the graphics card up for longer than a frame. So the textures of the box before last are used again and
+// filled a few slices at a time (coming); only then the box is shown. Where there is no light yet it goes in at once
+const spare = [], SLICES = 8, slab = new THREE.Box3();
+const retire = (b) => { if (b) spare.push([b.tex, b.damp]); };
 function receive(box) {
   light.pending = false;
+  if (!covers(box, camera.position)) return;   // jumped away while it was made
+  const pair = spare.pop();
+  if (!pair) { settle({ ...box, tex: texture(box), damp: texture(box, box.wet) }); return; }
+  const b = { ...box, tex: pair[0], damp: pair[1] };
+  b.tex.image.data = box.data; b.damp.image.data = box.wet;
+  if (!shot && light.old && covers(light.old, camera.position)) { light.coming = b; b.filled = 0; return; }
+  b.tex.needsUpdate = b.damp.needsUpdate = true;
+  settle(b);
+}
+function fill() {
+  const b = light.coming, to = Math.min(b.n, b.filled + SLICES);
+  slab.min.set(0, 0, b.filled); slab.max.set(b.n, b.ny, to);
+  for (const t of [b.tex, b.damp]) renderer.copyTextureToTexture(t, t, slab, slab.min);
+  b.filled = to;
+  if (to < b.n) return;
+  light.coming = null;
+  if (covers(b, camera.position)) settle(b); else retire(b);
+}
+function settle(b) {
   const p = camera.position;
-  if (!covers(box, p)) return;   // jumped away while it was made
-  const b = { ...box, tex: texture(box), damp: texture(box, box.wet) };
   if (light.old && covers(light.old, p)) { show('next', b); light.mix = 0; return; }
-  for (const b of [light.old, light.next]) { b?.tex.dispose(); b?.damp.dispose(); }
+  retire(light.old); retire(light.next);
   show('next', null); show('old', b);
   light.mix = 0; light.have = shot ? 1 : Math.min(light.have, 0.001);
 }
 function ask() {
   const p = camera.position;
-  if (light.pending || light.next) return;
+  if (light.pending || light.coming || light.next) return;
   if (light.old && !light.stale && covers(light.old, p)) { const [h, v] = off(light.old, p); if (h <= 10 && v <= 4) return; }
   const box = boxAt(p.x, p.y, p.z, VN, VY);
   if (light.old && !light.stale && box.x === light.old.x && box.y === light.old.y && box.z === light.old.z) return;
@@ -649,9 +680,10 @@ const follow = (from, to, dt, tau) => from + (to - from) * (1 - Math.exp(-dt / t
 function relight(dt) {
   const p = camera.position;
   ask();
+  if (light.coming) fill();
   if (light.next) {
     light.mix = shot ? 1 : Math.min(1, light.mix + dt);
-    if (light.mix >= 1) { light.old.tex.dispose(); light.old.damp.dispose(); const b = light.next; show('next', null); show('old', b); light.mix = 0; }
+    if (light.mix >= 1) { retire(light.old); const b = light.next; show('next', null); show('old', b); light.mix = 0; }
   }
   if (light.old && covers(light.old, p)) light.have = Math.min(1, light.have + dt / 0.4);
   else light.have = 0;
@@ -668,7 +700,7 @@ function relight(dt) {
   uniforms.camHaze.value = Math.min(1, light.seen[3]);
   uniforms.expo.value = bright * Math.min(1.9, Math.max(0.75, (1.1 / Math.max(0.02, light.adapted)) ** 0.4));
 }
-const lit = () => Boolean(light.old && !light.next && light.have >= 1 && covers(light.old, camera.position));
+const lit = () => Boolean(light.old && !light.next && !light.coming && light.have >= 1 && covers(light.old, camera.position));
 
 // ---------- chunks ----------
 const built = new Map();   // key -> { cx, cz, meshes, tris }
@@ -926,9 +958,9 @@ async function renew(to) {
   for (const list of [chores, hard, arrived, wanted, way.parts]) list.length = 0;
   built.clear(); asked.clear();
   Object.assign(way, { goal: 0, on: null, sound: null, fresh: true });
-  for (const b of [light.old, light.next]) { b?.tex.dispose(); b?.damp.dispose(); }
+  for (const b of [light.old, light.next, light.coming]) retire(b);
   show('old', null); show('next', null);
-  Object.assign(light, { mix: 0, have: 0, pending: false, stale: false, seen: null, adapted: null });
+  Object.assign(light, { coming: null, mix: 0, have: 0, pending: false, stale: false, seen: null, adapted: null });
   anomalies?.clear(); anomalies = dread = null;
   for (const [name, u] of Object.entries({ farK: 1, nearK: 1, dim: 0, flicker: 1, crawl: 0 })) uniforms[name].value = u;
   uniforms.deadK.value.fill(0);
@@ -1082,15 +1114,19 @@ function plain(x, z) {
   return true;
 }
 function mirrorLamps() {
-  const I = [];
+  const I = [], about = [];
   for (const l of F.lamps) {
     const d = Math.hypot(l.x - player.x, l.z - player.z);
-    if (d > 45) continue;
+    if (d <= 45) about.push([d, l]);
+  }
+  about.sort((a, b) => a[0] - b[0]);
+  // (nearest first, and no farther than there is room for: to look whether the air is clear takes long)
+  for (const [d, l] of about) {
+    if (I.length === LAMPS) break;
     const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.lo <= player.y && q.hi >= player.y);
     if (s && s.hi >= l.y - 0.5 && plain(l.x, l.z)) I.push([d, l.x, l.kind === 'sky' ? s.hi : l.y, l.z, l.kind === 'sky' ? -l.r : l.r]);
   }
-  I.sort((a, b) => a[0] - b[0]);
-  uniforms.lampCount.value = Math.min(LAMPS, I.length);
+  uniforms.lampCount.value = I.length;
   for (let i = 0; i < uniforms.lampCount.value; i++) uniforms.lampAt.value[i].set(I[i][1], I[i][2], I[i][3], I[i][4]);
   // and the windows, each a pane facing into the air it stands in
   const P = [];
@@ -1498,6 +1534,7 @@ function frame(now) {
     stats.fps = Math.round((frames * 1000) / (now - since));
     // a machine that cannot keep up draws fewer pixels rather than fewer frames (never while a place is still loading)
     slow = whole && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
+    if (slow >= 2 && stats.fps < 30) slow = 4;   // (far too slow: no need to look on for long)
     if (slow >= 4 && !glass.spare && settings.get('lens') && settings.get('quality') === 'auto') { glass.spare = true; slow = 0; }   // (first the costly part of the lens goes)
     if (slow >= 4 && renderer.getPixelRatio() > 0.7) { renderer.setPixelRatio(Math.max(0.7, renderer.getPixelRatio() * 0.85)); resize(); slow = 0; }
     frames = 0; since = now;
