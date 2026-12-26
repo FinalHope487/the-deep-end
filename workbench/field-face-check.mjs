@@ -17,7 +17,7 @@ let M;
 try { M = await import(tmp.href); } finally { rmSync(tmp); }
 const { meshChunk, soffit, CHUNK, KIND } = M;
 
-const [job = '28,0,0', across = '99', loud] = process.argv.slice(2), [seed, i = 0, j = 0] = job.split(',').map(Number), name = `seed ${seed} area ${i},${j}`;
+const args = process.argv.slice(2), loud = args.includes('-v'), [job = '28,0,0', across = '99'] = args.filter((q) => q !== '-v'), [seed, i = 0, j = 0] = job.split(',').map(Number), name = `seed ${seed} area ${i},${j}`;
 const F = Field.from(new Field(seed, areaPlan(i, j)).pack()), most = Math.min(Number(across), Math.floor(HALF / CHUNK) - 1);
 const near = (d, r) => { const k = 1 - Math.min(1, Math.max(0, d / r)); return k * k; }, step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 // what one sees at a point of a wall: its shade, whether it is plaster, the band
@@ -108,6 +108,7 @@ for (let q = 0; q < SIZE * SIZE; q++) {
   }
 }
 let fails = 0;
+if (!faces) { fails++; console.log(`FAIL ${name}: no faces looked at`); }
 const says = { size: 'tiles stretched or squeezed', joint: 'joints that do not run on', shade: 'jumps of shade in one face', flight: 'steps where the underside of a flight breaks off' }, LIMIT = { size: 5, joint: 60, shade: 220, flight: 35 };
 for (const [what, list] of Object.entries(bad)) {
   const over = list.length > LIMIT[what];
