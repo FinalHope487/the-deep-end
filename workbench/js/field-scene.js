@@ -240,7 +240,7 @@ const VERTEX = `
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
 const SHAPE = `float shaped(vec2 p, vec3 e) { vec2 q = abs(p) - e.xy + e.z; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - e.z; }`;
-const HOLE = `if (int(vKind + 0.5) == ${KIND.pane} && shaped(vUv, vEx.xyz) > 0.0) discard; ` + 'if (vEx.w > 2.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard;';
+const HOLE = `if (int(vKind + 0.5) == ${KIND.pane} && shaped(vUv, vEx.xyz) > 0.0) discard; ` + 'if (vEx.w > 2.5 && vEx.w < 3.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard;';
 
 const solidMaterial = new THREE.ShaderMaterial({
   uniforms, vertexShader: VERTEX,
@@ -252,10 +252,26 @@ const solidMaterial = new THREE.ShaderMaterial({
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
-    // is a straightened wall beside this floor or ceiling, and how far off is it? (field-mesh.js, beside)
-    bool slanted() { return vAO.y > 0.5 && vAO.y < 4.5; }
-    vec2 fromSlant() { int k = int(vAO.y + 0.5) - 1; return vec2((k & 1) == 1 ? 1.0 : -1.0, (k & 2) == 2 ? 1.0 : -1.0); }
-    float offSlant() { return (dot(fromSlant(), vWorld.xz) - vAO.w) * 0.70711; }
+    // The straightened walls beside this floor or ceiling, two at a corner (field-mesh.js, beside): the way from the nearest of each to
+    // here, how far that is, and how far past its end; 99 off where there is none
+    vec4 slant(int line, int ends, float at) {
+      bool even = line > 4;   // (a straight one)
+      vec2 away = even ? vec2(line == 5 ? 1.0 : line == 7 ? -1.0 : 0.0, line == 6 ? 1.0 : line == 8 ? -1.0 : 0.0) : vec2((line - 1 & 1) == 1 ? 1.0 : -1.0, (line - 1 & 2) == 2 ? 1.0 : -1.0), run = vec2(away.y, -away.x);
+      float k = even ? 1.0 : 0.70711, off = (dot(away, vWorld.xz) - at) * k, t = dot(run, vWorld.xz - floor(vIn) - 0.5) * k * k;
+      float past = (t - clamp(t, float((ends & 31) - 16) * 0.25, float((ends >> 5) - 16) * 0.25)) / k;
+      if (past == 0.0) return vec4(away * k, off, 0.0);
+      vec2 to = (away * off + run * past) * k;
+      return vec4(to / max(length(to), 0.001), length(to), abs(past));
+    }
+    vec4 one = vec4(0.0, 0.0, 99.0, 0.0), two = vec4(0.0, 0.0, 99.0, 0.0);   // set once for each pixel, and only where there is such a wall
+    void slants() {
+      if (vAO.y < 0.5 || vAO.y > 8.5) return;
+      one = slant(int(vAO.y + 0.5), int(vAO.z + 0.5) >> 4, vAO.w);
+      if (vEx.w < 4.5) return;
+      two = slant(int(vEx.y + 0.5), int(vEx.z + 0.5), vEx.x);
+      // round the end of one only the nearest counts; within an angle both do
+      if (one.w > 0.0 || two.w > 0.0) { if (one.z > two.z) one.z = 99.0; else two.z = 99.0; }
+    }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
       vec2 f = fract(vIn);
@@ -267,7 +283,8 @@ const solidMaterial = new THREE.ShaderMaterial({
         // the edge of a tread: a darker band
         if (floorFace && has(nose, i) && d[i] < 0.085) s *= 0.74;
       }
-      if (slanted()) s *= 1.0 - strength * near(max(0.0, offSlant()), 0.75);
+      if (one.z < 0.75) s *= 1.0 - strength * near(max(0.0, one.z), 0.75);
+      if (two.z < 0.75) s *= 1.0 - strength * near(max(0.0, two.z), 0.75);
       // a solid corner touching only diagonally
       for (int i = 0; i < 4; i++) {
         int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3;
@@ -277,7 +294,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         vec2 q = vWorld.xz - vEx.xy;
         float from = (vEx.w < 1.5 ? length(q) : max(abs(q.x), abs(q.y))) - vEx.z;
         s *= 1.0 - 0.52 * near(from, 0.55);
-      } else if (vEx.w > 3.5) s *= 1.0 - strength;
+      } else if (vEx.w > 3.5 && vEx.w < 4.5) s *= 1.0 - strength;
       return s;
     }
     // Where a wall meets the ceiling the plaster comes down it in a hollow curve. Both faces stay flat: only their light bends, from
@@ -290,7 +307,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (has(walls, 1)) to.y -= 1.0 - clamp((1.0 - f.y) / COVE, 0.0, 1.0);
       if (has(walls, 2)) to.x += 1.0 - clamp(f.x / COVE, 0.0, 1.0);
       if (has(walls, 3)) to.y += 1.0 - clamp(f.y / COVE, 0.0, 1.0);
-      if (slanted()) to += fromSlant() * 0.70711 * (1.0 - clamp(offSlant() / COVE, 0.0, 1.0));
+      if (one.z < COVE) to += one.xy * (1.0 - clamp(one.z / COVE, 0.0, 1.0));
+      if (two.z < COVE) to += two.xy * (1.0 - clamp(two.z / COVE, 0.0, 1.0));
       // round an upright corner of the wall, and in the piece outside its arc
       for (int i = 0; i < 4; i++) {
         int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3;
@@ -298,7 +316,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         vec2 off = f - vec2(a == 0 ? 1.0 : 0.0, b == 1 ? 1.0 : 0.0); float l = length(off);
         to += off / max(l, 0.001) * (1.0 - clamp(l / COVE, 0.0, 1.0));
       }
-      if (vEx.w > 3.5) to += normalize(vWorld.xz - vEx.xy);
+      if (vEx.w > 3.5 && vEx.w < 4.5) to += normalize(vWorld.xz - vEx.xy);
       return vec3(to.x, 0.0, to.y);
     }
     ${WALL_SHADE}
@@ -309,6 +327,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       bool level = abs(n.y) > 0.7;
       // down in the way out all that is under water is green, whichever way it looks
       bool sea = vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x + 0.4 && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
+      if (level && kind <= ${KIND.ceiling}) slants();
       float cove = 0.0, high = kind == ${KIND.wall} ? COVE * runsOut().y : 0.0;
       if (sea) {} else if (kind == ${KIND.wall}) { cove = coveOfWall(high); n = normalize(n + vec3(0.0, -cove, 0.0)); }
       else if (kind == ${KIND.ceiling}) { vec3 to = coveOfCeiling(); cove = min(1.0, length(to)); n = normalize(n + to); }
