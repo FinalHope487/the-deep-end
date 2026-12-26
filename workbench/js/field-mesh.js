@@ -349,25 +349,25 @@ function ladder(B, l) {
   for (let y = l.h1 - 0.22; y > foot + 0.25; y -= 0.28) for (const d of [0.07, 0.115, 0.16]) tube(B, at(-0.26, d, y), at(0.26, d, y), 0.014, 6);
 }
 const RAIL_IN = 0.08;   // how far in from the edge or the wall a rail runs, on the wall or on posts alike
-// a rail over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
-function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0, ends = 0, floor = null) {
-  const p = (along, y, off = 0) => (axis === 0 ? [c + off, y, along] : [along, y, c + off]);
-  tube(B, p(a, y0 + 0.95), p(a + 1, y1 + 0.95), 0.027, 8, ends);
-  if (wallSide) { if (posts.length) { const y = (y0 + y1) / 2 + 0.95; tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.01), 0.012, 5); tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.07, wallSide * RAIL_IN), 0.012, 5); } return; }
-  tube(B, p(a, y0 + 0.5), p(a + 1, y1 + 0.5), 0.014, 6, ends);
-  for (const t of posts) { const y = y0 + (y1 - y0) * t, foot = t === 0.5 ? Math.min(y0, y1) + (y0 === y1 ? 0 : 0.13) : floor ?? (t < 0.5 ? y0 : y1); tube(B, p(a + t, Math.min(foot, y)), p(a + t, y + 0.95), 0.02, 6); }
-}
-
-// the same along an edge that was straightened: from p to q, [x, z], a hand's breadth in from it, on the side of the tile's middle
-function slantrail(B, p, q, y0, y1, [mx, mz], posts, ends) {
-  const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-  if (l < 0.05) return;
-  let n = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l];
-  if (n[0] * (mx - p[0]) + n[1] * (mz - p[1]) < 0) n = n.map((v) => -v);
-  const at = (t, y) => [p[0] + (q[0] - p[0]) * t + n[0] * 0.08, y, p[1] + (q[1] - p[1]) * t + n[1] * 0.08];
-  tube(B, at(0, y0 + 0.95), at(1, y1 + 0.95), 0.027, 8, ends);
-  tube(B, at(0, y0 + 0.5), at(1, y1 + 0.5), 0.014, 6, ends);
-  for (const t of posts) { const y = y0 + (y1 - y0) * t; tube(B, at(t, Math.min(y0, y1)), at(t, y + 0.95), 0.02, 6); }
+// One piece of rail over the side of a tile: between the points ends, at the heights y. g: the piece (tileRails); mates: what goes
+// on from either end (joinRail), or null
+function railPiece(B, g, ends, y, mates) {
+  const [p, q] = ends, at = (t, h, back = 0) => [p[0] + (q[0] - p[0]) * t - g.n[0] * back, h, p[1] + (q[1] - p[1]) * t - g.n[1] * back];
+  const straight = mates.map((m) => Boolean(m) && m.ahead), stop = (straight[0] ? 0 : 1) | (straight[1] ? 0 : 2), mid = (y[0] + y[1]) / 2;
+  tube(B, at(0, y[0] + 0.95), at(1, y[1] + 0.95), 0.027, 8, stop);
+  if (g.wall) {
+    if (mod(g.a, 2) === 0) { tube(B, at(0.5, mid + 0.88), at(0.5, mid + 0.94), 0.012, 5); tube(B, at(0.5, mid + 0.88), at(0.5, mid + 0.88, RAIL_IN), 0.012, 5); }
+    return;
+  }
+  tube(B, at(0, y[0] + 0.5), at(1, y[1] + 0.5), 0.014, 6, stop);
+  const post = (t, foot) => { const h = y[0] + (y[1] - y[0]) * t; tube(B, at(t, Math.min(foot, h)), at(t, h + 0.95), 0.02, 6); };
+  // one post where two pieces meet at an angle or with a rail on the wall, and one a little in from an end that goes nowhere
+  for (const k of [0, 1]) {
+    const m = mates[k];
+    if (!m) post(k ? 0.97 : 0.03, g.lo);
+    else if (m.wall || (!m.ahead && m.later)) post(k, g.lo);
+  }
+  if (mod(g.a, 2) === 0 && mates.every((m) => m && !m.wall && m.ahead)) post(0.5, Math.min(...y) + (y[0] === y[1] ? 0 : 0.13));
 }
 
 // ---------- flights ----------
@@ -412,6 +412,59 @@ function wallRail(F, x, z, s, d, up) {
   if (e === undefined || rails(F, x, z, s) >> d & 1 || [0.2, 1, 1.7].some((q) => airAt(F, x + dx, z + dz, lo + q))) return null;
   const rise = SIDES[e][0] + SIDES[e][1] > 0;
   return { y0: lo + (rise ? 0 : 0.4), y1: lo + (rise ? 0.4 : 0) };
+}
+// every piece of rail of span s of tile (x, z), one for each side that has one: { p, q: the ends of that side where the outline
+// has them, n: the way from it into the tile, y: the heights at p and q, wall: on the wall or on posts }
+function tileRails(F, O, x, z, s) {
+  const out = [];
+  if (s.ghost) return out;
+  const lo = cm(s.lo), steel = rails(F, x, z, s), up = s.k === 2 ? [] : climbs(F, x, z, s);
+  for (let d = 0; d < 4; d++) {
+    const bit = steel >> d & 1, w = bit ? null : wallRail(F, x, z, s, d, up);
+    if (!bit && !w) continue;
+    const [p, q] = [[[x + 1, z], [x + 1, z + 1]], [[x, z + 1], [x + 1, z + 1]], [[x, z], [x, z + 1]], [[x, z], [x + 1, z]]][d].map(([X, Z]) => { const v = O.shift(X, Z, lo); return [X + v.x, Z + v.z]; });
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (l < 0.05) continue;
+    let n = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l];
+    if (n[0] * SIDES[d][0] + n[1] * SIDES[d][1] > 0) n = [-n[0], -n[1]];
+    out.push({ d, p, q, n, y: bit ? [lo, lo] : [w.y0, w.y1], wall: !bit, lo, a: d & 1 ? x : z, name: `${x},${z},${lo},${d}` });
+  }
+  return out;
+}
+// Where the pieces about an end of g meet, two by two. Every piece that is asked about a point finds the same pieces there and pairs
+// them alike, whichever chunk it is drawn in: those closest in height first, then those that go on straight; more than a step
+// apart, each ends for itself. near(x, z): all pieces of the tile. -> for end k of g: { y, e: [x, z] of the tube's end, mate }
+function joinRail(near, g, k) {
+  const P = k ? g.q : g.p, ends = [];
+  for (let z = Math.floor(P[1]) - 1; z <= Math.floor(P[1]) + 1; z++) for (let x = Math.floor(P[0]) - 1; x <= Math.floor(P[0]) + 1; x++) for (const h of near(x, z)) {
+    for (const [j, Q, R] of [[0, h.p, h.q], [1, h.q, h.p]]) if (Math.hypot(Q[0] - P[0], Q[1] - P[1]) < 0.01) { const l = Math.hypot(R[0] - Q[0], R[1] - Q[1]); ends.push({ h, y: h.y[j], far: h.y[1 - j], u: [(R[0] - Q[0]) / l, (R[1] - Q[1]) / l], name: `${h.name},${j}` }); }
+  }
+  // the height two ends take where they meet: that of the rail on the wall, else the higher
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1], pairs = [], meet = (a, b) => (a.h.wall === b.h.wall ? Math.max(a.y, b.y) : a.h.wall ? a.y : b.y);
+  ends.sort((a, b) => (a.name < b.name ? -1 : 1));
+  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
+    const a = ends[i], b = ends[j], dy = Math.abs(a.y - b.y);
+    const to = meet(a, b);   // (nor if that would tip either piece into a steep tube)
+    if (dy <= 0.41 && dot(a.u, b.u) <= 0.9 && Math.abs(to - a.far) <= 0.41 && Math.abs(to - b.far) <= 0.41) pairs.push({ a, b, cost: dy * 10 + 1 + dot(a.u, b.u) });
+  }
+  const mine = `${g.name},${k}`, used = new Set(), own = ends.find((e) => e.name === mine), inward = (n) => [P[0] + n[0] * RAIL_IN, P[1] + n[1] * RAIL_IN];
+  let other = null;
+  for (const { a, b } of pairs.sort((p, q) => p.cost - q.cost)) {
+    if (used.has(a) || used.has(b)) continue;
+    used.add(a).add(b);
+    if (a === own) other = b; else if (b === own) other = a;
+  }
+  if (!own || !other) return { y: g.y[k], e: inward(g.n), mate: null };
+  const m = other.h, y = meet(own, other), u = own.u, v = other.u, cross = u[0] * v[1] - u[1] * v[0];
+  // where the two lines, each in from its own edge, cross; lines that run on alike: in from the point by the mean of the two
+  let e = null;
+  if (Math.abs(cross) > 0.15) {
+    const d = [(m.n[0] - g.n[0]) * RAIL_IN, (m.n[1] - g.n[1]) * RAIL_IN], t = (d[0] * v[1] - d[1] * v[0]) / cross, at = inward(g.n);
+    e = [at[0] + u[0] * t, at[1] + u[1] * t];
+    if (Math.hypot(e[0] - P[0], e[1] - P[1]) > 0.3) e = null;
+  }
+  if (!e) { const sum = [g.n[0] + m.n[0], g.n[1] + m.n[1]], l = Math.hypot(...sum); e = inward(l < 0.1 ? (own.name < other.name ? g.n : m.n) : [sum[0] / l, sum[1] / l]); }
+  return { y, e, mate: { wall: m.wall, ahead: dot(u, v) < -0.9, later: own.name < other.name } };
 }
 const STEPS = 3;   // to the eye each step is three, a third of a metre deep: one tile
 // -> the sides it climbs to (climbs()), and .drawn: whether it has steps at all
@@ -897,6 +950,9 @@ export function meshChunk(F, cx, cz) {
     cellsOf(flats, `${up}|${y}|${ao.join()}|${ex.join()}`, { y, up, kind, ao: [...ao], ex }).set((z - z0) * CHUNK + x - x0, true);
   };
 
+  // the rails of a tile (all its storeys), asked of its neighbours too
+  const railed = new Map(), railsOf = (x, z) => { const name = `${x},${z}`; let v = railed.get(name); if (!v) railed.set(name, v = F.look(x, z).flatMap((s) => tileRails(F, O, x, z, s))); return v; };
+
   // the corners of the tile (x, z) at height y that are rounded where slants end: those taken off it, and those across which it gets a bit
   const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
   const bows = (x, z, y) => CORNERS.map(([a, c]) => { const w = O.round(x + a, z + c, y); return w && (w.tile[0] === x && w.tile[1] === z ? { w, off: true } : w.tile[0] === x + 2 * a - 1 && w.tile[1] === z + 2 * c - 1 ? { w, off: false } : null); });
@@ -990,7 +1046,7 @@ export function meshChunk(F, cx, cz) {
       // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
       // (2: down in the way out all that is under water is of it, floor, steps and ceiling too)
       const rim = wl === null && !s.dive ? null : cm(Math.ceil((s.wl - 0.01) / 0.4) * 0.4), skin = rim === null ? ZERO : [rim, s.dive ? 2 : 1, 0, 0], bare = s.dive ? skin : ZERO;
-      const rb = rails(F, x, z, s), up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, bare);
+      const up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, bare);
       let low = 0, high = 0, nose = 0;
       for (let d = 0; d < 8; d++) {
         const X = x + AROUND[d][0], Z = z + AROUND[d][1], col = F.look(X, Z);
@@ -1110,21 +1166,8 @@ export function meshChunk(F, cx, cz) {
         }
         if (hi > y) put(y, hi);
 
-        if (rb >> d & 1) {
-          // a steel railing: sloping beside steps, level along a cliff
-          const on = (k) => [lo + 0.4, lo, lo - 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
-          // where the railing begins or ends beside a rail on the wall, it takes that one's height there: the two are one tube
-          const meets = (k) => { const X = x + (dz ? k : 0), Z = z + (dx ? k : 0); for (const q of [lo + 0.4, lo, lo - 0.4]) { const t = F.look(X, Z).find((o) => Math.abs(o.lo - q) < 0.05), w = t && wallRail(F, X, Z, t, d, t.k === 2 ? [] : climbs(F, X, Z, t)); if (w) return k < 0 ? w.y1 : w.y0; } return undefined; };
-          // (along a slanting edge as before)
-          const level = [before, after].map((q) => Math.max(lo, q ?? lo)), y0 = before === undefined ? meets(-1) ?? lo : level[0], y1 = after === undefined ? meets(1) ?? lo : level[1];
-          const posts = [...(before === undefined ? [0.03] : []), ...(mod(a, 2) === 0 && before !== undefined && after !== undefined ? [0.5] : []), ...(after === undefined ? [0.97] : [])], stop = (before === undefined ? 1 : 0) | (after === undefined ? 2 : 0);
-          const [p, q] = [a, a + 1].map((t) => { const X = axis === 0 ? c : t, Z = axis === 0 ? t : c, v = O.shift(X, Z, lo); return [X + v.x, Z + v.z, v.moved]; });
-          if (p[2] || q[2]) slantrail(B, p, q, ...level, [x + 0.5, z + 0.5], posts, stop); else handrail(B, axis, c + look * RAIL_IN, a, y0, y1, posts, 0, stop, lo);
-        } else {
-          // where a flight runs along a wall: a rail on brackets (no green: that is kept for where water is)
-          const w = wallRail(F, x, z, s, d, up);
-          if (w) handrail(B, axis, c + look * RAIL_IN, a, w.y0, w.y1, mod(a, 2) === 0 ? [0.5] : [], -look, 3);
-        }
+        const g = railsOf(x, z).find((q) => q.d === d && q.lo === lo);
+        if (g) { const two = [0, 1].map((k) => joinRail(railsOf, g, k)); railPiece(B, g, two.map((q) => q.e), two.map((q) => q.y), two.map((q) => q.mate)); }
 
       }
 
