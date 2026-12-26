@@ -52,8 +52,7 @@ const FRAGMENT = `
     } else c = vec3(texture2D(picture, uv - part).r, texture2D(picture, uv).g, texture2D(picture, uv + part).b);
     if (bloom > 0.0) {
       // what is bright spills over: near it strongly, and faintly as far as a twelfth of the picture
-      vec3 spill = textureLod(glow, uv, 0.7).rgb * 0.3 + textureLod(glow, uv, 2.3).rgb * 0.5 + textureLod(glow, uv, 3.6).rgb * 0.7 + textureLod(glow, uv, 4.8).rgb * 0.8;
-      c = 1.0 - (1.0 - c) * exp(-spill * bloom);
+      c = 1.0 - (1.0 - c) * exp(-texture2D(glow, uv).rgb * bloom);
     }
     if (blur > 0.0) {
       // (in pixels of a picture 720 high; the middle stays the clearest, so the way can still be read)
@@ -70,11 +69,48 @@ const FRAGMENT = `
     gl_FragColor = vec4(c, 1.0);
   }`;
 
-// only what shines: lamps, windows and what mirrors them
+// The spill is made small: what shines is taken at a quarter of the size, halved again and again, and put together into one
+// smooth picture, which is all the full-size pass reads. Each step looks at more than it hands on (and overlaps its neighbour),
+// so a lamp that slides by hands its light over gradually; whole squares averaged would jump from one to the next
+// (how much of each size: from a quarter of the picture down to a sixty-fourth. The nearer, the tighter)
+const SPILL = [0.27, 0.18, 0.35, 0.7, 0.8];
+// only what shines: lamps, windows and what mirrors them (four looks which together cover all the sixteen pixels)
 const BRIGHT = `
   uniform sampler2D picture;
   uniform vec2 size;
-  void main() { vec3 c = textureLod(picture, gl_FragCoord.xy / size, 1.6).rgb; gl_FragColor = vec4(c * smoothstep(0.84, 0.97, min(c.r, c.g)), 1.0); }`;
+  vec3 shines(vec2 p) { vec3 c = textureLod(picture, p, 1.0).rgb; return c * smoothstep(0.84, 0.97, min(c.r, c.g)); }
+  void main() {
+    vec2 uv = gl_FragCoord.xy / size, e = 1.0 / vec2(textureSize(picture, 0));
+    gl_FragColor = vec4(0.25 * (shines(uv + e * vec2(-1.0, -1.0)) + shines(uv + e * vec2(1.0, -1.0)) + shines(uv + e * vec2(-1.0, 1.0)) + shines(uv + e)), 1.0);
+  }`;
+
+// half the size: four looks between the texels, which weigh the four in a row as 1 3 3 1
+const HALF = `
+  uniform sampler2D picture;
+  uniform vec2 size;
+  void main() {
+    vec2 uv = gl_FragCoord.xy / size, e = 0.75 / vec2(textureSize(picture, 0));
+    gl_FragColor = 0.25 * (texture2D(picture, uv - e) + texture2D(picture, uv + e) + texture2D(picture, uv + vec2(e.x, -e.y)) + texture2D(picture, uv + vec2(-e.x, e.y)));
+  }`;
+
+// all the sizes into one, each drawn large again along a smooth curve (a cubic B-spline, in four looks)
+const TOGETHER = `
+  uniform sampler2D level0, level1, level2, level3, level4;
+  uniform vec2 size;
+  vec3 smoothly(sampler2D t, vec2 uv) {
+    vec2 n = vec2(textureSize(t, 0)), p = uv * n - 0.5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0, w3 = f3 / 6.0, g0 = w0 + w1, g1 = 1.0 - g0;
+    vec2 a = (i - 0.5 + w1 / g0) / n, b = (i + 1.5 + w3 / g1) / n;
+    return g0.y * (g0.x * texture2D(t, a).rgb + g1.x * texture2D(t, vec2(b.x, a.y)).rgb) + g1.y * (g0.x * texture2D(t, vec2(a.x, b.y)).rgb + g1.x * texture2D(t, b).rgb);
+  }
+  void main() {
+    vec2 uv = gl_FragCoord.xy / size;
+    gl_FragColor = vec4(smoothly(level0, uv) * ${SPILL[0].toFixed(2)} + smoothly(level1, uv) * ${SPILL[1].toFixed(2)} + smoothly(level2, uv) * ${SPILL[2].toFixed(2)} + smoothly(level3, uv) * ${SPILL[3].toFixed(2)} + smoothly(level4, uv) * ${SPILL[4].toFixed(2)}, 1.0);
+  }`;
+
+const pass = (fragmentShader, textures) => new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader, depthTest: false, depthWrite: false, uniforms: Object.fromEntries([...textures.map((n) => [n, { value: null }]), ['size', { value: new THREE.Vector2() }]]) });
+// (half floats: the faint far spill would step visibly in bytes)
+const small = () => new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false, type: THREE.HalfFloatType });
 
 export class Post {
   constructor(renderer) {
@@ -86,8 +122,12 @@ export class Post {
       vertexShader: VERTEX, fragmentShader: FRAGMENT, depthTest: false, depthWrite: false,
       uniforms: Object.fromEntries(['picture', 'size', 'time', ...EFFECTS].map((n) => [n, { value: n === 'size' ? this.size : 0 }])),
     });
-    this.bright = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: BRIGHT, depthTest: false, depthWrite: false, uniforms: { picture: { value: null }, size: { value: new THREE.Vector2() } } });
-    this.glow = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    this.bright = pass(BRIGHT, ['picture']);
+    this.half = pass(HALF, ['picture']);
+    this.together = pass(TOGETHER, SPILL.map((_, i) => `level${i}`));
+    this.levels = SPILL.map(small);
+    this.glow = small();
+    this.levels.forEach((l, i) => { this.together.uniforms[`level${i}`].value = l.texture; });
     this.material.uniforms.glow = { value: this.glow.texture };
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
     this.quad.frustumCulled = false;
@@ -128,17 +168,32 @@ export class Post {
     u.time.value = calm ? 0 : time;
     const clear = renderer.autoClear;
     renderer.autoClear = false;
-    if (u.bloom.value > 0) {
-      const w = Math.max(4, this.size.x >> 2), h = Math.max(4, this.size.y >> 2);
-      this.glow.setSize(w, h);
-      this.bright.uniforms.picture.value = this.picture; this.bright.uniforms.size.value.set(w, h);
-      this.quad.material = this.bright;
-      renderer.setRenderTarget(this.glow); renderer.render(this.quad, this.camera); renderer.setRenderTarget(null);
-      this.quad.material = this.material;
-    }
+    if (u.bloom.value > 0) this.spill();
     renderer.render(this.quad, this.camera);
     renderer.autoClear = clear;
   }
 
-  dispose() { this.picture?.dispose(); this.glow.dispose(); this.bright.dispose(); this.material.dispose(); this.quad.geometry.dispose(); }
+  // the glow from the picture just copied
+  spill() {
+    const { renderer, levels } = this;
+    const into = (target, material) => {
+      material.uniforms.size.value.set(target.width, target.height);
+      this.quad.material = material;
+      renderer.setRenderTarget(target); renderer.render(this.quad, this.camera);
+    };
+    levels.forEach((l, i) => l.setSize(Math.max(1, this.size.x >> (i + 2)), Math.max(1, this.size.y >> (i + 2))));
+    this.glow.setSize(levels[0].width, levels[0].height);
+    this.bright.uniforms.picture.value = this.picture;
+    into(levels[0], this.bright);
+    for (let i = 1; i < levels.length; i++) { this.half.uniforms.picture.value = levels[i - 1].texture; into(levels[i], this.half); }
+    into(this.glow, this.together);
+    renderer.setRenderTarget(null);
+    this.quad.material = this.material;
+  }
+
+  dispose() {
+    this.picture?.dispose(); this.glow.dispose(); for (const l of this.levels) l.dispose();
+    for (const m of [this.bright, this.half, this.together, this.material]) m.dispose();
+    this.quad.geometry.dispose();
+  }
 }
