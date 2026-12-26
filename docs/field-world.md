@@ -157,7 +157,7 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 - 天花：灰泥，不貼磚。
 - 水：淺處透明，深處近黑，燈與窗拉成彎曲的亮條。
 - 碰到水的牆：池緣上下各一排深綠碎磚。只跟水位有關，不跟區域有關。
-- 扶手：鋼管，朝上亮、朝下暗；牆上的和外側欄杆接成一條，不留斷口。
+- 扶手：鋼管，朝上亮、朝下暗；牆上的和外側欄杆接成一條。
 - 主線：陶紅碎磚，暗處保留微光。
 
 不做：髒污、邊緣色差、假反射貼圖。
@@ -173,10 +173,10 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 | 路牌不堆積、夠疏、不在眼前出現或消失、多在牆上 | `node workbench/field-sign-check.mjs [種子]` |
 | 死縫與天花 | `node workbench/field-slit-check.mjs [種子]` |
 | 寬路縮口 | `node workbench/field-pinch-check.mjs [種子…]` |
-| 連續面平整：磚縫相接、磚不變形、明暗不斷、樓梯底面不中斷 | `node workbench/field-face-check.mjs 種子,i,j [範圍] [-v]`；`field-guard` 每次都會跑 |
+| 連續面平整：磚縫相接、磚不變形、明暗不斷、樓梯底面不中斷 | `node workbench/field-face-check.mjs 種子,i,j [範圍] [-v]` |
 | 牆面平直、畫面數值無壞值 | `node workbench/field-wall-check.mjs [種子…]` |
 | 不像方塊堆成：斜牆有拉直、短牆段少、無窄凹槽、陰影照牆線 | `node workbench/field-even-check.mjs 種子,i,j … [-v]` |
-| 扶手接得起來 | `node workbench/field-rail-check.mjs` |
+| 扶手接得起來；牆與天花沒有開口 | `node workbench/field-rail-check.mjs`；`field-gap-check.mjs` |
 | 走起來和看到的一樣：貼著斜牆、斜池邊走 | `node workbench/field-walk-check.mjs 種子,i,j …` |
 | 滑梯、支撐柱與爬梯 | `node workbench/field-slide-check.mjs [種子…]` |
 | 鏡頭效果 | `/field.html?seed=28&shot=1`，`&lens=0` 關掉；設定裡也有開關 |
