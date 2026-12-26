@@ -319,7 +319,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 L = lightAt(vWorld + n * vec3(0.55, 0.45, 0.55));
       // three tiles to a metre, and on walls one to a step's rise; fade out before they shimmer
       vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * ${WALL_TILES};
-      if (crawl > 0.0 && !level) q += crawl * 0.3 * vec2(sin(time * 0.13 + vUv.y * 0.9), sin(time * 0.09 + vUv.x * 0.6));
+      // (by where it is in the world: the uv begins anew with every piece of wall, and the courses would jump there)
+      if (crawl > 0.0 && !level) q += crawl * 0.3 * vec2(sin(time * 0.13 + vWorld.y * 0.9), sin(time * 0.09 + vWorld.x * 0.6 + vWorld.z * 0.4));
       vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
       vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
       // (each way by itself: on a wall seen aslant the upright joints close up long before the level ones, which must stay)
