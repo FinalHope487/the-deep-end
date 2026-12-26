@@ -60,6 +60,12 @@ No item starts before the user says so in chat. Item numbers, tiers and the orde
 **會改變什麼**：無程式碼變動；僅避免在舊路線投入重工。
 **做後回退代價**：若要重啟 `/?journey=` 補修，直接自現有 `workbench/js/journey-*.js` 繼續開發即可，無遺失。
 
+### [next] 無盡版：門洞與低天花旁的斜牆角還沒圓（user，2026-12-26）
+**具體細節**：牆角上下段的牆不同（下面是門洞或低天花）時仍是硬角。2026-12-26 試過，三張地圖約 230 處只圓得到 26–42 處，且牆面陰影跳變增加（種子 28：155→196；7：213→250，超過上限 220），算一塊地形約慢 10%，已還原。
+**怎麼做**：先查多出來的陰影跳變從哪來（已排除弧段的收邊），再決定要不要放寬 `bow()` 的條件。嘗試版只在本機：`work/rail/field-mesh.mixed.try.js`，和同處的 `.orig.js` 比差異。驗收跑 `field-face-check`、`field-gap-check`、`field-walk-check`。
+**會改變什麼**：`workbench/js/field-mesh.js`，走路跟著同一條弧。
+**做後回退代價**：`git revert` 一次。
+
 ### [next] 還原房間的池子掉進去爬不出來（2026-12-15）
 **具體細節**：`pool20`、`pool5`、`pool1`（舊房）的池底比走道低 1.2–1.35 m，超過 `mid` 的跨步高度 0.35 m；原圖只有池梯（`ladder` 不能爬）或沒有出水口，`node workbench/route-check.mjs pool20` 報 NO WAY BACK。單看畫面不影響，接進 `?world=` 就會卡住。
 **怎麼做**：二選一，user 決定：讓池梯可以爬（新功能），或在畫面外加出水階梯（每間房各改）。
