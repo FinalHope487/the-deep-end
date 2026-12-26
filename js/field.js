@@ -75,7 +75,7 @@ export class Field {
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
   // block of numbers (as objects they would hold up the page while it reads them) and are unpacked column by column
   pack() {
-    const o = { ...this }; delete o.regions; delete o.keep; delete o.stairMask; delete o.shut; o.lands = this.lands.map(({ n, y, area, reaches, own }) => ({ n, y, area, reaches, own }));
+    const o = { ...this }; delete o.regions; delete o.keep; delete o.stairMask; delete o.shut; delete o.doorways; o.lands = this.lands.map(({ n, y, area, reaches, own }) => ({ n, y, area, reaches, own }));
     const first = new Uint32Array(N + 1), all = [];
     for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, (s.line ? 1 : 0) + (s.dive ? 2 : 0) + (s.well ? 4 : 0)); }
     first[N] = all.length / 7;
@@ -347,8 +347,14 @@ export class Field {
 
   floor(i, f) { (this.floors.get(i) ?? this.floors.set(i, []).get(i)).push(f); if (this.spans) this.spans[i] = undefined; }
 
+  // Would a way two metres wide that comes out on tile (x, z), going (dx, dz), have straight wall on both sides of it for `side` metres?
+  inWall(x, z, dx, dz, side) {
+    return Array.from({ length: 2 * side }, (_, n) => (n < side ? n - side : n - side + 2)).every((n) => { const a = x + (dz ? n : 0), c = z + (dx ? n : 0); return this.inside(a, c) && !this.mass[this.at(a, c)] && this.mass[this.at(a - dx, c - dz)]; });
+  }
+
   // a chamber in the thick of a mass, with one narrow way in from open ground
   cutChambers() {
+    this.doorways = new Set();   // the tiles of the ways into them
     const kept = (a, c) => { for (let q = 0; q < B; q++) for (let p = 0; p < B; p++) if (this.keep[this.at(a * B - HALF + p, c * B - HALF + q)]) return true; return false; };
     const seen = new Uint8Array(NB * NB), solid = (a, c) => a > 0 && c > 0 && a < NB - 1 && c < NB - 1 && D4.concat([[0, 0]]).every(([p, q]) => this.mass[this.at(a * B - HALF + 2 + p, c * B - HALF + 2 + q)] === 1) && !kept(a, c);
     for (let c = 1; c < NB - 1; c++) for (let a = 1; a < NB - 1; a++) {
@@ -372,9 +378,10 @@ export class Field {
         break;
       }
       if (!fit.length || this.u(a, c, 9601) > 0.2) continue;
-      const D = fit[Math.floor(this.u(a, c, 9602) * fit.length)], sink = this.u(a, c, 9603) < 0.45 ? 0.8 : 0, y = D.y, tall = r1(2.8 + 2.8 * this.u(a, c, 9604));
+      // (not in a corner, within or without: wall on either side of it, if there is such a place, and as long as will not be evened out)
+      const n0 = Math.floor(this.u(a, c, 9602) * fit.length), from = [...fit.slice(n0), ...fit.slice(0, n0)], within = (q) => (q.dz ? Math.min(q.x - x0, x1 - 2 - q.x) : Math.min(q.z - z0, z1 - 2 - q.z)), set = (side) => from.find((q) => within(q) >= side && this.inWall(q.x + q.dx * q.k, q.z + q.dz * q.k, q.dx, q.dz, side)), D = set(BLOCK) ?? set(3) ?? set(2) ?? fit[n0], sink = this.u(a, c, 9603) < 0.45 ? 0.8 : 0, y = D.y, tall = r1(2.8 + 2.8 * this.u(a, c, 9604));
       for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) { const i = this.at(x, z), n = Math.min(x - x0, z - z0, x1 - 1 - x, z1 - 1 - z); this.mass[i] = 0; this.h[i] = r1(y - Math.min(sink, STEP * Math.max(0, n))); this.cap[i] = tall + (y - this.h[i]); }
-      for (let k = 0; k < D.k; k++) for (let s = 0; s < 2; s++) { const i = this.at(D.x + D.dx * k + (D.dz ? s : 0), D.z + D.dz * k + (D.dx ? s : 0)); this.mass[i] = 0; this.h[i] = y; this.cap[i] = 2.4; }
+      for (let k = 0; k < D.k; k++) for (let s = 0; s < 2; s++) { const i = this.at(D.x + D.dx * k + (D.dz ? s : 0), D.z + D.dz * k + (D.dx ? s : 0)); this.mass[i] = 0; this.h[i] = y; this.cap[i] = 2.4; this.doorways.add(i); }
       this.chambers.push({ x0, z0, x1, z1, y, sink, door: D });
     }
   }
@@ -656,7 +663,10 @@ export class Field {
         return true;
       };
       let deck = null;   // the floor the tiles that were asked for last are to carry
+      // Would a wall there stand right beside the door of a chamber, so that one comes out of it in a corner?
+      const beset = (list) => list.some((i) => [1, -1, SIZE, -SIZE].some((d) => !solid[i + d] && !list.includes(i + d) && (Math.abs(d) === 1 ? [SIZE, -SIZE] : [1, -1]).some((e) => solid[i + e] && !solid[i + d + e] && this.doorways.has(i + d + e) && !this.doorways.has(i + d))));
       const may = (list) => {
+        if (least > 3 && beset(list)) return false;
         // What is filled is solid up to its ceiling. Where the wall beside it is only a cliff, with a floor on top, it would stand up over
         // that floor: there it is filled up to the floor's height only, and the floor above gets the straight edge
         const tiles = new Set(list), top = Math.max(...list.map((i) => at(i).hi)), over = [];

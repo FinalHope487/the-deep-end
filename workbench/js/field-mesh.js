@@ -348,13 +348,14 @@ function ladder(B, l) {
   }
   for (let y = l.h1 - 0.22; y > foot + 0.25; y -= 0.28) for (const d of [0.07, 0.115, 0.16]) tube(B, at(-0.26, d, y), at(0.26, d, y), 0.014, 6);
 }
+const RAIL_IN = 0.08;   // how far in from the edge or the wall a rail runs, on the wall or on posts alike
 // a rail over one tile, from height y0 at a to y1 at a + 1, along the plane x = c (axis 0) or z = c (axis 1)
-function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0, ends = 0) {
+function handrail(B, axis, c, a, y0, y1, posts, wallSide = 0, ends = 0, floor = null) {
   const p = (along, y, off = 0) => (axis === 0 ? [c + off, y, along] : [along, y, c + off]);
   tube(B, p(a, y0 + 0.95), p(a + 1, y1 + 0.95), 0.027, 8, ends);
-  if (wallSide) { if (posts.length) { const y = (y0 + y1) / 2 + 0.95; tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.01), 0.012, 5); tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.07, wallSide * 0.1), 0.012, 5); } return; }
+  if (wallSide) { if (posts.length) { const y = (y0 + y1) / 2 + 0.95; tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.01), 0.012, 5); tube(B, p(a + 0.5, y - 0.07), p(a + 0.5, y - 0.07, wallSide * RAIL_IN), 0.012, 5); } return; }
   tube(B, p(a, y0 + 0.5), p(a + 1, y1 + 0.5), 0.014, 6, ends);
-  for (const t of posts) { const y = y0 + (y1 - y0) * t, foot = t === 0.5 ? Math.min(y0, y1) + (y0 === y1 ? 0 : 0.13) : t < 0.5 ? y0 : y1; tube(B, p(a + t, Math.min(foot, y)), p(a + t, y + 0.95), 0.02, 6); }
+  for (const t of posts) { const y = y0 + (y1 - y0) * t, foot = t === 0.5 ? Math.min(y0, y1) + (y0 === y1 ? 0 : 0.13) : floor ?? (t < 0.5 ? y0 : y1); tube(B, p(a + t, Math.min(foot, y)), p(a + t, y + 0.95), 0.02, 6); }
 }
 
 // the same along an edge that was straightened: from p to q, [x, z], a hand's breadth in from it, on the side of the tile's middle
@@ -371,24 +372,70 @@ function slantrail(B, p, q, y0, y1, [mx, mz], posts, ends) {
 
 // ---------- flights ----------
 const spanNear = (F, x, z, y) => F.look(x, z).find((q) => !q.ghost && Math.abs(q.lo - y) < 0.05);
+// does the floor at (x, z), height lo, go on up to side d as a flight of two or more?
+function rises(F, x, z, lo, d) {
+  const [dx, dz] = SIDES[d];
+  return Boolean(spanNear(F, x + dx, z + dz, lo + 0.4) && (spanNear(F, x + 2 * dx, z + 2 * dz, lo + 0.8) || spanNear(F, x - dx, z - dz, lo - 0.4)));
+}
 // the sides on which a floor tile goes up by one step as part of a flight of two or more
 function climbs(F, x, z, s) {
   const out = [];
   if (s.ghost) return out;
   for (let d = 0; d < 4; d++) {
+    if (!rises(F, x, z, s.lo, d)) continue;
     const [dx, dz] = SIDES[d];
-    if (!spanNear(F, x + dx, z + dz, s.lo + 0.4)) continue;
-    if (spanNear(F, x + 2 * dx, z + 2 * dz, s.lo + 0.8) || spanNear(F, x - dx, z - dz, s.lo - 0.4)) out.push(d);
+    // (a pool's bed, its rim and the foot of a flight beside it make such a line too, one tile wide: steps that lead out of water
+    // are wider than that)
+    const wet = [-1, 0, 1, 2].some((k) => F.look(x + k * dx, z + k * dz).some((t) => !t.ghost && !t.dive && Math.abs(t.lo - s.lo - 0.4 * k) < 0.05 && t.wl > t.lo));
+    if (wet && ![-1, 1].some((k) => { const X = x + dz * k, Z = z + dx * k, t = spanNear(F, X, Z, s.lo); return t && rises(F, X, Z, t.lo, d); })) continue;
+    out.push(d);
   }
   return out;
 }
+// The sides a floor tile has fine steps up to, or null: those it climbs, and in the corner of a sunk floor the two sides of which
+// the neighbours along them climb one each. With two at right angles the steps of both are there, as one L
+function stepSides(F, x, z, s) {
+  if (s.ghost) return null;
+  const any = new Set(climbs(F, x, z, s)), at = (a, c, y) => spanNear(F, a, c, y), goes = (a, c, d) => { const t = at(a, c, s.lo); return Boolean(t) && climbs(F, a, c, t).includes(d); };
+  for (let d = 0; d < 4; d++) {
+    const e = (d + 1) % 4, [ax, az] = SIDES[d], [bx, bz] = SIDES[e];
+    if (at(x + ax, z + az, s.lo + 0.4) && at(x + bx, z + bz, s.lo + 0.4) && goes(x - bx, z - bz, d) && goes(x - ax, z - az, e)) any.add(d).add(e);
+  }
+  return any.size ? [...any] : null;
+}
+// is the third (i along x, j along z) of a tile with steps up to those sides solid in step k (1, 2)?
+const solidAt = (sides, i, j, k) => Boolean(sides) && sides.some((d) => [i, j, 2 - i, 2 - j][d] >= k);
+// the rail on the wall on side d of span s of tile (x, z), where a flight runs along one: { y0, y1 } its heights at either end of
+// the tile, or null. up: the sides the tile climbs to (climbs(), none on a block)
+function wallRail(F, x, z, s, d, up) {
+  const e = up.find((q) => (q & 1) !== (d & 1)), lo = cm(s.lo), [dx, dz] = SIDES[d];
+  if (e === undefined || rails(F, x, z, s) >> d & 1 || [0.2, 1, 1.7].some((q) => airAt(F, x + dx, z + dz, lo + q))) return null;
+  const rise = SIDES[e][0] + SIDES[e][1] > 0;
+  return { y0: lo + (rise ? 0 : 0.4), y1: lo + (rise ? 0.4 : 0) };
+}
 const STEPS = 3;   // to the eye each step is three, a third of a metre deep: one tile
+// -> the sides it climbs to (climbs()), and .drawn: whether it has steps at all
 function fineSteps(F, B, x, z, s, ex) {
-  const dirs = climbs(F, x, z, s), lo = cm(s.lo), h = 0.4 / STEPS;
-  for (const d of dirs) {
-    const [dx, dz] = SIDES[d], ax = dx ? 0 : 1, sign = dx || dz;
+  const dirs = climbs(F, x, z, s), shape = stepSides(F, x, z, s), lo = cm(s.lo), h = 0.4 / STEPS;
+  dirs.drawn = Boolean(shape);
+  if (!shape) return dirs;
+  // is third (i, j) of step k hidden on the side towards (gx, gz) of the tile: by rock, or by what the tile there has
+  const shapes = new Map(), covered = (i, j, k, gx, gz) => {
+    const X = x + gx, Z = z + gz, t = spanNear(F, X, Z, s.lo), name = `${gx},${gz}`;
+    if (!airAt(F, X, Z, s.lo + 0.2)) return true;
+    if (!t) return false;
+    let other = shapes.get(name);
+    if (other === undefined) shapes.set(name, other = stepSides(F, X, Z, t));
+    return solidAt(other, gx ? (gx > 0 ? 0 : 2) : i, gz ? (gz > 0 ? 0 : 2) : j, k);
+  };
+  const side = (axis, c, a0, a1, y0, y1, way) => {
+    const t = F.look(x + (axis === 0 ? way : 0), z + (axis === 0 ? 0 : way)).find((q) => q.lo < y0 + 0.05 && q.hi > y1);
+    wall(B, axis, c, a0, a1, y0, y1, way, KIND.wall, t ? [cm(t.lo), cm(t.hi), NONE, NONE] : FREE, ex);
+  };
+  if (shape.length === 1) {
+    const [d] = shape, [dx, dz] = SIDES[d], ax = dx ? 0 : 1, sign = dx || dz;
     // does the same step run on beside it?
-    const on = (k) => { const X = x + (dz ? k : 0), Z = z + (dx ? k : 0), t = spanNear(F, X, Z, s.lo); return Boolean(t && climbs(F, X, Z, t).includes(d)) || !airAt(F, X, Z, s.lo + 0.2); };
+    const on = (k) => { const gx = dz ? k : 0, gz = dx ? k : 0; return [1, 2].every((n) => [0, 1, 2].every((q) => { const i = gx ? (gx > 0 ? 2 : 0) : q, j = gz ? (gz > 0 ? 2 : 0) : q; return !solidAt(shape, i, j, n) || covered(i, j, n, gx, gz); })); };
     const l = on(-1), r = on(1);
     for (let k = 1; k < STEPS; k++) {
       const a = k / STEPS, y0 = lo + h * (k - 1), y1 = lo + h * k, put = (t) => (sign > 0 ? t : 1 - t);
@@ -397,10 +444,22 @@ function fineSteps(F, B, x, z, s, ex) {
       const skip = ['y0', 'x0', 'x1', 'z0', 'z1'].filter((f) => f !== front && !(f === (ax === 0 ? 'z0' : 'x0') && !l) && !(f === (ax === 0 ? 'z1' : 'x1') && !r)).join();
       box(B, bx[0], y0, bx[1], bx[2], y1, bx[3], KIND.step, `${skip},${ax === 0 ? 'z0,z1' : 'x0,x1'}`, ex);
       const has = (f) => !skip.includes(f), sides = ax === 0 ? [['z0', 1, bx[1], -1], ['z1', 1, bx[3], 1]] : [['x0', 0, bx[0], -1], ['x1', 0, bx[2], 1]];
-      for (const [f, axis, c, way] of sides) if (has(f)) {
-        const t = F.look(x + (axis === 0 ? way : 0), z + (axis === 0 ? 0 : way)).find((q) => q.lo < y0 + 0.05 && q.hi > y1);
-        wall(B, axis, c, ax === 0 ? bx[0] : bx[1], ax === 0 ? bx[2] : bx[3], y0, y1, way, KIND.wall, t ? [cm(t.lo), cm(t.hi), NONE, NONE] : FREE, ex);
-      }
+      for (const [f, axis, c, way] of sides) if (has(f)) side(axis, c, ax === 0 ? bx[0] : bx[1], ax === 0 ? bx[2] : bx[3], y0, y1, way);
+    }
+    return dirs;
+  }
+  // a corner: third by third, so that no two pieces lie in one another
+  for (let k = 1; k < STEPS; k++) {
+    const y0 = lo + h * (k - 1), y1 = lo + h * k;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      if (!solidAt(shape, i, j, k)) continue;
+      const X0 = x + i / 3, X1 = x + (i + 1) / 3, Z0 = z + j / 3, Z1 = z + (j + 1) / 3;
+      const open = [['x0', i > 0 && !solidAt(shape, i - 1, j, k)], ['x1', i < 2 && !solidAt(shape, i + 1, j, k)], ['z0', j > 0 && !solidAt(shape, i, j - 1, k)], ['z1', j < 2 && !solidAt(shape, i, j + 1, k)]];
+      box(B, X0, y0, Z0, X1, y1, Z1, KIND.step, ['y0', ...open.filter(([, o]) => !o).map(([f]) => f)].join(), ex);
+      if (i === 0 && !covered(i, j, k, -1, 0)) side(0, X0, Z0, Z1, y0, y1, -1);
+      if (i === 2 && !covered(i, j, k, 1, 0)) side(0, X1, Z0, Z1, y0, y1, 1);
+      if (j === 0 && !covered(i, j, k, 0, -1)) side(1, Z0, X0, X1, y0, y1, -1);
+      if (j === 2 && !covered(i, j, k, 0, 1)) side(1, Z1, X0, X1, y0, y1, 1);
     }
   }
   return dirs;
@@ -899,7 +958,7 @@ export function meshChunk(F, cx, cz) {
   };
 
   // may the corners round this span be rounded? (not beside steps and galleries)
-  const plainAt = (x, z, lo, hi) => { const s = same(F, x, z, lo, hi); return s && s.k !== 3 && hi - lo > 0.9 && (s.k === 2 || !climbs(F, x, z, s).length); };
+  const plainAt = (x, z, lo, hi) => { const s = same(F, x, z, lo, hi); return s && s.k !== 3 && hi - lo > 0.9 && (s.k === 2 || !stepSides(F, x, z, s)); };
   const juts = (x, z, sx, sz, lo, hi) => {
     const top = jut(F, O, windows, x, z, sx, sz, lo, hi);
     if (top === null || !plainAt(x, z, lo, hi) || !plainAt(x + sx, z, lo, hi) || !plainAt(x, z + sz, lo, hi)) return null;
@@ -908,6 +967,23 @@ export function meshChunk(F, cx, cz) {
   };
   // is this corner of a deck tile taken off?
   const lost = (x, z, sx, sz, y) => F.look(x + sx, z + sz).some((t) => t.lo < y - 0.3 && t.hi > y && juts(x + sx, z + sz, -sx, -sz, cm(t.lo), cm(t.hi)) === y);
+  // The water darkens with its depth, which would end as if cut with a knife where one tile is deeper than the next. So where the
+  // water about a tile (at the same level) is of another depth, the depth goes over from corner to corner. A corner is between the
+  // mean and the deepest of the tiles that meet there (a mean alone leaves steps under water as white as they were), and every
+  // tile that has it asks the same, across chunks too. -> null: all the same here; else the depth at any point of the tile
+  const depthOf = (x, z, wl) => { const s = F.look(x, z).find((q) => !q.dive && q.wl > q.lo + 0.02 && cm(q.wl) === wl); return s ? cm(wl - cm(s.lo)) : null; };
+  const sloped = (x, z, wl, depth) => {
+    if (![-1, 0, 1].some((c) => [-1, 0, 1].some((a) => (depthOf(x + a, z + c, wl) ?? depth) !== depth))) return null;
+    const at = (a, c) => { const n = [[0, 0], [-1, 0], [0, -1], [-1, -1]].map(([i, k]) => depthOf(a + i, c + k, wl)).filter((v) => v !== null); return (n.reduce((q, v) => q + v, 0) / n.length + Math.max(...n)) / 2; };
+    const D = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, c]) => { const v = O.shift(x + a, z + c, wl); return { d: at(x + a, z + c), x: x + a + v.x, z: z + c + v.z }; });
+    return (X, Z) => {
+      const own = D.find((q) => Math.abs(q.x - X) < 2 * LAP && Math.abs(q.z - Z) < 2 * LAP);   // (a corner, wherever it was moved to)
+      if (own) return own.d;
+      const u = Math.min(1, Math.max(0, X - x)), v = Math.min(1, Math.max(0, Z - z));
+      return (D[0].d * (1 - u) + D[1].d * u) * (1 - v) + (D[3].d * (1 - u) + D[2].d * u) * v;
+    };
+  };
+
   for (let z = z0; z < z0 + CHUNK; z++) for (let x = x0; x < x0 + CHUNK; x++) {
     for (const s of F.look(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = s.wl > s.lo + 0.02 && !(s.dive && s.wl >= s.hi) ? cm(s.wl) : null;   // (full up to its ceiling it has no surface)
@@ -923,7 +999,7 @@ export function meshChunk(F, cx, cz) {
         if (d < 4 && col.some((t) => !t.ghost && s.lo - t.lo > 0.15 && s.lo - t.lo < STEP_DOWN + 0.01 && !(t.wl > t.lo + 0.02))) nose |= 1 << d;
       }
       const foots = beside(x, z, lo + 0.1, low, nose), foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
-      const off = s.k === 3 || up.length ? [] : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => lost(x, z, sx, sz, lo));
+      const off = s.k === 3 || up.length || up.drawn ? [] : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => lost(x, z, sx, sz, lo));
       if (off.includes(true)) {
         // the tile without the corners that are rounded off
         const e = 0.001, ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([sx, sz], n) => {
@@ -1037,17 +1113,17 @@ export function meshChunk(F, cx, cz) {
         if (rb >> d & 1) {
           // a steel railing: sloping beside steps, level along a cliff
           const on = (k) => [lo + 0.4, lo, lo - 0.4].find((q) => railsAt(F, x + (dz ? k : 0), z + (dx ? k : 0), q) >> d & 1), before = on(-1), after = on(1);
-          const y0 = Math.max(lo, before ?? lo), y1 = Math.max(lo, after ?? lo);
+          // where the railing begins or ends beside a rail on the wall, it takes that one's height there: the two are one tube
+          const meets = (k) => { const X = x + (dz ? k : 0), Z = z + (dx ? k : 0); for (const q of [lo + 0.4, lo, lo - 0.4]) { const t = F.look(X, Z).find((o) => Math.abs(o.lo - q) < 0.05), w = t && wallRail(F, X, Z, t, d, t.k === 2 ? [] : climbs(F, X, Z, t)); if (w) return k < 0 ? w.y1 : w.y0; } return undefined; };
+          // (along a slanting edge as before)
+          const level = [before, after].map((q) => Math.max(lo, q ?? lo)), y0 = before === undefined ? meets(-1) ?? lo : level[0], y1 = after === undefined ? meets(1) ?? lo : level[1];
           const posts = [...(before === undefined ? [0.03] : []), ...(mod(a, 2) === 0 && before !== undefined && after !== undefined ? [0.5] : []), ...(after === undefined ? [0.97] : [])], stop = (before === undefined ? 1 : 0) | (after === undefined ? 2 : 0);
           const [p, q] = [a, a + 1].map((t) => { const X = axis === 0 ? c : t, Z = axis === 0 ? t : c, v = O.shift(X, Z, lo); return [X + v.x, Z + v.z, v.moved]; });
-          if (p[2] || q[2]) slantrail(B, p, q, y0, y1, [x + 0.5, z + 0.5], posts, stop); else handrail(B, axis, c + look * 0.08, a, y0, y1, posts, 0, stop);
+          if (p[2] || q[2]) slantrail(B, p, q, ...level, [x + 0.5, z + 0.5], posts, stop); else handrail(B, axis, c + look * RAIL_IN, a, y0, y1, posts, 0, stop, lo);
         } else {
           // where a flight runs along a wall: a rail on brackets (no green: that is kept for where water is)
-          const e = up.find((q) => (q & 1) !== (d & 1));
-          if (e !== undefined && [0.2, 1, 1.7].every((q) => !airAt(F, x + dx, z + dz, lo + q))) {
-            const rise = SIDES[e][0] + SIDES[e][1] > 0, y0 = lo + (rise ? 0 : 0.4), y1 = lo + (rise ? 0.4 : 0);
-            handrail(B, axis, c + look * 0.1, a, y0, y1, mod(a, 2) === 0 ? [0.5] : [], -look, 3);
-          }
+          const w = wallRail(F, x, z, s, d, up);
+          if (w) handrail(B, axis, c + look * RAIL_IN, a, w.y0, w.y1, mod(a, 2) === 0 ? [0.5] : [], -look, 3);
         }
 
       }
@@ -1061,10 +1137,11 @@ export function meshChunk(F, cx, cz) {
           waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, at(x, z), at(x + 1, z), at(x + 1, z + 1), at(x, z + 1));
           continue;
         }
-        const cuts = s.dive ? [] : bows(x, z, wl), poly = (list) => { const base = W.pos.length / 3; for (const [a, c] of list) { W.pos.push(a, wl, c); W.depth.push(depth); } for (let k = 1; k + 1 < list.length; k++) { const [i, j] = [list[k], list[k + 1]], up = (i[0] - list[0][0]) * (j[1] - list[0][1]) - (i[1] - list[0][1]) * (j[0] - list[0][0]) > 0; W.idx.push(base, base + (up ? k + 1 : k), base + (up ? k : k + 1)); } };
+        const slope = s.dive ? null : sloped(x, z, wl, depth), deep = (a, c) => (slope ? slope(a, c) : depth);
+        const cuts = s.dive ? [] : bows(x, z, wl), poly = (list) => { const base = W.pos.length / 3; for (const [a, c] of list) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } for (let k = 1; k + 1 < list.length; k++) { const [i, j] = [list[k], list[k + 1]], up = (i[0] - list[0][0]) * (j[1] - list[0][1]) - (i[1] - list[0][1]) * (j[0] - list[0][0]) > 0; W.idx.push(base, base + (up ? k + 1 : k), base + (up ? k : k + 1)); } };
         for (const { tris } of gains(cuts)) tris.forEach(poly);
         if (cuts.some((q) => q?.off)) { const ring = left(x, z, wl, cuts); poly([[x + 0.5, z + 0.5], ...ring, ring[0]]); continue; }
-        if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(depth); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
+        if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else if (slope) { waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, slope(x, z), slope(x + 1, z), slope(x + 1, z + 1), slope(x, z + 1)); } else cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
       }
     }
   }

@@ -117,7 +117,14 @@ export function thickenLandings(F) {
       const flush = (l, tiles) => { const hx = l.hx ?? l.r, hz = l.hz ?? l.r; if (l.kind !== 'panel') return false; for (let Z = Math.floor(l.z - hz); Z < l.z + hz; Z++) for (let X = Math.floor(l.x - hx); X < l.x + hx; X++) if (!tiles.some(([x, z, t]) => x === X && z === Z && near(t.hi, l.y))) return false; return true; };
       const whole = [[...all, ...walls], all].find((tiles) => tiles.every(([x, z, t]) => !F.foreign[F.at(x, z)] && fits(x, z, t, hi)) && lampsOf(tiles).every((l) => flush(l, tiles)));
       if (!whole) continue;
-      for (const l of lampsOf(whole)) l.y = hi;
+      const under = lampsOf(whole);
+      for (const l of under) l.y = hi;
+      // (one that lies right beside the new edge moves clear of it)
+      for (const l of F.lamps) if (l.kind === 'panel' && !under.includes(l)) for (const [x, z, t] of whole) {
+        const dx = l.x - x - 0.5, dz = l.z - z - 0.5, gx = Math.abs(dx) - 0.5 - (l.hx ?? l.r), gz = Math.abs(dz) - 0.5 - (l.hz ?? l.r), more = 0.31 - Math.max(gx, gz);
+        if (more <= 0.01 || !near(t.hi, l.y)) continue;
+        if (gx > gz) l.x += Math.sign(dx) * more; else l.z += Math.sign(dz) * more;
+      }
       for (const [x, z, t] of whole) { const at = F.at(x, z), had = thick.get(at) ?? thick.set(at, []).get(at); if (!had.some(([h]) => near(h, t.hi))) had.push([t.hi, hi]); if (!t.ghost) F.column(x, z).find((s) => near(s.lo, t.lo)).hi = hi; }   // (the span itself: it knows its way to the line by now)
     }
   }

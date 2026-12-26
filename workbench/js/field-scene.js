@@ -148,12 +148,14 @@ const LIGHT = `
     if (volMix > 0.0) w = mix(w, wetIn(wetB, volB, atB, p), volMix);
     return min(w, 1.0) * volHave;
   }
-  // the net of light that ripples throw: bright threads that part and close again. sharp: narrow ones
-  float net(vec2 p, float sharp) {
+  // the net of light that ripples throw: bright threads that part and close again. sharp: narrow ones;
+  // soft: how far each runs out into the light about it, or its middle would be a line as thin as a hair
+  float net(vec2 p, float sharp, float soft) {
     float t = time * 0.6;
     vec2 w = p + 0.55 * vec2(sin(p.y * 1.31 + t) + sin(p.x * 0.67 - t * 0.8), sin(p.x * 1.13 - t * 0.9) + sin(p.y * 0.59 + t * 0.7));
     float a = abs(sin(w.x * 1.27 + 1.3 * sin(w.y * 0.83 + t * 0.7))), b = abs(sin(w.y * 1.41 + 1.3 * sin(w.x * 0.91 - t * 0.6))), c = abs(sin((w.x + w.y) * 0.97 + 1.1 * sin((w.x - w.y) * 0.71 + t)));
-    return pow(1.0 - a, sharp) + pow(1.0 - b, sharp) + 0.8 * pow(1.0 - c, sharp);
+    vec3 near = pow(max(vec3(0.0), 1.0 - sqrt(vec3(a, b, c) * vec3(a, b, c) + soft)), vec3(sharp));
+    return near.x + near.y + 0.8 * near.z;
   }
   // seen through water: red goes first, then all of it, and the water itself takes the light of where one is. shines: 0..1, it
   // gives light of its own and is seen farther off
@@ -348,14 +350,14 @@ const solidMaterial = new THREE.ShaderMaterial({
         if (off > 0.01) {
           // (seen from two fixed sides and run together where a wall turns: laid along the wall itself it would whirl round every column)
           float side = n.x * n.x / max(n.x * n.x + n.z * n.z, 0.0001), threads = 0.0;
-          if (level) threads = net(vWorld.xz * 0.95, 2.6);
+          if (level) threads = net(vWorld.xz * 0.95, 1.6, 0.06);
           else {
-            if (side > 0.02) threads += side * net(vec2(vWorld.z, vWorld.y * 0.6 + 7.0) * 1.05, 2.6);
-            if (side < 0.98) threads += (1.0 - side) * net(vec2(vWorld.x + 11.0, vWorld.y * 0.6) * 1.05, 2.6);
+            if (side > 0.02) threads += side * net(vec2(vWorld.z, vWorld.y * 0.6 + 7.0) * 1.05, 1.6, 0.06);
+            if (side < 0.98) threads += (1.0 - side) * net(vec2(vWorld.x + 11.0, vWorld.y * 0.6) * 1.05, 1.6, 0.06);
           }
           // it comes and goes in patches
           float patchy = 0.5 + 0.5 * sin(vWorld.x * 0.31 + time * 0.13 + 1.4 * sin(vWorld.z * 0.23)) * sin(vWorld.z * 0.27 - time * 0.11 + vWorld.y * 0.4);
-          L *= 1.0 + off * (0.12 + 0.42 * patchy) * (threads - 0.75);
+          L *= 1.0 + off * (0.10 + 0.36 * patchy) * (threads - 0.7);
         }
       }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
@@ -499,7 +501,7 @@ const waterMaterial = new THREE.ShaderMaterial({
       // on the bed of shallow water the same net, where the look through the surface meets it
       float bed = (1.0 - smoothstep(12.0, 26.0, dist)) * smoothstep(0.04, 0.25, vDepth) * exp(-vDepth * 0.9);
       if (bed > 0.01) {
-        float lines = net((vWorld.xz - v.xz / max(v.y, 0.3) * vDepth * 0.7) * 1.5, 5.0) * bed;
+        float lines = net((vWorld.xz - v.xz / max(v.y, 0.3) * vDepth * 0.7) * 1.5, 3.5, 0.02) * bed;
         colour += tone(L * vec3(0.85, 1.0, 0.96)) * lines * 0.24; alpha = min(0.95, alpha + lines * 0.12);
       }
       vec3 r = reflect(-v, n);

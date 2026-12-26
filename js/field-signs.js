@@ -255,10 +255,28 @@ export class Signs {
   beside(s, back = false) {
     return this.all.some((q) => { const d = Math.hypot(q.x - s.x, q.z - s.z); return d < (back ? BACK : ON) && Math.abs(q.y - s.y) < 9 && clear(this.F, q.x + q.nx * 0.3, q.y, q.z + q.nz * 0.3, s.x + s.nx * 0.3, s.y, s.z + s.nz * 0.3); });
   }
+  // can one walk straight from p to q, with room on either side?
+  straight(p, q) {
+    const dx = q.x - p.x, dz = q.z - p.z, l = Math.hypot(dx, dz), n = Math.ceil(l * 3);
+    for (const e of [-0.3, 0.3]) for (let k = 1, y = p.y; k <= n; k++) {
+      const s = floorAt(this.F, Math.floor(p.x + 0.5 + (dx * k) / n - (dz / l) * e), Math.floor(p.z + 0.5 + (dz * k) / n + (dx / l) * e), y);
+      if (!s) return false;
+      y = s.lo;
+    }
+    return true;
+  }
   // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it
   point(s, a, to) {
-    const p = this.at(a), q = this.at(ahead(this.net, to, a, 7) ?? a), far = this.at(ahead(this.net, to, a, 12) ?? a), fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
-    s.turn = dx || dz ? (Math.round(Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / (Math.PI / 4)) + 8) % 8 : 0;
+    // (towards the farthest place of the way he can walk straight to: round a corner it would point into the wall)
+    const p = this.at(a), far = this.at(ahead(this.net, to, a, 12) ?? a);
+    let q = p;
+    for (let n = 1; n <= 12; n++) { const b = ahead(this.net, to, a, n); if (b === null) break; const o = this.at(b); if (n < 4 || this.straight(p, o)) q = o; }
+    const fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
+const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / eighth : 0, near = Math.round(on);
+    // (of the eight ways it can point the nearest that is open for three metres)
+    const open = (t) => { const c = Math.cos(t * eighth) * 3, i = Math.sin(t * eighth) * 3; return this.straight(p, { x: p.x + fx * c - fz * i, z: p.z + fz * c + fx * i }); };
+    const side = on < near ? -1 : 1, turn = dx || dz ? [near, near + side, near - side].find(open) ?? near : 0;
+    s.turn = (turn + 8) % 8;
     s.climb = far.y - p.y > 1.1 ? 1 : far.y - p.y < -1.1 ? -1 : 0;
     s.id = a; s.goal = this.goal;
     return s;

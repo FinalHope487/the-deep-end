@@ -8,10 +8,11 @@
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const smooth = (v) => { const t = clamp(v); return t * t * (3 - 2 * t); };
 const EAR = 1.6, STRANGE = 0.2;
-// loops: s of the loop, gain close by, m at which it is half as loud, m beyond which it is not heard, Hz that get through walls
+// loops: s of the loop, gain close by, m at which it is half as loud, m beyond which it is not heard, Hz that get through walls,
+// bright: Hz that are heard of it with nothing between (all of them, if not said)
 const LOOPS = {
   hum: { period: 6, gain: 0.18, half: 1.8, far: 9, dull: 500 },
-  drain: { period: 12, gain: 0.7, half: 2.6, far: 17, dull: 600 },
+  drain: { period: 12, gain: 0.28, half: 2.6, far: 17, dull: 600, bright: 4500 },
   vent: { period: 14, gain: 0.3, half: 3.5, far: 18, dull: 400 },
   pump: { period: 9, gain: 0.75, half: 26, far: 80, dull: 170 },
 };
@@ -144,7 +145,7 @@ export class Sounds {
         g = (L.gain / (1 + (d / L.half) ** 2)) * smooth((L.far - d) / (L.far * 0.3)) * (s.clear || s.kind === 'pump' ? 1 : 0.4) * this.hush;
         if (s.kind === 'hum') { g *= power; for (const q of view.dead ?? []) if (Math.hypot(s.at.x - q.x, s.at.y - q.y, s.at.z - q.z) < q.r) g *= 1 - q.k; }
         else if (s.kind === 'vent') g *= 0.3 + 0.7 * power;
-        this.audio.ease(s.low.frequency, s.clear ? 16000 : L.dull, 0.25, 20);
+        this.audio.ease(s.low.frequency, s.clear ? L.bright ?? 16000 : L.dull, 0.25, 20);
       }
       s.now = g;
       this.audio.ease(s.gain.gain, g, moved ? 0.2 : 0.3, 0.001);
