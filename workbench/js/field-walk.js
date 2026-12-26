@@ -41,9 +41,9 @@ export function groundOf(F) {
         const y = cm(s.lo);
         let bent = false;
         const p = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]].flatMap(([a, c], n) => {
-          const v = O.shift(a, c, y), w = O.part(a, c, y, x, z), at = [a + v.x, c + v.z], own = w && w.tile[0] === x && w.tile[1] === z;
+          const v = O.shift(a, c, y), w = O.round(a, c, y), at = [a + v.x, c + v.z], own = w && w.tile[0] === x && w.tile[1] === z;
           if (v.moved || w) bent = true;
-          if (!w) return [at];
+          if (!own && !(w && w.tile[0] === 2 * a - x - 1 && w.tile[1] === 2 * c - z - 1)) return [at];
           // (a rounded corner: off this tile, or a bit more to it, out to the arc and back)
           return own ? arcFrom(w, n) : [at, ...w.pts, at];
         });
