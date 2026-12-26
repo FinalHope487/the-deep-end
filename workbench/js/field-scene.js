@@ -45,15 +45,19 @@ const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUD
 const note = document.getElementById('note'), hud = document.getElementById('hud'), jump = document.getElementById('jump'), joyEl = document.getElementById('joy');
 
 // ---------- picture ----------
+// a graphics chip that is part of the processor
+const shared = (gl) => {
+  const info = gl?.getExtension('WEBGL_debug_renderer_info');
+  return /Intel(?!.*\bArc\b)|Radeon(?!.*\bRX\b).*Graphics/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
+};
 // Smooth edges cost a graphics chip that shares the computer's memory up to half of a frame, and they are had or not from the start on:
 // so such a one goes without, unless a quality is chosen
 function smoothEdges() {
   const quality = settings.get('quality');
   if (shot || touch || quality !== 'auto') return quality !== 'low';
-  const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' }), info = gl?.getExtension('WEBGL_debug_renderer_info');
-  const name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
+  const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' }), smooth = !shared(gl);
   gl?.getExtension('WEBGL_lose_context')?.loseContext();
-  return !/Intel(?!.*\bArc\b)|Radeon(?!.*\bRX\b).*Graphics/i.test(name);
+  return smooth;
 }
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('view'), antialias: smoothEdges(), powerPreference: 'high-performance' });
 renderer.setPixelRatio(shot ? 1 : Math.min(devicePixelRatio, touch ? 1.25 : 1.5));
@@ -1401,6 +1405,7 @@ const keepSeen = () => { try { if (!shot) localStorage.setItem('field-hint', 'se
 
 // ---------- loop ----------
 let last = performance.now(), frames = 0, since = last, slow = 0, lampClock = 0;
+const paces = [];   // frames a second while one played, every half second of the last thirty
 // ---------- failing eyes ----------
 // The longer one is about, the worse one sees, and things begin to be wrong (js/field-dread.js, field-anomaly.js). ?dread=0..1300:
 // as after so many seconds (for checks)
@@ -1532,6 +1537,7 @@ function frame(now) {
   frames++;
   if (now - since >= 500) {
     stats.fps = Math.round((frames * 1000) / (now - since));
+    if (whole && !document.hidden && !settings.open && (!game || game.playing)) { paces.push(stats.fps); if (paces.length > 60) paces.shift(); }
     // a machine that cannot keep up draws fewer pixels rather than fewer frames (never while a place is still loading)
     slow = whole && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
     if (slow >= 2 && stats.fps < 30) slow = 4;   // (far too slow: no need to look on for long)
@@ -1552,6 +1558,15 @@ function bench(n = 60) {
   return (performance.now() - t) / n;
 }
 
+// How to have the browser use another graphics card (Windows only): in the settings, which are the pause too, when four of the last
+// thirty seconds of play were slow on a chip that is part of the processor. A page cannot tell whether there is another card
+const mayHaveBetter = /Windows/.test(navigator.userAgent) && shared(renderer.getContext());
+settings.onOpen((open) => {
+  if (!open) return;
+  const card = document.getElementById('card');
+  card.hidden = !mayHaveBetter || paces.filter((fps) => fps < 48).length < 8;
+  if (!card.hidden) card.parentElement.scrollTop = 0;   // (the settings open as far down as they were left)
+});
 settings.watch('info', (v) => { hud.hidden = !v || shot; if (v) report(); });
 stats.buildSeconds = (performance.now() - began) / 1000;
 const at = query.get('at')?.split(',').map(Number);

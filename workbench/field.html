@@ -55,7 +55,7 @@
   select option { color: #000; background: #fff; }
   details { border-top: 1px solid var(--line); padding: 10px 0; }
   summary { cursor: pointer; min-height: 28px; }
-  details ul { margin: 8px 0 0; padding-left: 1.2em; color: var(--ink-soft); font-size: 14px; }
+  details :is(ul, ol) { margin: 8px 0 0; padding-left: 1.2em; color: var(--ink-soft); font-size: 14px; }
   .tip { margin: 4px 0 8px; color: var(--ink-soft); font-size: 14px; }
   .style { cursor: default; }
   .style label { display: flex; align-items: center; gap: 12px; flex: 1; cursor: pointer; }
@@ -134,6 +134,16 @@
 <div id="settings" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
     <h2 id="settings-title">設定</h2>
+    <details id="card" open hidden>
+      <summary>畫面不順：目前用的是內建顯示卡</summary>
+      <p class="tip">如果電腦另有獨立顯示卡，可以改用它：</p>
+      <ol>
+        <li>打開 Windows「設定 → 系統 → 顯示器 → 圖形」</li>
+        <li>選你用的瀏覽器；清單裡沒有就先新增</li>
+        <li>把 GPU 喜好設定改成「高效能」</li>
+        <li>把瀏覽器整個關掉再開</li>
+      </ol>
+    </details>
     <label class="opt"><span>亮度</span><span class="slide"><input id="bright" data-setting="bright" type="range" min="0.6" max="3" step="0.1"><output data-read="bright"></output></span></label>
     <label class="opt"><span>音量</span><span class="slide"><input id="volume" data-setting="volume" type="range" min="0" max="1" step="0.05"><output data-read="volume"></output></span></label>
     <label class="opt"><span>音效</span><input id="sound" data-setting="sound" type="checkbox"></label>
