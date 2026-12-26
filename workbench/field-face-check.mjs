@@ -51,7 +51,9 @@ for (let cz = -most; cz < most; cz++) for (let cx = -most; cx < most; cx++) {
     const du1 = uv[b * 2] - uv[a * 2], dv1 = uv[b * 2 + 1] - uv[a * 2 + 1], du2 = uv[c * 2] - uv[a * 2], dv2 = uv[c * 2 + 1] - uv[a * 2 + 1], det = du1 * dv2 - du2 * dv1;
     // metres to one of u and to one of v
     const U = [0, 1, 2].map((q) => (e1[q] * dv2 - e2[q] * dv1) / det), V = [0, 1, 2].map((q) => (e2[q] * du1 - e1[q] * du2) / det), wide = Math.hypot(...U), high = Math.hypot(...V), at = P(a).map((v, q) => v + (e1[q] + e2[q]) / 3);
-    if (!(wide > 0.94 && wide < 1.2 && Math.abs(high - 1) < 0.1 && Math.abs(U[1]) < 0.03)) bad.size.push({ at, how: `${wide.toFixed(2)} by ${high.toFixed(2)}`, area, k, n });
+    // (round a corner there has to be a whole number of them, so each is a little wider or narrower)
+    const [least, broadest] = [b, c].some((v) => nor[v * 3] !== nor[a * 3] || nor[v * 3 + 2] !== nor[a * 3 + 2]) ? [0.66, 1.5] : [0.94, 1.2];
+    if (!(wide > least && wide < broadest && Math.abs(high - 1) < 0.1 && Math.abs(U[1]) < 0.03)) bad.size.push({ at, how: `${wide.toFixed(2)} by ${high.toFixed(2)}`, area, k, n });
     // points just inside its edges, by which it is held against what lies beside it
     const A = { n, k, U, ao: [...ao.slice(a * 4, a * 4 + 4)], ex: [...ex.slice(a * 4, a * 4 + 4)], id: faces };
     for (const [q, r] of [[a, b], [b, c], [c, a]]) {
@@ -76,7 +78,7 @@ for (const list of cells.values()) for (const s of list) {
     held++;
     // along the wall, to the right as one looks at it
     const T = [s.n[2], 0, -s.n[0]], along = D[0] * T[0] + D[2] * T[2], frac = (v) => Math.abs(v - Math.round(v)), way = (o) => Math.sign(o.A.U[0] * T[0] + o.A.U[2] * T[2]) * o.uv[0] * 3;
-    const dv = frac((q.uv[1] - s.uv[1] - D[1]) * 2.5), du = frac(way(q) - way(s) - along * 3);
+    const dv = frac((q.uv[1] - s.uv[1] - D[1]) * 2.5), du = frac(way(q) - way(s) - along * 1.5 * (1 / Math.hypot(...s.A.U) + 1 / Math.hypot(...q.A.U)));
     const k = `${Math.round(x)},${Math.round(y)},${Math.round(z)}`;
     if ((du > 0.14 || dv > 0.12) && !seen.has(`j${k}`)) { seen.add(`j${k}`); bad.joint.push({ with: [s.uv, q.uv, D, q.n, s.A.id, q.A.id, s.A.ao, q.A.ao], at: s.at, how: `${du.toFixed(2)} of a tile across, ${dv.toFixed(2)} up`, k: [s.A.k, q.A.k], n: s.n }); }
     if (far < 0.05) {

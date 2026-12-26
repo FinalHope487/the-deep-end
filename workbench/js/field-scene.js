@@ -30,6 +30,7 @@ import { openGame } from './field-game.js';
 import { startArea, worldVersion } from './field-start.js';
 import { areaKey, keptArea, keepArea } from './field-kept.js';
 import { Loading, Making, told } from './field-progress.js';
+import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
 import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
@@ -592,7 +593,7 @@ async function paint(...more) {
   for (const m of [solidMaterial, depthMaterial, waterMaterial, glowMaterial]) some.add(new THREE.Mesh(none, m));
   renderer.compile(some, camera, scene); renderer.compile(sky, camera, scene);
 }
-const F = new World();
+const F = new World(), ground = groundOf(F);   // ground: as it is drawn, for the feet
 const first = await firstArea();
 
 // ---------- the box of light ----------
@@ -942,7 +943,7 @@ function undress(A) {
 }
 // the area a world begins in is there: all that hangs on it at once
 function found(m) {
-  F.add(Field.from(m.data));
+  F.add(Field.from(m.data)); ground.forget();
   for (const B of meshMarks(F)) addMark(B);
   partOf(m, F.areas[0]); dress(F.areas[0], m.dress);
   while (chores.length) chores.shift()();
@@ -980,7 +981,7 @@ async function renew(to) {
 }
 function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
-  F.add(A); partOf(m, A); dress(A, m.dress);
+  F.add(A); ground.forget(); partOf(m, A); dress(A, m.dress);
   if (F.marks.length > marks) { for (const B of meshMarks(F, F.marks.slice(marks))) addMark(B); fillMenu(); }
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
@@ -990,7 +991,7 @@ function takeIn(m) {
 function letGo(A) {
   const k = way.parts.findIndex((p) => p.A === A), [part] = way.parts.splice(k, 1);
   part.signs.all.forEach(pull); undress(A);
-  F.drop(A);
+  F.drop(A); ground.forget();
   worker.postMessage({ drop: [A.area.i, A.area.j] });
   for (const [key, b] of built) if (gap(b, A) === 0) { remove(b); built.delete(key); }
   next.gone++;
@@ -1083,7 +1084,7 @@ function glide(dt, lx, ly) {
   if (!ride.done) return;
   const { land } = ride.slide, y = player.y;
   ride = null;
-  player.teleport(F, land.x, land.z, player.yaw, land.y); player.y = y;
+  player.teleport(ground, land.x, land.z, player.yaw, land.y); player.y = y;
   if (land.wl > land.y) audio.splash();
   shake(40);
   if (game) game.slides++;
@@ -1145,10 +1146,11 @@ function mirrorLamps() {
 
 function place(x, y, z, yaw = 0, pitch = 0) {
   ride = null;   // (who was on a slide is so no longer)
-  const h = F.surfaceNear(x, z, y)?.h ?? y;
+  [x, z] = ground.setDown(x, z, y);
+  const h = ground.surfaceNear(x, z, y)?.h ?? y;
   player.reset(x, z, yaw, h);
   player.pitch = pitch;
-  player.teleport(F, x, z, yaw, h);
+  player.teleport(ground, x, z, yaw, h);
   leadFrom(progress());
   streamedAt = null;
   stream(true);
@@ -1499,9 +1501,9 @@ function frame(now) {
   const [lx, ly] = input.consumeLook();
   const move = input.move();
   player.moving = player.running = false;   // only an update says one walks: else the footsteps never stop
-  if (game && !game.playing) { game.idle(dt); player.settle(F, dt); } else if (ride) glide(dt, lx, ly); else {
+  if (game && !game.playing) { game.idle(dt); player.settle(ground, dt); } else if (ride) glide(dt, lx, ly); else {
     player.look(lx, ly);
-    if (move.x || move.z) player.update(F, dt, move); else player.settle(F, dt);
+    if (move.x || move.z) player.update(ground, dt, move); else player.settle(ground, dt);
     board(move);
   }
   if (!game || game.playing) { lead(); arrivals.update(dt, F.areaAt(Math.floor(player.x), Math.floor(player.z))?.area); areasAbout(); game?.step(dt); }
