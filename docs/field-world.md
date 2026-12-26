@@ -170,14 +170,15 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 | 地圖和定版相同 | `node workbench/field-guard.mjs`；確定要改地圖時加 `--accept="理由"`。規則見 [project-rules.md](project-rules.md#地圖生成已定案) |
 | 結構檢查 | `node workbench/field-check.mjs [種子…]`，加 `--controls` 跑破壞測試，加 `--maps=<目錄>` 畫圖 |
 | 四面延伸 | `node workbench/field-seam-check.mjs [種子]` |
-| 路牌不堆積、夠疏、不在眼前出現或消失、多在牆上 | `node workbench/field-sign-check.mjs [種子]` |
+| 路牌夠疏、不憑空出現、多在牆上 | `node workbench/field-sign-check.mjs [種子]` |
 | 死縫與天花 | `node workbench/field-slit-check.mjs [種子]` |
 | 寬路縮口 | `node workbench/field-pinch-check.mjs [種子…]` |
-| 連續面平整：磚縫相接、磚不變形、明暗不斷、樓梯底面不中斷 | `node workbench/field-face-check.mjs 種子,i,j [範圍] [-v]` |
-| 牆面平直、畫面數值無壞值 | `node workbench/field-wall-check.mjs [種子…]` |
-| 不像方塊堆成：斜牆有拉直、短牆段少、無窄凹槽、陰影照牆線 | `node workbench/field-even-check.mjs 種子,i,j … [-v]` |
+| 連續面平整：磚縫相接、磚不變形、明暗與樓梯底面不斷 | `node workbench/field-face-check.mjs 種子,i,j [範圍] [-v]` |
+| 牆面平直、數值無壞值 | `node workbench/field-wall-check.mjs [種子…]` |
+| 不像方塊堆成：斜牆拉直、短牆段少、無窄凹槽、陰影照牆線 | `node workbench/field-even-check.mjs 種子,i,j … [-v]` |
 | 扶手接得起來；牆與天花沒有開口 | `node workbench/field-rail-check.mjs`；`field-gap-check.mjs` |
-| 走起來和看到的一樣：貼著斜牆、斜池邊走 | `node workbench/field-walk-check.mjs 種子,i,j …` |
+| 天花與地板陰影相接 | `node workbench/field-ceiling-check.mjs` |
+| 貼斜牆、斜池邊走得順 | `node workbench/field-walk-check.mjs 種子,i,j …` |
 | 滑梯、支撐柱與爬梯 | `node workbench/field-slide-check.mjs [種子…]` |
 | 鏡頭效果 | `/field.html?seed=28&shot=1`，`&lens=0` 關掉；設定裡也有開關 |
 | 視野與異常 | `node workbench/field-dread-check.mjs` |
