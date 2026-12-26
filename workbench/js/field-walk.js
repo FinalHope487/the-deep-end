@@ -26,7 +26,7 @@ export function groundOf(F) {
     let O = lines.get(key);
     if (!O) {
       if (lines.size >= KEPT) forget();
-      const near = (v, c) => v > (c - 1) * CHUNK && v < (c + 2) * CHUNK;
+      const near = (v, c) => v >= (c - 1) * CHUNK && v < (c + 2) * CHUNK;
       lines.set(key, O = outlines(F, F.windows.filter((w) => near(w.x, cx) && near(w.z, cz))));
     }
     return O;
