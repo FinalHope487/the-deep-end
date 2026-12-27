@@ -128,7 +128,7 @@ export class Input {
     return r;
   }
 
-  // { x: strafe, z: forward, run }
+  // { x: strafe, z: forward, run, keys: by the keyboard }
   move() {
     const k = this.keys;
     let x = 0, z = 0;
@@ -141,6 +141,6 @@ export class Input {
       x += this.joy.x; z -= this.joy.y;
       if (Math.hypot(this.joy.x, this.joy.y) > 0.92) run = true;
     }
-    return { x, z, run };
+    return { x, z, run, keys: !this.joy };
   }
 }

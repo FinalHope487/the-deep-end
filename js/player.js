@@ -6,6 +6,7 @@ const PLAYER_R = 0.3;
 const BODY_GAP = 0.25;   // widest gap between two checked points of a wider body's outline
 export const WALK_SPEED = 3.3;
 export const RUN_SPEED = 6;
+export const KEY_SPEED = 5.1;    // walking by the keyboard, where there is no half way to push
 export const WATER_SHALLOW_MUL = 0.75, WATER_DEEP_MUL = 0.55;   // pace in ankle-deep water and in the deepest wading
 const DIVE_MUL = 0.68;   // on the bed of a flooded stairwell
 const WATER_EYE_DROP = 0.13;   // wading eye sits this far below "standing on the water surface"
@@ -62,7 +63,7 @@ export class Player {
     return stuck ? !!world.surfaceAt(x, z, curH) : this.canStand(world, x, z, curH);
   }
 
-  // move: { x: strafe -1..1, z: forward -1..1, run: bool }
+  // move: { x: strafe -1..1, z: forward -1..1, run: bool, keys: bool (by the keyboard) }
   update(world, dt, move) {
     if (this.ride) { this.updateRide(world, dt); return; }
     if (this.climb) { this.updateClimb(world, dt, move); return; }
@@ -71,7 +72,7 @@ export class Player {
     if (len > 1) { mx /= len; mz /= len; }
     this.moving = len > 0.05;
     this.running = this.moving && move.run;
-    const speed = (this.running ? RUN_SPEED : WALK_SPEED) * (this.dive ? Math.max(DIVE_MUL, waterMul(this.waterDepth)) : this.inWater ? waterMul(this.waterDepth) : 1);   // chest-deep water is slow going
+    const speed = (this.running ? RUN_SPEED : move.keys ? KEY_SPEED : WALK_SPEED) * (this.dive ? Math.max(DIVE_MUL, waterMul(this.waterDepth)) : this.inWater ? waterMul(this.waterDepth) : 1);   // chest-deep water is slow going
     this.speed = speed;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     // forward = (-sin, -cos), right = (cos, -sin)
