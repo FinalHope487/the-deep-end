@@ -1,8 +1,9 @@
 // Signs belong to where the player is, not to the whole world: they grow ahead of him along the way that leads on to the goal
 // of the moment (wayTo), as the original makes them where one comes. When he nears one, the next is made where it can be read
 // from the first. A new goal gives new ones, so arrows never contradict each other; one who strays is met by a new one.
-// sign: { x, y, z middle of its face, nx, nz the way it faces, how: 'wall' | 'hung' | 'post', roof, floor, foot, turn, climb, goal, px, pz }
-//    turn: eighths of a full turn to the right from straight on (0 on, 2 right, 4 back, 6 left); climb: 1 up, -1 down, 0 level;
+// sign: { x, y, z middle of its face, nx, nz the way it faces, how: 'wall' | 'flag' | 'hung' | 'post', roof, floor, foot, side, turn, climb, goal, px, pz }
+//    a flag stands out from a wall beside the way and faces who comes; side: at which end of it that wall is, 1 to the reader's right
+//    turn: eighths of a full turn to the right from straight on (0 on, 2 right, 6 left; never back or aslant: user 2026-12-27); climb: 1 up, -1 down, 0 level;
 //    goal: which landmark it leads to, the last is the way out; px, pz: where one passes it
 import { SIZE, HALF } from './field-size.js';
 
@@ -74,9 +75,9 @@ function free(F, x, z, y) {
   for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const s = F.column(x + a, z + b).find((q) => Math.abs(q.lo - y) < 0.05); if (!s || s.line || F.blockedBy(x + a + 0.5, z + b + 0.5, y)) return false; }
   return true;
 }
-// where a sign may be for one who comes from (vx, vz) and passes p: on walls, however far off (within what one reads), from the
-// ceiling, on a post. cost: how much sooner one would take another place
-function* places(F, p, vx, vz) {
+// where a sign may be for one who comes from (vx, vz) and passes p: on walls, out from a wall beside him, from the ceiling, on a
+// post. w: half its width; cost: how much sooner one would take another place
+function* places(F, p, vx, vz, w = SIGN_W / 2) {
   const s = floorAt(F, p.x, p.z, p.y);
   if (!s || s.well) return;   // (in the stairwell down to the way out there is one way only)
   const long = Math.hypot(vx - p.x, vz - p.z) || 1, toward = D4.map(([x, z]) => [x, z, (x * (vx - p.x) + z * (vz - p.z)) / long]);
@@ -93,6 +94,18 @@ function* places(F, p, vx, vz) {
   };
   // the wall one walks towards, or beside that
   for (const [nx, nz] of facing) for (let side = 0; side <= FAR_SIDE; side++) for (const e of side ? [1, -1] : [1]) { const at = wall(p.x + (nz ? side * e : 0), p.z + (nx ? side * e : 0), nx, nz, FAR_WALL, side * 0.6); if (at) yield at; }
+  // out from the wall one walks along, over his head: only so can a sign beside the way say straight on
+  const [fx, fz] = facing[0];
+  for (const e of [1, -1]) for (let k = 0; k <= FAR_FLAG; k++) {
+    const mx = -fz * e, mz = fx * e, x = p.x - mx * k, z = p.z - mz * k, y = p.y + 2.4;   // (mx, mz): from the wall to the way
+    if (!spanAt(F, x, z, y)) break;
+    if (!wallFor(F, x, z, y, mx, mz)) continue;
+    const out = w + 0.1, at = { x: mx ? x + (mx > 0 ? 0 : 1) + mx * out : x + 0.5, z: mz ? z + (mz > 0 ? 0 : 1) + mz * out : z + 0.5 };
+    // (room for the whole of it, and before it)
+    if (![0, 1].every((n) => [0, 1].every((g) => { const a = x + mx * n + fx * g, c = z + mz * n + fz * g; return spanAt(F, a, c, y - 0.35) && spanAt(F, a, c, y + 0.35) && !F.blockedBy(a + 0.5, c + 0.5, y - 1.2, 0); })) || taken(F, at.x, at.z, y - 0.35, y + 0.35, w + 0.1)) break;
+    yield { ...base, ...at, how: 'flag', nx: fx, nz: fz, y, side: mx * fz - mz * fx > 0 ? -1 : 1, cost: k * 0.5 };
+    break;
+  }
   // the walls one walks along: read from the side, coming near
   for (const [nx, nz, d] of toward) if (Math.abs(d) <= 0.35) { const at = wall(p.x, p.z, nx, nz, FAR_SIDE, 4); if (at) yield at; }
   const [nx, nz] = facing[0];
@@ -164,8 +177,9 @@ export function ahead(net, to, a, steps) {
 // round it is long; but two that can be seen at once are as near as they look. On along the way they may follow sooner than
 // where one turns back
 const ON = 26, BACK = 40;
-const FAR_WALL = 14, FAR_SIDE = 9;   // metres from the way to a wall that will still do
-const WAIT = { wall: 0, hung: 45, post: 80 };   // metres without a sign before one that is on no wall will do
+const FAR_WALL = 9, FAR_SIDE = 6, FAR_FLAG = 4;   // metres from the way to a wall that will still do
+const OFF = 5;   // metres off the way is as far as a sign may be
+const WAIT = { wall: 0, flag: 0, hung: 26, post: 60 };   // metres without a sign before one that is on no wall will do
 const AHEAD = 80, GONE = 130, STRAY = 18;   // metres: how near a sign one is when the next is made; how far off one is dropped; how far one goes the wrong way before one tells
 const run = (look, hidden) => { for (;;) { const { value, done } = look.next(hidden); if (done) return value; } };
 export class Signs {
@@ -240,13 +254,13 @@ export class Signs {
     while (walk.length < 44 && next[a * 4 + d] >= 0) walk.push(a = next[a * 4 + d]);
     if (this.met(walk)) return null;
     const tries = [walk, ...[1, 3].map((e) => { const w = walk.slice(-9); let b = a; for (let n = 0; n < 14 && next[b * 4 + ((d + e) % 4)] >= 0; n++) w.push(b = next[b * 4 + ((d + e) % 4)]); return w; })];
-    for (const how of ['wall', 'hung']) for (const w of tries) for (let k = 8; k < w.length; k += 2) {
+    for (const how of ['flag', 'wall', 'hung']) for (const w of tries) for (let k = 8; k < w.length; k += 2) {
       hidden = yield;
       if (to[w[k]] < 0 || this.crowded(w[k], way, true)) continue;
       const v = this.at(w[k - 8]), p = this.at(w[k]);
-      for (const s of places(this.F, p, v.x, v.z)) {
+      for (const s of places(this.F, p, v.x, v.z, this.half())) {
         if (s.how !== how || !hidden(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.crowdedAt(s, true) || this.beside(s, true)) continue;
-        return this.point(s, w[k], to);
+        if (this.point(s, w[k], to)) return s;
       }
     }
     return null;
@@ -283,17 +297,21 @@ export class Signs {
     }
     return true;
   }
-  // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it
+  half() { return (this.goal === 3 ? EXIT_W : SIGN_W) / 2; }
+  // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it: straight on if it can
+  // be, else left or right. null: from there the way leads back, so it is no place for a sign
   point(s, a, to) {
     // (towards the farthest place of the way he can walk straight to: round a corner it would point into the wall)
     const p = this.at(a), far = this.at(ahead(this.net, to, a, 12) ?? a);
     let q = p;
     for (let n = 1; n <= 12; n++) { const b = ahead(this.net, to, a, n); if (b === null) break; const o = this.at(b); if (n < 4 || this.straight(p, o)) q = o; }
     const fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
-const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / eighth : 0, near = Math.round(on);
-    // (of the eight ways it can point the nearest that is open for three metres)
+const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / eighth : 0, side = on < 0 ? -2 : 2;
+    // (only a way that is open for three metres)
     const open = (t) => { const c = Math.cos(t * eighth) * 3, i = Math.sin(t * eighth) * 3; return this.straight(p, { x: p.x + fx * c - fz * i, z: p.z + fz * c + fx * i }); };
-    const side = on < near ? -1 : 1, turn = dx || dz ? [near, near + side, near - side].find(open) ?? near : 0;
+    if (Math.abs(on) > 2.6) return null;
+    const turn = dx || dz ? (Math.abs(on) <= 1 ? [0, side] : Math.abs(on) <= 1.5 ? [side, 0] : [side]).find(open) : 0;
+    if (turn === undefined) return null;
     s.turn = (turn + 8) % 8;
     s.climb = far.y - p.y > 1.1 ? 1 : far.y - p.y < -1.1 ? -1 : 0;
     s.id = a; s.goal = this.goal;
@@ -314,9 +332,12 @@ const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * 
       hidden = yield;
       const v0 = P[Math.max(0, k - 10)], v1 = P[Math.max(0, k - 6)], worth = 14 * Math.min(1.2, bend(k)) - 0.35 * (k - first);
       if (v0.x === P[k].x && v0.z === P[k].z) continue;
-      for (const s of places(F, P[k], v0.x, v0.z)) {
+      for (const s of places(F, P[k], v0.x, v0.z, this.half())) {
         if (k - first + this.since < WAIT[s.how]) continue;
-        const gain = worth - s.cost - (s.how === 'hung' ? 14 : s.how === 'post' ? 30 : 0);
+        const off = Math.min(...P.slice(Math.max(0, k - 6), k + 15).map((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z)));
+        if (off > OFF || !this.point(s, ids[k], to)) continue;
+        // (straight on is what one follows without a thought)
+        const gain = worth - s.cost - off + (s.turn ? 0 : 6) - (s.how === 'hung' ? 14 : s.how === 'post' ? 30 : 0);
         if (best && gain <= best.gain) continue;
         if (!reads(v0, s) || !reads(v1, s) || this.crowdedAt(s) || this.beside(s)) continue;
         if (s.how === 'post' && P.some((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z) < 2.5)) continue;   // the way itself stays clear
@@ -324,7 +345,7 @@ const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * 
         best = { ...s, k, gain };
       }
     }
-    return best ? this.point(best, ids[best.k], to) : waits ? null : false;
+    return best ?? (waits ? null : false);
   }
 }
 

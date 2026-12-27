@@ -148,9 +148,14 @@ function route(a, b, left) {
 }
 
 // ---- what they are fixed to
-const kinds = { wall: 0, hung: 0, post: 0 };
+const kinds = { wall: 0, flag: 0, hung: 0, post: 0 };
 for (const { s } of made.values()) kinds[s.how]++;
-say(kinds.wall / Math.max(1, made.size) >= 0.85, 'nearly all are on walls', `${kinds.wall} of ${made.size} (>=85%)`);
+say((kinds.wall + kinds.flag) / Math.max(1, made.size) >= 0.85, 'nearly all are on walls or stand out from one', `${kinds.wall} + ${kinds.flag} of ${made.size} (>=85%)`);
+// (user 2026-12-27: straight on, left or right, straight on wherever it can be; beside the way)
+const arrows = [0, 0, 0, 0, 0, 0, 0, 0];
+for (const { s } of made.values()) arrows[s.turn]++;
+say(arrows[0] + arrows[2] + arrows[6] === made.size, 'arrows go straight on, left or right', `${arrows[0]} on, ${arrows[6]} left, ${arrows[2]} right, ${made.size - arrows[0] - arrows[2] - arrows[6]} others`);
+say(arrows[0] / Math.max(1, made.size) >= 0.4, 'most go straight on', `${((arrows[0] / Math.max(1, made.size)) * 100).toFixed(0)}% (>=40%)`);
 info(`${made.size} different signs in all: ${Object.entries(kinds).map(([k, n]) => `${k} ${n} (${((n / Math.max(1, made.size)) * 100).toFixed(0)} %)`).join(', ')}`);
 
 const spanAt = (x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);

@@ -804,13 +804,12 @@ function signSheet() {
   const c = document.createElement('canvas'), g = c.getContext('2d'), W = PIC, H = PIC_H;
   c.width = W * SHEET[0]; c.height = H * SHEET[1];
   for (let n = 0; n < SHEET[0]; n++) for (let turn = 0; turn < SHEET[1]; turn++) {
-    const out = n > 2, climb = (n % 3) - 1, right = turn > 0 && turn < 4, side = right ? 1 : -1, ax = out ? W / 2 + side * (W / 2 - 46) : W / 2 + (climb ? side * 48 : 0);
+    const out = n > 2, climb = (n % 3) - 1, right = turn < 4, side = right ? 1 : -1, ax = out ? W / 2 + side * (W / 2 - 46) : W / 2 + (climb ? side * 48 : 0);
     g.save(); g.translate(n * W, turn * H); g.beginPath(); g.rect(0, 0, W, H); g.clip();
     g.fillStyle = out ? '#1f6b4e' : '#e9ece3'; g.fillRect(0, 0, W, H);
     g.fillStyle = g.strokeStyle = out ? '#f4f7f1' : '#1d4a42'; g.lineCap = 'square'; g.lineJoin = 'miter';
     g.save(); g.translate(ax, H / 2); g.rotate((turn * Math.PI) / 4); g.lineWidth = 11;
-    // straight back is a bend round to where one came from, not an arrow down
-    if (turn === 4) { g.rotate(Math.PI); g.beginPath(); g.moveTo(22, 32); g.lineTo(22, -8); g.arc(0, -8, 22, 0, Math.PI, true); g.lineTo(-22, 26); g.moveTo(-42, 8); g.lineTo(-22, 29); g.lineTo(-2, 8); g.stroke(); } else { g.beginPath(); g.moveTo(0, 32); g.lineTo(0, -28); g.moveTo(-24, -6); g.lineTo(0, -31); g.lineTo(24, -6); g.stroke(); }
+    g.beginPath(); g.moveTo(0, 32); g.lineTo(0, -28); g.moveTo(-24, -6); g.lineTo(0, -31); g.lineTo(24, -6); g.stroke();
     g.restore();
     if (climb) {
       g.save(); g.translate(ax - side * (out ? 82 : 92), H / 2); g.lineWidth = 7; g.beginPath(); g.moveTo(-30 * side, 25 * climb);

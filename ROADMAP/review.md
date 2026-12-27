@@ -10,6 +10,7 @@
 
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
+| 路牌貼著路線、只指前左右、沒有迴轉 | 2026-12-27 | 本 commit | 開無盡版跟著牌子走。`node workbench/field-sign-check.mjs 28` 通過。 |
 | 無盡版走道樓梯不再卡在轉角（地圖重新定版） | 2026-12-27 | 本 commit | 在 `/field.html?seed=13&areas=1&at=-13.5,-2.8,-22.0,3.14,0` 看：先走平的，過了轉角樓梯一次爬完。`node workbench/field-corner-check.mjs 2 13` 通過。 |
 | 無盡版主線少走回頭路（地圖重新定版） | 2026-12-27 | 本 commit | 開新遊戲，從地標 1 跟著路牌走到地標 2，看還會不會一直回到走過的地方。`node workbench/field-again-check.mjs 28 67` 通過。 |
 | 無盡版樓梯底：斜面接到牆、不留方洞，並補平種子 28 起點區的舊水坑（地圖重新定版） | 2026-12-24 | 本 commit | 在 `/field.html?seed=28&areas=1&at=31.0,0,167.0,-2.1,-0.35` 看樓梯底下：斜面直接接到牆，地上是平的地磚。`node workbench/field-guard.mjs` 通過。 |

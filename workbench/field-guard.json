@@ -245,7 +245,7 @@
   "js/field-murals.js": "37eb4dc45e75258de546f7a5e1e990594fedd26a",
   "js/field-patch.js": "1aac550d624c96f5cc707e5ec5b09463a8d6fbf0",
   "js/field-plates.js": "4229c67e887a7d79feeb81513ddb911fda242b60",
-  "js/field-signs.js": "a6d1d9697ffe1bf43bb67e026b9c9bb1ef84a9f9",
+  "js/field-signs.js": "3032b970ddaf4721596a34fdcbfaa97d3414d32a",
   "js/field-size.js": "d545b8629b1d654a1587cf072b953a29da2c5850",
   "js/field-slides.js": "cad815aff8937b2dbd082a116905887ec828c78b",
   "js/field-under.js": "16a639c3a42a65fe20e8e7be153301fa2da5c4d3",
@@ -291,7 +291,7 @@
   "js/styles/wells.js": "dfe9cd95b5910dfdaf58696e34000c3f40b4c76b",
   "js/tiles.js": "7b0687d2f9475e900c056da3e1dd4db4d7baf222",
   "workbench/js/field-art.js": "a59c41072e4e8556b2523e60c79948f9fdb5f624",
-  "workbench/js/field-mesh.js": "b6a64faa94d00562c65969bd1355c246ca81808d",
+  "workbench/js/field-mesh.js": "2a246d02e8899f78170189d3f7e1287bc2744a94",
   "workbench/js/field-wall-shade.js": "226ad5c5002e7c0af03a0e7163a84449b55e2176"
  },
  "prints": {

@@ -697,6 +697,7 @@ export function meshSigns(signs, rectOf, exit) {
     const block = (u0, u1, v0, v1, d0, d1) => { const p = at(u0, v0, d0), q = at(u1, v1, d1); box(A, Math.min(p[0], q[0]), p[1], Math.min(p[2], q[2]), Math.max(p[0], q[0]), q[1], Math.max(p[2], q[2]), KIND.trim); };
     block(-w - 0.03, w + 0.03, -h - 0.03, h + 0.03, -back, thick);
     if (s.how === 'hung') for (const u of [-w * 0.7, w * 0.7]) { const p = at(u, h, 0); tube(A, p, [p[0], s.roof, p[2]], 0.012, 5); }
+    if (s.how === 'flag') for (const v of [-h * 0.6, h * 0.6]) tube(A, at(s.side * w, v, 0), at(s.side * (w + 0.2), v, 0), 0.018, 6);   // (into the wall)
     if (s.how === 'post') { const p = at(0, -h, -0.02); tube(A, [p[0], s.foot, p[2]], p, 0.035, 10); disc(A, p[0], p[2], 0, 0.17, s.foot + 0.02, 1, KIND.trim, 20); }
     const n = faces.pos.length / 3, d = thick + 0.004, [ua, v0, ub, v1] = rectOf(s), crop = (ub - ua) * (0.5 - w / EXIT_W), u0 = ua + crop, u1 = ub - crop;
     faces.pos.push(...at(-w, -h, d), ...at(w, -h, d), ...at(w, h, d), ...at(-w, h, d));
