@@ -20,9 +20,14 @@ for (const seed of seeds.length ? seeds : [28, 13]) for (const i of [0, 1]) {
     const [a, b] = ways.map(([dx, dz]) => { for (let m = 3; m <= 5; m++) { const h = F.h[F.at(x + dx * m, z + dz * m)] - y; if (Math.abs(h) > 0.05) return h; } return 0; });
     if (a * b >= 0) return;
     halfway++;
+    // (not by the hall one begins in: a flight that waited for such a corner would end up in it)
+    if (F.hall && Math.hypot(x - F.hall.x, z - F.hall.z) < 40) return;
     if (D4.filter(([dx, dz]) => !ways.some((w) => w[0] === dx && w[1] === dz)).every(([dx, dz]) => { const o = F.at(x + dx * 4, z + dz * 4); return F.mass[o] || F.h[o] > y + 0.9; })) walled.push(`${x},${z}`);
   });
   if (!turns) throw new Error('no turns in the lane');
+  // and no flight is carried onto the lane one begins on (user 2026-12-28)
+  const raised = F.hall?.path.filter((t) => F.h[t] !== F.h[F.hall.path[0]]).length ?? 0;
+  if (raised) { bad++; console.log(`FAIL seed ${seed} area ${i}: ${raised} tiles of the lane one begins on are not level`); }
   if (walled.length) bad++;
   console.log(`${walled.length ? 'FAIL' : 'PASS'} seed ${seed} area ${i}: ${turns} turns, ${halfway} halfway up a flight, ${walled.length} of them walled ${walled.join(' ')}`);
 }

@@ -180,7 +180,7 @@ const ON = 26, BACK = 40;
 const FAR_WALL = 9, FAR_SIDE = 6, FAR_FLAG = 4;   // metres from the way to a wall that will still do
 const OFF = 5;   // metres off the way is as far as a sign may be
 const WAIT = { wall: 0, flag: 0, hung: 26, post: 60 };   // metres without a sign before one that is on no wall will do
-const AHEAD = 80, GONE = 130, STRAY = 18;   // metres: how near a sign one is when the next is made; how far off one is dropped; how far one goes the wrong way before one tells
+const AHEAD = 80, GONE = 130, STRAY = 18, ASTRAY = 8;   // metres: how near a sign one is when the next is made; how far off one is dropped; how far one goes the wrong way before one tells
 const run = (look, hidden) => { for (;;) { const { value, done } = look.next(hidden); if (done) return value; } };
 export class Signs {
   constructor(F, net) { this.F = F; this.net = net; this.all = []; this.goal = -1; this.since = 0; this.from = null; this.low = 65535; this.head = null; this.job = null; this.pace = Infinity; }   // pace: places looked at in one call, that no frame is a long one
@@ -220,8 +220,8 @@ export class Signs {
       // (unless one stands there already: who walks to and fro meets the same signs again)
       const ways = [];
       if (s) ways.push(() => ({ look: this.next(s.id, way, s), done: (q) => { if (q || q === false) s.led = true; } }));
-      if (left[here] > this.low + STRAY && this.head.d >= 0) ways.push(() => ({ look: this.turnBack(here, this.head.d, way), done: (q) => { if (q) this.low = left[here]; } }));
-      if (this.since >= STRAY) ways.push(() => ({ look: this.next(here, way, null), done: () => {} }));
+      if (left[here] > this.low + ASTRAY && this.head.d >= 0) ways.push(() => ({ look: this.turnBack(here, this.head.d, way), done: (q) => { if (q) this.low = left[here]; } }));
+      if (this.since >= STRAY || left[here] > this.low + ASTRAY) ways.push(() => ({ look: this.next(here, way, null), done: () => {} }));
       if (ways.length) this.job = ways[(this.turn = (this.turn ?? 0) + 1) % ways.length]();   // (in turns: none of them keeps the others waiting)
       if (this.job) this.job.goal = goal;
     }
@@ -254,12 +254,12 @@ export class Signs {
     while (walk.length < 44 && next[a * 4 + d] >= 0) walk.push(a = next[a * 4 + d]);
     if (this.met(walk)) return null;
     const tries = [walk, ...[1, 3].map((e) => { const w = walk.slice(-9); let b = a; for (let n = 0; n < 14 && next[b * 4 + ((d + e) % 4)] >= 0; n++) w.push(b = next[b * 4 + ((d + e) % 4)]); return w; })];
-    for (const how of ['flag', 'wall', 'hung']) for (const w of tries) for (let k = 8; k < w.length; k += 2) {
+    for (const how of ['flag', 'wall', 'hung']) for (const w of tries) for (let k = 4; k < w.length; k += 1) {
       hidden = yield;
-      if (to[w[k]] < 0 || this.crowded(w[k], way, true)) continue;
-      const v = this.at(w[k - 8]), p = this.at(w[k]);
+      if (to[w[k]] < 0 || this.crowded(w[k], way)) continue;
+      const v = this.at(w[Math.max(0, k - 8)]), p = this.at(w[k]);
       for (const s of places(this.F, p, v.x, v.z, this.half())) {
-        if (s.how !== how || !hidden(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.crowdedAt(s, true) || this.beside(s, true)) continue;
+        if (s.how !== how || !hidden(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.crowdedAt(s) || this.beside(s)) continue;
         if (this.point(s, w[k], to)) return s;
       }
     }
@@ -333,7 +333,7 @@ const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * 
       const v0 = P[Math.max(0, k - 10)], v1 = P[Math.max(0, k - 6)], worth = 14 * Math.min(1.2, bend(k)) - 0.35 * (k - first);
       if (v0.x === P[k].x && v0.z === P[k].z) continue;
       for (const s of places(F, P[k], v0.x, v0.z, this.half())) {
-        if (k - first + this.since < WAIT[s.how]) continue;
+        if (k - first + this.since < WAIT[s.how] && !(way.left[v] > this.low + ASTRAY)) continue;
         const off = Math.min(...P.slice(Math.max(0, k - 6), k + 15).map((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z)));
         if (off > OFF || !this.point(s, ids[k], to)) continue;
         // (straight on is what one follows without a thought)

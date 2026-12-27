@@ -337,14 +337,22 @@ export class Field {
     const turn = new Map();
     this.way.forEach(([x, z], k) => { const p = this.way[k - 1], n = this.way[k + 1]; if (p && n && (n[0] - x !== x - p[0] || n[1] - z !== z - p[1])) for (let c = -2; c < 2; c++) for (let a = -2; a < 2; a++) turn.set(this.at(x + a, z + c), [x, z]); });
     const lower = (o, y) => { if (this.mass[o] || this.keep[o] || this.near[o] > 1 || this.h[o] <= y + 0.01) return; this.h[o] = r1(y); mask[o] = 5; q.push(o); };
+    // (never onto the lane one begins on: where waiting for a corner would carry a flight there, the flights within
+    // so many metres of it are laid as they come)
+    const hall = this.hall?.path ?? [], was = [this.h.slice(), mask.slice(), q.length], level = hall.map((i) => this.h[i]);
+    for (const far of [0, 24, 40, Infinity]) {
     for (const i of q) for (const [dx, dz] of D4) {
       const o = i + dx + dz * SIZE;
       if (this.near[o] > 1 || this.mass[o] || this.h[o] <= this.h[i] + STEP + 0.01) continue;
       // (where it turns before the top of a flight it stays level, round the corner, and climbs in one piece beyond)
-      const rows = Math.round((this.h[o] - this.h[i]) / STEP); let soon = false;
+      const near = far && Math.hypot((o % SIZE) - HALF - this.hall.x, Math.floor(o / SIZE) - HALF - this.hall.z) < far;
+      const rows = near ? 0 : Math.round((this.h[o] - this.h[i]) / STEP); let soon = false;
       for (let k = 0; k < rows && !soon; k++) { const b = o + (dx + dz * SIZE) * k; soon = turn.has(b) && this.h[b] > this.h[i] + STEP + 0.01; }
       const y = this.h[i] + (soon ? 0 : STEP), T = turn.get(o);
       if (T) { for (let c = -2; c < 2; c++) for (let a = -2; a < 2; a++) lower(this.at(T[0] + a, T[1] + c), y); } else lower(o, y);
+    }
+    if (hall.every((i, k) => this.h[i] === level[k]) || far === Infinity) return;
+    this.h.set(was[0]); mask.set(was[1]); q.length = was[2];
     }
   }
 
