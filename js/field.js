@@ -340,7 +340,10 @@ export class Field {
     for (const i of q) for (const [dx, dz] of D4) {
       const o = i + dx + dz * SIZE;
       if (this.near[o] > 1 || this.mass[o] || this.h[o] <= this.h[i] + STEP + 0.01) continue;
-      const y = this.h[i] + STEP, T = turn.get(o);
+      // (where it turns before the top of a flight it stays level, round the corner, and climbs in one piece beyond)
+      const rows = Math.round((this.h[o] - this.h[i]) / STEP); let soon = false;
+      for (let k = 0; k < rows && !soon; k++) { const b = o + (dx + dz * SIZE) * k; soon = turn.has(b) && this.h[b] > this.h[i] + STEP + 0.01; }
+      const y = this.h[i] + (soon ? 0 : STEP), T = turn.get(o);
       if (T) { for (let c = -2; c < 2; c++) for (let a = -2; a < 2; a++) lower(this.at(T[0] + a, T[1] + c), y); } else lower(o, y);
     }
   }
