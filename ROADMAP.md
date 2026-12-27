@@ -54,12 +54,6 @@
 
 No item starts before the user says so in chat. Item numbers, tiers and the order of work: `docs/components-plan.md`. The order is in that file only.
 
-### [next] 無盡版：主線常走回頭路（user，2026-12-27）
-**具體細節**：10 個遊戲種子的地標 1 都在起點西側、地標 2 都在東側，1 到 2 要再穿過起始區。跟著路牌走，地標 1→2 有 31%、3→4 有 17% 的路是踩過的（5 公尺內），種子 1、6、42、28 最重。原因在 `js/field-line.js` 的 `layLine()`：走過的格子成本設成 1，等於鼓勵原路折返；`js/field-signs.js` 的 `wayTo()` 也讓所有主線格一樣便宜。只搬起點試過，平均只少 2 個百分點，種子 13 反而從 0 變 33%，不採用。
-**怎麼做**：每段指路避開前幾段踩過的地方（成本約 3 倍）。在現有地圖上算過，兩段合計踩過的路少約 79%，路程多約 9%；種子 1、28 的 1→2 會明顯變長（約 400→930、365→640 公尺）。還沒算深水與暗處。
-**會改變什麼**：路牌與主線走向，連帶主線壁燈、擺設，出口門洞也可能移位；地板、牆、水不必動。要跑 `node workbench/field-guard.mjs` 並重錄。
-**做後回退代價**：`git revert` 該 commit 並還原定版紀錄；存檔只記位置與目標，不受影響。
-
 ### [next] `/?journey=` 仿造 v1 的補修工作暫擱（2026-12-19）
 **具體細節**：2026-12-19 user 決策改為直接以根 `js/world.js` 最新連續區域 v1 生成器（opt-in 去除碎地形與 `scatter` 亂柱）套用工作臺現版渲染製作 `/?v1render=28`；原 `/?journey=` 仿造 v1 的補修不再推進，入口與程式暫保留對照。
 **怎麼做**：維持 `/?journey=` 現狀不修改，待 user 驗收 `/?v1render=28` 後決定是否清理或留存對照。

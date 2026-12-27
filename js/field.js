@@ -77,7 +77,7 @@ export class Field {
   pack() {
     const o = { ...this }; delete o.regions; delete o.keep; delete o.stairMask; delete o.shut; delete o.doorways; o.lands = this.lands.map(({ n, y, area, reaches, own }) => ({ n, y, area, reaches, own }));
     const first = new Uint32Array(N + 1), all = [];
-    for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, (s.line ? 1 : 0) + (s.dive ? 2 : 0) + (s.well ? 4 : 0)); }
+    for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, (s.line ? 1 : 0) + (s.dive ? 2 : 0) + (s.well ? 4 : 0) + (s.leg ?? 0) * 8); }
     first[N] = all.length / 7;
     delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids; delete o.agreed; delete o.sill; delete o.vista;
     o.flat = { first, all: Float64Array.from(all) };
@@ -86,7 +86,7 @@ export class Field {
   static from(data) { const F = Object.assign(Object.create(Field.prototype), data); if (F.flat) F.spans = new Array(N); return F; }
   unpack(i) {
     const { first, all } = this.flat, out = [];
-    for (let a = first[i]; a < first[i + 1]; a++) { const [lo, hi, wl, k, far, home, line] = all.subarray(a * 7, a * 7 + 7); out.push({ lo, hi, wl, k, ...(far < 0 ? {} : { far, home, line: (line & 1) === 1 }), ...(line & 2 ? { dive: true } : {}), ...(line & 4 ? { well: true } : {}) }); }
+    for (let a = first[i]; a < first[i + 1]; a++) { const [lo, hi, wl, k, far, home, line] = all.subarray(a * 7, a * 7 + 7); out.push({ lo, hi, wl, k, ...(far < 0 ? {} : { far, home, line: (line & 1) === 1 }), ...(line & 2 ? { dive: true } : {}), ...(line & 4 ? { well: true } : {}), ...(line >> 3 ? { leg: line >> 3 } : {}) }); }
     return (this.spans[i] = out);
   }
 

@@ -77,18 +77,18 @@ export function digExit(F) {
 function dig(F, m, P, { tiles, way, landings, wl: deep }) {
   const path = lead(F, P);
   if (!path) return false;
-  const { y, on, d } = P, wl = r1(y + deep), under = (q) => y + q.lo < wl - 0.01;
+  const { y, on, d } = P, k = F.marks.indexOf(m), leg = 1 << k, wl = r1(y + deep), under = (q) => y + q.lo < wl - 0.01;
   for (const q of tiles) {
     const i = F.at(...on(q.t, q.s)), wet = under(q);
-    F.spans[i] = [...(F.spans[i] ?? F.build(i)), { lo: r1(y + q.lo), hi: r1(y + q.hi), wl: wet ? wl : NaN, k: 3, far: q.way ? 0 : 1, home: -1, line: q.way === true, well: true, ...(wet ? { dive: true } : {}) }].sort((a, b) => a.lo - b.lo);
+    F.spans[i] = [...(F.spans[i] ?? F.build(i)), { lo: r1(y + q.lo), hi: r1(y + q.hi), wl: wet ? wl : NaN, k: 3, far: q.way ? 0 : 1, home: -1, line: q.way === true, ...(q.way ? { leg } : {}), well: true, ...(wet ? { dive: true } : {}) }].sort((a, b) => a.lo - b.lo);
   }
   // the door that stood above goes
   F.columns = F.columns.filter((c) => !c.gate);
   for (const [i, list] of F.by) if (list.some((c) => c.gate)) F.by.set(i, list.filter((c) => !c.gate));
   // the line leaves for it where that is shortest, and goes down it along the middle, from step to step
   const cut = F.line.findLastIndex((p) => p.x === path[0].x && p.z === path[0].z && Math.abs(p.y - path[0].y) < 0.05), at = (p) => F.column(p.x, p.z).find((q) => Math.abs(q.lo - p.y) < 0.05);
-  for (const p of F.line.splice(cut + 1)) at(p).line = false;
-  for (const p of path.slice(1)) F.line.push(p);
+  for (const p of F.line.splice(cut + 1)) { const s = at(p); s.line = false; s.leg &= ~leg; }
+  for (const p of path.slice(1)) { F.line.push(p); at(p).leg |= leg; }
   for (const p of F.line) { const s = at(p); s.line = true; s.far = 0; }
   const down = way.map((q) => { const [x, z] = on(q.t, q.s); return { x, z, y: r1(y + q.lo) }; }), end = down.at(-1), ago = down.at(-2);
   F.line.push(...down);
@@ -105,9 +105,9 @@ function dig(F, m, P, { tiles, way, landings, wl: deep }) {
   return true;
 }
 
-// the shortest way from the line to the doorway, over what is level or a step off
+// the shortest way from the line's last leg to the doorway, over what is level or a step off
 function lead(F, P) {
-  const key = (x, z, y) => `${x},${z},${r1(y)}`, line = new Set(F.line.map((p) => key(p.x, p.z, p.y))), [x0, z0] = P.on(0, 1);
+  const key = (x, z, y) => `${x},${z},${r1(y)}`, line = new Set(F.line.slice(F.marks[F.marks.length - 2]?.step ?? 0).map((p) => key(p.x, p.z, p.y))), [x0, z0] = P.on(0, 1);
   const q = [{ x: x0, z: z0, y: P.y, back: null }], seen = new Set([key(x0, z0, P.y)]);
   for (let n = 0; n < q.length && n < 20000; n++) {
     const a = q[n];

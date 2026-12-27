@@ -1,10 +1,11 @@
 # 決策
 
 一行一個決定，新的在上。只放 user 決定過的事。現在生效的內容以 `STATE.md` 為準；這裡是查「誰在何時決定、反悔要做什麼」。
-2026-11-11 以前的完整決策檔在 `archive/docs/decisions/`。
+2026-11-11 以前的完整決策檔在 `archive/docs/decisions/`。2026-10 的列在 `docs/decisions/2026-10.md`。
 
 | 日期 | 決定 | user 原話 | 反悔代價 |
 |---|---|---|---|
+| 2026-12-27 | 無盡版主線避開踩過的路，繞路上限 1.7 倍。 | 「每段避開踩過的路，設繞路上限」 | 低：`git revert` |
 | 2026-12-24 | 參考圖以風格長進無盡版，逐項可開關；`pool12` 不做。 | 「不要寫死在生成器內 最好可以隨時開關」 | 低：在設定關掉 |
 | 2026-12-22 | Stop hook 不再為別人的檔或 ROADMAP 新增行單獨續跑；重裝 kit 會蓋掉。 | 「能改就改」 | revert 本次提交。 |
 | 2026-12-22 | agy 限美術諮詢放行，其他用途仍逐次同意。 | 見 `docs/project-rules.md`〈授權〉 | 刪該條 |
@@ -102,5 +103,3 @@
 | 2026-11-11 | 非現行文件全部搬進 `archive/`。 | 見 `archive/README.md` | `git mv archive/<路徑> <路徑>` |
 | 2026-12-21 | 交件版以 `18b8753` 為基底（分支 `delivery/v1-fixes`），只移植破圖修補；預製房與改地圖行為的後續改動不帶。 | user：「取那個版本結合直到目前版本的指定優點作為交件成果」「破圖的修補全部移植修好」 | 回到 `main` |
 | 2026-11-09 | 取消所有 fps 限制與課堂作業限制。唯一硬約束：遊戲必須能打包成單一 HTML。 | 見 `archive/docs/decisions/2026-11-09-drop-fps-and-assignment-limits.md` | 從 git 歷史還原 `ROADMAP.md` 的四行 |
-| 2026-10-31 | 遊戲本體只留 9 條 Node 與 1 條 Chromium 常駐防護測試。 | 見 `docs/decisions/2026-10-31-resident-guard-tests.md` | 見該檔 |
-| 2026-10-24 | Codex 的審查與 rescue 獲長期同意使用額度。 | 見 `docs/codex-collaboration.md`〈額度〉 | 改該檔 |

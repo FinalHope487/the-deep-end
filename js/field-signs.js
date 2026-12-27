@@ -10,6 +10,20 @@ export const SIGN_W = 0.96, EXIT_W = 1.5, SIGN_H = 0.46;   // those to the way o
 // has one got to landmark m? Its whole shaft counts, with the gallery round it, on any storey
 export const reached = (m, x, z, half = 13.5) => Math.max(Math.abs(x - m.x), Math.abs(z - m.z)) < half;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+// of a leg of the main line, the part one walks who follows the signs: once in the shaft of landmark m he is led on to the next, the rest goes up its gallery
+export const cameBy = (m, leg) => { const n = leg.findIndex((p) => reached(m, p.x, p.z)); return n < 0 ? leg : leg.slice(0, n + 1); };
+// the ground beside where one came by, but not round `from`, where one sets out. net: js/field-line.js network(F). -> 1 for each such span
+const BESIDE = 5, LEAVING = 20;   // metres
+export function trodden({ spans, tile, first }, came, from) {
+  const old = new Uint8Array(spans.length);
+  for (const p of came) for (let c = -BESIDE; c <= BESIDE; c++) for (let e = -BESIDE; e <= BESIDE; e++) {
+    const x = p.x + e, z = p.z + c, i = (z + HALF) * SIZE + x + HALF;
+    if (e * e + c * c >= BESIDE * BESIDE || x < -HALF || z < -HALF || x >= HALF || z >= HALF || Math.hypot(x - from.x, z - from.z) < LEAVING) continue;
+    for (let b = first[i]; b < first[i + 1]; b++) if (Math.abs(spans[b].lo - p.y) < 3) old[b] = 1;
+  }
+  return old;
+}
+const SHUNNED = 6;  // what a step over ground of an earlier leg costs besides
 const SIGHT = 80;   // metres: beyond, the haze hides a sign
 
 const spanAt = (F, x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);
@@ -99,13 +113,17 @@ function* places(F, p, vx, vz) {
 
 // Which way to go from every place to a goal. net: js/field-line.js network(F). -> for every span the step to take (0-3 as in
 // D4), -1 at the goal and where no way leads there, and how many steps are left. Broad dry ground is cheap, and the main line
-// cheaper still; ground of the next area is no short cut, or two areas would send one to and fro over their border
+// cheaper still, though of that only the leg that leads to this goal: those before it lead back over ground one knows. Ground of
+// the next area is no short cut, or two areas would send one to and fro over their border
 // goal: the number of a landmark of F, or a side [di, dj] with an area beyond
 export function wayTo(F, net, goal) {
   const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = m?.n === 3, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
   const X = (a) => (tile[a] % SIZE) - HALF, Z = (a) => Math.floor(tile[a] / SIZE) - HALF, stuck = new Uint8Array(M);
   for (let a = 0; a < M; a++) stuck[a] = (!m && F.agreed && F.foreign[tile[a]] && !F.agreed[tile[a]]) || F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;   // (of the next area's ground only what both have agreed on is sure to be there)
-  const cost = (a) => { if (F.foreign[tile[a]]) return 60; if (spans[a].line) return 2; let c = 3; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0); };
+  // n: the leg that leads there, if there is one
+  const n = m ? goal : F.marks.length && String(F.area?.to) === String(goal) ? F.marks.length : -1, own = n < 0 ? 0 : 1 << n;
+  const old = n > 0 && trodden(net, [...(F.byways ?? []), ...F.marks.slice(0, n).flatMap((q, k) => cameBy(q, F.line.slice(k ? F.marks[k - 1].step : 0, q.step + 1)))], F.marks[n - 1]);
+  const cost = (a) => { if (F.foreign[tile[a]]) return 60; if (spans[a].line && (!own || !spans[a].leg)) return 2; const again = old && old[a] ? SHUNNED : 0; if (spans[a].leg & own) return 2 + again; let c = 3 + again; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0); };
   // the ways out to another area: its gates on the ground, never a way storeys up over them, which may end at the border
   const doors = m ? [] : F.gates.filter((g) => g.dir[0] === goal[0] && g.dir[1] === goal[1]).map((g) => ({ ...g, y: Math.min(...F.column(g.x, g.z).map((q) => q.lo)) }));
   const put = (a, c) => { best[a] = c; (buckets[c] ??= []).push(a); };

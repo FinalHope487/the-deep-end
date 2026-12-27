@@ -10,6 +10,7 @@
 
 | 項目 | 完成日 | commit | 證據 |
 |---|---|---|---|
+| 無盡版主線少走回頭路（地圖重新定版） | 2026-12-27 | 本 commit | 開新遊戲，從地標 1 跟著路牌走到地標 2，看還會不會一直回到走過的地方。`node workbench/field-again-check.mjs 28 67` 通過。 |
 | 無盡版樓梯底：斜面接到牆、不留方洞，並補平種子 28 起點區的舊水坑（地圖重新定版） | 2026-12-24 | 本 commit | 在 `/field.html?seed=28&areas=1&at=31.0,0,167.0,-2.1,-0.35` 看樓梯底下：斜面直接接到牆，地上是平的地磚。`node workbench/field-guard.mjs` 通過。 |
 | 無盡版轉彎平台底下加厚 0.4 m，與往下的斜面齊平（地圖重新定版） | 2026-12-24 | 本 commit | 在 `/field.html?seed=7&areas=1&at=-114.5,2,-7.5,-3.14,0.53` 抬頭看：平台底與樓梯斜面連成一片。 |
 | `/?v1render=28` 視覺問題修復（6 項：高牆橫帶與拱門標籤、跨高差牆角圓角直條破洞、樓梯外側三角缺口、矩形池岸、水面頂點平滑漸層、乾／濕圓柱腳鋪地與方牆封口及水面覆蓋、池邊牆水線切分） | 2026-12-20 | 本 commit | `npm run lint` 0 錯誤；`node --test tests/unit/v1-clean-regions.test.mjs tests/unit/world.test.mjs tests/unit/player.test.mjs` 7/7 通過；幾何不變量檢查：`vertCeilCount: 0`、`poolAboveWaterCount: 0`、`cylChecked: 199 / cylMissingFloor: 0`、`rampSideTris: 36 / expectedTris: 36`、`totalPools: 59 / nonRectPools: 0`；Playwright 真瀏覽器實測 `/?v1render=28`：`errors: []`、`cylNearWater: 89 / cylMissingWater: 0`、`sharedCornersChecked: 15050 / discontinuousCorners: 0`，並已人工檢視大廳南／北／西、乾／濕圓柱、樓梯側面與區域 2 實拍截圖（待 user 驗收）。 |
