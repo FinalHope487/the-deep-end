@@ -18,6 +18,7 @@ const CLEAR = 22, FADING = 20;   // s one sees well, and s until that has worn o
 
 const FIRST = { '0,0': '淺水大廳', '1,0': '深水黑池' };   // the two with the landmarks, called as in the original
 const NAMES = ['靜水區', '回聲區', '無人泳道', '白磚迴廊', '午後池', '緩坡池', '長廊池', '無聲池', '柱影區', '溫水灣', '遠光池', '空池區', '低語區', '倒影池', '夜間池', '交界水域', '薄霧池', '無風帶', '深處淺池', '沉睡池', '無名水域', '晚場池', '盡頭之前'];
+const HINT = '四處探索，順著路牌方向走到終點';   // under the name of the first place, as one sets out (user 2026-12-28)
 // always the same for a place; none of the eight about it has the same (5, 9, 14 and 4 are no multiples of 23)
 export function nameOf(seed, i, j) {
   const n = NAMES.length;
@@ -59,7 +60,7 @@ export class Arrivals {
     this.since += dt;
     // (the name waits until a landmark has had its moment)
     if (this.since < SETTLED || this.time < this.busy || (e && !e.rung)) return;
-    if (this.time - (this.told.get(key) ?? -Infinity) > AGAIN) { if (this.say(nameOf(this.seed, area.i, area.j), '') !== false) this.ring(0.375, false); this.busy = this.time + 5; }
+    if (this.time - (this.told.get(key) ?? -Infinity) > AGAIN) { if (this.say(nameOf(this.seed, area.i, area.j), key === '0,0' && !this.told.has(key) ? HINT : '') !== false) this.ring(0.375, false); this.busy = this.time + 5; }
     this.told.set(key, this.time);
   }
 
