@@ -34,7 +34,8 @@ import { areaKey, keptArea, keepArea } from './field-kept.js';
 import { Loading, Making, told } from './field-progress.js';
 import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
-import { meshMarks, meshSigns, CHUNK, KIND, OUT } from './field-mesh.js';
+import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
+import { JUTS } from '/v1js/field-shape.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
 const query = new URLSearchParams(location.search);
@@ -239,12 +240,14 @@ const LIGHT = `
   }
   vec3 dither(vec3 c) { return c + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; }`;
 
+const radiusOf = (code) => `((${code}) == 1 ? ${JUTS[1].toFixed(4)} : (${code}) == 2 ? ${JUTS[2].toFixed(4)} : ${JUTS[3].toFixed(4)})`;   // of a corner that juts out (JUTS)
 const VERTEX = `
   attribute float aKind; attribute vec4 aAO, aEx;
   varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+  flat varying highp float vBits;   // vAO.z as it is: so many bits do not stand being worked out between three corners
   centroid varying vec2 vIn;   // the uv, never from outside the face: at its very edge that would be the next tile's
   void main() {
-    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vEx = aEx;
+    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vBits = aAO.z; vEx = aEx;
     gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0);
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
@@ -257,6 +260,7 @@ const solidMaterial = new THREE.ShaderMaterial({
     ${LIGHT}
     varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
     centroid varying vec2 vIn;
+    flat varying highp float vBits;
     uniform float crawl;
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
@@ -277,12 +281,17 @@ const solidMaterial = new THREE.ShaderMaterial({
     void slants() {
       if (vAO.x < 0.0 || vAO.y < 0.5) return;
       int bits = int(vAO.x + 0.5) >> 8, line = int(vAO.y + 0.5);
-      one = slant(line & 15, int(vAO.z + 0.5) >> 4, vAO.w, vWorld.xz);
+      one = slant(line & 15, int(vBits + 0.5) >> 4, vAO.w, vWorld.xz);
       if (bits == 0) return;
       vec2 p = vWorld.xz - floor(vIn) - 0.5;
       float at = float((bits >> 4) - 16) * 0.5;
       two = slant(bits & 15, line >> 4, at, p);
-      if (line >> 14 > 0) {
+      if (line >> 20 > 0) {
+        // the second, a straight one, ends in a rounded corner that juts out: round its end one goes about the middle of that arc
+        int turn = line >> 14 & 63; float r = ${radiusOf('turn >> 1')}, way = (turn & 1) == 1 ? 1.0 : -1.0;
+        vec2 n = wallWay(bits & 15), run = vec2(n.y, -n.x) * way, q = vec2(dot(n, p) - at + r, dot(run, p) - way * float((line >> ((turn & 1) == 1 ? 9 : 4) & 31) - 16) * 0.25 + r);
+        if (q.x > 0.0 && q.y > 0.0) { float l = length(q); two = vec4((n * q.x + run * q.y) / l, max(0.0, l - r), two.w); }
+      } else if (line >> 14 > 0) {
         // The corner between the two is rounded: beyond where its arc begins on both, how far that is. n: the way each wall looks,
         // d: how far off its line is, e: the way along it to the corner, r: of the arc
         vec2 n = wallWay(line & 15), m = wallWay(bits & 15);
@@ -299,21 +308,23 @@ const solidMaterial = new THREE.ShaderMaterial({
     // At corner i of a tile, if the wall that juts out there is rounded (field-mesh.js, arcsOf) and this place looks to its arc: the
     // way from that to here and how far it is, and those walls without the one the arc stands for
     bool arcAt(int i, inout int walls, out vec3 arc) {
-      if (vAO.x < 0.0 || !has(int(vAO.z + 0.5) >> 14, i)) return false;
+      int size = int(vBits + 0.5) >> 14 + 2 * i & 3;
+      if (vAO.x < 0.0 || size == 0) return false;
+      float r = ${radiusOf('size')};
       int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3, own = has(walls, a) ? a : has(walls, b) ? b : has(walls, 4 + i) ? 4 + i : -1;
       vec2 at = vec2(a == 0 ? 1.0 : 0.0, b == 1 ? 1.0 : 0.0), way = at * 2.0 - 1.0;
       if (own == a) way.y = -way.y; else if (own == b) way.x = -way.x; else if (own < 0) way = -way;   // (-1: in the square of the jutting wall itself)
-      vec2 q = fract(vIn) - at - way * ${OUT.toFixed(2)};
+      vec2 q = fract(vIn) - at - way * r;
       if (q.x * way.x > 0.0 || q.y * way.y > 0.0) return false;
       float l = length(q);
-      arc = vec3(q / l, max(0.0, l - ${OUT.toFixed(2)}));
+      arc = vec3(q / l, max(0.0, l - r));
       if (own >= 0) walls &= ~(1 << own);
       return true;
     }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
       vec2 f = fract(vIn);
-      int walls = int(vAO.x + 0.5), nose = int(vAO.z + 0.5);
+      int walls = int(vAO.x + 0.5), nose = int(vBits + 0.5);
       float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
       vec3 arc;

@@ -179,6 +179,7 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 | 扶手接得起來；牆與天花沒有開口 | `node workbench/field-rail-check.mjs`；`field-gap-check.mjs` |
 | 天花與地板陰影相接 | `node workbench/field-ceiling-check.mjs` |
 | 貼斜牆、斜池邊走得順 | `node workbench/field-walk-check.mjs 種子,i,j …` |
+| 畫的地面＝踩的地面 | `node workbench/field-same-check.mjs` |
 | 滑梯、支撐柱與爬梯 | `node workbench/field-slide-check.mjs [種子…]` |
 | 鏡頭效果 | `/field.html?seed=28&shot=1`，`&lens=0` 關掉；設定裡也有開關 |
 | 視野與異常 | `node workbench/field-dread-check.mjs` |

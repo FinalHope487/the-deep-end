@@ -7,7 +7,7 @@ import { areaPlan } from '../js/field-areas.js';
 import { jogs, SIDES } from '../js/field-comb.js';
 
 const root = new URL('../', import.meta.url).href, code = readFileSync(new URL('js/field-mesh.js', import.meta.url), 'utf8').replaceAll("'/v1js/", `'${root}js/`).replaceAll("from './", `from '${root}workbench/js/`);
-const { outlines, meshChunk, indexAdd, CHUNK } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { meshChunk, indexAdd, CHUNK } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const seeds = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number), GO = [[1, 0], [0, 1], [-1, 0], [0, -1]], JOGS = 132, WAVES = 15;   // (JOGS: from one area to the next it goes from 80 to 132, seeds 42 and 67)
 let bad = 0;
 const tell = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) bad++; };
@@ -57,7 +57,7 @@ function broken(F) {
   return { points, bad, list };
 }
 for (const seed of seeds.length ? seeds : [28]) for (const [i, j] of [[0, 0], [1, 0]]) {
-  const F = new Field(seed, areaPlan(i, j)), O = outlines(F, F.windows), w = waves(F, O), s = steps(F), name = `[${seed} ${i},${j}]`, few = (l) => l.slice(0, 4).map((q) => `(${q.map((v) => Math.round(v * 10) / 10).join(', ')})`).join(' ');
+  const F = new Field(seed, areaPlan(i, j)), O = F.shape(), w = waves(F, O), s = steps(F), name = `[${seed} ${i},${j}]`, few = (l) => l.slice(0, 4).map((q) => `(${q.map((v) => Math.round(v * 10) / 10).join(', ')})`).join(' ');
   tell(w.list.length <= WAVES, `${name} points of walls that wave: ${w.list.length} of ${w.points} (<=${WAVES}) ${few(w.list)}`);
   tell(s.length <= JOGS, `${name} small jogs: ${s.length} (<=${JOGS}) ${few(s)}`);
   const b = broken(F);

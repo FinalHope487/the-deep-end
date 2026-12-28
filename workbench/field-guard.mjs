@@ -22,7 +22,7 @@ const JOBS = [
   { areas: [[28, 0, 0], [28, 1, 0], [67, 1, 0, 'styles']], joined: true },
   { areas: [[67, 1, 0], [42, 0, -1], [28]] },
 ];
-const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-again-check', '28', '67'], ['field-corner-check', '2', '13'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0'], ['field-form-check', '28', '--each']];
+const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-again-check', '28', '67'], ['field-corner-check', '2', '13'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0'], ['field-same-check', '28,0,0'], ['field-same-check', '7,0,0'], ['field-ceiling-check', '28,0,0'], ['field-ceiling-check', '7,0,0'], ['field-gap-check', '28,0,0'], ['field-gap-check', '7,0,0'], ['field-walk-check', '28,0,0'], ['field-form-check', '28', '--each']];
 // asked every time, even when the map is the same: does every wall look like one face, joints and shade?
 const ALWAYS = ['field-face-check', '28,0,0', '4'];
 const BLOCK = 32, git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -99,10 +99,10 @@ async function make({ areas, joined }) {
   const root = new URL('../', import.meta.url).href, code = readFileSync(join(ROOT, 'workbench/js/field-mesh.js'), 'utf8').replaceAll("'/v1js/", `'${root}js/`).replaceAll("from './", `from '${root}workbench/js/`);
   const mesh = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`), out = {}, made = [];
   for (const [seed, i, j, styles] of areas) {
-    const F = new Field(seed, i === undefined ? null : areaPlan(i, j), 0, styles ? ALL : ROUNDS[0]), O = mesh.outlines(F, F.windows);
+    const F = new Field(seed, i === undefined ? null : areaPlan(i, j), 0, styles ? ALL : ROUNDS[0]);
     if (!styles) made.push(F);
     // (as workbench/js/field-worker.js dresses an area)
-    const more = { murals: layMurals(F, { art: ART, odd: F.area ? between(0.06, 0.8, howFar(F.ox, F.oz)) : 0.06, moved: (x, z, y) => O.shift(x, z, y).moved }), floats: layFloats(F) };
+    const more = { murals: layMurals(F, { art: ART, odd: F.area ? between(0.06, 0.8, howFar(F.ox, F.oz)) : 0.06, moved: (x, z, y) => F.shape().shift(x, z, y).moved }), floats: layFloats(F) };
     out[i === undefined ? `${seed} closed` : `${seed} area ${i},${j}${styles ? ' with all styles' : ''}`] = print(F, mesh, more, -HALF, -HALF, SIZE, SIZE);
   }
   if (joined) { const W = new World(); for (const F of made) W.add(F); out[`${areas[0][0]} border`] = print(W, mesh, {}, PITCH / 2 - 48, -HALF, 96, SIZE); }

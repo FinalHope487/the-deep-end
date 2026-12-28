@@ -10,13 +10,12 @@ import { areaPlan } from '../js/field-areas.js';
 import { Player } from '../js/player.js';
 
 const js = new URL('./js/', import.meta.url), v1 = new URL('../js/', import.meta.url), load = (code) => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
-const read = (name, mesh) => readFileSync(new URL(name, js), 'utf8').replaceAll("'/v1js/", `'${v1}`).replaceAll("'./field-mesh.js'", `'${mesh}'`).replaceAll("from './", `from '${js}`);
-const mesh = load(read('field-mesh.js')), { outlines } = await import(mesh), { groundOf } = await import(load(read('field-walk.js', mesh)));
+const { groundOf } = await import(load(readFileSync(new URL('field-walk.js', js), 'utf8').replaceAll("'/v1js/", `'${v1}`)));
 const args = process.argv.slice(2), jobs = args.filter((a) => a[0] !== '-'), DT = 1 / 60;
 let fails = 0;
 const tell = (ok, text) => { if (!ok) fails++; console.log(ok ? 'PASS' : 'FAIL', text); };
 for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,1,0']) {
-  const [seed, i = 0, j = 0] = job.split(',').map(Number), F = Field.from(new Field(seed, areaPlan(i, j)).pack()), O = outlines(F, F.windows);
+  const [seed, i = 0, j = 0] = job.split(',').map(Number), F = Field.from(new Field(seed, areaPlan(i, j)).pack()), O = F.shape();
   const G = args.includes('--squares') ? F : groundOf(F), size = 192, began = performance.now();
   const reached = (s) => s.far < 9999 && s.hi - s.lo >= 1.9 && !(s.wl - s.lo > 1.4);
   const deep = [], slow = [], rim = [], stuck = [];

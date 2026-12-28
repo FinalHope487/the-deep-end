@@ -3,6 +3,7 @@
 import { Field, HALF } from './field.js';
 import { PITCH } from './field-areas.js';
 import { outward } from './field-layers.js';
+import { forgetShape } from './field-shape.js';
 
 export class World extends Field {
   constructor() {
@@ -44,7 +45,7 @@ export class World extends Field {
     this.areas.splice(this.areas.indexOf(A), 1); this.grid.delete(`${A.area.i},${A.area.j}`);
     for (const list of ['columns', 'windows', 'lamps', 'marks', 'chambers', 'shafts', 'slides', 'arches', 'patches', 'ladders', 'taken']) this[list] = this[list].filter((c) => c.of !== A);
     for (const [k, list] of this.by) { const left = list.filter((c) => c.of !== A); if (left.length) this.by.set(k, left); else this.by.delete(k); }
-    this.lines();
+    this.lines(); forgetShape(this);
     return this;
   }
   // the main line runs through the areas that have landmarks, in their order; elsewhere there is none
@@ -102,6 +103,7 @@ export class World extends Field {
     this.patches.push(...(A.patches ?? []).map((q) => ({ ...moved(q), X: q.X + ox, Z: q.Z + oz })));
     this.slides.push(...(A.slides ?? []).map((q) => ({ ...moved(q), pts: q.pts.map(([x, y, z]) => [x + ox, y, z + oz]), entry: q.entry && moved(q.entry), land: q.land && moved(q.land), posts: q.posts.map(([x, z, a, b]) => [x + ox, z + oz, a, b]) }))); this.lines();
     if (A.area) this.lookouts(A);
+    forgetShape(this);
     return this;
   }
 }

@@ -17,6 +17,7 @@ import { growForms, standForms } from './field-forms.js';
 import { ALL } from './styles/index.js';
 import { hollowFlights, thickenLandings } from './field-under.js';
 import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
+import { shapeOf } from './field-shape.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
 import { hangLamps, lightDark } from './field-lamps.js';
@@ -1142,6 +1143,9 @@ export class Field {
     if (this.flat) u.look = all;   // (while the world is made the column may still change)
     return all;
   }
+
+  // how the walls and edges of the finished ground run: straightened and rounded (js/field-shape.js). Picture, light and body all ask here
+  shape() { return shapeOf(this); }
 
   column(x, z) {
     if (x < -HALF || z < -HALF || x >= HALF || z >= HALF) return [];
