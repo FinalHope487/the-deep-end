@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 import { Field, SIZE, HALF } from '../js/field.js';
 import { Player } from '../js/player.js';
-import { network } from '../js/field-line.js';
-import { wayTo, Signs } from '../js/field-signs.js';
+import { network } from '../js/field-ways.js';
+import { Signs } from '../js/field-signs.js';
+import { wayTo } from '../js/field-ways.js';
 
 const SEEDS = [28, 42, 7, 101, 5, 202], PARALLEL = 3;
 const N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a tall bath hall with two arcades one over the other along one side, arched windows across the water.
 // A stair goes up to the first arcade. vary: how long the hall is, and how deep the pool.
 import { grid } from './kit.js';

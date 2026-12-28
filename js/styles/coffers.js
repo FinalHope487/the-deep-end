@@ -1,4 +1,6 @@
+// STAGE 1, the terrain
 // 深樑交成格，柱子頂在樑下 (pool21)
+import { lower } from '../field-ground.js';
 import { at, block, r1, SIZE, HALF } from './kit.js';
 
 export const name = '格子天花', from = 'pool21', about = '深樑交成格，柱子頂在樑下';
@@ -25,7 +27,7 @@ export function make(F, P, u) {
   for (let again = true; again;) { again = false; for (const [e, set] of ends) if (set.size === 1) { const [part] = set; for (const q of [part.from, part.to]) ends.get(q)?.delete(part); part.gone = true; again = true; ends.delete(e); } }
   const kept = parts.filter((q) => !q.gone), cols = [];
   if (kept.length < 12) return false;
-  for (const i of new Set(kept.flatMap((q) => q.run))) F.spans[i] = [{ ...F.spans[i][0], hi: low }, ...F.spans[i].slice(1)];
+  for (const i of new Set(kept.flatMap((q) => q.run))) lower(F, i, low);
   for (const [e, set] of ends) {
     const x = e % SIZE, z = (e - x) / SIZE;
     if (set.size < 4 || F.near[e] <= 2 || !block(P, x - 1, z - 1, 3, 3) || (F.walk[e] > 1 && !F.pool[e])) continue;

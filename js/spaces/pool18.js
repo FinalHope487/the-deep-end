@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool18: an aisle of water going down step by step between tall wall fins, a dark square opening at the end.
 // vary: how many steps, how close the fins.
 import { grid } from './kit.js';

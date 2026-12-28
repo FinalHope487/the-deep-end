@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // Areas made on this machine, kept by the browser (IndexedDB) so that going on where one left does not mean making them again.
 // Only the last few, and only of the code that made them: `version` is that of workbench/field-worlds.mjs, null: nothing is kept.
 // It is a convenience: whatever goes wrong here, the area is simply made.

@@ -9,7 +9,7 @@
     "agy:status": "node tools/agy.mjs status",
     "agy:usage": "node tools/agy.mjs usage",
     "agy": "agy --disable-slash-commands --output-format json --print-timeout 5m -p",
-    "lint": "eslint --pass-on-no-patterns",
+    "lint": "node workbench/field-bounds.mjs && eslint --pass-on-no-patterns",
     "serve": "node tools/serve.mjs 8080",
     "build": "node tools/build.mjs",
     "build:delivery": "node tools/build-delivery.mjs",

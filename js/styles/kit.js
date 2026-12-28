@@ -1,15 +1,16 @@
+// STAGE 1, the terrain
 // What the styles (js/styles/) have in common. P is the place one is given, as js/field-forms.js offers it: one open space with its
 // one level y and its one ceiling hi (tall between them), its tiles as a mask T and a list, its box [x0, z0, x1, z1]. Tiles are
 // numbers into the area's square; at() turns one into metres
-import { SIZE, HALF } from '../field-size.js';
+import { ground } from '../field-ground.js';
+import { SIZE, HALF, levelBy } from '../field-size.js';
 
-export { SIZE, HALF };
+export { SIZE, HALF, levelBy, ground };
 export const r1 = (v) => Math.round(v * 10) / 10;
 export const at = (i) => [(i % SIZE) - HALF, Math.floor(i / SIZE) - HALF];
 
 // is all the block of w x d tiles from (x, z) of the place, and as pick wants it
 export const block = (P, x, z, w, d, pick = () => true) => { for (let c = z; c < z + d; c++) for (let a = x; a < x + w; a++) if (a < 0 || c < 0 || a >= SIZE || c >= SIZE || !P.T[c * SIZE + a] || !pick(c * SIZE + a)) return false; return true; };
-export const ground = (F, i, s) => { F.spans[i] = [s, ...F.spans[i].slice(1)]; F.h[i] = s.lo; F.wl[i] = s.wl; F.pool[i] = s.wl === s.wl ? 1 : 0; };
 // the water goes and the floor comes up to its level
 export const drain = (F, P) => { for (const i of P.list) ground(F, i, { lo: P.y, hi: P.hi, wl: NaN, k: 0 }); };
 

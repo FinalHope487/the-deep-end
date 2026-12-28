@@ -34,7 +34,7 @@
 - 光只來自燈、窗與天光。沒有光源的地方就是暗的，只留腳邊微光供行走。
 - 帶路的東西必須像建築本來就有的，不為玩家亮滅。理由：user 說天花板突然冒出一盞燈很怪。做法在 `js/field-signs.js`：
   - 路牌的外觀、箭頭、位置與疏密見 [field-signs.md](field-signs.md)。
-  - 主線的窄處每約 9 m 一盞圓壁燈，讓開口自己透光；寬處附近沒有光源時也補一盞。
+  - 主線的窄處每約 9 m 一盞圓壁燈（`js/field-lamps.js`），讓開口自己透光；寬處附近沒有光源時也補一盞。
   - 音樂盒聲改從該走的方向傳來。
 - 主線避開踩過的路，繞路至多 1.7 倍。
 - 窗照《POOLS》：小而疏、純白、嵌進厚牆，有膠囊、分層小拉窗、圓窗與單獨一扇四種（`character` 的 `sun`）。每片空間只在朝陽的一側開窗，小拉窗可兩側相對。主線經過的空間至少有一盞燈。
@@ -92,9 +92,9 @@
 
 ## 輪廓與光的規則
 
-- 世界以 1 m 方格計算；斜牆、池岸的鋸齒由網格拉平（`outlines()`）。**腳下與推牆照拉平後的線走**（`workbench/js/field-walk.js`），不照方格。找路仍照方格。
-- 轉角都做圓弧，斜邊的也是（`O.round()`，牆、地、天花、水、腳下共用同一條弧）。同一轉角上下換形狀的約一成半，留尖角。
-- 順序固定：一區的地形全部整理完（`new Field()`），才交給 `meshChunk()` 畫。畫面階段只做拉直與圓角；**陰影、石膏收邊也要照拉直後的牆線算**（`beside()`），不可照原始方格，否則斜牆邊會出現一排深色陰影。
+- 世界以 1 m 方格計算；斜牆、池岸的鋸齒由 `F.shape()` 拉平（`js/field-shape.js`）。**腳下與推牆照拉平後的線走**（`workbench/js/field-walk.js`），不照方格。找路仍照方格。
+- 轉角都做圓弧，斜邊的也是（`O.round()`，牆、地、天花、水、腳下共用同一條弧）。
+- 順序固定：一區的地形全部整理完（`new Field()`），才交給 `meshChunk()` 畫。**陰影、石膏收邊也要照拉直後的牆線算**（`beside()`），不可照原始方格，否則斜牆邊會出現一排深色陰影。
 - 牆不要像方塊堆成（user 2026-12-24）：不到 5 m 的凸塊與凹灣拉平（`evenWalls(BLOCK)`），一次最多填 24 m²；1～2 m 寬、不通往別處的凹槽填平（`blindSlots()`），通往別處的窄道保留。填之前一律確認不會斷路。
 - 斜牆碰到樓梯、滑梯口時，只有那一點留在方格上，其餘照樣拉直；欄杆跟著斜牆走。
 - 小房間的門盡量離牆角 5 m，整平牆面也不貼到門邊。
@@ -127,25 +127,16 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 
 ## 檔案
 
-| 檔 | 負責 |
+每個檔第一行的 `// STAGE n` 寫它屬於哪個階段，能讀寫什麼照 [模組邊界](project-rules.md#模組邊界)。
+
+| 階段 | 檔（`js/field-*.js`，另註明者除外） |
 |---|---|
-| `js/field.js` | 地面高低、實體、水、柱、窗、燈，以及 `column()` 與玩家介面 |
-| `js/field-layers.js` | 上層的大片地面、天井與樓梯。樓梯由上層邊緣向外搜尋，接得到才蓋 |
-| `js/field-line.js` | 主線，以及每一處回主線的方向（`far`、`home`） |
-| `js/field-areas.js`、`js/field-world.js` | 兩區的約定；把已生成的各區合成一個世界 |
-| `js/field-under.js` | 樓梯底面挖成一條斜面；轉彎平台加厚 |
-| `workbench/js/field-wall-shade.js` | 牆的磚格與明暗算式，畫面與檢查共用 |
-| `js/field-signs.js` | 往目標的方向（`wayTo`）、邊走邊生的路牌，以及主線壁燈 |
-| `js/field-eye.js`、`js/field-dread.js` | 眼睛不進牆；視野變差與異常 |
-| `js/field-murals.js`、`js/field-floats.js` | 牆上標示與漂浮物放哪裡 |
-| `js/field-themes.js`、`js/field-props.js` | 各區的色調濾鏡；擺設放哪裡 |
-| `js/field-forms.js`、`js/styles/` | 整片換一種樣子的空間：挑位置與檢查走得通；各種風格 |
-| `js/field-patch.js`、`js/spaces/` | 手排的小空間：格式、放進世界、16 個樣品 |
-| `js/field-lamps.js`、`js/field-lids.js` | 燈的位置與補暗處；天花最後收尾 |
-| `js/field-light.js` | 光在空氣裡擴散，回傳玩家周圍的光體積 |
-| `workbench/js/field-make.js`、`field-pack.js` | 做出完整的一區並回報進度；一區與位元組互轉 |
-| `workbench/js/field-start.js`、`field-kept.js`、`field-progress.js` | 讀事先算好的區；記住走過的區；進度與剩餘時間 |
-| `workbench/field.html`、`workbench/js/field-*.js` | 可走頁面、網格、著色 |
+| 0 純計算 | `size`、`areas` 兩區的約定、`comb`、`eye` 眼睛不進牆、`dread` 異常、`themes`、`turn` |
+| 1 地形 | `grow` 順序表；`plan` 生成；`trim` 修整；`ground` 唯一改寫空氣柱的檔；`districts`、`plates`、`layers` 上層與樓梯；`under` 樓梯底面與平台；`lids` 天花收尾；`columns`、`windows`、`slides`、`line` 主線、`exit`、`patch` 手排空間；`forms` 與 `js/styles/`、`js/spaces/` |
+| 2 詢問定案地形 | `shape` 牆線與圓角、`flights`、`rails`、`sight` 看得到嗎與空牆面、`ways` 找路、`ride` 滑梯搭乘 |
+| 3 佈置 | `signs`、`lamps`、`murals`、`floats`、`props` |
+| 4 呈現 | `light`；`workbench/js/field-*.js` 的網格、碰撞、著色、聲音 |
+| 5 組裝 | `js/field.js` 一區的資料與查詢；`world` 合成一個世界；`room`；`workbench/js/` 的 `scene`、`worker`、`make`、`game` |
 
 ## 材質
 
@@ -166,6 +157,7 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 |---|---|
 | 開頁面 | `node workbench/serve.mjs --port=8093`，開 `/field.html?seed=28` |
 | 地圖和定版相同 | `node workbench/field-guard.mjs`；確定要改地圖時加 `--accept="理由"`。規則見 [project-rules.md](project-rules.md#地圖生成已定案) |
+| 各檔守住自己的階段；定案後沒人改地形 | `node workbench/field-bounds.mjs`；`field-seal-check.mjs` |
 | 結構檢查 | `node workbench/field-check.mjs [種子…]`，加 `--controls` 跑破壞測試，加 `--maps=<目錄>` 畫圖 |
 | 四面延伸 | `node workbench/field-seam-check.mjs [種子]` |
 | 路牌夠疏、不憑空出現、多在牆上；箭頭走得通 | `node workbench/field-sign-check.mjs [種子]` |
@@ -179,6 +171,8 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 | 扶手接得起來；牆與天花沒有開口 | `node workbench/field-rail-check.mjs`；`field-gap-check.mjs` |
 | 天花與地板陰影相接 | `node workbench/field-ceiling-check.mjs` |
 | 貼斜牆、斜池邊走得順 | `node workbench/field-walk-check.mjs 種子,i,j …` |
+| 畫的地面＝踩的地面 | `node workbench/field-same-check.mjs` |
+| 相連的水面同高、水深連續 | `node workbench/field-water-check.mjs` |
 | 滑梯、支撐柱與爬梯 | `node workbench/field-slide-check.mjs [種子…]` |
 | 鏡頭效果 | `/field.html?seed=28&shot=1`，`&lens=0` 關掉；設定裡也有開關 |
 | 視野與異常 | `node workbench/field-dread-check.mjs` |

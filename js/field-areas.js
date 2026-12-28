@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // One area after another. The world is a grid of squares without end, each worked out by itself (js/field.js) and only when somebody comes
 // near it. What two neighbours must agree on they each work out from the seed and the place in the world, without asking the
 // other:

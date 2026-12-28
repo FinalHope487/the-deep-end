@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool12: thick green-tiled walls with round ends, round-headed openings, a tiled walk turning through black
 // water, one red lamp far off. vary: how the walls stand. (The picture's turquoise is the world's dark green band tile.)
 import { grid, panel, roundHead } from './kit.js';

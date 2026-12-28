@@ -1,7 +1,8 @@
 // Every space, in every variation tried and all four turns: can one walk from each way in to each other, and does it mesh?
 // node workbench/field-space-check.mjs [name]
 import { SPACES, makeSpace } from '../js/spaces/index.js';
-import { roomOf, stamp } from '../js/field-patch.js';
+import { stamp } from '../js/field-patch.js';
+import { roomOf } from '../js/field-room.js';
 import { STEP_UP, STEP_DOWN, HEAD, BODY } from '../js/field.js';
 
 let fails = 0;

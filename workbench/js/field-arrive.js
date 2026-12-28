@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // Getting somewhere. A new area says its name, as the original did. A landmark is a moment: the light sinks and the place goes
 // quiet, then a bell, the name, and the light comes back; for a while one sees as well as at the beginning and nothing strange
 // happens. No DOM and no THREE here: who makes it hands over what to say, ring and shake with.

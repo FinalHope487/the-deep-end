@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // The way out lies under water, far down. Near the last landmark a dark doorway in a wall leads into a narrow stairwell. It goes
 // down flight after flight, turning back on itself, each landing less lit than the one before; only a long way down there
 // is water, with a lamp shining in it, and the stairs go on into that. It closes over the eyes, past the lamp all is dark, and round the last corner a high hall opens with a great
@@ -8,6 +9,7 @@
 //   a span of it: well, k 3; dive where the water stands over it: one walks on its bed, the eyes at their own height
 //   the landmark: out { x, z, y, axis, ux, uz } the last tile, before the window, and the side one comes from; foot [x, y, z]
 //   the floor before the doorway; wl the height of the water; at and step are those of the window
+import { carve } from './field-ground.js';
 import { HALF } from './field-size.js';
 
 const r1 = (v) => Math.round(v * 10) / 10, D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -59,7 +61,7 @@ export function digExit(F) {
         const floor = (t, s) => { const [X, Z] = on(t, s), q = inside(X, Z) && F.column(X, Z).find((o) => Math.abs(o.lo - y) < 0.01); return q && !(q.wl > q.lo) && q.hi - y >= TALL + 0.2 && !F.blockedBy(X + 0.5, Z + 0.5, y); };
         if (!floor(0, 0) || !floor(0, 1) || !floor(-1, 0) || !floor(-1, 1) || ![-1, 0, 1, 2].every((s) => rock(...on(1, s), y - ROOF, y + TALL + ROOF))) continue;
         const [X, Z] = on(0.5, 0.5), beside = (q, r) => Math.hypot(q.x + 0.5 - X, q.z + 0.5 - Z) < r;
-        if (busy.some((q) => beside(q, 6)) || F.windows.some((w) => beside(w, 3.5) && w.y0 < y + 4) || F.lamps.some((l) => l.kind === 'wall' && beside(l, 2.5) && Math.abs(l.y - y) < 4)) continue;
+        if (busy.some((q) => beside(q, 6)) || F.windows.some((w) => beside(w, 3.5) && w.y0 < y + 4)) continue;
         places.push({ x, z, y, d, on, far: Math.hypot(X - m.x, Z - m.z) });
       }
     }
@@ -80,7 +82,7 @@ function dig(F, m, P, { tiles, way, landings, wl: deep }) {
   const { y, on, d } = P, k = F.marks.indexOf(m), leg = 1 << k, wl = r1(y + deep), under = (q) => y + q.lo < wl - 0.01;
   for (const q of tiles) {
     const i = F.at(...on(q.t, q.s)), wet = under(q);
-    F.spans[i] = [...(F.spans[i] ?? F.build(i)), { lo: r1(y + q.lo), hi: r1(y + q.hi), wl: wet ? wl : NaN, k: 3, far: q.way ? 0 : 1, home: -1, line: q.way === true, ...(q.way ? { leg } : {}), well: true, ...(wet ? { dive: true } : {}) }].sort((a, b) => a.lo - b.lo);
+    carve(F, i, { lo: r1(y + q.lo), hi: r1(y + q.hi), wl: wet ? wl : NaN, k: 3, far: q.way ? 0 : 1, home: -1, line: q.way === true, ...(q.way ? { leg } : {}), well: true, ...(wet ? { dive: true } : {}) });
   }
   // the door that stood above goes
   F.columns = F.columns.filter((c) => !c.gate);
@@ -96,7 +98,7 @@ function dig(F, m, P, { tiles, way, landings, wl: deep }) {
   const [fx, fz] = D4[d];
   landings.slice(0, LIGHT.length).forEach((q, n) => {
     const [x, z] = on(q.t, q.s), way_ = q.t > 5 ? -1 : 1, nx = fx * way_, nz = fz * way_;
-    F.lamps.push({ kind: 'wall', nx, nz, y: r1(y + q.lo + 2), r: 0.17, power: LIGHT[n], x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5 });
+    F.fittings.push({ kind: 'wall', nx, nz, y: r1(y + q.lo + 2), r: 0.17, power: LIGHT[n], x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5 });
   });
   const ux = ago.x - end.x, uz = ago.z - end.z;
   m.out = { x: end.x, z: end.z, y: end.y, axis: ux ? 0 : 1, ux, uz, wl };

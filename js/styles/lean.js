@@ -1,5 +1,7 @@
+// STAGE 1, the terrain
 // One long wall folds over a little above one's head and goes on as a slanting ceiling; along its foot low dark mouths with
 // leaning sides (pool10)
+import { carve } from '../field-ground.js';
 import { SIZE, r1, walls, planeOf, before } from './kit.js';
 
 export const name = '折成斜天花的牆', from = 'pool10', about = '一面長牆在頭頂上方折成斜天花，牆腳一排斜邊暗口';
@@ -14,7 +16,7 @@ export function make(F, P) {
     const pair = [tiles[k], tiles[k + 1]], s = pair.map((i) => F.spans[i][0]);
     if (s[0].lo !== s[1].lo) continue;
     const base = s[0].wl > s[0].lo ? s[0].wl : s[0].lo, hi = r1(base + 1.3);
-    for (const i of pair) for (let d = 1; d <= 2; d++) { P.touch(i - out * d); F.spans[i - out * d] = [...F.column(...tileOf(i - out * d)), { lo: s[0].lo, hi, wl: s[0].wl, k: 2 }].sort((a, b) => a.lo - b.lo); }
+    for (const i of pair) for (let d = 1; d <= 2; d++) { P.touch(i - out * d); carve(F, i - out * d, { lo: s[0].lo, hi, wl: s[0].wl, k: 2 }); }
     mouths.push([W.from + k, s[0].lo, hi]);
   }
   return { off: 9, tilt: 0.15, see: tileOf(tiles[tiles.length >> 1]), draw: [{ ...W, u0: W.from, u1: W.from + tiles.length, spring, y: P.y, hi: P.hi, reach, mouths }], under, reach: { motif: 'bare', sun: null, lamps: 'all' } };

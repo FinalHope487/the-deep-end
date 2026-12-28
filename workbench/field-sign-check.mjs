@@ -3,8 +3,10 @@
 import { Field } from '../js/field.js';
 import { SIZE, HALF } from '../js/field-size.js';
 import { layProps, roomsOf } from '../js/field-props.js';
-import { network } from '../js/field-line.js';
-import { wayTo, Signs, readsSign, reached, spanId, clear } from '../js/field-signs.js';
+import { network } from '../js/field-ways.js';
+import { Signs, readsSign } from '../js/field-signs.js';
+import { wayTo, reached, spanId } from '../js/field-ways.js';
+import { clear } from '../js/field-sight.js';
 
 const seed = Number(process.argv[2] ?? 28), D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const APART = 6, STOREY = 1.5, NEAR = 4, TRIPS = 10;

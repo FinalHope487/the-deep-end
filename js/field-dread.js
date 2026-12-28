@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // How badly the player sees: one slow number D (0..1, only grows) and the picture settings that follow from it.
 // Pure data: no THREE, no DOM. The scene calls update() then apply(view) each frame; js anomalies may then add to the view.
 //

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Shapes several spaces draw themselves (dress), where square tiles do not say it.
 
 // makes a square-topped opening round-headed: the two corners above a half circle are filled, facing both ways. The opening

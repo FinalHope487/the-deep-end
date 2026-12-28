@@ -1,3 +1,4 @@
+// STAGE 5, putting together
 // Two of these run beside the page. One keeps the areas of the world of js/field.js that are there and works out the light boxes
 // (js/field-light.js) asked of it; the other makes one area after another and hands each to the page and, by a port, to the first.
 // in: { seed, area, keep } an area to make (area: null for the one closed world; keep: it is this one's own to light),
@@ -9,13 +10,14 @@
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { lightBox } from '/v1js/field-light.js';
-import { dressing, thawArea, freezeMade, onSteps, DRESSED } from './field-make.js';
+import { dressing, thawArea, freezeMade } from './field-make.js';
+import { onSteps, DRESSED } from '/v1js/field-grow.js';
 import { meshChunk, indexAdd, indexDrop } from './field-mesh.js';
-import { network } from '/v1js/field-line.js';
+import { network } from '/v1js/field-ways.js';
 import { SIDES, sideTo } from '/v1js/field-areas.js';
-import { wayTo } from '/v1js/field-signs.js';
+import { wayTo } from '/v1js/field-ways.js';
 import { gridOf } from '/v1js/field-eye.js';
-import { roomOf } from '/v1js/field-patch.js';
+import { roomOf } from '/v1js/field-room.js';
 import { makeSpace } from '/v1js/spaces/index.js';
 
 onSteps((from, to) => postMessage({ from, to }));

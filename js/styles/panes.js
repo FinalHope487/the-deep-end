@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // A row of windows from the floor nearly to the ceiling along one wall, and all their light lying on dark water (pool5, ppool12)
 import { SIZE, r1, at, walls } from './kit.js';
 

@@ -8,10 +8,11 @@
 import { readFileSync } from 'node:fs';
 import { Field, SIZE, HALF } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
+import { outlines } from '../js/field-shape.js';
 import { blindSlots } from '../js/field-comb.js';
 
 const url = new URL('./js/', import.meta.url), code = readFileSync(new URL('field-mesh.js', url), 'utf8').replaceAll("'/v1js/", `'${new URL('../js/', import.meta.url)}`).replaceAll("from './", `from '${url}`);
-const { outlines, meshChunk, KIND, CHUNK } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const { meshChunk, KIND, CHUNK } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const LIMIT = { steps: 3, runs: 33, slots: 25, shade: 3 };   // %, %, number, number
 const args = process.argv.slice(2), jobs = args.filter((a) => a[0] !== '-');
 let fails = 0;
@@ -19,7 +20,7 @@ for (const job of jobs.length ? jobs : ['28,0,0']) {
   const [seed, i = 0, j = 0] = job.split(',').map(Number), F = Field.from(new Field(seed, areaPlan(i, j)).pack()), [X0, Z0] = [0, 0], N = SIZE * SIZE;
   const tell = (what, n, more = '') => { const ok = n <= LIMIT[what]; if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'} [${job}] ${what}: ${n} (<=${LIMIT[what]}) ${more}`); };
   const tile = (q) => [(q % SIZE) - HALF + X0, Math.floor(q / SIZE) - HALF + Z0], mine = (q) => !F.foreign?.[q];
-  const O = outlines(F, F.windows), P = outlines(F, F.windows, true);
+  const O = F.shape(), P = outlines(F, true);
   let all = 0; const held = [];
   const heights = new Map();
   for (let q = 0; q < N; q++) {

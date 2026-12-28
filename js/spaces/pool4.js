@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool4: thin square columns to the ceiling standing in clear water, a stair rising out of it beside a slanting
 // parapet, a low dark opening behind. vary: how many columns, how high the stair climbs.
 import { grid, panel } from './kit.js';

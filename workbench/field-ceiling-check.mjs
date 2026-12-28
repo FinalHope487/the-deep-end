@@ -1,6 +1,6 @@
 // Does the shading of a floor or ceiling run on from one piece to the next? At points on an edge of a triangle the sums of the shader
-// (flatShade, and on a ceiling coveOfCeiling) are done for this piece and for the one just across the edge. A place where they part is
-// counted by its kind, and each kind has a limit: what there was when this was written, and a tenth more.
+// (flatShade, and on a ceiling coveOfCeiling) are done for this piece and for the one just across the edge, both at the one place. Where they
+// part is counted; there may be no more of those places than there were. The limit only ever goes down: bring it down with what is mended.
 //   node workbench/field-ceiling-check.mjs [seed,i,j ...] [--mesh=file] [-v]
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -8,18 +8,14 @@ import { pathToFileURL } from 'node:url';
 import { Field } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
 import { HALF } from '../js/field-size.js';
+import { JUTS } from '../js/field-shape.js';
 import { COVE } from './js/field-wall-shade.js';
 
 // MIRRORS is the sum of the shader's slant(), slants(), flatShade() and coveOfCeiling(), comments and spaces left out. look() below
 // does their sums over again: after changing them there, change them here too, then put the new sum here.
-const MIRRORS = 3060167698;
-// The places there were of each kind. "patch" is what a rounded corner cuts off or adds: where another corner is near, or at a narrow
-// wedge, the shadows still go to the sharp corner (field-mesh.js, told) and a straight edge shows above the arc.
-const HAD = {
-  '28,0,0': { 'ceiling patch': 111, 'ceiling corner': 315, 'ceiling slant': 21, 'ceiling other': 52, 'ceiling arc': 16, 'floor corner': 303, 'floor other': 50, 'floor slant': 7, 'floor patch': 0 },
-  '1,0,0': { 'ceiling patch': 60, 'ceiling corner': 288, 'ceiling slant': 13, 'ceiling other': 120, 'ceiling arc': 5, 'floor corner': 304, 'floor other': 93, 'floor slant': 6, 'floor patch': 1 },
-  '7,0,0': { 'ceiling patch': 73, 'ceiling corner': 238, 'ceiling slant': 10, 'ceiling other': 96, 'ceiling arc': 10, 'floor corner': 358, 'floor other': 71, 'floor slant': 3, 'floor patch': 0 },
-};
+const MIRRORS = 3886207891;
+// The places there are now. Their kinds are only told, to look for the cause by: "patch" is what a rounded corner cuts off or adds
+const LIMIT = { '28,0,0': 291, '1,0,0': 300, '7,0,0': 317 };
 
 const args = process.argv.slice(2), jobs = args.filter((q) => q[0] !== '-'), loud = args.includes('-v'), given = args.find((q) => q.startsWith('--mesh='));
 const fail = (why) => { console.log('FAIL', why); process.exitCode = 1; };
@@ -33,7 +29,7 @@ writeFileSync(tmp, readFileSync(own, 'utf8').replaceAll("'/v1js/", "'../../js/")
 let M;
 try { M = await import(tmp.href); } finally { rmSync(tmp); }
 
-const OUT = M.OUT ?? 0.5, C = Number(COVE), clamp = (v) => Math.min(1, Math.max(0, v)), near = (d, r) => { const k = 1 - clamp(d / r); return k * k; };
+const C = Number(COVE), clamp = (v) => Math.min(1, Math.max(0, v)), near = (d, r) => { const k = 1 - clamp(d / r); return k * k; };
 const EVEN = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // what the shader makes of a point: the slant of the cove (a ceiling's only), and the shade
 function look(floor, w, [u, v], ao, ex) {
@@ -53,7 +49,11 @@ function look(floor, w, [u, v], ao, ex) {
   const S = [slant(line & 15, nose >> 4, ao[3], [w[0], w[2]]), slant(more & 15, line >> 4, ((more >> 4) - 16) / 2, mid)];
   const cut = (line >> 14) / 100;
   let bent = false;
-  if (cut) {
+  if (cut >= 0.64) {
+    const turn = (line >> 14) - 64, r = JUTS[turn >> 1], way = turn & 1 ? 1 : -1, n = EVEN[(more & 15) - 5], run = [n[1] * way, -n[0] * way];
+    const a = n[0] * mid[0] + n[1] * mid[1] - ((more >> 4) - 16) / 2 + r, b = run[0] * mid[0] + run[1] * mid[1] - way * ((line >> (turn & 1 ? 9 : 4) & 31) - 16) / 4 + r;
+    if (a > 0 && b > 0) { const l = Math.hypot(a, b); S[1] = [(n[0] * a + run[0] * b) / l, (n[1] * a + run[1] * b) / l, Math.max(0, l - r), S[1][3]]; }
+  } else if (cut) {
     const way = (n) => (n > 4 ? EVEN[n - 5] : [n - 1 & 1 ? 0.70711 : -0.70711, n - 1 & 2 ? 0.70711 : -0.70711]), n = way(line & 15), m = way(more & 15), k = (q) => ((q & 15) > 4 ? 1 : 0.70711);
     const d = n[0] * w[0] + n[1] * w[2] - ao[3] * k(line), g = m[0] * mid[0] + m[1] * mid[1] - ((more >> 4) - 16) / 2 * k(more), c = n[0] * m[0] + n[1] * m[1], h = 1 - c * c, r = cut * Math.sqrt((1 + c) / (1 - c));
     const e = [0, 1].map((i) => (m[i] - c * n[i]) / Math.sqrt(h)), q = [0, 1].map((i) => ((d - c * g) * n[i] + (g - c * d) * m[i]) / h + r * n[i] + cut * e[i]);
@@ -63,11 +63,12 @@ function look(floor, w, [u, v], ao, ex) {
   const strength = floor ? 0.46 : 0.36, d = [1 - fx, 1 - fz, fx, fz];
   let s = 1, tx = 0, tz = 0;
   if (walls >= 0) for (let i = 0; i < 4; i++) {
-    if (!(nose >> 14 + i & 1)) continue;
+    const r = JUTS[nose >> 14 + 2 * i & 3];
+    if (!r) continue;
     const a = i === 0 || i === 3 ? 0 : 2, b = i < 2 ? 1 : 3, own = has(a) ? a : has(b) ? b : has(4 + i) ? 4 + i : -1, cx = a === 0 ? 1 : 0, cz = b === 1 ? 1 : 0;
-    const wx = (cx * 2 - 1) * (own === b || own < 0 ? -1 : 1), wz = (cz * 2 - 1) * (own === a || own < 0 ? -1 : 1), px = fx - cx - wx * OUT, pz = fz - cz - wz * OUT;
+    const wx = (cx * 2 - 1) * (own === b || own < 0 ? -1 : 1), wz = (cz * 2 - 1) * (own === a || own < 0 ? -1 : 1), px = fx - cx - wx * r, pz = fz - cz - wz * r;
     if (px * wx > 0 || pz * wz > 0) continue;
-    const l = Math.hypot(px, pz), far = Math.max(0, l - OUT), t = (1 - clamp(far / C)) / l;
+    const l = Math.hypot(px, pz), far = Math.max(0, l - r), t = (1 - clamp(far / C)) / l;
     s *= 1 - strength * near(far, 0.75); tx += px * t; tz += pz * t; if (own >= 0) walls &= ~(1 << own);
   }
   for (let i = 0; i < 4; i++) {
@@ -97,7 +98,7 @@ function look(floor, w, [u, v], ao, ex) {
 
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
 for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
-  const [seed, i = 0, j = 0] = job.split(',').map(Number), F = Field.from(new Field(seed, areaPlan(i, j)).pack()), O = M.outlines(F, F.windows), most = Math.floor(HALF / M.CHUNK) - 1;
+  const [seed, i = 0, j = 0] = job.split(',').map(Number), F = Field.from(new Field(seed, areaPlan(i, j)).pack()), O = F.shape(), most = Math.floor(HALF / M.CHUNK) - 1;
   const tris = [], cells = new Map(), walls = new Map(), pieces = { floor: 0, ceiling: 0 };
   const put = (map, K, v) => (map.get(K) ?? map.set(K, []).get(K)).push(v);
   for (let cz = -most; cz < most; cz++) for (let cx = -most; cx < most; cx++) {
@@ -145,9 +146,11 @@ for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
       const x = a[0] + (b[0] - a[0]) * s / l, z = a[2] + (b[2] - a[2]) * s / l, X = x + n[0] * 0.003, Z = z + n[1] * 0.003;
       const B = (cells.get(`${A.sort},${Math.floor(X)},${Math.floor(Z)},${Math.round(a[1] * 20)}`) ?? []).find((T) => T !== A && Math.abs(T.p[0][1] - a[1]) < 0.02 && weights(T, X, Z).every((v) => v >= -1e-6));
       if (!B) continue;
-      const x0 = x - n[0] * 0.003, z0 = z - n[1] * 0.003, mine = read(A, x0, z0), theirs = read(B, X, Z);
-      // (the same numbers on both sides make the same colour)
-      if (mine.every((q, m) => same(q, theirs[m]))) continue;
+      const x0 = x - n[0] * 0.003, z0 = z - n[1] * 0.003;
+      if (!weights(A, x0, z0).every((v) => v >= -1e-6)) continue;   // (in the very tip of a piece there is no such place)
+      const mine = read(A, x0, z0), theirs = read(B, X, Z), on = read(B, x0, z0);
+      // (where what B says goes on from A as one, there is no seam to see)
+      if (mine.every((q, m) => same(q, on[m]))) continue;
       const p = look(floor, [x0, a[1], z0], ...mine), q = look(floor, [X, a[1], Z], ...theirs), cove = Math.hypot(p.to[0] - q.to[0], p.to[1] - q.to[1]), shade = Math.abs(p.shade / q.shade - 1);
       if (!(cove > 0.15 || shade > 0.1) || hidden(x, a[1] + (floor ? 0.04 : -0.04), z)) continue;
       const K = `${A.sort},${Math.floor(x)},${Math.round(a[1] * 10)},${Math.floor(z)}`, worst = Math.max(cove, shade * 3);
@@ -164,12 +167,11 @@ for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
   }
   console.log(`[${job}] ${pieces.floor} floor and ${pieces.ceiling} ceiling pieces, ${found.size} places`);
   if (!pieces.floor || !pieces.ceiling) fail(`[${job}] nothing to check`);
-  const had = HAD[`${seed},${i},${j}`];
-  if (!had) console.log('     (no limits are kept for this map)');
+  const limit = LIMIT[`${seed},${i},${j}`];
+  if (found.size > limit) fail(`[${job}] ${found.size} places, limit ${limit}`);
+  if (limit === undefined) console.log('     (no limit is kept for this map)');
   for (const [kind, list] of Object.entries(kinds).sort((a, b) => b[1].length - a[1].length)) {
-    const limit = had ? Math.ceil((had[kind] ?? 0) * 1.1) : Infinity;
-    console.log(`     ${kind}: ${list.length}${had ? ` (limit ${limit})` : ''}`);
-    if (list.length > limit) fail(`[${job}] ${kind}: ${list.length} places, limit ${limit}`);
+    console.log(`     ${kind}: ${list.length}`);
     if (loud) for (const f of list.sort((a, b) => b.worst - a.worst).slice(0, 3)) console.log(`        ${f.x.toFixed(1)}, ${f.y.toFixed(1)}, ${f.z.toFixed(1)}  cove ${f.cove.toFixed(2)} shade ${(f.shade * 100).toFixed(0)}%`);
   }
 }

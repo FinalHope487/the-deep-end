@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool11: a square deep well in a white tiled floor, a stair with rails going down into the water, a raised ledge,
 // a dark slot in the far wall. vary: how wide and how deep the well is.
 import { grid, duct } from './kit.js';

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // 一排排厚柱撐著圓拱，站在水裡 (pool2, pool19)
 import { block, SIZE, HALF } from './kit.js';
 

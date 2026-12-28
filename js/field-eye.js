@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // Keeps the eye off everything that is drawn. The body is stopped by square tiles, but walls are drawn slanted and corners
 // round, up to a third of a metre from those tiles: a body in a corner could look out behind the wall. So the eye is a small
 // ball that follows the body and is held off by the drawn triangles themselves. It goes there in short steps from where it

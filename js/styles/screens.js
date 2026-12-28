@@ -1,4 +1,6 @@
+// STAGE 1, the terrain
 // 一道道頂到天花的厚牆，門洞對齊或錯開 (pool9, pool15)
+import { lower, shutUp } from '../field-ground.js';
 import { r1, SIZE, HALF } from './kit.js';
 
 export const name = '重門', from = 'pool9、pool15', about = '一道道頂到天花的厚牆，門洞對齊或錯開';
@@ -41,7 +43,7 @@ export function make(F, P, u) {
     if (!open.some(Boolean)) cut(Math.floor((from + to) / 2));
     for (let s = from; s < to; s++) for (const i of [at(axis, p, s), at(axis, p + 1, s)]) {
       const was = F.spans[i][0];
-      if (open[s - from]) { if (was.hi > top + 0.3) F.spans[i] = [{ ...was, hi: top }, ...F.spans[i].slice(1)]; } else { F.spans[i] = F.spans[i].slice(1); F.mass[i] = 1; F.pool[i] = 0; F.wl[i] = NaN; }
+      if (open[s - from]) { if (was.hi > top + 0.3) lower(F, i, top); } else shutUp(F, i);
     }
     sheets.push([axis, p - HALF, from - HALF, to - HALF]); doors.push(from - HALF + open.indexOf(1) + 2);
   });

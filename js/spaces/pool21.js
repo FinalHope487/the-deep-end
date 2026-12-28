@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool21: a dark pool under great blocks of ceiling hung at different heights, small round lights, rails at the
 // steps down. vary: the blocks and where the lights are.
 import { grid, duct } from './kit.js';

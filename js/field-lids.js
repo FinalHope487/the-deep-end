@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Ceilings are put together from many parts: each reach, neck, flight and land brings its own. Where two of them meet, a metre
 // or two of low ceiling may be left hanging off a wall, or a slot of high ceiling between low ones. This is the last word on
 // ceilings, whatever they came from: such a rest takes the height of the air beside it. A lintel (wall on both sides), a

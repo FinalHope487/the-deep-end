@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // What a part of the world is remembered by: the colour of the light one sees it in, and the few things that stand there
 // (js/field-props.js). A theme goes with the open spaces (the sites of js/field-areas.js), some two by two of them to a theme, and
 // is worked out from the seed and the place alone: the same from either side of a border.

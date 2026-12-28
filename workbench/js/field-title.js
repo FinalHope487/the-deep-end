@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // The title and end screens of /field.html. Interface only: whoever runs the game calls show/end and says with on() what the
 // buttons do. Importing it shows nothing. The handlers are called inside the click itself, so sound and the pointer lock
 // may be asked for there

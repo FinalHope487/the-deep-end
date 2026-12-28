@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // How far on the loading is, as one share from 0 to 1 that never goes back, with a word for what is being done and, where it takes
 // long, about how many seconds are left. Pure: whoever loads says what happens, and the time (in seconds) comes from outside.
 //   making a world (or fetching one made before), laying the tiles close by, lighting them

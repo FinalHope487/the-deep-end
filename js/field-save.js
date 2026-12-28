@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // What a game of the continuous world leaves behind: the seed makes the same world again, so a place and a tally are enough.
 // Every field is checked by itself; a broken place means the start, a broken seed means no save. Without storage nothing is kept.
 const KEY = 'field-save', LAST = 'field-last';

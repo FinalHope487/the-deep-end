@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a vaulted walk with long capsule windows at even steps down both sides and a dark door at the end.
 // vary: how long it is, how close the windows stand, and whether water runs down the middle.
 import { grid, vault } from './kit.js';

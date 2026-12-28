@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool9: doorway behind doorway on one axis, each smaller than the last, all standing in still water, dim.
 // vary: how many, and how fast they shrink.
 import { grid } from './kit.js';

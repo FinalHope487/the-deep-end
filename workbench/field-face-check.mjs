@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { Field } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
 import { HALF, SIZE } from '../js/field-size.js';
+import { soffit } from '../js/field-flights.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './js/field-wall-shade.js';
 
 // (the page's own module, its imports as node wants them)
@@ -15,7 +16,7 @@ const own = new URL('./js/field-mesh.js', import.meta.url), tmp = new URL(`./js/
 writeFileSync(tmp, readFileSync(own, 'utf8').replaceAll("'/v1js/", "'../../js/"));
 let M;
 try { M = await import(tmp.href); } finally { rmSync(tmp); }
-const { meshChunk, soffit, CHUNK, KIND } = M;
+const { meshChunk, CHUNK, KIND } = M;
 
 const args = process.argv.slice(2), loud = args.includes('-v'), [job = '28,0,0', across = '99'] = args.filter((q) => q !== '-v'), [seed, i = 0, j = 0] = job.split(',').map(Number), name = `seed ${seed} area ${i},${j}`;
 const F = Field.from(new Field(seed, areaPlan(i, j)).pack()), most = Math.min(Number(across), Math.floor(HALF / CHUNK) - 1);
@@ -55,7 +56,9 @@ for (let cz = -most; cz < most; cz++) for (let cx = -most; cx < most; cx++) {
     const [least, broadest] = [b, c].some((v) => nor[v * 3] !== nor[a * 3] || nor[v * 3 + 2] !== nor[a * 3 + 2]) ? [0.66, 1.5] : [0.94, 1.2];
     if (!(wide > least && wide < broadest && Math.abs(high - 1) < 0.1 && Math.abs(U[1]) < 0.03)) bad.size.push({ at, how: `${wide.toFixed(2)} by ${high.toFixed(2)}`, area, k, n });
     // points just inside its edges, by which it is held against what lies beside it
-    const A = { n, k, U, ao: [...ao.slice(a * 4, a * 4 + 4)], ex: [...ex.slice(a * 4, a * 4 + 4)], id: faces };
+    // (how what it is shaded by changes to one of u: along an arc it goes from that of one wall to that of the other)
+    const more = [0, 1, 2, 3].map((q) => ((ao[b * 4 + q] - ao[a * 4 + q]) * dv2 - (ao[c * 4 + q] - ao[a * 4 + q]) * dv1) / det);
+    const A = { n, k, U, more, ao: [...ao.slice(a * 4, a * 4 + 4)], ex: [...ex.slice(a * 4, a * 4 + 4)], id: faces };
     for (const [q, r] of [[a, b], [b, c], [c, a]]) {
       const Q = P(q), R = P(r), l = Math.hypot(R[0] - Q[0], R[1] - Q[1], R[2] - Q[2]);
       for (let m = 0.1; m < l; m += 0.2) {
@@ -82,7 +85,7 @@ for (const list of cells.values()) for (const s of list) {
     const k = `${Math.round(x)},${Math.round(y)},${Math.round(z)}`;
     if ((du > 0.14 || dv > 0.12) && !seen.has(`j${k}`)) { seen.add(`j${k}`); bad.joint.push({ with: [s.uv, q.uv, D, q.n, s.A.id, q.A.id, s.A.ao, q.A.ao], at: s.at, how: `${du.toFixed(2)} of a tile across, ${dv.toFixed(2)} up`, k: [s.A.k, q.A.k], n: s.n }); }
     if (far < 0.05) {
-      const p = look(s.A.k, s.n, s.uv[0], y, s.ao, s.A.ex), r = look(q.A.k, s.n, q.uv[0], y, q.ao, q.A.ex);
+      const p = look(s.A.k, s.n, s.uv[0], y, s.ao, s.A.ex), there = -along * Math.sign(q.A.U[0] * T[0] + q.A.U[2] * T[2]) / Math.hypot(...q.A.U), r = look(q.A.k, s.n, q.uv[0] + there, y, q.ao.map((v, h) => v + q.A.more[h] * there), q.A.ex);   // (both as they are at the one place)
       if ((Math.abs(p.shade / r.shade - 1) > 0.1 || (Math.abs(p.in) > 0.03 && Math.abs(r.in) > 0.03 && p.in > 0 !== r.in > 0)) && !seen.has(`s${k}`)) { seen.add(`s${k}`); bad.shade.push({ with: [s.uv, q.uv, D, s.ao, q.ao, s.A.ex, q.A.ex], at: s.at, how: `${p.shade.toFixed(2)} / ${r.shade.toFixed(2)}${p.in > 0 !== r.in > 0 ? ' plaster beside tile' : ''}`, k: [s.A.k, q.A.k], n: s.n }); }
     }
   }
@@ -90,16 +93,16 @@ for (const list of cells.values()) for (const s of list) {
 if (process.env.FACES) writeFileSync(process.env.FACES, JSON.stringify(bad));   // (to look at them)
 // flights: what is right under the steps, where it is open to a side
 bad.flight = [];
-const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], under = (x, z, y) => { let b = -99; for (const t of F.look(x, z)) { const hi = t.was ?? t.hi; if (hi <= y + 0.01) b = Math.max(b, hi); }; return y - b; };
+const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], under = (x, z, y) => { let b = -99; for (const t of F.look(x, z)) { const hi = t.slant ?? t.hi; if (hi <= y + 0.01) b = Math.max(b, hi); }; return y - b; };
 for (let q = 0; q < SIZE * SIZE; q++) {
   if (F.foreign[q]) continue;
   const x = (q % SIZE) - HALF, z = Math.floor(q / SIZE) - HALF;
   for (const s of F.column(x, z)) {
     // the undersides of two tiles of a flight meet at one height (over a hollow that is only seen, by the heights alone: the lower steps of a flight can be plain floor)
-    const low = (X, Z, y, dx, dz) => { const t = F.look(X, Z).find((c) => Math.abs(y - (c.was ?? c.hi) - 0.4) < 0.05); if (!t) return null; const d = soffit(F, X, Z, t); if (d >= 0 && !(dx * [1, 0, -1, 0][d] + dz * [0, 1, 0, -1][d])) return null; return t.hi - (d < 0 ? 0 : 0.4 * (0.5 + 0.5 * (dx * [1, 0, -1, 0][d] + dz * [0, 1, 0, -1][d]))); };
-    const seen = (X, Z, y) => F.look(X, Z).some((c) => c.ghost && Math.abs(y - (c.was ?? c.hi) - 0.4) < 0.05);
+    const low = (X, Z, y, dx, dz) => { const t = F.look(X, Z).find((c) => Math.abs(y - (c.slant ?? c.hi) - 0.4) < 0.05); if (!t) return null; const d = soffit(F, X, Z, t); if (d >= 0 && !(dx * [1, 0, -1, 0][d] + dz * [0, 1, 0, -1][d])) return null; return t.hi - (d < 0 ? 0 : 0.4 * (0.5 + 0.5 * (dx * [1, 0, -1, 0][d] + dz * [0, 1, 0, -1][d]))); };
+    const seen = (X, Z, y) => F.look(X, Z).some((c) => c.ghost && Math.abs(y - (c.slant ?? c.hi) - 0.4) < 0.05);
     // (a landing where the flight turns is a step thicker: the part that goes up from it ends at its side, the part that goes down has to meet it)
-    const sideOf = (X, Z, y, up) => up > 0.3 && F.look(X, Z).some((c) => c.was !== undefined && Math.abs(y - c.was - 0.4) < 0.05);
+    const sideOf = (X, Z, y, up) => up > 0.3 && F.look(X, Z).some((c) => c.slant !== undefined && Math.abs(y - c.slant - 0.4) < 0.05);
     for (const [dx, dz] of D4.slice(0, 2)) for (const t of F.column(x + dx, z + dz)) if (((s.k === 3 && t.k === 3) || (s.k !== 2 && t.k !== 2 && seen(x, z, s.lo) && seen(x + dx, z + dz, t.lo))) && Math.abs(t.lo - s.lo) < 0.45) { const a = low(x, z, s.lo, dx, dz), b = low(x + dx, z + dz, t.lo, -dx, -dz); if (a !== null && b !== null && Math.abs(a - b) > 0.05 && !(a < b ? sideOf(x, z, s.lo, t.lo - s.lo) : sideOf(x + dx, z + dz, t.lo, s.lo - t.lo))) bad.flight.push({ at: [x + 0.5, s.lo, z + 0.5], how: `underside steps ${Math.abs(a - b).toFixed(1)}`, k: 1, n: [0, 1, 0] }); }
     // (a landing against the rock is the rock's: there the flight ends at a wall)
     const goes = (dx, dz, e) => F.column(x + dx, z + dz).some((t) => t.k === 3 && Math.abs(t.lo - s.lo - e) < 0.05);
@@ -109,7 +112,7 @@ for (let q = 0; q < SIZE * SIZE; q++) {
 }
 let fails = 0;
 if (!faces) { fails++; console.log(`FAIL ${name}: no faces looked at`); }
-const says = { size: 'tiles stretched or squeezed', joint: 'joints that do not run on', shade: 'jumps of shade in one face', flight: 'steps where the underside of a flight breaks off' }, LIMIT = { size: 5, joint: 60, shade: 220, flight: 35 };
+const says = { size: 'tiles stretched or squeezed', joint: 'joints that do not run on', shade: 'jumps of shade in one face', flight: 'steps where the underside of a flight breaks off' }, LIMIT = { size: 5, joint: 60, shade: 178, flight: 35 };
 for (const [what, list] of Object.entries(bad)) {
   const over = list.length > LIMIT[what];
   if (over) fails++;

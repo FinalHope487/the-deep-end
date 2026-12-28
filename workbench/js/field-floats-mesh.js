@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // Draws what js/field-floats.js lays, and moves it: plastic and foam, lit and hazed as the tiles are, bobbing, pushed aside by
 // whoever comes (to the eye only: nothing here collides). One draw call for each shape.
 //   const G = floatsMesh(list, uniforms, LIGHT, ox, oz);  scene.add(G.group);  each frame: G.update(dt, t, x, y, z);  G.dispose();

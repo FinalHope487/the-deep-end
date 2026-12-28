@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Down the middle an aisle of water goes a step lower every few metres, between tall fins of wall in pairs (pool18)
 import { SIZE, HALF, r1, biggest, ground, drain, slab, fins } from './kit.js';
 

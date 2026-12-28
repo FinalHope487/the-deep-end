@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool10: a water hall whose one wall folds over into a slanting ceiling, with low slant-sided openings along its
 // foot. vary: how far it leans, how many openings.
 import { grid, panel } from './kit.js';

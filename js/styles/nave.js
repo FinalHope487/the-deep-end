@@ -1,5 +1,6 @@
+// STAGE 1, the terrain
 // Round arch behind round arch in one long row, a narrow channel of water running down the middle under them (pool19)
-import { SIZE, HALF, r1, biggest, ground, drain } from './kit.js';
+import { SIZE, HALF, levelBy, r1, biggest, ground, drain } from './kit.js';
 
 export const name = '拱廊水渠', from = 'pool19', about = '一道接一道的大圓拱，中央一條細水渠直直穿過';
 
@@ -18,6 +19,6 @@ export function make(F, P) {
   }
   if (arches.length < 5) return false;
   drain(F, P);
-  for (let p = 1; p < L - 1; p++) for (const s of [mid - 1, mid]) ground(F, tile(p, s), { lo: r1(P.y - 0.4), hi: P.hi, wl: r1(P.y - 0.1), k: 0 });
+  for (let p = 1; p < L - 1; p++) for (const s of [mid - 1, mid]) ground(F, tile(p, s), { lo: r1(P.y - 0.4), hi: P.hi, wl: levelBy(P.y), k: 0 });
   return { cols, arches, basin: [best.x - HALF, best.z - HALF, best.w, best.d], see: [best.x - HALF + (best.w >> 1), best.z - HALF + (best.d >> 1)], along: across, reach: { motif: 'nave', water: 'none' } };
 }

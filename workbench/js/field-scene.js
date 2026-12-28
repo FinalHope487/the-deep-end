@@ -1,3 +1,4 @@
+// STAGE 5, putting together (docs/project-rules.md〈模組邊界〉). Joins the parts and works out no shape of its own
 // /field.html: the continuous pool world of js/field.js, as a game (field-game.js). With ?seed= straight into that world: &at=x,y,z,yaw,pitch (y: the floor) &shot=1
 // (no mouse hint, one pixel per pixel). The world is built and lit by js/field-worker.js; chunks of 16 x 16 m are
 // meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).
@@ -5,10 +6,13 @@ import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { areaPlan, awayFrom, sideTo, PITCH } from '/v1js/field-areas.js';
-import { Ride, mouthAt } from '/v1js/field-slides.js';
+import { Ride, mouthAt } from '/v1js/field-ride.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
-import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
+import { Signs } from '/v1js/field-signs.js';
+import { follow as followWay, spanId, ahead, reached } from '/v1js/field-ways.js';
+import { clear, viewOf } from '/v1js/field-sight.js';
+import { EXIT_W, SIGN_H } from '/v1js/field-size.js';
 import { AudioSys } from '/v1js/audio.js';
 import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
@@ -25,14 +29,14 @@ import { Arrivals } from './field-arrive.js';
 import { fullscreen, shake, awake } from './field-phone.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings, made as styles, stylesAre } from './field-settings.js';
-import { viewOf } from '/v1js/field-forms.js';
 import { openGame } from './field-game.js';
 import { startArea, worldVersion } from './field-start.js';
 import { areaKey, keptArea, keepArea } from './field-kept.js';
 import { Loading, Making, told } from './field-progress.js';
 import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
-import { meshMarks, meshSigns, CHUNK, KIND, OUT } from './field-mesh.js';
+import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
+import { JUTS } from '/v1js/field-shape.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
 const query = new URLSearchParams(location.search);
@@ -237,12 +241,14 @@ const LIGHT = `
   }
   vec3 dither(vec3 c) { return c + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; }`;
 
+const radiusOf = (code) => `((${code}) == 1 ? ${JUTS[1].toFixed(4)} : (${code}) == 2 ? ${JUTS[2].toFixed(4)} : ${JUTS[3].toFixed(4)})`;   // of a corner that juts out (JUTS)
 const VERTEX = `
   attribute float aKind; attribute vec4 aAO, aEx;
   varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
+  flat varying highp float vBits;   // vAO.z as it is: so many bits do not stand being worked out between three corners
   centroid varying vec2 vIn;   // the uv, never from outside the face: at its very edge that would be the next tile's
   void main() {
-    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vEx = aEx;
+    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vBits = aAO.z; vEx = aEx;
     gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0);
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
@@ -255,6 +261,7 @@ const solidMaterial = new THREE.ShaderMaterial({
     ${LIGHT}
     varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
     centroid varying vec2 vIn;
+    flat varying highp float vBits;
     uniform float crawl;
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
@@ -275,12 +282,17 @@ const solidMaterial = new THREE.ShaderMaterial({
     void slants() {
       if (vAO.x < 0.0 || vAO.y < 0.5) return;
       int bits = int(vAO.x + 0.5) >> 8, line = int(vAO.y + 0.5);
-      one = slant(line & 15, int(vAO.z + 0.5) >> 4, vAO.w, vWorld.xz);
+      one = slant(line & 15, int(vBits + 0.5) >> 4, vAO.w, vWorld.xz);
       if (bits == 0) return;
       vec2 p = vWorld.xz - floor(vIn) - 0.5;
       float at = float((bits >> 4) - 16) * 0.5;
       two = slant(bits & 15, line >> 4, at, p);
-      if (line >> 14 > 0) {
+      if (line >> 20 > 0) {
+        // the second, a straight one, ends in a rounded corner that juts out: round its end one goes about the middle of that arc
+        int turn = line >> 14 & 63; float r = ${radiusOf('turn >> 1')}, way = (turn & 1) == 1 ? 1.0 : -1.0;
+        vec2 n = wallWay(bits & 15), run = vec2(n.y, -n.x) * way, q = vec2(dot(n, p) - at + r, dot(run, p) - way * float((line >> ((turn & 1) == 1 ? 9 : 4) & 31) - 16) * 0.25 + r);
+        if (q.x > 0.0 && q.y > 0.0) { float l = length(q); two = vec4((n * q.x + run * q.y) / l, max(0.0, l - r), two.w); }
+      } else if (line >> 14 > 0) {
         // The corner between the two is rounded: beyond where its arc begins on both, how far that is. n: the way each wall looks,
         // d: how far off its line is, e: the way along it to the corner, r: of the arc
         vec2 n = wallWay(line & 15), m = wallWay(bits & 15);
@@ -297,21 +309,23 @@ const solidMaterial = new THREE.ShaderMaterial({
     // At corner i of a tile, if the wall that juts out there is rounded (field-mesh.js, arcsOf) and this place looks to its arc: the
     // way from that to here and how far it is, and those walls without the one the arc stands for
     bool arcAt(int i, inout int walls, out vec3 arc) {
-      if (vAO.x < 0.0 || !has(int(vAO.z + 0.5) >> 14, i)) return false;
+      int size = int(vBits + 0.5) >> 14 + 2 * i & 3;
+      if (vAO.x < 0.0 || size == 0) return false;
+      float r = ${radiusOf('size')};
       int a = i == 0 || i == 3 ? 0 : 2, b = i < 2 ? 1 : 3, own = has(walls, a) ? a : has(walls, b) ? b : has(walls, 4 + i) ? 4 + i : -1;
       vec2 at = vec2(a == 0 ? 1.0 : 0.0, b == 1 ? 1.0 : 0.0), way = at * 2.0 - 1.0;
       if (own == a) way.y = -way.y; else if (own == b) way.x = -way.x; else if (own < 0) way = -way;   // (-1: in the square of the jutting wall itself)
-      vec2 q = fract(vIn) - at - way * ${OUT.toFixed(2)};
+      vec2 q = fract(vIn) - at - way * r;
       if (q.x * way.x > 0.0 || q.y * way.y > 0.0) return false;
       float l = length(q);
-      arc = vec3(q / l, max(0.0, l - ${OUT.toFixed(2)}));
+      arc = vec3(q / l, max(0.0, l - r));
       if (own >= 0) walls &= ~(1 << own);
       return true;
     }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
     float flatShade(bool floorFace) {
       vec2 f = fract(vIn);
-      int walls = int(vAO.x + 0.5), nose = int(vAO.z + 0.5);
+      int walls = int(vAO.x + 0.5), nose = int(vBits + 0.5);
       float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
       vec3 arc;
@@ -535,6 +549,7 @@ const depthMaterial = new THREE.ShaderMaterial({
   fragmentShader: `varying vec3 vWorld; varying vec4 vEx; varying vec2 vUv; varying float vKind; ${SHAPE} void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
 });
 
+const MURK = '0.85';   // of the water: what a metre of it takes of the look
 const waterMaterial = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   vertexShader: `
@@ -555,9 +570,10 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 n = normalize(vec3(gx * calm, 1.0, gz * calm));
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
-      vec3 body = mix(vec3(0.24, 0.44, 0.42), vec3(0.012, 0.07, 0.075), smoothstep(0.1, 1.3, vDepth));
-      vec3 colour = tone(body * (L * 0.95 + 0.002));
-      float alpha = mix(0.34, 0.93, smoothstep(0.1, 1.5, vDepth));
+      // All water is of one colour. How much of it one sees goes by the way a look has through it down to the bed (bent where it goes
+      // in), and by nothing else: so a shallow pool beside a deep one is the same water, only clearer
+      float way = vDepth / sqrt(1.0 - (1.0 - v.y * v.y) / 1.77), alpha = min(0.95, 1.0 - exp(-way * ${MURK}));
+      vec3 colour = tone(vec3(0.05, 0.24, 0.23) * (L * 0.95 + 0.002));
       // on the bed of shallow water the same net, where the look through the surface meets it
       float bed = (1.0 - smoothstep(12.0, 26.0, dist)) * smoothstep(0.04, 0.25, vDepth) * exp(-vDepth * 0.9);
       if (bed > 0.01) {
@@ -846,8 +862,6 @@ const signMaterial = new THREE.ShaderMaterial({
       gl_FragColor = vec4(dither(mix(tone(c * 0.8 * (L + 0.04)), hazeColour(L, ray / dist, dist), hazeAmount(dist))), 1.0);
     }`,
 });
-// one cannot walk through a post
-const postOf = (s) => { const i = F.at(Math.floor(s.x), Math.floor(s.z)); return F.by.get(i) ?? F.by.set(i, []).get(i); };
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
 const dressed = new Map();   // area -> { murals, floats }
@@ -857,12 +871,12 @@ function plant(s, A) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(faces.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(faces.uv, 2)); g.setIndex(faces.idx); g.computeBoundingSphere();
   for (const d of dressed.values()) d.murals.hideNear(w.x, w.z, 6);   // nothing else hangs beside a sign
   way.shown.set(s, { w, meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
-  if (s.how === 'post') postOf(w).push(w.body = { x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y });
+  if (s.how === 'post') F.stand(w.bodies = [{ x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y }], s);   // (one cannot walk through a post)
 }
 function pull(s) {
   const { w, meshes } = way.shown.get(s);
   for (const m of meshes) { scene.remove(m); m.geometry.dispose(); }
-  if (w.body) postOf(w).splice(postOf(w).indexOf(w.body), 1);
+  if (w.bodies) F.leave(w.bodies, s);
   way.shown.delete(s);
 }
 function signpost() {
