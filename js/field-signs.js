@@ -183,11 +183,11 @@ export function ahead(net, to, a, steps) {
 // How thick they may stand. Metres one WALKS from a sign to the next: a wall between two of them parts them as far as the way
 // round it is long; but two that can be seen at once are as near as they look. On along the way they may follow sooner than
 // where one turns back
-const ON = 26, BACK = 40;
+const ON = 16, BACK = 26;
 const FAR_WALL = 9, FAR_SIDE = 6, FAR_FLAG = 4;   // metres from the way to a wall that will still do
 const OFF = 5;   // metres off the way is as far as a sign may be
 const WAIT = { wall: 0, flag: 0, hung: 26, post: 60 };   // metres without a sign before one that is on no wall will do
-const AHEAD = 80, GONE = 130, STRAY = 18, ASTRAY = 8;   // metres: how near a sign one is when the next is made; how far off one is dropped; how far one goes the wrong way before one tells
+const AHEAD = 80, GONE = 130, STRAY = 12, ASTRAY = 8;   // metres: how near a sign one is when the next is made; how far off one is dropped; how far one goes the wrong way before one tells
 const run = (look, hidden) => { for (;;) { const { value, done } = look.next(hidden); if (done) return value; } };
 export class Signs {
   constructor(F, net) { this.F = F; this.net = net; this.all = []; this.goal = -1; this.since = 0; this.from = null; this.low = 65535; this.head = null; this.job = null; this.pace = Infinity; }   // pace: places looked at in one call, that no frame is a long one
@@ -363,7 +363,7 @@ export class Signs {
       const v0 = P[Math.max(0, k - 10)], v1 = P[Math.max(0, k - 6)], worth = 14 * Math.min(1.2, bend(k)) + (this.neck(ids[k], ids[k + 3]) ? 6 : 0) - 0.35 * (k - first);
       if (v0.x === P[k].x && v0.z === P[k].z) continue;
       for (const s of places(F, P[k], v0.x, v0.z, this.half())) {
-        if (k - first + this.since < WAIT[s.how] && !(way.left[v] > this.low + ASTRAY)) continue;
+        if (k - first + this.since < WAIT[s.how] && !(way.left[v] > this.low + ASTRAY && s.how !== 'post')) continue;
         const off = Math.min(...P.slice(Math.max(0, k - 6), k + 15).map((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z)));
         if (off > OFF || !this.point(s, ids[k], way)) continue;
         // (straight on is what one follows without a thought)

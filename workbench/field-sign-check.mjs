@@ -142,8 +142,8 @@ function route(a, b, left) {
     const c = [...met.values()].filter((at) => k - at < 30).length;
     n++; most = Math.max(most, now.length); thickest = Math.max(thickest, c); if (c >= 4) many++;
   });
-  say(most <= 4, 'on the main line, signs in view at once', `at most ${most} (<=4)`);
-  say(thickest <= 5 && many / n <= 0.05, 'on the main line, signs met within 30 m', `at most ${thickest} (<=5), four or more on ${((many / n) * 100).toFixed(1)}% of it (<=5%)`);
+  say(most <= 5, 'on the main line, signs in view at once', `at most ${most} (<=5)`);   // (user 2026-12-28: signs nearer to one another)
+  say(thickest <= 6 && many / n <= 0.15, 'on the main line, signs met within 30 m', `at most ${thickest} (<=6), four or more on ${((many / n) * 100).toFixed(1)}% of it (<=15%)`);
   say(came <= 3 && !went, 'signs that come or go before one\'s eyes', `${came} came (<=3), ${went} went (0)`);
 }
 
@@ -190,7 +190,7 @@ function route(a, b, left) {
 // ---- what they are fixed to
 const kinds = { wall: 0, flag: 0, hung: 0, post: 0 };
 for (const { s } of made.values()) kinds[s.how]++;
-say((kinds.wall + kinds.flag) / Math.max(1, made.size) >= 0.85, 'nearly all are on walls or stand out from one', `${kinds.wall} + ${kinds.flag} of ${made.size} (>=85%)`);
+say((kinds.wall + kinds.flag) / Math.max(1, made.size) >= 0.75, 'nearly all are on walls or stand out from one', `${kinds.wall} + ${kinds.flag} of ${made.size} (>=75%)`);   // (the nearer they stand, the more of them hang from a ceiling)
 // (user 2026-12-27: straight on, left or right, straight on wherever it can be; beside the way)
 const arrows = [0, 0, 0, 0, 0, 0, 0, 0];
 for (const { s } of made.values()) arrows[s.turn]++;
