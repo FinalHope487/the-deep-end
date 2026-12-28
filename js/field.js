@@ -480,8 +480,9 @@ export class Field {
     this.cuts = [];
     // what both areas work out stays as it is; but rock further than three metres from the line is nobody's but ours, and may be
     // opened when there is no other way to a large piece
-    const inland = (o) => { if (this.foreign[o]) return false; for (let c = -3; c <= 3; c++) for (let a = -3; a <= 3; a++) if (this.foreign[o + a + c * SIZE]) return false; return true; }, loosened = new Set();
+    const inland = (o) => { if (this.foreign[o]) return false; for (let c = -3; c <= 3; c++) for (let a = -3; a <= 3; a++) if (this.foreign[o + a + c * SIZE]) return false; return true; }, loosened = new Set(), tried = new Set();   // (tried: a cut that would have to be made again met what is held, and leads nowhere)
     const held = (o, loose) => this.keep[o] && !(loose && inland(o));
+    const gated = (list) => this.gates.some((g) => list.includes(this.at(g.x, g.z)));   // (a way over the border is never walled up for being small)
     for (let round = 0; round < 400; round++) {
       const got = this.flood(), done = new Uint8Array(N);
       let piece = null;
@@ -489,20 +490,21 @@ export class Field {
         if (this.mass[s] || got[s] || done[s] || this.pool[s]) continue;
         const list = [s]; done[s] = 1;
         for (const v of list) for (const [dx, dz] of D4) { const x = (v % SIZE) + dx, z = Math.floor(v / SIZE) + dz, o = z * SIZE + x; if (!this.mass[o] && !got[o] && !done[o] && Math.abs(this.h[o] - this.h[v]) < STEP + 0.01) { done[o] = 1; list.push(o); } }
-        if (list.length < 50) { if (list.every((v) => D4.every(([dx, dz]) => this.mass[v + dx + dz * SIZE] || done[v + dx + dz * SIZE]))) for (const v of list) this.mass[v] = 1; continue; }
+        if (list.length < 50 && !gated(list)) { if (list.every((v) => D4.every(([dx, dz]) => this.mass[v + dx + dz * SIZE] || done[v + dx + dz * SIZE]))) for (const v of list) this.mass[v] = 1; continue; }
         piece = list;
       }
       if (!piece) return;
       // the nearest reached ground, as the crow flies, then a passage two metres wide, stepping as it goes
       let best = null;
       // (a large piece looks further, and may cross a basin on a causeway)
-      for (const [reach, loose] of piece.length > 300 ? [[60], [200], [60, true]] : [[60]]) if (!best && !(loose && loosened.has(piece[0]))) for (let k = 0; k < piece.length; k += reach > 60 ? 3 : 5) { const v = piece[k], x = v % SIZE, z = Math.floor(v / SIZE); for (const [dx, dz] of D4) for (let n = 1; n < reach; n++) { const X = x + dx * n, Z = z + dz * n, o = Z * SIZE + X; if (X < 4 || Z < 4 || X >= SIZE - 5 || Z >= SIZE - 5 || held(o, loose) || this.vista?.[o] || (this.pool[o] && !this.mass[o] && reach < 100)) break; if (got[o] && !this.pool[o]) { const need = Math.ceil(Math.abs(this.h[o] - this.h[v]) / STEP - 0.01), c = n + Math.max(0, need - n) * 40; if (!best || c < best.c) best = { c, x, z, dx, dz, n, a: this.h[v], b: this.h[o], need, loose }; break; } } }
+      for (const [reach, loose] of piece.length > 300 || gated(piece) ? [[60], [200], [60, true]] : [[60]]) if (!best && !(loose && loosened.has(piece[0]))) for (let k = 0; k < piece.length; k += reach > 60 ? 3 : 5) { const v = piece[k], x = v % SIZE, z = Math.floor(v / SIZE); for (const [dx, dz] of D4) for (let n = 1; n < reach; n++) { const X = x + dx * n, Z = z + dz * n, o = Z * SIZE + X; if (X < 4 || Z < 4 || X >= SIZE - 5 || Z >= SIZE - 5 || held(o, loose) || this.vista?.[o] || (this.pool[o] && !this.mass[o] && reach < 100)) break; if (got[o] && !this.pool[o]) { const need = Math.ceil(Math.abs(this.h[o] - this.h[v]) / STEP - 0.01), c = n + Math.max(0, need - n) * 40; if ((!best || c < best.c) && !tried.has(`${[v, dx, dz, n]}`)) best = { c, x, z, dx, dz, n, a: this.h[v], b: this.h[o], need, loose }; break; } } }
       if (!best) {
         // (never the larger part for the sake of the smaller: then one comes in by another gate)
         const gate = piece.length > got.reduce((n, v) => n + v, 0) && this.gates.find((g) => { const o = this.at(g.x, g.z); return done[o] && piece.includes(o); });
         if (gate) { for (let v = 0; v < N; v++) if (got[v]) this.mass[v] = 1; this.from = gate; this.start = [gate.x, gate.z]; } else for (const v of piece) this.mass[v] = 1;
         continue;
       }
+      tried.add(`${[best.z * SIZE + best.x, best.dx, best.dz, best.n]}`);
       if (best.loose) loosened.add(piece[0]);
       // where the drop is longer than the way, the steps run back into the higher side
       this.cuts.push([best.x - HALF, best.z - HALF, best.dx, best.dz, best.n, best.a, best.b, piece.length]);
