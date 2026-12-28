@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // The things that stand about the pools: benches, loungers, plants and the like. Few, plain and old; lit and hazed as the tiles
 // are, nothing of them shines by itself. One draw call for each kind (the shape and its variants are one geometry: a variant not
 // wanted is shrunk to nothing by the vertex shader), and one more for the soft dark under all of them.

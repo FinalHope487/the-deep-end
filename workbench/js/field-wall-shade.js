@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // What makes a wall look even or not: how its tiles are laid and how it is shaded by floor, ceiling and corners. Kept by itself
 // because workbench/field-face-check.mjs does the same sums without a picture, to find where two pieces of one wall do not match.
 // Whoever changes this brings look() there in line; the check fails until that is done.

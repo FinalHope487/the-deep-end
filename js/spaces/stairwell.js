@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a white square shaft with stairs going different ways and dark round-headed doorways at several heights.
 // One climbs the west wall to the north gallery, another the east wall from there to the south gallery.
 import { grid, roundHead } from './kit.js';

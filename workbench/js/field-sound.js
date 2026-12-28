@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // What the place sounds of, and what is not right about it. Everything has a spot: a lamp hums where it hangs, water runs off
 // at the edge of a pool, a vent blows from a ceiling, and a plant room works somewhere behind the walls. The spots follow from
 // where they are, so they are there again when one comes back. Walls between make a sound dull.

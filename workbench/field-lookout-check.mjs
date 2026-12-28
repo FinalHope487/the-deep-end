@@ -4,8 +4,9 @@
 import { Field, SIZE, HALF } from '../js/field.js';
 import { World } from '../js/field-world.js';
 import { areaPlan } from '../js/field-areas.js';
-import { network } from '../js/field-line.js';
-import { Signs, wayTo, ahead } from '../js/field-signs.js';
+import { network } from '../js/field-ways.js';
+import { Signs } from '../js/field-signs.js';
+import { wayTo, ahead } from '../js/field-ways.js';
 
 const seed = Number(process.argv[2] ?? 28), W = new World(), parts = [];
 for (const at of [process.argv[3] ?? '0,0', process.argv[4] ?? '0,1']) {

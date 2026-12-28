@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a round tunnel wound with a spiral band, a bright room at the far end.
 // vary: how long, how tight the winding, and the colour of the band.
 import { grid, duct } from './kit.js';

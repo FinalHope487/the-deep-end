@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a tall white hall, and three open chutes side by side, red, ochre and blue, coming down into deep water.
 // vary: how high they start and how far out they reach. (They are to look at: riding them needs the mesh to know open chutes.)
 import { grid, duct } from './kit.js';

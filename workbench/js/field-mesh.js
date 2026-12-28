@@ -10,12 +10,12 @@
 //     the tiles beside it are where they touch the wall
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
-import { COLOURS } from '/v1js/field-slides.js';
+import { COLOURS } from '/v1js/field-ride.js';
 import { funnelOf } from '/v1js/field-size.js';
-import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-signs.js';
+import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-size.js';
 import { SPACES } from '/v1js/spaces/index.js';
 import { STYLES } from '/v1js/styles/index.js';
-import { turner } from '/v1js/field-patch.js';
+import { turner } from '/v1js/field-turn.js';
 import { SIDES, airAt, spanNear, climbs, stepSides, solidAt, soffit } from '/v1js/field-flights.js';
 import { RAIL_IN, tileRails, joinRail } from '/v1js/field-rails.js';
 import { CORNERS, ARC, JUTS, arcFrom, quadrant, uneven } from '/v1js/field-shape.js';

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // A low ceiling over black water, pipes coming down the wall into it, and one bent over that pours without end (pool8, pool1)
 import { r1, walls, planeOf, before } from './kit.js';
 import { duct } from '../spaces/kit.js';

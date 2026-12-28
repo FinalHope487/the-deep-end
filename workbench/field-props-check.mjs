@@ -5,7 +5,7 @@ import { World } from '../js/field-world.js';
 import { areaPlan } from '../js/field-areas.js';
 import { layMurals } from '../js/field-murals.js';
 import { layProps, bodiesOf, roomsOf, THINGS } from '../js/field-props.js';
-import { wallFor } from '../js/field-signs.js';
+import { wallFor } from '../js/field-sight.js';
 import { THEMES, themeOf } from '../js/field-themes.js';
 import { ART } from './js/field-art.js';
 

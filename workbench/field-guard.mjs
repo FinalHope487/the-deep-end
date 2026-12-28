@@ -23,8 +23,8 @@ const JOBS = [
   { areas: [[67, 1, 0], [42, 0, -1], [28]] },
 ];
 const CHECKS = [['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-again-check', '28', '67'], ['field-corner-check', '2', '13'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0'], ['field-same-check', '28,0,0'], ['field-same-check', '7,0,0'], ['field-ceiling-check', '28,0,0'], ['field-ceiling-check', '7,0,0'], ['field-gap-check', '28,0,0'], ['field-gap-check', '7,0,0'], ['field-water-check', '28,0,0'], ['field-water-check', '1,0,0'], ['field-walk-check', '28,0,0'], ['field-form-check', '28', '--each']];
-// asked every time, even when the map is the same: does every wall look like one face, joints and shade?
-const ALWAYS = ['field-face-check', '28,0,0', '4'];
+// asked every time, even when the map is the same: does every wall look like one face, joints and shade? Does all that comes after leave the finished ground alone?
+const ALWAYS = [['field-face-check', '28,0,0', '4'], ['field-seal-check', '28,0,0']];
 const BLOCK = 32, git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
 
 // ---------- which files it hangs on ----------
@@ -153,6 +153,7 @@ const HOW = `compare first:  node workbench/field-guard.mjs   (one to two minute
 If the map is MEANT to change and the user knows of it:  node workbench/field-guard.mjs --accept="why"
 Then stage ${LOCK} as well.`;
 function commit() {
+  try { execFileSync(process.execPath, [join(ROOT, 'workbench/field-bounds.mjs')], { cwd: ROOT, encoding: 'utf8' }); } catch (err) { console.error(`COMMIT STOPPED: a part of the endless world reaches into another (docs/project-rules.md, 模組邊界). Part it otherwise; do not loosen the check.\n${err.stdout || err}`); return 1; }
   let lock;
   try { lock = JSON.parse(git('show', `:${LOCK}`)); } catch { return 0; }   // a branch without it
   const staged = Object.fromEntries(git('ls-files', '-s').split('\n').filter(Boolean).map((l) => { const [head, f] = l.split('\t'); return [f, head.split(' ')[1]]; }));
@@ -181,9 +182,10 @@ else {
   if (accept && (why ?? '').length < 8) { console.log('say why the map is to change: --accept="..."'); process.exit(2); }
   install();   // (another installer may have written the hook anew)
   const lock = existsSync(join(ROOT, LOCK)) ? JSON.parse(readFileSync(join(ROOT, LOCK), 'utf8')) : { accepted: [], node: process.version, sources: {}, prints: {} };
-  const [made, even] = await Promise.all([Promise.all(JOBS.map(run)), check(ALWAYS)]);
-  console.log(`${even[0] === 0 ? 'PASS' : 'FAIL'} ${ALWAYS.join(' ')}`);
-  if (even[0] !== 0) { console.log(even[1].split('\n').filter((l) => /FAIL|Error|^ {3}/.test(l)).slice(0, 8).join('\n')); process.exit(1); }
+  const inTurn = async () => { const got = []; for (const c of ALWAYS) got.push(await check(c)); return got; };
+  const [made, even] = await Promise.all([Promise.all(JOBS.map(run)), inTurn()]);
+  even.forEach(([code, text], n) => { console.log(`${code === 0 ? 'PASS' : 'FAIL'} ${ALWAYS[n].join(' ')}`); if (code !== 0) console.log(text.split('\n').filter((l) => /FAIL|Error|^ {3}/.test(l)).slice(0, 8).join('\n')); });
+  if (even.some(([code]) => code !== 0)) process.exit(1);
   const now = Object.assign({}, ...made), lines = compare(lock.prints, now), same = !lines.length;
   if (JSON.stringify(blobs(files)) !== JSON.stringify(ids)) { console.log('FAIL the sources changed while it ran: run it again'); process.exit(1); }
   const save = () => writeFileSync(join(ROOT, LOCK), `${JSON.stringify({ ...lock, sources: ids }, null, 1)}\n`);

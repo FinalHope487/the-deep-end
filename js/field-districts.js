@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Wide and narrow. There is one open space, and masses press into it from the sides. Where two of them come nearest there is
 // a neck: a few metres wide and only a few metres long, opening out at once on both sides like the waist of an hourglass, so
 // that one sees through it into the next wide part. There are no passages. From any wide part two or three necks lead on.

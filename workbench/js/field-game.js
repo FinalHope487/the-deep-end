@@ -1,3 +1,4 @@
+// STAGE 5, putting together
 // The game round the world: title, new game and going on, saving, and the way out. field-scene.js draws the world and moves
 // the body; it asks `game.playing` each frame. With ?seed= the game is played in that world; with ?at= or ?shot=1 (for checks)
 // there is no title and one is set down at once. A save of another world is never written over by such a visit.

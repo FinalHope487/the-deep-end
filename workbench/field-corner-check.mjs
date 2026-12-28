@@ -1,12 +1,13 @@
 // Where the lane turns, no landing halfway up a flight with walls about it: one would climb a step or two and stand before a wall
-// (user 2026-12-27). Only the ground is made, up to settle(), so it takes seconds.
+// (user 2026-12-27). Only the ground is made, up to where the pools are sunk, so it takes seconds.
 //   node workbench/field-corner-check.mjs [seeds]
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 const from = process.argv.find((a) => a.startsWith('--js='))?.slice(5) ?? new URL('../js', import.meta.url).pathname.replace(/^\/(?=[A-Z]:)/i, ''), at = (f) => pathToFileURL(resolve(decodeURI(from), f)).href;
 const { Field } = await import(at('field.js')), { areaPlan } = await import(at('field-areas.js')), seeds = process.argv.slice(2).filter((a) => !a.startsWith('--')).map(Number);
-class Ground extends Field { settle() { super.settle(); throw { ground: this }; } }
-const make = (seed, i) => { try { new Ground(seed, areaPlan(i, 0)); } catch (e) { if (e.ground) return e.ground; throw e; } throw new Error('settle() was never called'); };
+const { onSteps } = await import(at('field-grow.js'));
+onSteps((_from, _to, name, F) => { if (name === 'pools') throw { ground: F }; });
+const make = (seed, i) => { try { new Field(seed, areaPlan(i, 0)); } catch (e) { if (e.ground) return e.ground; throw e; } throw new Error('the pools were never begun'); };
 const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 let bad = 0;
 for (const seed of seeds.length ? seeds : [28, 13]) for (const i of [0, 1]) {

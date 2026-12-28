@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // What is done to the finished picture: the lens it is seen through (field-lens.js: bent, soft and coloured towards the edges,
 // bright things spilling over), and what failing eyes do (the edges close in, it swims, doubles, greys and grains).
 //

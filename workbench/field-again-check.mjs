@@ -3,8 +3,8 @@
 // has just reached do not count). node workbench/field-again-check.mjs [seeds, default 28]; PASS / FAIL lines, exit 1 on a FAIL
 import { Field, HALF, SIZE } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
-import { network } from '../js/field-line.js';
-import { reached, spanId, wayTo } from '../js/field-signs.js';
+import { network } from '../js/field-ways.js';
+import { reached, spanId, wayTo } from '../js/field-ways.js';
 
 const MOST = 8, WORSE = new Map([[1, 16]]);   // percent. (Seed 1: from its first landmark the only other way is more than twice as long)
 let failed = 0;

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool13: a long blue pool between broad steps and ledges, square lights let into the ceiling, coffers along one
 // side, a narrow dark door at the end. vary: the length, and which side steps.
 import { grid, panel } from './kit.js';

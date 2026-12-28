@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // Walls without small jogs. A wall is straight for three metres or more, or it goes in single steps, three or more in a row,
 // which the page draws as one line at 45 degrees. Whatever else the parts of a plan leave where they meet, an offset of a
 // metre or two, a notch, a rib, is filled or cut off here, on the plan itself, so that nothing after it has to smooth it over

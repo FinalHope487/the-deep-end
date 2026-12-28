@@ -5,7 +5,7 @@ import { Field } from '../js/field.js';
 import { World } from '../js/field-world.js';
 import { areaPlan } from '../js/field-areas.js';
 import { Player } from '../js/player.js';
-import { clear } from '../js/field-signs.js';
+import { clear } from '../js/field-sight.js';
 
 let fails = 0;
 const say = (ok, seed, what) => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'} seed ${seed}: ${what}`); };

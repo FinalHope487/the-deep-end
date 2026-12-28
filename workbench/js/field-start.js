@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // The areas a new game begins in, made before (workbench/field-worlds.mjs). In the one file they are in the page
 // (globalThis.__fieldWorlds: seed -> base64); workbench/serve.mjs has them at /worlds/<seed> once they have been made.
 // -> the bytes for field-worker.js, or null: then the area is made here, which takes its time

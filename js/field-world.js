@@ -1,8 +1,10 @@
+// STAGE 5, putting together
 // The areas that are there so far, read as one world by mesh, light and player: a Field in world coordinates. Whose a place
 // is, is written in the areas themselves (Field.foreign), so two never claim the same ground.
+import { lay } from './field-ground.js';
 import { Field, HALF } from './field.js';
 import { PITCH } from './field-areas.js';
-import { outward } from './field-layers.js';
+import { outward } from './field-ways.js';
 import { forgetShape } from './field-shape.js';
 
 export class World extends Field {
@@ -34,6 +36,10 @@ export class World extends Field {
   // things that stand about in area A (js/field-props.js), for whoever would walk into them. They are no part of the map
   stand(bodies, A) {
     for (const b of bodies) { const c = { ...b, of: A }, ex = (b.r ?? b.hx) + 0.35, ez = (b.r ?? b.hz) + 0.35; for (let z = Math.floor(b.z - ez); z <= b.z + ez; z++) for (let x = Math.floor(b.x - ex); x <= b.x + ex; x++) { const i = this.at(x, z); this.by.set(i, [...(this.by.get(i) ?? []), c]); } }
+  }
+  // and away with them again
+  leave(bodies, A) {
+    for (const b of bodies) { const e = (b.r ?? Math.max(b.hx, b.hz)) + 0.35; for (let z = Math.floor(b.z - e); z <= b.z + e; z++) for (let x = Math.floor(b.x - e); x <= b.x + e; x++) { const i = this.at(x, z), left = this.by.get(i)?.filter((c) => c.of !== A); if (left?.length) this.by.set(i, left); else this.by.delete(i); } }
   }
   inside(x, z) { return this.areaAt(x, z) !== null; }
   column(x, z) { const A = this.areaAt(x, z); return A ? A.column(x - A.ox, z - A.oz) : []; }
@@ -70,7 +76,7 @@ export class World extends Field {
       if (whole < 0) continue;
       for (const p of runs.slice(0, whole)) for (const s of wide) if (floor(p, s)) {
         const [x, z] = at(p, s), i = B.at(x - B.ox, z - B.oz), left = this.column(x, z).filter((q) => Math.abs(q.lo - o.y) >= 0.05);
-        B.spans[i] = left;
+        lay(B, i, left);
         (B.lost ??= []).push([i, o.y]);   // (the way-finding hears of it: Signs.mind)
         // (out of the area's own list too: it may be let go and taken in again)
         const lit = (q, ox, oz) => Math.floor(q.x) + ox === x && Math.floor(q.z) + oz === z && q.y > o.y && q.y < o.y + o.head + 0.1;

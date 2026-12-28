@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # does every part of the endless world keep to its own, and is the map the one that was compared? (a second; no page goes out if not)
+      - run: node workbench/field-guard.mjs --commit
       # default page: choose between the endless game and the f2e791a v1render delivery game (dist/index.html)
       - run: node workbench/field-build.mjs
       - run: node tools/build-picker.mjs --out dist

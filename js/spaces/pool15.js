@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // pictures/pool15: tall thin walls one behind another, their openings never in line, ankle-deep water. vary: how many, how
 // far apart. (The picture's pink evening light is not something the world's lamps have.)
 import { grid } from './kit.js';

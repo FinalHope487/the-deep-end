@@ -1,4 +1,4 @@
-// STAGE 1, the ground (docs/project-rules.md〈模組邊界〉): what the finished ground looks like, worked out once for picture, light and body alike.
+// STAGE 2, asked of the finished ground
 // Flights of steps and the undersides of flights, asked of the spans of air (F.look) and of nothing else.
 export const SIDES = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // 0:+x 1:+z 2:-x 3:-z
 const cm = (v) => Math.round(v * 100) / 100;

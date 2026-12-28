@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // Draws what js/field-murals.js lays: all of an area in one mesh and one picture. It is lit, hazed and jointed as the tiles
 // behind it are, and gives no light of its own.
 //   const M = muralMesh(list, uniforms, LIGHT, ox, oz);  scene.add(M.mesh);  M.hideNear(x, z, r);  M.dispose();

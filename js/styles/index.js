@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // The styles an open space may take, taken from pictures/. This list is all the generator (js/field-forms.js) knows of them: each
 // is a file of its own, and any of them may be left out (a set of ids given to Field; the player's choice is in the settings).
 // One that is left out keeps its places plain and moves none of the others. pictures/pool12 is left out on purpose (user 2026-12-24)

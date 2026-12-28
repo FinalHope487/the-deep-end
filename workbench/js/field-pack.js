@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // A finished area (Field.pack() in js/field.js) as bytes and back: what a worker would hand over, kept in a file. Everything comes
 // back as it was: typed arrays, maps, sets, NaN, and what two places share is shared again.
 //   [length of the text, u32][text: the tree as JSON][the typed arrays, one after another]

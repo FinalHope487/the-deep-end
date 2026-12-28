@@ -1,5 +1,4 @@
-// STAGE 4, showing (docs/project-rules.md〈模組邊界〉). Reads the finished ground and draws, lights or stops the body by it. No shape is worked out here or
-// borrowed from another file of this stage: straightened walls, rounded corners, pits and pool rims belong in the ground (js/, called by js/field.js).
+// STAGE 5, putting together (docs/project-rules.md〈模組邊界〉). Joins the parts and works out no shape of its own
 // /field.html: the continuous pool world of js/field.js, as a game (field-game.js). With ?seed= straight into that world: &at=x,y,z,yaw,pitch (y: the floor) &shot=1
 // (no mouse hint, one pixel per pixel). The world is built and lit by js/field-worker.js; chunks of 16 x 16 m are
 // meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).
@@ -7,10 +6,13 @@ import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { areaPlan, awayFrom, sideTo, PITCH } from '/v1js/field-areas.js';
-import { Ride, mouthAt } from '/v1js/field-slides.js';
+import { Ride, mouthAt } from '/v1js/field-ride.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
-import { follow as followWay, Signs, clear, spanId, ahead, EXIT_W, SIGN_H, reached } from '/v1js/field-signs.js';
+import { Signs } from '/v1js/field-signs.js';
+import { follow as followWay, spanId, ahead, reached } from '/v1js/field-ways.js';
+import { clear, viewOf } from '/v1js/field-sight.js';
+import { EXIT_W, SIGN_H } from '/v1js/field-size.js';
 import { AudioSys } from '/v1js/audio.js';
 import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
@@ -27,7 +29,6 @@ import { Arrivals } from './field-arrive.js';
 import { fullscreen, shake, awake } from './field-phone.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
 import { settings, made as styles, stylesAre } from './field-settings.js';
-import { viewOf } from '/v1js/field-forms.js';
 import { openGame } from './field-game.js';
 import { startArea, worldVersion } from './field-start.js';
 import { areaKey, keptArea, keepArea } from './field-kept.js';
@@ -861,8 +862,6 @@ const signMaterial = new THREE.ShaderMaterial({
       gl_FragColor = vec4(dither(mix(tone(c * 0.8 * (L + 0.04)), hazeColour(L, ray / dist, dist), hazeAmount(dist))), 1.0);
     }`,
 });
-// one cannot walk through a post
-const postOf = (s) => { const i = F.at(Math.floor(s.x), Math.floor(s.z)); return F.by.get(i) ?? F.by.set(i, []).get(i); };
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
 const dressed = new Map();   // area -> { murals, floats }
@@ -872,12 +871,12 @@ function plant(s, A) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(faces.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(faces.uv, 2)); g.setIndex(faces.idx); g.computeBoundingSphere();
   for (const d of dressed.values()) d.murals.hideNear(w.x, w.z, 6);   // nothing else hangs beside a sign
   way.shown.set(s, { w, meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
-  if (s.how === 'post') postOf(w).push(w.body = { x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y });
+  if (s.how === 'post') F.stand(w.bodies = [{ x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y }], s);   // (one cannot walk through a post)
 }
 function pull(s) {
   const { w, meshes } = way.shown.get(s);
   for (const m of meshes) { scene.remove(m); m.geometry.dispose(); }
-  if (w.body) postOf(w).splice(postOf(w).indexOf(w.body), 1);
+  if (w.bodies) F.leave(w.bodies, s);
   way.shown.delete(s);
 }
 function signpost() {

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // The shortest whole example of a patch (see js/field-patch.js): a vaulted room with water to one side, behind two arches,
 // capsule windows on the other, a way in at one end and one out at the other. vary changes its length and height.
 const VAULT = 12;

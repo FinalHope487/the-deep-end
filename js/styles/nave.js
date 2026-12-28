@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Round arch behind round arch in one long row, a narrow channel of water running down the middle under them (pool19)
 import { SIZE, HALF, levelBy, r1, biggest, ground, drain } from './kit.js';
 

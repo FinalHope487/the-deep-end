@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Thin square columns up to the ceiling in twos and threes, and walls that stand alone with a slanting top, all in clear water one
 // wades through (pool4)
 import { SIZE, HALF, levelBy, r1, at, block, ground, slab, fins } from './kit.js';

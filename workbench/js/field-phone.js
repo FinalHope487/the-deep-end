@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // What a phone wants of a game: the whole screen, a screen that stays on, and a shake now and then. A browser that has none of
 // it (an iPhone has no full screen for pages and no shaking) goes on without; the settings for it are not shown there then
 import { settings } from './field-settings.js';

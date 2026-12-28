@@ -1,31 +1,13 @@
+// STAGE 1, the terrain
 // The main line through the finished world of js/field.js, over whatever floors there are: up the winding gallery of one
 // landmark, across an upper land, down a long stair to the next. Every other place then knows how far off the line it is and
 // which way leads back to it. Each leg keeps off the ground of those before it, as far as that is no great way round. leg, on a
 // span of the line: which legs run over it, a bit for each landmark in the order of F.marks, the next for the way on to a gate.
 import { SIZE, HALF } from './field-size.js';
-import { cameBy, trodden } from './field-signs.js';
+import { network, cameBy, trodden } from './field-ways.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], UP = 0.451, DOWN = 0.701, HEAD = 1.9, FAR = 9999;   // FAR: no way to the line
 const SHUN = [12, 6, 3], ROUND = 1.7, SPARE = 60;  // what a step on such ground costs besides, tried in turn; how much longer than the short way a leg may be
-
-// numbers every span and lists where a body can go from it: next[id * 4 + d], -1 for nowhere; lo: its height,
-// for floors may be taken away later (World.lookouts) and the numbers of spans no longer be the places in a column
-export function network(F) {
-  const N = SIZE * SIZE, spans = [], tile = [], first = new Int32Array(N + 1);
-  for (let i = 0; i < N; i++) { first[i] = spans.length; for (const s of F.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) { spans.push(s); tile.push(i); } }
-  first[N] = spans.length;
-  const next = new Int32Array(spans.length * 4).fill(-1);
-  for (let a = 0; a < spans.length; a++) {
-    const s = spans[a], i = tile[a], x = i % SIZE, z = Math.floor(i / SIZE);
-    for (let d = 0; d < 4; d++) {
-      const X = x + D4[d][0], Z = z + D4[d][1];
-      if (X < 0 || Z < 0 || X >= SIZE || Z >= SIZE) continue;
-      const o = Z * SIZE + X;
-      for (let b = first[o]; b < first[o + 1]; b++) { const t = spans[b], up = t.lo - s.lo; if (F.sunk?.get(o) !== t.lo && up <= UP && -up <= DOWN && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) { next[a * 4 + d] = b; break; } }
-    }
-  }
-  return { spans, tile, first, next, lo: Float64Array.from(spans, (s) => s.lo) };
-}
 
 export function layLine(F) {
   const net = network(F), { spans, tile, first, next } = net, M = spans.length;

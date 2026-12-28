@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // What kind of lens the place is seen through: like a cheap camera carried about, bent and soft towards the edges, clear in the
 // middle. How much depends on where one is, never on chance:
 //   everywhere    bent and soft towards the edges, always alike: a bend that changed with the room would make the tiles crawl

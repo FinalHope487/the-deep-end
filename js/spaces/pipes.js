@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a pool hall where three thick pipes come down the far wall and pour into the water.
 // vary: how thick the pipes are, how high their mouths, and how many tiles stand between them.
 import { grid, duct } from './kit.js';

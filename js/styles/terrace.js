@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // 四邊寬階往下，中央一方深水 (pool13)
 import { ground, drain, r1, SIZE, HALF } from './kit.js';
 

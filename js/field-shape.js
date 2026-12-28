@@ -1,4 +1,4 @@
-// STAGE 1, the ground (docs/project-rules.md〈模組邊界〉): what the finished ground looks like, worked out once for picture, light and body alike.
+// STAGE 2, asked of the finished ground
 // ---------- slanting outlines ----------
 // The world is made of square tiles, so a slanting wall or pool edge comes as stairs. Here the points the tiles meet in are moved
 // onto the line those stairs mean: walls, floors, ceilings and water all ask for the same points, so nothing comes apart. The
@@ -6,7 +6,7 @@
 //
 //   F.shape() -> { shift, corner, bends, ends, round, part: slanting walls as one line, and the arcs where they end (outlines);
 //                  bands, band, upright, bit: square corners rounded (squares); room: the air of a tile with the round pits in it }     (x, z) are points of the squares, y a height
-import { SIDES, climbs, stepSides, soffit, along } from './field-flights.js';
+import { climbs, stepSides, soffit, along } from './field-flights.js';
 import { mouth, rails, railsAt, holds } from './field-rails.js';
 const NONE = -10000;
 const cm = (v) => Math.round(v * 100) / 100;

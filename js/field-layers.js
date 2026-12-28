@@ -1,8 +1,12 @@
+// STAGE 1, the terrain
 // The upper lands of js/field.js. Each is the same kind of thing as the ground: one broad continuous floor in the outline of
 // reaches, with water and solid parts of its own, never a set of rooms. Where a land is missing the air of
 // the one below runs on up to its ceiling, and its edge is a balcony: that is how an atrium comes about, not by placing one.
 // Lands are joined by broad stairs through that air, found by searching ways from the lower floor to the upper.
+import { openUp, restart, stale } from './field-ground.js';
 import { hash2, mulberry32 } from './rng.js';
+import { outward } from './field-ways.js';
+import { character } from './field-plan.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layPoolSteps, keepWays, trimPools } from './field-plates.js';
 import { SIZE, HALF, STEP, SLAB, TERRACE, levelBy } from './field-size.js';
@@ -40,14 +44,13 @@ export function raiseLands(F) {
 // does the square hold ground that is agreed on with a neighbouring area?
 const holds = (F, x, z, w) => { for (let c = 0; c < w; c++) for (let a = 0; a < w; a++) if (F.inside(x + a, z + c) && (F.keep[F.at(x + a, z + c)] || F.vista?.[F.at(x + a, z + c)])) return true; return false; };
 const surface = (F, i) => { let y = F.mass[i] === 1 ? null : F.mass[i] === 2 ? F.massTop[i] : F.h[i]; for (const f of F.floors.get(i) ?? []) if (y === null || f.y > y) y = f.y; return y; };
-const openUp = (F, i, a, b) => { (F.air.get(i) ?? F.air.set(i, []).get(i)).push([a, b]); F.spans[i] = undefined; };
 
 function land(F, { y: base, share }, n, shaft) {
   const salt = 9220 + n * 10;
   const state = new Uint8Array(N), h = new Float32Array(N).fill(NaN), wl = new Float32Array(N).fill(NaN);   // state: 0 missing, 1 floor, 2 solid
   const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.noise(s, x, z, w), { salt: salt + 400, spacing: 54, extra: 0.15 });
   const { level, h: flat } = levelReaches(D, ({ x, z }) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 3.6))));
-  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...F.character(k, n + 1, F.far(x, z)) }));
+  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...character(F, k, n + 1, F.far(x, z)) }));
   // whole reaches are there or missing, the ones nearest the shafts first, so that a land hangs together through its own necks
   const near = (s) => Math.min(...F.shafts.map((q) => Math.hypot(q.x + q.w / 2 - s.x, q.z + q.w / 2 - s.z)));
   const order = reaches.map((s, k) => [near(s) / 60 + 1.1 * F.noise(salt, s.x, s.z, 70), k]).sort((a, b) => a[0] - b[0]), there = new Set(order.slice(0, Math.round(order.length * share)).map((e) => e[1]));
@@ -134,7 +137,7 @@ function land(F, { y: base, share }, n, shaft) {
     }
   }
   F.lands.push({ n, y: base, area, reaches, own });
-  F.spans = new Array(N);
+  restart(F);
 }
 
 // can a floor lie here at height y, in open air? { meet } one does already, { raise } the ground comes up to carry it
@@ -260,9 +263,6 @@ export function evenCrossings(F) {
     if (s) s.hi = r1(o.y + o.head);
   }
 }
-// at which end of its strip a way comes to the ground of the other area: true, where p is greatest. (The border has corners: a way
-// to the area in the east may well cross it going south)
-export const outward = (F, o) => { const own = (p) => { let n = 0; for (let s = 0; s < o.w; s++) if (!F.foreign[F.at(...(o.axis ? [o.side + s, p] : [p, o.side + s]))]) n++; return n; }, a = own(o.from), b = own(o.to - 1); return a === b ? o.dir[o.axis] > 0 : a > b; };
 function crossings(F, r) {
   F.crossed = 0;
   for (const o of F.overs ?? []) {
@@ -289,11 +289,11 @@ function well(F, r, i, y, d, w, round, lands) {
   for (let k = 0; k < HOLE; k++) for (let s = 0; s < w; s++) {
     const [a, c] = at(k, s), o = F.at(a, c), f = lies(a, c);
     was.push([o, F.floors.get(o), F.air.get(o)]);
-    F.floors.set(o, F.floors.get(o).filter((q) => q !== f)); F.air.set(o, [...(F.air.get(o) ?? []), [r1(y - STEP * (k + 1)), y + f.head]]); F.spans[o] = undefined;
+    F.floors.set(o, F.floors.get(o).filter((q) => q !== f)); F.air.set(o, [...(F.air.get(o) ?? []), [r1(y - STEP * (k + 1)), y + f.head]]); stale(F, o);
   }
   const [a, c] = at(-1, 0);
   if (stair(F, r, F.at(a, c), y, d, w, round, lands, 0, 44)) { F.wells = (F.wells ?? 0) + 1; return true; }
-  for (const [o, floors, air] of was) { F.floors.set(o, floors); if (air) F.air.set(o, air); else F.air.delete(o); F.spans[o] = undefined; }
+  for (const [o, floors, air] of was) { F.floors.set(o, floors); if (air) F.air.set(o, air); else F.air.delete(o); stale(F, o); }
   return false;
 }
 

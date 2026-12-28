@@ -5,8 +5,9 @@ import { World } from '../js/field-world.js';
 import { PITCH, sideTo } from '../js/field-areas.js';
 import { SIZE } from '../js/field-size.js';
 import { Player } from '../js/player.js';
-import { network } from '../js/field-line.js';
-import { follow, wayTo, Signs, readsSign, reached } from '../js/field-signs.js';
+import { network } from '../js/field-ways.js';
+import { Signs, readsSign } from '../js/field-signs.js';
+import { follow, wayTo, reached } from '../js/field-ways.js';
 import { many } from './field-many.mjs';
 
 const args = process.argv.slice(2), seed = Number(args.find((a) => /^\d+$/.test(a)) ?? 28), map = args.find((a) => a.startsWith('--map='))?.slice(6);

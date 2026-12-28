@@ -1,3 +1,4 @@
+// STAGE 0, pure reckoning
 // The settings of /field.html: what is kept in localStorage, and the panel that changes it. field-scene.js reads `settings`
 // and watches it; nothing here knows about the world. A stored value that makes no sense is the default, and a browser that
 // will not store anything still has its settings for as long as the page is open

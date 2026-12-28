@@ -1,12 +1,13 @@
+// STAGE 1, the terrain
 // A few reaches of the ground are altogether of another kind. A form is not a room put somewhere: it takes the whole of an open
 // place as it lies, its outline, its ways in and its one level, and only changes what fills it. Which kinds there are is no
 // business of this file: they are the list in js/styles/index.js, and F.styles says which of them are wanted.
 // This comes after everything that shapes the ground, and touches nothing outside the reach it takes. Whatever could be walked to
 // before can be walked to after, or the reach is left as it was
+import { keep, putBack } from './field-ground.js';
 import { SIZE, HALF } from './field-size.js';
 import { STYLES, ROUNDS } from './styles/index.js';
 import { slab } from './styles/kit.js';
-import { clear } from './field-signs.js';
 
 const N = SIZE * SIZE, r1 = (v) => Math.round(v * 10) / 10;
 const LEAST = 420, HEAD = 1.9;   // tiles a reach must have
@@ -60,7 +61,7 @@ export function growForms(F) {
       const lot = (f) => u(P.k, round.indexOf(f) + 20 + turn * 100), order = [...round].sort((a, b) => used[a] - used[b] || lot(a) - lot(b));
       for (const form of order) {
         const was = new Map(), style = STYLES[form];
-        P.touch = (i) => { if (!was.has(i)) was.set(i, [F.spans[i], F.mass[i], F.h[i], F.wl[i], F.pool[i]]); };   // (a style may cut into the rock beside its place: it has to say so)
+        P.touch = (i) => { if (!was.has(i)) was.set(i, keep(F, i)); };   // (a style may cut into the rock beside its place: it has to say so)
         P.list.forEach(P.touch);
         const old = P.list.filter((i) => F.spans[i][0].lo > P.y - 0.05 && !(got[i] & 1)).length;
         const made = style.make(F, P, (n) => u(P.k, n + 40)), now = made && (style.level ? got : F.reach(false));   // level: it leaves every floor as it is
@@ -71,7 +72,7 @@ export function growForms(F) {
         ok &&= dry <= old;
         // one that is not wanted takes its place all the same, and leaves it as it was: so the others stay where they are
         const wanted = F.styles.has(form);
-        if (!ok || !wanted) { for (const [i, [s, m, h, wl, pool]] of was) { F.spans[i] = s; F.mass[i] = m; F.h[i] = h; F.wl[i] = wl; F.pool[i] = pool; } made?.undo?.(); }
+        if (!ok || !wanted) { for (const [i, before] of was) putBack(F, i, before); made?.undo?.(); }
         if (!ok) continue;
         taken.push(R); used[form]++; left--;
         if (wanted) {
@@ -104,31 +105,4 @@ export function standForms(F) {
     if (STYLES[f.form].dress) (F.patches ??= []).push({ name: f.form, x: f.x, z: f.z, X: 0, Z: 0, turn: 0, Y: 0, w: 0, d: 0, args: { draw: f.draw, slabs } });
     for (const k of ['cols', 'arches', 'windows', 'slabs', 'draw', 'taken']) delete f[k];
   }
-}
-
-// where to stand to see form f of a finished area, and which way to look: on a floor one can get to, some way off, nothing between
-export function viewOf(F, f) {
-  const [sx, sz] = f.see ?? [f.x, f.z];
-  let best = null;
-  for (let z = Math.floor(sz) - 24; z <= sz + 24; z++) for (let x = Math.floor(sx) - 24; x <= sx + 24; x++) {
-    if (!F.inside(x, z)) continue;
-    const s = F.column(x, z).find((q) => Math.abs(q.lo - f.y) < 0.7 && q.hi - q.lo >= 2.2 && q.far < 9999), dx = sx - x - 0.5, dz = sz - z - 0.5, d = Math.hypot(dx, dz);
-    if (!s || d < 4 || F.blockedBy(x + 0.5, z + 0.5, s.lo, 0.8)) continue;
-    // (along the axis of one that has one; else a dozen metres off, or as far as it says, and a little from the side)
-    const worth = f.along === undefined ? -Math.abs(d - (f.off ?? 12)) - 3 * Math.min(1, Math.abs(Math.min(Math.abs(dx), Math.abs(dz)) - 5) / 5) : (f.along ? Math.abs(dz) : Math.abs(dx)) - 4 * (f.along ? Math.abs(dx) : Math.abs(dz));
-    if ((best && worth <= best.worth) || !clear(F, x + 0.5, s.lo + 1.6, z + 0.5, sx, s.lo + 1.6, sz)) continue;
-    best = { worth, x: x + 0.5, y: s.lo, z: z + 0.5, yaw: Math.atan2(-dx, -dz), pitch: f.tilt ?? 0 };
-  }
-  // (nothing in sight of its middle, which may be a pier: then from near there down the longest free view)
-  if (!best) for (let z = Math.floor(sz) - 16; z <= sz + 16; z++) for (let x = Math.floor(sx) - 16; x <= sx + 16; x++) {
-    const s = F.inside(x, z) && F.own[F.at(x, z)] === f.k && F.column(x, z).find((q) => Math.abs(q.lo - f.y) < 0.7 && q.hi - q.lo >= 2.2 && q.far < 9999);
-    if (!s || F.blockedBy(x + 0.5, z + 0.5, s.lo, 0.8)) continue;
-    for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) for (const d of [24, 16, 10, 5]) {
-      const worth = d - Math.hypot(x - sx, z - sz) / 2;
-      if ((best && worth <= best.worth) || !clear(F, x + 0.5, s.lo + 1.6, z + 0.5, x + 0.5 + dx * d, s.lo + 1.6, z + 0.5 + dz * d)) continue;
-      best = { worth, x: x + 0.5, y: s.lo, z: z + 0.5, yaw: Math.atan2(-dx, -dz), pitch: f.tilt ?? 0 };
-    }
-  }
-  if (best) delete best.worth;
-  return best;
 }

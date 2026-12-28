@@ -1,3 +1,4 @@
+// STAGE 4, showing
 // Things that are wrong with the place, spaced by how far gone the player is (js/field-dread.js). They never touch geometry,
 // collision or the player, and keep away from the places the caller says mark the way on (keep).
 //

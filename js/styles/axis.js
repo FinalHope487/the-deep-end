@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // The strictest of them: a long pool on one axis, the same row of square columns on either side, the same rows of square lamps (pool6, pool20)
 import { SIZE, HALF, levelBy, r1, biggest, ground, drain } from './kit.js';
 

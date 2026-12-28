@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // POOLS: a white deck with round openings, railed, looking down into a flooded storey under it.
 // vary: how many openings, how wide, and where.
 import { grid } from './kit.js';

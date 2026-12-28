@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Nothing meets at an edge: walls run over into the ceiling in a round, and thick columns open out into it (pool7)
 import { r1, walls, planeOf, before, SIZE } from './kit.js';
 

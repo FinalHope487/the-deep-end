@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // Level ground. A land is made of flat plates; where two of them meet there is a clean drop, and only here and there a broad
 // straight stair, let into the higher one. (Ground that steps down everywhere reads as heaped blocks.)
 import { SIZE, STEP, TERRACE } from './field-size.js';

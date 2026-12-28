@@ -1,4 +1,4 @@
-// STAGE 1, the ground (docs/project-rules.md〈模組邊界〉): what the finished ground looks like, worked out once for picture, light and body alike.
+// STAGE 2, asked of the finished ground
 // Where a railing goes: on posts where the floor falls away, on the wall beside a flight. One rule for all edges.
 import { SIDES, airAt, climbs, along } from './field-flights.js';
 const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7;

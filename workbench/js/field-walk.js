@@ -9,7 +9,7 @@
 //   const [x, z] = ground.setDown(x, z, y);   // where to put somebody who stood there on the square tiles
 //   ground.forget();                     // once areas were taken in or let go
 import { CORNERS, arcFrom } from '/v1js/field-shape.js';
-import { BODY } from '/v1js/field.js';
+import { BODY } from '/v1js/field-size.js';
 
 const cm = (v) => Math.round(v * 100) / 100, KEPT = 6000, R = 0.3;   // so many tiles are kept; half the width of the body (PLAYER_R in js/player.js)
 // the ways to go on along what stands in the way, by how little they turn off

@@ -4,7 +4,7 @@
 // node workbench/field-form-check.mjs [seed] [i,j] [--each]     --each: makes the area once more for some of the styles left out
 import { Field, SIZE, HALF } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
-import { viewOf } from '../js/field-forms.js';
+import { viewOf } from '../js/field-sight.js';
 import { ALL } from '../js/styles/index.js';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--')), seed = Number(args[0] ?? 28), [i, j] = (args[1] ?? '0,0').split(',').map(Number);

@@ -1,3 +1,4 @@
+// STAGE 1, the terrain
 // 乾地上一口口深黑的井 (pool11)
 import { block, ground, drain, r1, SIZE, HALF } from './kit.js';
 
