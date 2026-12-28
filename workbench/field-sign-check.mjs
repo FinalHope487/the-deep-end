@@ -147,6 +147,46 @@ function route(a, b, left) {
   say(came <= 3 && !went, 'signs that come or go before one\'s eyes', `${came} came (<=3), ${went} went (0)`);
 }
 
+// ---- one who strays: 40 m away from the line, wherever chance takes him, and what he meets there
+{
+  let r = seed * 7 + 1, strays = 0, met = 0, far = 0;
+  const chance = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let n = 0; n < 4000 && strays < 60; n++) {
+    const g = Math.floor(chance() * F.marks.length), from = g ? F.marks[g - 1].step : 0, p = F.line[from + Math.floor(chance() * (F.marks[g].step - from))], ids = [spanId(F, net, p.x, p.z, p.y)], on = (a) => net.spans[a].leg & (1 << g);
+    let d = Math.floor(chance() * 4);
+    while (ids[0] >= 0 && ids.length < 40) { let b = net.next[ids.at(-1) * 4 + d]; if (b < 0) { d = (d + (chance() < 0.5 ? 1 : 3)) % 4; b = net.next[ids.at(-1) * 4 + d]; if (b < 0) break; } ids.push(b); }
+    if (ids.length < 30 || ids.slice(8).some(on) || ways[g].left[ids.at(-1)] === 65535) continue;
+    strays++;
+    const signs = new Signs(F, net), close = new Map();
+    let saw = false;
+    ids.forEach((a, k) => { const q = spot(a), e = stand(q); step(signs, q, g, close); if (k > 8 && signs.all.some((s) => readsSign(F, e.x, e.z, e.y, s))) saw = true; });
+    if (saw) met++;
+    // the way back to the line, against the shortest there is
+    let a = ids.at(-1), walked = 0;
+    const dist = new Map([[a, 0]]), q = [a];
+    let least = 0;
+    for (const b of q) { if (on(b)) { least = dist.get(b); break; } for (let e = 0; e < 4; e++) { const c = net.next[b * 4 + e]; if (c >= 0 && !dist.has(c) && ways[g].left[c] < 65535) { dist.set(c, dist.get(b) + 1); q.push(c); } } }
+    while (!on(a) && ways[g].to[a] >= 0) { a = net.next[a * 4 + ways[g].to[a]]; walked++; }
+    if (least) far = Math.max(far, walked - Math.max(least * 1.5, least + 6));
+  }
+  say(strays >= 30 && met / strays >= 0.8, 'who strays 40 m meets a sign', `${met} of ${strays} (>=80%)`);
+  say(far <= 0, 'and is sent back to the line the short way', far <= 0 ? 'never more than half as far again' : `${far.toFixed(0)} m more than that`);
+}
+
+// ---- arrows are true for one who stands before the sign and does as it says (user 2026-12-28: none points into a wall)
+{
+  const wrong = [];
+  for (const { s } of made.values()) {
+    const { left } = ways[s.goal], a = spanId(F, net, Math.floor(s.x + s.nx * 0.5), Math.floor(s.z + s.nz * 0.5), s.floor), on = D4.findIndex(([x, z]) => x === -s.nx && z === -s.nz), d = (on + s.turn / 2) % 4;
+    const walk = (b, e, n) => { const out = []; while (out.length < n && net.next[b * 4 + e] >= 0) out.push(b = net.next[b * 4 + e]); return out; };
+    const path = a < 0 ? [] : walk(a, d, 5), gain = path.length >= 3 && left[a] - left[path.at(-1)] >= path.length - 1;
+    // or it hangs right beside the opening it shows
+    const beside = s.how === 'wall' && path.slice(0, 2).some((b) => { const thro = walk(b, on, 3); return thro.length === 3 && left[thro[2]] < left[b]; });
+    if ((s.how === 'wall' && !s.turn) || !(gain || beside)) wrong.push(`${s.how} ${s.turn} ${where(s)}`);
+  }
+  say(!wrong.length, 'who does as the arrow says can walk there and gets nearer', `${wrong.length} of ${made.size} do not ${wrong.slice(0, 3).join(' ')}`);
+}
+
 // ---- what they are fixed to
 const kinds = { wall: 0, flag: 0, hung: 0, post: 0 };
 for (const { s } of made.values()) kinds[s.how]++;

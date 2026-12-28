@@ -24,7 +24,6 @@ export function trodden({ spans, tile, first }, came, from) {
   }
   return old;
 }
-const SHUNNED = 6;  // what a step over ground of an earlier leg costs besides
 const SIGHT = 80;   // metres: beyond, the haze hides a sign
 
 const spanAt = (F, x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);
@@ -125,8 +124,8 @@ function* places(F, p, vx, vz, w = SIGN_W / 2) {
 }
 
 // Which way to go from every place to a goal. net: js/field-line.js network(F). -> for every span the step to take (0-3 as in
-// D4), -1 at the goal and where no way leads there, and how many steps are left. Broad dry ground is cheap, and the main line
-// cheaper still, though of that only the leg that leads to this goal: those before it lead back over ground one knows. Ground of
+// D4), -1 at the goal and where no way leads there, and how many steps are left. The leg of the main
+// line that leads to this goal is by far the cheapest, so from anywhere else it is the short way back to that. Ground of
 // the next area is no short cut, or two areas would send one to and fro over their border
 // goal: the number of a landmark of F, or a side [di, dj] with an area beyond
 export function wayTo(F, net, goal) {
@@ -135,8 +134,16 @@ export function wayTo(F, net, goal) {
   for (let a = 0; a < M; a++) stuck[a] = (!m && F.agreed && F.foreign[tile[a]] && !F.agreed[tile[a]]) || F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;   // (of the next area's ground only what both have agreed on is sure to be there)
   // n: the leg that leads there, if there is one
   const n = m ? goal : F.marks.length && String(F.area?.to) === String(goal) ? F.marks.length : -1, own = n < 0 ? 0 : 1 << n;
-  const old = n > 0 && trodden(net, [...(F.byways ?? []), ...F.marks.slice(0, n).flatMap((q, k) => cameBy(q, F.line.slice(k ? F.marks[k - 1].step : 0, q.step + 1)))], F.marks[n - 1]);
-  const cost = (a) => { if (F.foreign[tile[a]]) return 60; if (spans[a].line && (!own || !spans[a].leg)) return 2; const again = old && old[a] ? SHUNNED : 0; if (spans[a].leg & own) return 2 + again; let c = 3 + again; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0); };
+  // Off the leg that leads there the shortest walk back to it counts, and hardly how pleasant that is: one who strays wants to be on
+  // the right way again. Joining it further on is worth it only where that costs few steps more
+  const cost = (a) => {
+    if (F.foreign[tile[a]]) return 60;
+    if (own && spans[a].leg & own) return 1;
+    if (!own && spans[a].line) return 2;
+    let c = own ? 8 : 3;
+    for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += own ? 1 : 3;
+    return c + (spans[a].wl - spans[a].lo > 0.5 ? 3 : 0);
+  };
   // the ways out to another area: its gates on the ground, never a way storeys up over them, which may end at the border
   const doors = m ? [] : F.gates.filter((g) => g.dir[0] === goal[0] && g.dir[1] === goal[1]).map((g) => ({ ...g, y: Math.min(...F.column(g.x, g.z).map((q) => q.lo)) }));
   const put = (a, c) => { best[a] = c; (buckets[c] ??= []).push(a); };
@@ -260,7 +267,7 @@ export class Signs {
       const v = this.at(w[Math.max(0, k - 8)]), p = this.at(w[k]);
       for (const s of places(this.F, p, v.x, v.z, this.half())) {
         if (s.how !== how || !hidden(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.crowdedAt(s) || this.beside(s)) continue;
-        if (this.point(s, w[k], to)) return s;
+        if (this.point(s, w[k], way) && this.plain(s, v)) return s;
       }
     }
     return null;
@@ -298,24 +305,47 @@ export class Signs {
     return true;
   }
   half() { return (this.goal === 3 ? EXIT_W : SIGN_W) / 2; }
-  // gives sign s, which one passes at a, its arrow: where the way is some steps on, as seen by one who reads it: straight on if it can
-  // be, else left or right. null: from there the way leads back, so it is no place for a sign
-  point(s, a, to) {
+  // Does one who does as arrow t of sign s says get on? From a he walks that way as far as five metres and is nearer to the goal
+  // with every step but one. Beside an opening fewer will do, if the way goes on through that
+  leads(s, a, t, { to, left }) {
+    const { next } = this.net, ahead4 = D4.findIndex(([x, z]) => x === -s.nx && z === -s.nz), d = (ahead4 + t / 2) % 4;
+    let b = a, n = 0;
+    while (n < 5 && next[b * 4 + d] >= 0) {
+      b = next[b * 4 + d]; n++;
+      if (left[b] > left[a] - n + 1) return false;
+      if (s.how === 'wall' && t && n < 3 && to[b] === ahead4) { let c = b, k = 0; while (k < 3 && next[c * 4 + ahead4] >= 0) { c = next[c * 4 + ahead4]; k++; } if (k === 3) return left[c] < left[b]; }
+    }
+    return n >= 3;
+  }
+  // gives sign s, which one passes at a, its arrow: the way on from the place before the sign itself, as seen by one who reads it:
+  // straight on if it can be, else left or right. Never straight on upon a wall: that would send him into it; it shows the opening
+  // beside it. null: no arrow would be true there, so it is no place for a sign
+  point(s, a, way) {
+    const { to } = way, under = this.foot(s), from = s.how === 'wall' ? under : a;
+    if (from < 0 || under < 0 || way.left[from] === 65535) return null;
     // (towards the farthest place of the way he can walk straight to: round a corner it would point into the wall)
-    const p = this.at(a), far = this.at(ahead(this.net, to, a, 12) ?? a);
+    const p = this.at(from), far = this.at(ahead(this.net, to, from, 12) ?? from);
     let q = p;
-    for (let n = 1; n <= 12; n++) { const b = ahead(this.net, to, a, n); if (b === null) break; const o = this.at(b); if (n < 4 || this.straight(p, o)) q = o; }
+    for (let n = 1; n <= 12; n++) { const b = ahead(this.net, to, from, n); if (b === null) break; const o = this.at(b); if (n < 4 || this.straight(p, o)) q = o; }
     const fx = -s.nx, fz = -s.nz, dx = q.x - p.x, dz = q.z - p.z;
-const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / eighth : 0, side = on < 0 ? -2 : 2;
-    // (only a way that is open for three metres)
-    const open = (t) => { const c = Math.cos(t * eighth) * 3, i = Math.sin(t * eighth) * 3; return this.straight(p, { x: p.x + fx * c - fz * i, z: p.z + fz * c + fx * i }); };
+    if (!dx && !dz) return null;
+    const on = Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) / (Math.PI / 4), side = on < 0 ? 6 : 2;
     if (Math.abs(on) > 2.6) return null;
-    const turn = dx || dz ? (Math.abs(on) <= 1 ? [0, side] : Math.abs(on) <= 1.5 ? [side, 0] : [side]).find(open) : 0;
+    const turn = (Math.abs(on) <= 1 ? [0, side] : Math.abs(on) <= 1.5 ? [side, 0] : [side]).find((t) => (t || s.how !== 'wall') && this.leads(s, from, t, way) && (under === from || this.leads(s, under, t, way)));
     if (turn === undefined) return null;
-    s.turn = (turn + 8) % 8;
+    s.turn = turn;
     s.climb = far.y - p.y > 1.1 ? 1 : far.y - p.y < -1.1 ? -1 : 0;
     s.id = a; s.goal = this.goal;
     return s;
+  }
+  // can one who reads it at v walk straight up to it? Else (over a pit, past a corner) its arrow would mean nothing to him yet
+  plain(s, v) { const f = s.how === 'wall' ? this.foot(s) : s.id; return f >= 0 && this.straight(v, this.at(f)); }
+  // is the way so narrow at a, going towards b, that whoever goes there comes through? (7 m at most from side to side)
+  neck(a, b) {
+    const { next } = this.net, p = this.at(a), q = this.at(b), d = Math.abs(q.x - p.x) > Math.abs(q.z - p.z) ? 1 : 0;
+    let wide = 1;
+    for (const e of [d, d + 2]) for (let c = a; wide < 8 && next[c * 4 + e] >= 0; wide++) c = next[c * 4 + e];
+    return wide < 8;
   }
   // The next sign on the way from v (where sign `after` is passed; null: where he stands). It is read some steps before one gets to
   // it, and best where the way bends. null: there is a place, but he would see it come; false: no place at all
@@ -330,16 +360,16 @@ const eighth = Math.PI / 4, on = dx || dz ? Math.atan2(dx * -fz + dz * fx, dx * 
       if (best && k > best.k + 26) break;
       if (this.crowded(ids[k], way)) continue;
       hidden = yield;
-      const v0 = P[Math.max(0, k - 10)], v1 = P[Math.max(0, k - 6)], worth = 14 * Math.min(1.2, bend(k)) - 0.35 * (k - first);
+      const v0 = P[Math.max(0, k - 10)], v1 = P[Math.max(0, k - 6)], worth = 14 * Math.min(1.2, bend(k)) + (this.neck(ids[k], ids[k + 3]) ? 6 : 0) - 0.35 * (k - first);
       if (v0.x === P[k].x && v0.z === P[k].z) continue;
       for (const s of places(F, P[k], v0.x, v0.z, this.half())) {
         if (k - first + this.since < WAIT[s.how] && !(way.left[v] > this.low + ASTRAY)) continue;
         const off = Math.min(...P.slice(Math.max(0, k - 6), k + 15).map((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z)));
-        if (off > OFF || !this.point(s, ids[k], to)) continue;
+        if (off > OFF || !this.point(s, ids[k], way)) continue;
         // (straight on is what one follows without a thought)
         const gain = worth - s.cost - off + (s.turn ? 0 : 6) - (s.how === 'hung' ? 14 : s.how === 'post' ? 30 : 0);
         if (best && gain <= best.gain) continue;
-        if (!reads(v0, s) || !reads(v1, s) || this.crowdedAt(s) || this.beside(s)) continue;
+        if (!reads(v0, s) || !reads(v1, s) || !this.plain(s, v1) || this.crowdedAt(s) || this.beside(s)) continue;
         if (s.how === 'post' && P.some((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z) < 2.5)) continue;   // the way itself stays clear
         if (!hidden(s)) { waits = true; continue; }
         best = { ...s, k, gain };
