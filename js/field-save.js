@@ -1,7 +1,8 @@
 // What a game of the continuous world leaves behind: the seed makes the same world again, so a place and a tally are enough.
 // Every field is checked by itself; a broken place means the start, a broken seed means no save. Without storage nothing is kept.
 const KEY = 'field-save', LAST = 'field-last';
-// worlds whose main line and ways have been walked by workbench/field-check.mjs and workbench/field-seam-check.mjs
+// worlds whose main line and ways have been walked by workbench/field-check.mjs and workbench/field-seam-check.mjs: the
+// checks take these, and their first areas are made at build time. A new game may be any world (user 2026-12-29)
 export const SEEDS = [28, 42, 7, 101, 67, 5, 1, 2, 6, 13];
 
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -21,7 +22,7 @@ export const dropSave = () => write(KEY, null);
 
 // a world for a new game: not the one just played
 export function newSeed(random = Math.random) {
-  const last = Number(read(LAST)), list = SEEDS.filter((s) => s !== last), seed = list[Math.floor(random() * list.length)];
+  const last = Number(read(LAST)), drawn = Math.floor(random() * 2 ** 32), seed = drawn === last ? (drawn + 1) >>> 0 : drawn;
   write(LAST, String(seed));
   return seed;
 }

@@ -13,5 +13,6 @@ assert.equal(of({ ...good, at: { x: 1, y: 2 } }).at, null);          // a broken
 assert.equal(of({ ...good, at: { ...good.at, x: 1e9 } }).at, null);
 assert.equal(of({ ...good, goal: 99 }).goal, 3);
 assert.equal(of({ ...good, seconds: -5, distance: 'far' }).seconds, 0);
-for (const v of [0, 0.5, 0.999]) assert.ok(SEEDS.includes(newSeed(() => v)));
+for (const v of [0, 0.5, 0.999]) { const s = newSeed(() => v); assert.ok(Number.isInteger(s) && s >= 0 && s < 2 ** 32); }
+assert.ok(!SEEDS.includes(newSeed(() => 0.5)));   // (any world, not only the checked ones)
 console.log('PASS field-save');
