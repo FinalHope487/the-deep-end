@@ -1,6 +1,6 @@
 // Thin square columns up to the ceiling in twos and threes, and walls that stand alone with a slanting top, all in clear water one
 // wades through (pool4)
-import { SIZE, HALF, r1, at, block, ground, slab, fins } from './kit.js';
+import { SIZE, HALF, levelBy, r1, at, block, ground, slab, fins } from './kit.js';
 
 export const name = '細柱與斜頂牆', from = 'pool4', about = '頂天的細高方柱成組站在淺水裡，中間立著斜頂的獨立牆';
 
@@ -8,7 +8,7 @@ export function make(F, P, u) {
   if (P.tall < 3.4 || P.tall > 9 || P.strays) return false;
   // the dry floor goes ankle-deep under water, but for the last metre before a way out
   const N8 = [1, -1, SIZE, -SIZE, SIZE + 1, SIZE - 1, 1 - SIZE, -1 - SIZE], open = (i) => F.column(...at(i)).some((s) => s.lo < P.y + 1.9 && s.hi > P.y + 0.1);
-  for (const i of P.list) if (!F.pool[i] && N8.every((d) => P.T[i + d] || !open(i + d))) ground(F, i, { lo: r1(P.y - 0.4), hi: P.hi, wl: r1(P.y - 0.1), k: 0 });
+  for (const i of P.list) if (!F.pool[i] && N8.every((d) => P.T[i + d] || !open(i + d))) ground(F, i, { lo: r1(P.y - 0.4), hi: P.hi, wl: levelBy(P.y), k: 0 });
   const cols = [], slabs = [], G = 9, a0 = Math.floor(u(1) * G), c0 = Math.floor(u(2) * G), turn = u(3) < 0.5;
   for (const i of P.list) {
     const x = i % SIZE, z = (i - x) / SIZE, col = Math.floor((x - a0) / G), row = Math.floor((z - c0) / G);

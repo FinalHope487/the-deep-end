@@ -548,6 +548,7 @@ const depthMaterial = new THREE.ShaderMaterial({
   fragmentShader: `varying vec3 vWorld; varying vec4 vEx; varying vec2 vUv; varying float vKind; ${SHAPE} void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
 });
 
+const MURK = '0.85';   // of the water: what a metre of it takes of the look
 const waterMaterial = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   vertexShader: `
@@ -568,9 +569,10 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 n = normalize(vec3(gx * calm, 1.0, gz * calm));
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
-      vec3 body = mix(vec3(0.24, 0.44, 0.42), vec3(0.012, 0.07, 0.075), smoothstep(0.1, 1.3, vDepth));
-      vec3 colour = tone(body * (L * 0.95 + 0.002));
-      float alpha = mix(0.34, 0.93, smoothstep(0.1, 1.5, vDepth));
+      // All water is of one colour. How much of it one sees goes by the way a look has through it down to the bed (bent where it goes
+      // in), and by nothing else: so a shallow pool beside a deep one is the same water, only clearer
+      float way = vDepth / sqrt(1.0 - (1.0 - v.y * v.y) / 1.77), alpha = min(0.95, 1.0 - exp(-way * ${MURK}));
+      vec3 colour = tone(vec3(0.05, 0.24, 0.23) * (L * 0.95 + 0.002));
       // on the bed of shallow water the same net, where the look through the surface meets it
       float bed = (1.0 - smoothstep(12.0, 26.0, dist)) * smoothstep(0.04, 0.25, vDepth) * exp(-vDepth * 0.9);
       if (bed > 0.01) {

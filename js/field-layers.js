@@ -5,7 +5,7 @@
 import { hash2, mulberry32 } from './rng.js';
 import { layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layPoolSteps, keepWays, trimPools } from './field-plates.js';
-import { SIZE, HALF, STEP, SLAB, TERRACE } from './field-size.js';
+import { SIZE, HALF, STEP, SLAB, TERRACE, levelBy } from './field-size.js';
 
 const N = SIZE * SIZE, B = 4;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -101,7 +101,7 @@ function land(F, { y: base, share }, n, shaft) {
     // where only a little of it has no room, that part stays deck
     const sorted = deep.slice().sort((a, b) => a - b), d = sorted[Math.floor(sorted.length * 0.15)];
     if (d > 0.1) list.forEach((i, k) => { if (deep[k] < d - 0.01) return; basin.add(i); rim[i] = y; });
-    for (const i of list) if (basin.has(i)) { wl[i] = r1((y - 0.12) * 100) / 100; h[i] = r1(y - d); }
+    for (const i of list) if (basin.has(i)) { wl[i] = levelBy(y); h[i] = r1(y - d); }
   }
   // of whole pieces like those of the ground, and no puddles
   const ok = new Uint8Array(N), dry = (i) => { basin.delete(i); wl[i] = NaN; h[i] = rim[i]; };

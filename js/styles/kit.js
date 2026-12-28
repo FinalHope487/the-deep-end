@@ -1,9 +1,9 @@
 // What the styles (js/styles/) have in common. P is the place one is given, as js/field-forms.js offers it: one open space with its
 // one level y and its one ceiling hi (tall between them), its tiles as a mask T and a list, its box [x0, z0, x1, z1]. Tiles are
 // numbers into the area's square; at() turns one into metres
-import { SIZE, HALF } from '../field-size.js';
+import { SIZE, HALF, levelBy } from '../field-size.js';
 
-export { SIZE, HALF };
+export { SIZE, HALF, levelBy };
 export const r1 = (v) => Math.round(v * 10) / 10;
 export const at = (i) => [(i % SIZE) - HALF, Math.floor(i / SIZE) - HALF];
 

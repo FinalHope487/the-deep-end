@@ -844,15 +844,14 @@ export function meshChunk(F, cx, cz) {
     ao[2] += 16384 * arcsOf(x, z, h, ao[0] & 255);
     return ao;
   };
-  // The water darkens with its depth, which would end as if cut with a knife where one tile is deeper than the next. So where the
-  // water about a tile (at the same level) is of another depth, the depth goes over from corner to corner. A corner is between the
-  // mean and the deepest of the tiles that meet there (a mean alone leaves steps under water as white as they were), and every
-  // tile that has it asks the same, across chunks too. -> null: all the same here; else the depth at any point of the tile
-  const depthOf = (x, z, wl) => { const s = F.look(x, z).find((q) => !q.dive && q.wl > q.lo + 0.02 && cm(q.wl) === wl); return s ? cm(wl - cm(s.lo)) : null; };
+  // How deep the water is at a point of its surface; what that does to its look is up to the shader (field-scene.js). Where tiles of
+  // another depth meet, it goes over evenly from corner to corner, each having the mean of the tiles about it, across chunks too.
+  // -> null: all the same here; else the depth at any point of the tile
+  const depthOf = (x, z, wl) => { const s = F.look(x, z).find((q) => q.wl > q.lo + 0.02 && cm(q.wl) === wl); return s ? cm(wl - cm(s.lo)) : null; };
+  const depthAt = (a, c, wl) => { const n = [[0, 0], [-1, 0], [0, -1], [-1, -1]].map(([i, k]) => depthOf(a + i, c + k, wl)).filter((v) => v !== null); return n.reduce((q, v) => q + v, 0) / n.length; };
   const sloped = (x, z, wl, depth) => {
     if (![-1, 0, 1].some((c) => [-1, 0, 1].some((a) => (depthOf(x + a, z + c, wl) ?? depth) !== depth))) return null;
-    const at = (a, c) => { const n = [[0, 0], [-1, 0], [0, -1], [-1, -1]].map(([i, k]) => depthOf(a + i, c + k, wl)).filter((v) => v !== null); return (n.reduce((q, v) => q + v, 0) / n.length + Math.max(...n)) / 2; };
-    const D = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, c]) => { const v = O.shift(x + a, z + c, wl); return { d: at(x + a, z + c), x: x + a + v.x, z: z + c + v.z }; });
+    const D = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, c]) => { const v = O.shift(x + a, z + c, wl); return { d: depthAt(x + a, z + c, wl), x: x + a + v.x, z: z + c + v.z }; });
     return (X, Z) => {
       const own = D.find((q) => Math.abs(q.x - X) < 2 * LAP && Math.abs(q.z - Z) < 2 * LAP);   // (a corner, wherever it was moved to)
       if (own) return own.d;
@@ -899,7 +898,8 @@ export function meshChunk(F, cx, cz) {
       quarter(B, X, Z, r, a, b.from - LAP, b.to + (open ? 0 : LAP), b.hollow ? -1 : 1, [px, pz], Math.abs(Math.cos(a)) > 0.5 ? shade.reverse() : shade, skinOf(air.find((t) => t.dive || wetTo(t) !== null) ?? air[0]));
       if (b.hollow) continue;
       for (const wl of new Set(air.map(wetTo).filter((h) => h !== null && h > b.from && h < b.to))) {
-        const base = W.pos.length / 3, deep = Math.max(...air.filter((t) => wetTo(t) === wl).map((t) => cm(wl - cm(t.lo))));
+        // (as deep as the water beside it: these bits lie in the corner of a tile that is rock itself)
+        const base = W.pos.length / 3, deep = depthAt(px, pz, wl);
         for (const t of tris) for (const [q, c] of t) { W.pos.push(q, wl, c); W.depth.push(deep); }
         W.idx.push(...tris.flatMap((_, i) => [0, 1, 2].map((n) => base + i * 3 + n)));
       }
@@ -1021,14 +1021,8 @@ export function meshChunk(F, cx, cz) {
       if (wl !== null) {
         const depth = cm(wl - lo);
         const p = bentTile(x, z, wl);
-        if (s.dive && !p) {
-          // over the steps that lead down into it the depth goes evenly from one to the next, and one sees some way down
-          const at = (a, c) => { let n = 0, sum = 0; for (const [i, k] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) { const t = F.look(a + i, c + k).find((q) => q.dive && q.hi > q.wl); if (t) { n++; sum += t.wl - t.lo; } } return 0.3 + Math.max(0, sum / n - 0.5) * 0.4; };
-          waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, at(x, z), at(x + 1, z), at(x + 1, z + 1), at(x, z + 1));
-          continue;
-        }
-        const slope = s.dive ? null : sloped(x, z, wl, depth), deep = (a, c) => (slope ? slope(a, c) : depth);
-        const cuts = s.dive ? [] : bows(x, z, wl), poly = (list) => { const base = W.pos.length / 3; for (const [a, c] of list) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } for (let k = 1; k + 1 < list.length; k++) { const [i, j] = [list[k], list[k + 1]], up = (i[0] - list[0][0]) * (j[1] - list[0][1]) - (i[1] - list[0][1]) * (j[0] - list[0][0]) > 0; W.idx.push(base, base + (up ? k + 1 : k), base + (up ? k : k + 1)); } };
+        const slope = sloped(x, z, wl, depth), deep = (a, c) => (slope ? slope(a, c) : depth);
+        const cuts = bows(x, z, wl), poly = (list) => { const base = W.pos.length / 3; for (const [a, c] of list) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } for (let k = 1; k + 1 < list.length; k++) { const [i, j] = [list[k], list[k + 1]], up = (i[0] - list[0][0]) * (j[1] - list[0][1]) - (i[1] - list[0][1]) * (j[0] - list[0][0]) > 0; W.idx.push(base, base + (up ? k + 1 : k), base + (up ? k : k + 1)); } };
         for (const { tris } of gains(cuts)) tris.forEach(poly);
         if (cuts.some((q) => q?.off)) { const ring = left(x, z, wl, cuts); poly([[x + 0.5, z + 0.5], ...ring, ring[0]]); continue; }
         if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else if (slope) { waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, slope(x, z), slope(x + 1, z), slope(x + 1, z + 1), slope(x, z + 1)); } else cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);

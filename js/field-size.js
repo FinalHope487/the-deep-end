@@ -9,3 +9,5 @@ export const funnelOf = (s) => ({ r: 5.4, mouth: 1.7, y: s.hi - Math.min(11, (s.
 // flights, all of it further down. It goes by the place alone, never by the clock: so a place is the same whenever one comes
 export const howFar = (x, z) => Math.min(1, Math.max(0, (Math.hypot(x, z) - 90) / 620));
 export const between = (near, far, t) => near + (far - near) * t;
+// how high water stands beside a floor at y. All of it, or a pool that meets another ends in a step
+export const levelBy = (y) => Math.round((y - 0.12) * 100) / 100;

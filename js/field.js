@@ -16,7 +16,7 @@ import { digExit } from './field-exit.js';
 import { growForms, standForms } from './field-forms.js';
 import { ALL } from './styles/index.js';
 import { hollowFlights, thickenLandings } from './field-under.js';
-import { SIZE, HALF, STEP, TERRACE, SLAB, ringOf, funnelOf, howFar, between } from './field-size.js';
+import { SIZE, HALF, STEP, TERRACE, SLAB, levelBy, ringOf, funnelOf, howFar, between } from './field-size.js';
 import { shapeOf } from './field-shape.js';
 import { layLine } from './field-line.js';
 import { wallLamps } from './field-signs.js';
@@ -953,7 +953,7 @@ export class Field {
       let rim = Infinity, wet = false;
       for (const v of list) { if (this.wl[v] === this.wl[v]) wet = true; for (const [dx, dz] of D4) { const o = v + dx + dz * SIZE; if (this.mass[o]) continue; if (!this.pool[o]) rim = Math.min(rim, this.h[o]); else if (!seenPool[o]) { seenPool[o] = 1; list.push(o); } } }
       if (wet || rim === Infinity) continue;
-      const y = Math.round((rim - 0.12) * 100) / 100;
+      const y = levelBy(rim);
       for (const v of list) if (y > this.h[v] + 0.08) this.wl[v] = y;
     }
   }
