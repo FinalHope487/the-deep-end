@@ -1,3 +1,5 @@
+// STAGE 3, placing (docs/project-rules.md〈模組邊界〉). Reads the finished ground (F.column, F.look), writes its own list and nothing else. A hollow, niche or recess it
+// wants is cut by a ground file that leaves a list of the places. No import from another placing file: what two need goes to a file of its own.
 // What floats on the water of an area: plain data, the same from the same seed. Few, so that most water is empty.
 //   layFloats(F, { most }) -> [{ kind, x, y, z, yaw, colour, old, phase, room }]      the area's own positions; y: the water
 // room: how far it may drift from (x, z) and stay on open water. kind 'bead' is one float of a lane rope (they do not drift)

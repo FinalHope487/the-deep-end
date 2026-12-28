@@ -1,3 +1,5 @@
+// STAGE 4, showing (docs/project-rules.md〈模組邊界〉). Reads the finished ground and draws, lights or stops the body by it. No shape is worked out here or
+// borrowed from another file of this stage: straightened walls, rounded corners, pits and pool rims belong in the ground (js/, called by js/field.js).
 // /field.html: the continuous pool world of js/field.js, as a game (field-game.js). With ?seed= straight into that world: &at=x,y,z,yaw,pitch (y: the floor) &shot=1
 // (no mouse hint, one pixel per pixel). The world is built and lit by js/field-worker.js; chunks of 16 x 16 m are
 // meshed here a few milliseconds a frame, nearest first (js/field-mesh.js).

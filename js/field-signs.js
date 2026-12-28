@@ -1,3 +1,5 @@
+// STAGE 3, placing (docs/project-rules.md〈模組邊界〉). Reads the finished ground (F.column, F.look), writes its own list and nothing else. A hollow, niche or recess it
+// wants is cut by a ground file that leaves a list of the places. No import from another placing file: what two need goes to a file of its own.
 // Signs belong to where the player is, not to the whole world: they grow ahead of him along the way that leads on to the goal
 // of the moment (wayTo), as the original makes them where one comes. When he nears one, the next is made where it can be read
 // from the first. A new goal gives new ones, so arrows never contradict each other; one who strays is met by a new one.
@@ -15,6 +17,7 @@ const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 export const cameBy = (m, leg) => { const n = leg.findIndex((p) => reached(m, p.x, p.z)); return n < 0 ? leg : leg.slice(0, n + 1); };
 // the ground beside where one came by, but not round `from`, where one sets out. net: js/field-line.js network(F). -> 1 for each such span
 const BESIDE = 5, LEAVING = 20;   // metres
+// Not the signs' own: of use to all that is placed. Before anything but the signs uses it, move it to a file of its own.
 export function trodden({ spans, tile, first }, came, from) {
   const old = new Uint8Array(spans.length);
   for (const p of came) for (let c = -BESIDE; c <= BESIDE; c++) for (let e = -BESIDE; e <= BESIDE; e++) {
@@ -28,6 +31,7 @@ const SIGHT = 80;   // metres: beyond, the haze hides a sign
 
 const spanAt = (F, x, z, y) => F.column(x, z).find((s) => s.lo < y && s.hi > y);
 // is the straight line between two points in the air?
+// Not the signs' own: move it to a file of its own before another placing file uses it.
 export function clear(F, ax, ay, az, bx, by, bz) {
   const n = Math.ceil(Math.hypot(bx - ax, bz - az) * 2) || 1;
   for (let k = 1; k < n; k++) { const t = k / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t; if (!spanAt(F, Math.floor(x), Math.floor(z), y) || F.blockedBy(x, z, y - 1, -0.1)) return false; }
@@ -54,6 +58,7 @@ function thingsAt(F, x, z) {
 // Does a thing that stands or hangs about (F.props, js/field-props.js: known only once the map is made) take the place of a sign?
 const taken = (F, x, z, y0, y1, r) => F.props?.some((q) => q.y0 < y1 && q.y1 > y0 && Math.hypot(q.x - x, q.z - z) < r + q.r) ?? false;
 // a flat piece of wall wide enough for a sign, looking along (nx, nz), whose air tile is (x, z)
+// Not the signs' own: move it to a file of its own before another placing file uses it.
 export function wallFor(F, x, z, y, nx, nz) {
   const X = x + 0.5 - nx * 0.42, Z = z + 0.5 - nz * 0.42;
   const { lamps, windows } = thingsAt(F, x, z);

@@ -1,3 +1,5 @@
+// STAGE 3, placing (docs/project-rules.md〈模組邊界〉). Reads the finished ground (F.column, F.look), writes its own list and nothing else. A hollow, niche or recess it
+// wants is cut by a ground file that leaves a list of the places. No import from another placing file: what two need goes to a file of its own.
 // The lamps in the ceilings, and one more wherever it is still dark
 import { SIZE, HALF } from './field-size.js';
 import { wallFor } from './field-signs.js';

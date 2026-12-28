@@ -1,3 +1,5 @@
+// STAGE 3, placing (docs/project-rules.md〈模組邊界〉). Reads the finished ground (F.column, F.look), writes its own list and nothing else. A hollow, niche or recess it
+// wants is cut by a ground file that leaves a list of the places. No import from another placing file: what two need goes to a file of its own.
 // What hangs on the walls of an area: plain data, the same from the same seed. Few, and where there is a reason for one:
 // depths above the water they name, rules where one comes to the water, a floor number by the stairs; and, as `odd` rises,
 // things a pool should not have on its walls. Positions are the area's own (add A.ox, A.oz for the world's).

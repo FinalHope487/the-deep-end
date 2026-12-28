@@ -1,3 +1,5 @@
+// STAGE 4, showing (docs/project-rules.md〈模組邊界〉). Reads the finished ground and draws, lights or stops the body by it. No shape is worked out here or
+// borrowed from another file of this stage: straightened walls, rounded corners, pits and pool rims belong in the ground (js/, called by js/field.js).
 // The ground as it is drawn, for the body that walks on it. The world is made of square tiles, and slanting walls and pool edges
 // are drawn as one line through their steps (outlines() in field-mesh.js). Here a point belongs to the tile whose drawn shape it
 // lies in, not to the square under it: so one walks along the very line one sees, and slides along it when pushed against it.

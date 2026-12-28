@@ -1130,6 +1130,7 @@ export class Field {
   }
   // column(), with the ceilings there were before those landings: by them the pictures and the furniture of an area are dealt, or one lower
   // ceiling would deal all of them anew
+  // OLD GROUND, to be removed: nothing new reads it, and a file one works on is changed to column().
   before(x, z) { return this.thick?.has(this.at(x, z)) ? this.look(x, z).filter((s) => !s.ghost).map((s) => (s.was === undefined ? s : { ...s, hi: s.was })) : this.column(x, z); }
   wedged(x, z) {
     const c = this.column(x, z), u = c.length && this.inside(x, z) ? this.hollows?.get(this.at(x, z)) : null;

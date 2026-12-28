@@ -1,3 +1,5 @@
+// STAGE 3, placing (docs/project-rules.md〈模組邊界〉). Reads the finished ground (F.column, F.look), writes its own list and nothing else. A hollow, niche or recess it
+// wants is cut by a ground file that leaves a list of the places. No import from another placing file: what two need goes to a file of its own.
 // The few things that stand about: plain data, the same from the same seed. Every open space has a theme (js/field-themes.js) and
 // is given one or two arrangements of it, or none. Things stand along walls and at the water's edge, in rows, evenly apart, and
 // now and then one of a row is not as the others are. The map does not change by them and they never stand in anybody's way:

@@ -1,3 +1,5 @@
+// STAGE 4, showing (docs/project-rules.md〈模組邊界〉). Reads the finished ground and draws, lights or stops the body by it. No shape is worked out here or
+// borrowed from another file of this stage: straightened walls, rounded corners, pits and pool rims belong in the ground (js/, called by js/field.js).
 // Light as a box of cells round the player. It comes from lamps, skylights and windows only, tinted by the place (Field.mood:
 // slow fields of the position alone, so no line can show anywhere), and spreads through the
 // air: along each axis in turn, forward and back, stopping at walls and floors. A cell is 1 x 0.8 x 1 m. The answer for a
