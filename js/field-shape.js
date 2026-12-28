@@ -5,7 +5,7 @@
 // body still meets the square tiles; no point moves further than half a tile
 //
 //   F.shape() -> { shift, corner, bends, ends, round, part: slanting walls as one line, and the arcs where they end (outlines);
-//                  bands, band, upright, bit: square corners rounded (squares) }     (x, z) are points of the squares, y a height
+//                  bands, band, upright, bit: square corners rounded (squares); room: the air of a tile with the round pits in it }     (x, z) are points of the squares, y a height
 import { SIDES, climbs, stepSides, soffit, along } from './field-flights.js';
 import { mouth, rails, railsAt, holds } from './field-rails.js';
 const NONE = -10000;
@@ -180,9 +180,10 @@ export const JUTS = [0, OUT, SHORT, SLIM];   // the radii: of a hollow with room
 // the angle a quarter begins at that lies towards (sx, sz) of its middle
 export const quadrant = (sx, sz) => (sx > 0 ? (sz > 0 ? 0 : 1.5) : sz > 0 ? 0.5 : 1) * Math.PI;
 export const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];   // the points of a tile; about a point, tile k has it for its point k
-const windowBy = (windows, px, pz, y0, y1) => windows(px, pz).some((w) => w.y0 < y1 && w.y1 > y0 && Math.hypot(w.x + 0.5 - px, w.z + 0.5 - pz) < 0.9 + w.wide / 2 + WIDE);
 export function squares(F, O) {
-  const windows = windowsOf(F);
+  const windows = windowsOf(F), mouths = (F.slides ?? []).filter((q) => q.entry).map(({ entry: e }) => ({ x: e.x, z: e.z, half: 1, y0: e.y - 0.1, y1: e.y + 0.1 }));
+  // what is let into a wall or an edge near point (x, z), by the middle of its foot: a window, or the mouth of a slide
+  const openings = (x, z) => [...windows(x, z).map((w) => ({ x: w.x + 0.5 - w.dx / 2, z: w.z + 0.5 - w.dz / 2, half: w.wide / 2, y0: w.y0, y1: w.y1 })), ...mouths];
   const raws = new Map(), known = new Map();
   // the bands about point (X, Z): { from, to, spans: the air of each of the four tiles, alone: the tile that stands alone or -1, hollow: is that the only air }
   const raw = (X, Z) => {
@@ -200,8 +201,12 @@ export function squares(F, O) {
     }
     return out;
   };
-  // how far the wall goes straight on from the point towards d, all the band's height: up to 3 m
+  // how far the wall goes straight on from the point towards d, whole and all the band's height: up to 3 m
   const reach = (X, Z, d, b) => {
+    const [dx, dz] = TURN[d], whole = openings(X, Z).reduce((l, o) => { const far = (o.x - X) * dx + (o.z - Z) * dz; return o.y0 < b.to && o.y1 > b.from && far > 0 && Math.abs((o.x - X) * dz) + Math.abs((o.z - Z) * dx) < 0.1 ? Math.min(l, far - o.half) : l; }, 3);
+    return Math.min(whole, line(X, Z, d, b));
+  };
+  const line = (X, Z, d, b) => {
     for (let n = 1; n < 3; n++) for (const h of [b.from + 0.1, (b.from + b.to) / 2, b.to - 0.1]) {
       const x = X + TURN[d][0] * n, z = Z + TURN[d][1] * n, v = O.shift(x, z, h), e = O.ends(x, z, h);
       if (v.moved) {
@@ -217,7 +222,7 @@ export function squares(F, O) {
   const radius = (X, Z, b) => {
     const k = b.alone, [a, c] = CORNERS[k], x = X - a, z = Z - c, mid = (b.from + b.to) / 2, air = b.spans.filter(Boolean);
     // (a low edge is a step to climb, unless water stands at it: then it is the rim of a shallow pool)
-    if (b.to - b.from < (air.some((t) => t.wl > t.lo + 0.02) ? 0.3 : 0.46) || air.some((t) => t.ghost) || O.shift(X, Z, mid).moved || O.round(X, Z, mid) || windowBy(windows, X, Z, b.from, b.to)) return 0;
+    if (b.to - b.from < (air.some((t) => t.wl > t.lo + 0.02) ? 0.3 : 0.46) || air.some((t) => t.ghost) || O.shift(X, Z, mid).moved || O.round(X, Z, mid)) return 0;
     // (a stretch that lies whole beside the slanting underside of a flight is the end of that slant, not a corner)
     if (b.spans.some((t, n) => t && b.from > t.hi - 0.42 && soffit(F, X - CORNERS[n][0], Z - CORNERS[n][1], t) >= 0)) return 0;
     if (!b.hollow) {
@@ -225,7 +230,6 @@ export function squares(F, O) {
       const over = F.look(x, z).find((t) => Math.abs(t.lo - b.to) < 0.02), below = F.look(x, z).find((t) => Math.abs(t.hi - b.from) < 0.02);
       if ((over && (over.k === 3 || stepSides(F, x, z, over))) || (below && soffit(F, x, z, below) >= 0)) return 0;
     }
-    if (CORNERS.some(([i, j]) => [b.from, b.to].some((y) => [0, 1, 2, 3].some((d) => mouth(F, X - i, Z - j, y, d))))) return 0;
     const ways = [a ? 2 : 0, c ? 3 : 1], long = Math.min(...ways.map((d) => reach(X, Z, d, b)));
     if (long < SLIM + 0.05) return 0;
     const railed = CORNERS.some(([i, j]) => F.look(X - i, Z - j).some((t) => { if (t.ghost || t.lo < b.from - 0.3 || t.lo > b.to + 0.05) return false; const up = t.k === 2 ? [] : climbs(F, X - i, Z - j, t); return rails(F, X - i, Z - j, t) || [0, 1, 2, 3].some((d) => along(t.lo, d, up) && holds(F, X - i, Z - j, t, d)); }));
@@ -255,6 +259,19 @@ export function squares(F, O) {
   return { bands, band, upright, bit };
 }
 
+// ---------- round pits ----------
+// A round pit (js/field.js, addPit) goes through the floor of whole tiles. room(x, z): the air over a tile, that of the pit with it
+function pitsOf(F) {
+  const at = new Map();
+  for (const c of F.columns) if (c.kind === 'pit') for (let b = Math.floor(c.z - c.wide); b <= c.z + c.wide; b++) for (let a = Math.floor(c.x - c.wide); a <= c.x + c.wide; a++) if (Math.hypot(a + 0.5 - c.x, b + 0.5 - c.z) < c.wide + 0.3) at.set(`${a},${b}`, c);
+  return { room(x, z) {
+    const all = F.look(x, z), c = at.size && at.get(`${x},${z}`);
+    if (!c) return all;
+    const up = all.find((s) => Math.abs(s.lo - c.top) < 0.05), down = c.open && all.find((s) => Math.abs(s.hi - c.y0) < 0.05);
+    return up ? all.filter((s) => s !== down).map((s) => (s !== up ? s : down ? { ...down, hi: up.hi } : { ...up, lo: c.y0, wl: c.wl ?? NaN })) : all;
+  } };
+}
+
 // ---------- the one shape of a world ----------
 const shapes = new WeakMap(), MANY = 300000;
 // All of it is worked out where it is first asked for and kept, up to so many heights asked about; the answers are always the same
@@ -262,7 +279,7 @@ export function shapeOf(F) {
   let S = shapes.get(F);
   if (S && S.O.asked() < MANY) return S.shape;
   const O = outlines(F), { asked, ...lines } = O;
-  S = { O: { asked }, shape: { ...lines, ...squares(F, O) } };
+  S = { O: { asked }, shape: { ...lines, ...squares(F, O), ...pitsOf(F) } };
   shapes.set(F, S);
   return S.shape;
 }

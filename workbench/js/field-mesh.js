@@ -403,7 +403,7 @@ function fineSteps(F, B, x, z, s, ex) {
   return dirs;
 }
 
-// ---------- columns ----------// ---------- round pits ----------
+// ---------- round pits ----------
 // The floor is cut in a true circle (as the ceiling for a skylight); here is the shaft under it, its bed and its water. An open one has a railing
 // How wide a pit is and which tiles it takes is GROUND WORK (stage 1): only the drawing belongs here.
 function pit(B, W, c) {

@@ -81,14 +81,15 @@ export function hollowFlights(F) {
 // Where a flight turns, the slant of the lower part begins a step below the underside of the landing: the landing is made a step
 // thicker, so that it ends at one height with the lower part and the upper part ends at its side. What is seen there is what the body
 // meets: the ceiling comes down for both, and the flat lamps in it with it. Left out where one could then no longer go under it.
-// -> F.thick: tile -> [[the ceiling under it before, the ceiling now]]
+// Its underside is level; the slants beside it run to where they would without it: that height is kept with the span (slant), as
+// F.landings (tile -> [[underside, slant]]) for the packed world, and with the hollow that is only seen
 export function thickenLandings(F) {
   const near = (a, b) => Math.abs(a - b) < 0.05, beneath = (x, z, hi) => F.look(x, z).find((t) => near(t.hi, hi));
   const step = (x, z, y) => F.column(x, z).some((t) => near(t.lo, y) && (t.k === 3 || (t.k !== 2 && beneath(x, z, y - SLAB)?.ghost)));
   // (one still stands there, and still comes in from every side one came in from, a step up too)
   const enters = (s, t, hi) => Math.abs(s.lo - t.lo) <= STEP && Math.min(s.hi, hi) - Math.max(s.lo, t.lo) >= HEAD - 0.01;
   const fits = (x, z, t, hi) => t.ghost || (hi - (t.wl > t.lo ? t.wl : t.lo) >= HEAD && D4.every(([dx, dz]) => F.column(x + dx, z + dz).every((s) => !enters(s, t, t.hi) || enters(s, t, hi))));
-  const seen = new Set(), thick = new Map();
+  const seen = new Set(), landings = new Map();
   for (let i = 0; i < N; i++) {
     const x0 = (i % SIZE) - HALF, z0 = Math.floor(i / SIZE) - HALF;
     if (!inner(x0, z0)) continue;
@@ -125,8 +126,12 @@ export function thickenLandings(F) {
         if (more <= 0.01 || !near(t.hi, l.y)) continue;
         if (gx > gz) l.x += Math.sign(dx) * more; else l.z += Math.sign(dz) * more;
       }
-      for (const [x, z, t] of whole) { const at = F.at(x, z), had = thick.get(at) ?? thick.set(at, []).get(at); if (!had.some(([h]) => near(h, t.hi))) had.push([t.hi, hi]); if (!t.ghost) F.column(x, z).find((s) => near(s.lo, t.lo)).hi = hi; }   // (the span itself: it knows its way to the line by now)
+      for (const [x, z, t] of whole) {
+        const at = F.at(x, z), slant = t.hi;
+        if (t.ghost) Object.assign(F.hollows.get(at), { hi, slant });
+        else { Object.assign(F.column(x, z).find((s) => near(s.lo, t.lo)), { hi, slant }); (landings.get(at) ?? landings.set(at, []).get(at)).push([hi, slant]); }   // (the span itself: it knows its way to the line by now)
+      }
     }
   }
-  F.thick = thick;
+  F.landings = landings;
 }
