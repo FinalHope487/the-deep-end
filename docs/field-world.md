@@ -168,7 +168,6 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 | 地圖和定版相同 | `node workbench/field-guard.mjs`；確定要改地圖時加 `--accept="理由"`。規則見 [project-rules.md](project-rules.md#地圖生成已定案) |
 | 結構檢查 | `node workbench/field-check.mjs [種子…]`，加 `--controls` 跑破壞測試，加 `--maps=<目錄>` 畫圖 |
 | 四面延伸 | `node workbench/field-seam-check.mjs [種子]` |
-| 清單外的種子也能從起點走到出口、不會卡死或困住 | `node workbench/field-any-check.mjs [--count=數量] [種子…]` |
 | 路牌夠疏、不憑空出現、多在牆上；箭頭走得通 | `node workbench/field-sign-check.mjs [種子]` |
 | 少走回頭路 | `node workbench/field-again-check.mjs [種子…]` |
 | 轉角樓梯 | `node workbench/field-corner-check.mjs [種子…]` |
