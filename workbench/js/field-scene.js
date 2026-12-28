@@ -157,6 +157,13 @@ const LIGHT = `
     vec3 near = pow(max(vec3(0.0), 1.0 - sqrt(vec3(a, b, c) * vec3(a, b, c) + soft)), vec3(sharp));
     return near.x + near.y + 0.8 * near.z;
   }
+  // the same light on a wall or a ceiling, so far out of focus that it has no line and no edge: one only sees it stir.
+  // It swings about 0.7, what the light below is taken against
+  float glimmer(vec2 p) {
+    float t = time * 0.9;
+    return 0.7 + 0.5 * sin(p.x * 2.1 + t + 1.3 * sin(p.y * 1.2 - t * 0.7)) * sin(p.y * 1.8 - t * 0.8 + 1.1 * sin(p.x * 0.9 + t * 0.5))
+      + 0.3 * sin((p.x + p.y) * 1.3 - t * 1.4 + sin((p.x - p.y) * 1.1 + t));
+  }
   // seen through water: red goes first, then all of it, and the water itself takes the light of where one is. shines: 0..1, it
   // gives light of its own and is seen farther off
   float shines = 0.0;
@@ -402,15 +409,15 @@ const solidMaterial = new THREE.ShaderMaterial({
         float off = wetAt(vWorld + n * 0.6).x * (1.0 - smoothstep(20.0, 34.0, dist));
         if (off > 0.01) {
           // (seen from two fixed sides and run together where a wall turns: laid along the wall itself it would whirl round every column)
-          float side = n.x * n.x / max(n.x * n.x + n.z * n.z, 0.0001), threads = 0.0;
-          if (level) threads = net(vWorld.xz * 0.95, 1.6, 0.06);
+          float side = n.x * n.x / max(n.x * n.x + n.z * n.z, 0.0001), glow = 0.0;
+          if (level) glow = glimmer(vWorld.xz * 0.95);
           else {
-            if (side > 0.02) threads += side * net(vec2(vWorld.z, vWorld.y * 0.6 + 7.0) * 1.05, 1.6, 0.06);
-            if (side < 0.98) threads += (1.0 - side) * net(vec2(vWorld.x + 11.0, vWorld.y * 0.6) * 1.05, 1.6, 0.06);
+            if (side > 0.02) glow += side * glimmer(vec2(vWorld.z, vWorld.y * 0.6 + 7.0) * 1.05);
+            if (side < 0.98) glow += (1.0 - side) * glimmer(vec2(vWorld.x + 11.0, vWorld.y * 0.6) * 1.05);
           }
           // it comes and goes in patches
           float patchy = 0.5 + 0.5 * sin(vWorld.x * 0.31 + time * 0.13 + 1.4 * sin(vWorld.z * 0.23)) * sin(vWorld.z * 0.27 - time * 0.11 + vWorld.y * 0.4);
-          L *= 1.0 + off * (0.10 + 0.36 * patchy) * (threads - 0.7);
+          L *= 1.0 + off * (0.10 + 0.36 * patchy) * (glow - 0.7);
         }
       }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
