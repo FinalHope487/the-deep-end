@@ -13,9 +13,9 @@ import { COVE } from './js/field-wall-shade.js';
 
 // MIRRORS is the sum of the shader's slant(), slants(), flatShade() and coveOfCeiling(), comments and spaces left out. look() below
 // does their sums over again: after changing them there, change them here too, then put the new sum here.
-const MIRRORS = 3886207891;
+const MIRRORS = 2948509874;
 // The places there are now. Their kinds are only told, to look for the cause by: "patch" is what a rounded corner cuts off or adds
-const LIMIT = { '28,0,0': 291, '1,0,0': 300, '7,0,0': 317 };
+const LIMIT = { '28,0,0': 331, '1,0,0': 308, '7,0,0': 379 };
 
 const args = process.argv.slice(2), jobs = args.filter((q) => q[0] !== '-'), loud = args.includes('-v'), given = args.find((q) => q.startsWith('--mesh='));
 const fail = (why) => { console.log('FAIL', why); process.exitCode = 1; };
@@ -99,14 +99,20 @@ function look(floor, w, [u, v], ao, ex) {
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
 for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
   const [seed, i = 0, j = 0] = job.split(',').map(Number), F = Field.from(new Field(seed, areaPlan(i, j)).pack()), O = F.shape(), most = Math.floor(HALF / M.CHUNK) - 1;
-  const tris = [], cells = new Map(), walls = new Map(), pieces = { floor: 0, ceiling: 0 };
+  const tris = [], cells = new Map(), walls = new Map(), treads = new Map(), uneven = new Set(), pieces = { floor: 0, ceiling: 0 };
   const put = (map, K, v) => (map.get(K) ?? map.set(K, []).get(K)).push(v);
   for (let cz = -most; cz < most; cz++) for (let cx = -most; cx < most; cx++) {
     const B = M.meshChunk(F, cx, cz).solid;
     for (let t = 0; t < B.idx.length; t += 3) {
       const at = [B.idx[t], B.idx[t + 1], B.idx[t + 2]], kind = B.kind[at[0]], ny = B.nor[at[0] * 3 + 1];
       const get = (name, n) => at.map((a) => Array.from({ length: n }, (_, k) => B[name][a * n + k]));
-      if (kind === M.KIND.wall && Math.abs(ny) < 0.3) {
+      if (kind === M.KIND.step && ny > 0.7) {
+        // (all steps of a flight are alike: the fine steps within one tile are shaded by the same numbers)
+        const a = at[0], mid = [0, 2].map((k) => Math.floor(at.reduce((n, v) => n + B.pos[v * 3 + k], 0) / 3)), h = B.pos[a * 3 + 1], K = `${mid},${Math.floor((h + 0.01) / 0.4)}`, look = [B.ao[a * 4], B.ao[a * 4 + 1], B.ao[a * 4 + 2] & ~15].join();   // (but for which edge is its front)
+        if (!treads.has(K)) treads.set(K, look); else if (treads.get(K) !== look) uneven.add(K);
+        continue;
+      }
+      if ((kind === M.KIND.wall || kind === M.KIND.step) && Math.abs(ny) < 0.3) {
         const p = get('pos', 3), W = { p, n: [B.nor[at[0] * 3], B.nor[at[0] * 3 + 2]] }, xs = p.map((v) => v[0]), zs = p.map((v) => v[2]);
         for (let a = Math.floor(Math.min(...xs) - 0.1); a <= Math.floor(Math.max(...xs) + 0.1); a++) for (let b = Math.floor(Math.min(...zs) - 0.1); b <= Math.floor(Math.max(...zs) + 0.1); b++) put(walls, `${a},${b}`, W);
         continue;
@@ -117,7 +123,7 @@ for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
       if (Math.abs(det) < 1e-5) continue;
       const T = { sort, p, det, uv: get('uv', 2), ao: get('ao', 4), ex: get('ex', 4) }, xs = p.map((v) => v[0]), zs = p.map((v) => v[2]);
       tris.push(T); pieces[sort]++;
-      for (let a = Math.floor(Math.min(...xs) - 0.01); a <= Math.floor(Math.max(...xs) + 0.01); a++) for (let b = Math.floor(Math.min(...zs) - 0.01); b <= Math.floor(Math.max(...zs) + 0.01); b++) put(cells, `${sort},${a},${b},${Math.round(p[0][1] * 20)}`, T);
+      for (let a = Math.floor(Math.min(...xs) - 0.01); a <= Math.floor(Math.max(...xs) + 0.01); a++) for (let b = Math.floor(Math.min(...zs) - 0.01); b <= Math.floor(Math.max(...zs) + 0.01); b++) put(cells, `${sort},${a},${b}`, T);
     }
   }
   const weights = (T, x, z) => { const p = T.p, s = ((x - p[0][0]) * (p[2][2] - p[0][2]) - (p[2][0] - p[0][0]) * (z - p[0][2])) / T.det, t = ((p[1][0] - p[0][0]) * (z - p[0][2]) - (x - p[0][0]) * (p[1][2] - p[0][2])) / T.det; return [1 - s - t, s, t]; };
@@ -144,17 +150,18 @@ for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
     if (n[0] * (o[0] - a[0]) + n[1] * (o[2] - a[2]) > 0) n = [-n[0], -n[1]];
     for (let s = Math.min(0.1, l / 2); s < l; s += 0.2) {
       const x = a[0] + (b[0] - a[0]) * s / l, z = a[2] + (b[2] - a[2]) * s / l, X = x + n[0] * 0.003, Z = z + n[1] * 0.003;
-      const B = (cells.get(`${A.sort},${Math.floor(X)},${Math.floor(Z)},${Math.round(a[1] * 20)}`) ?? []).find((T) => T !== A && Math.abs(T.p[0][1] - a[1]) < 0.02 && weights(T, X, Z).every((v) => v >= -1e-6));
+      const y = a[1] + (b[1] - a[1]) * s / l;   // (the underside of a flight slopes)
+      const B = (cells.get(`${A.sort},${Math.floor(X)},${Math.floor(Z)}`) ?? []).find((T) => { if (T === A) return false; const w = weights(T, X, Z); return w.every((v) => v >= -1e-6) && Math.abs(T.p[0][1] * w[0] + T.p[1][1] * w[1] + T.p[2][1] * w[2] - y) < 0.03; });
       if (!B) continue;
       const x0 = x - n[0] * 0.003, z0 = z - n[1] * 0.003;
       if (!weights(A, x0, z0).every((v) => v >= -1e-6)) continue;   // (in the very tip of a piece there is no such place)
       const mine = read(A, x0, z0), theirs = read(B, X, Z), on = read(B, x0, z0);
       // (where what B says goes on from A as one, there is no seam to see)
       if (mine.every((q, m) => same(q, on[m]))) continue;
-      const p = look(floor, [x0, a[1], z0], ...mine), q = look(floor, [X, a[1], Z], ...theirs), cove = Math.hypot(p.to[0] - q.to[0], p.to[1] - q.to[1]), shade = Math.abs(p.shade / q.shade - 1);
-      if (!(cove > 0.15 || shade > 0.1) || hidden(x, a[1] + (floor ? 0.04 : -0.04), z)) continue;
-      const K = `${A.sort},${Math.floor(x)},${Math.round(a[1] * 10)},${Math.floor(z)}`, worst = Math.max(cove, shade * 3);
-      if (!found.has(K) || found.get(K).worst < worst) found.set(K, { x, y: a[1], z, worst, cove, shade, A, B });
+      const p = look(floor, [x0, y, z0], ...mine), q = look(floor, [X, y, Z], ...theirs), cove = Math.hypot(p.to[0] - q.to[0], p.to[1] - q.to[1]), shade = Math.abs(p.shade / q.shade - 1);
+      if (!(cove > 0.15 || shade > 0.1) || hidden(x, y + (floor ? 0.04 : -0.04), z)) continue;
+      const K = `${A.sort},${Math.floor(x)},${Math.round(y * 10)},${Math.floor(z)}`, worst = Math.max(cove, shade * 3);
+      if (!found.has(K) || found.get(K).worst < worst) found.set(K, { x, y, z, worst, cove, shade, A, B });
     }
   }
   const kinds = {};
@@ -166,7 +173,8 @@ for (const job of jobs.length ? jobs : ['28,0,0', '1,0,0', '7,0,0']) {
     (kinds[`${f.A.sort} ${kind}`] ??= []).push(f);
   }
   console.log(`[${job}] ${pieces.floor} floor and ${pieces.ceiling} ceiling pieces, ${found.size} places`);
-  if (!pieces.floor || !pieces.ceiling) fail(`[${job}] nothing to check`);
+  if (!pieces.floor || !pieces.ceiling || !treads.size) fail(`[${job}] nothing to check`);
+  if (uneven.size) fail(`[${job}] ${uneven.size} of ${treads.size} tiles of steps where the fine steps differ in shade: ${[...uneven].slice(0, 3).join(' | ')}`);
   const limit = LIMIT[`${seed},${i},${j}`];
   if (found.size > limit) fail(`[${job}] ${found.size} places, limit ${limit}`);
   if (limit === undefined) console.log('     (no limit is kept for this map)');

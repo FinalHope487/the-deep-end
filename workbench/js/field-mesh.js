@@ -352,11 +352,19 @@ function railPiece(B, g, ends, y, mates) {
 
 // ---------- flights ----------
 const STEPS = 3;   // to the eye each step is three, a third of a metre deep: one tile
-// -> the sides it climbs to (climbs()), and .drawn: whether it has steps at all
-function fineSteps(F, B, x, z, s, ex) {
+// All three look alike: the first is a piece of the floor and its riser a piece of the wall behind it, the others are built here, and
+// each has the shadow of the walls beside it and a darker edge. shade: what the floor of this tile has beside it (shadeOn)
+// -> the sides it climbs to (climbs()), and .sides: those it has steps up to (stepSides()), or null
+function fineSteps(F, B, x, z, s, ex, shade) {
   const dirs = climbs(F, x, z, s), shape = stepSides(F, x, z, s), lo = cm(s.lo), h = 0.4 / STEPS;
-  dirs.drawn = Boolean(shape);
+  dirs.sides = shape;
   if (!shape) return dirs;
+  // (without the step up itself, which is only behind the last of them, and the corners at its ends)
+  const own = shade(), up = shape.reduce((n, d) => n | 1 << d | [0, 1, 2, 3].reduce((q, i) => q | ((i === 0 || i === 3 ? 0 : 2) === d || (i < 2 ? 1 : 3) === d ? 16 << i : 0), 0), 0);
+  const tread = (x0, z0, x1, z1, y, fronts) => {
+    const e = 0.001, ao = [own[0] - (own[0] & up), own[1], own[2] - (own[2] & 15) + fronts, own[3]];
+    face(B, [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [0, 1, 0], [[x0 + e, z0 + e], [x1 - e, z0 + e], [x1 - e, z1 - e], [x0 + e, z1 - e]], KIND.step, ao, ex);
+  };
   // is third (i, j) of step k hidden on the side towards (gx, gz) of the tile: by rock, or by what the tile there has
   const shapes = new Map(), covered = (i, j, k, gx, gz) => {
     const X = x + gx, Z = z + gz, t = spanNear(F, X, Z, s.lo), name = `${gx},${gz}`;
@@ -379,7 +387,8 @@ function fineSteps(F, B, x, z, s, ex) {
       const a = k / STEPS, y0 = lo + h * (k - 1), y1 = lo + h * k, put = (t) => (sign > 0 ? t : 1 - t);
       const u0 = Math.min(put(a), put(1)), u1 = Math.max(put(a), put(1));
       const bx = ax === 0 ? [x + u0, z, x + u1, z + 1] : [x, z + u0, x + 1, z + u1], front = ax === 0 ? (sign > 0 ? 'x0' : 'x1') : (sign > 0 ? 'z0' : 'z1');
-      const skip = ['y0', 'x0', 'x1', 'z0', 'z1'].filter((f) => f !== front && !(f === (ax === 0 ? 'z0' : 'x0') && !l) && !(f === (ax === 0 ? 'z1' : 'x1') && !r)).join();
+      tread(bx[0], bx[1], bx[2], bx[3], y1, 1 << (d + 2) % 4);
+      const skip = ['y0', 'y1', 'x0', 'x1', 'z0', 'z1'].filter((f) => f !== front && !(f === (ax === 0 ? 'z0' : 'x0') && !l) && !(f === (ax === 0 ? 'z1' : 'x1') && !r)).join();
       box(B, bx[0], y0, bx[1], bx[2], y1, bx[3], KIND.step, `${skip},${ax === 0 ? 'z0,z1' : 'x0,x1'}`, ex);
       const has = (f) => !skip.includes(f), sides = ax === 0 ? [['z0', 1, bx[1], -1], ['z1', 1, bx[3], 1]] : [['x0', 0, bx[0], -1], ['x1', 0, bx[2], 1]];
       for (const [f, axis, c, way] of sides) if (has(f)) side(axis, c, ax === 0 ? bx[0] : bx[1], ax === 0 ? bx[2] : bx[3], y0, y1, way);
@@ -393,7 +402,8 @@ function fineSteps(F, B, x, z, s, ex) {
       if (!solidAt(shape, i, j, k)) continue;
       const X0 = x + i / 3, X1 = x + (i + 1) / 3, Z0 = z + j / 3, Z1 = z + (j + 1) / 3;
       const open = [['x0', i > 0 && !solidAt(shape, i - 1, j, k)], ['x1', i < 2 && !solidAt(shape, i + 1, j, k)], ['z0', j > 0 && !solidAt(shape, i, j - 1, k)], ['z1', j < 2 && !solidAt(shape, i, j + 1, k)]];
-      box(B, X0, y0, Z0, X1, y1, Z1, KIND.step, ['y0', ...open.filter(([, o]) => !o).map(([f]) => f)].join(), ex);
+      box(B, X0, y0, Z0, X1, y1, Z1, KIND.step, ['y0', 'y1', ...open.filter(([, o]) => !o).map(([f]) => f)].join(), ex);
+      tread(X0, Z0, X1, Z1, y1, open.reduce((n, [f, o]) => n | (o ? { x1: 1, z1: 2, x0: 4, z0: 8 }[f] : 0), 0));
       if (i === 0 && !covered(i, j, k, -1, 0)) side(0, X0, Z0, Z1, y0, y1, -1);
       if (i === 2 && !covered(i, j, k, 1, 0)) side(0, X1, Z0, Z1, y0, y1, 1);
       if (j === 0 && !covered(i, j, k, 0, -1)) side(1, Z0, X0, X1, y0, y1, -1);
@@ -833,11 +843,15 @@ export function meshChunk(F, cx, cz) {
   // What a floor (up) or a ceiling of tile (x, z) at height y is shaded by: the rock and the steps down about it. One sum for whole tiles
   // and for the bits of them that a rounded corner fills in
   const nosesOf = (x, z, y) => SIDES.reduce((n, [dx, dz], d) => (F.look(x + dx, z + dz).some((t) => !t.ghost && y - t.lo > 0.15 && y - t.lo < STEP_DOWN + 0.01 && !(t.wl > t.lo + 0.02)) ? n | 1 << d : n), 0);
-  const shadeOn = (x, z, y, up) => {
+  // (falls: the side a slope goes down to, from the height top. Where it goes on there is no wall before or behind it. At its corners the tile before or after counts, a step higher or lower: a wall that begins there
+  // has its shadow run out in this tile and not break off between the two)
+  const shadeOn = (x, z, y, up, falls = -1, top = y) => {
     let bits = 0;
-    const by = up ? y + 0.2 : y - 0.2, h = cm(y) + (up ? 0.1 : -0.1);
+    const beyond = (way) => { const at = [x + SIDES[falls][0] * way, z + SIDES[falls][1] * way], t = F.look(...at).find((q) => Math.abs((q.slant ?? q.hi) - top + 0.4 * way) < 0.05); return t && [t, soffit(F, ...at, t) === falls]; }, after = falls < 0 ? null : beyond(1), before = falls < 0 ? null : beyond(-1), down = after?.[1] ? 0.4 : 0;   // (after the foot of a slope the ceiling is level)
+    const level = up ? y + 0.2 : y - 0.2, h = cm(y) + (up ? 0.1 : -0.1);
     for (let d = 0; d < 8; d++) {
-      const col = F.look(x + AROUND[d][0], z + AROUND[d][1]);
+      if ((after && d === falls) || (before && d === (falls + 2) % 4)) continue;
+      const col = F.look(x + AROUND[d][0], z + AROUND[d][1]), on = falls < 0 || d < 4 ? 0 : AROUND[d][0] * SIDES[falls][0] + AROUND[d][1] * SIDES[falls][1], by = level - (on > 0 ? down : 0.4 * on);
       if (!col.some((t) => t.lo <= by && t.hi >= by)) bits |= 1 << d;
     }
     const ao = beside(x, z, h, bits, up ? nosesOf(x, z, y) : 0);
@@ -937,11 +951,11 @@ export function meshChunk(F, cx, cz) {
       // wherever water touches a wall there is a course of mosaic: the one the water stands in, up to the first joint above it
       // (2: down in the way out all that is under water is of it, floor, steps and ceiling too)
       const skin = skinOf(s), bare = s.dive ? skin : ZERO;
-      const up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, bare);
+      const up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, skin, () => shadeOn(x, z, s.lo, true)), kindOf = (d, riser) => (riser && up.sides?.includes(d) ? KIND.step : KIND.wall);   // (the riser of the first of the fine steps)
       const foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
       roundFlat(x, z, lo, 1, KIND.floor, shadeOn(x, z, s.lo, true), under.get(foot) ?? bare);
       const falls = over.has(head) ? -1 : soffit(F, x, z, s);
-      if (falls < 0) roundFlat(x, z, hi, -1, KIND.ceiling, shadeOn(x, z, s.hi, false), over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare, over, shadeOn(x, z, Math.max(s.hi - 0.4, (s.lo + s.hi) / 2 + 0.2), false));
+      if (falls < 0) roundFlat(x, z, hi, -1, KIND.ceiling, shadeOn(x, z, s.hi, false), over.get(head) ?? bare); else slope(F, B, O, x, z, hi, falls, bare, over, shadeOn(x, z, Math.max(s.hi - 0.4, (s.lo + s.hi) / 2 + 0.2), false, falls, s.hi));
 
       const seen = [], topOf = (h) => topAt(h, lo, hi);
       // the arcs where slants end, seen from this tile: from the one within the angle, or if that is rock from the one across
@@ -983,7 +997,7 @@ export function meshChunk(F, cx, cz) {
               if (m[0] * nx + m[1] * nz < 0) m = [-m[0], -m[1]];
               if (m[0] * nx + m[1] * nz < 0.05) m = [nx, nz];
               const y = q.y + (q.y === sa ? -LAP : q.y === sb ? LAP : 0);
-              return vert(B, [q.x, y, q.z], [m[0], 0, m[1]], [q.x * along[0] + q.z * along[1], y], KIND.wall, [shade[q.n].foot, shade[q.n].top, Math.min(p0, p1), Math.max(p0, p1)], ex);
+              return vert(B, [q.x, y, q.z], [m[0], 0, m[1]], [q.x * along[0] + q.z * along[1], y], kindOf(d, shade[0].riser), [shade[q.n].foot, shade[q.n].top, Math.min(p0, p1), Math.max(p0, p1)], ex);
             };
             const l = left.map(put1), w = right.map(put1), out = -(right[0].z - left[0].z) * nx + (right[0].x - left[0].x) * nz > 0;   // winding by the side it looks to
             for (let i = 0, k = 0; i + 1 < l.length || k + 1 < w.length;) {
@@ -1005,7 +1019,8 @@ export function meshChunk(F, cx, cz) {
           }
           // it is dark in a corner. One that is there on a part of the height only, above a floor beside it or under a ceiling, is none:
           // its shadow would break off
-          cellsOf(walls, `${d}|${c}|${sa}|${sb}|${ya}|${yb}|${bot}|${top}|${skin.join()}`, { d, axis, c, y0: sa, y1: sb, ya, yb, look, bot, top, ex: skin }).set(a, [!cl && shutBy(-1), !cr && shutBy(1), cl, cr]);
+          const kind = kindOf(d, E[0].riser);
+          cellsOf(walls, `${d}|${c}|${sa}|${sb}|${ya}|${yb}|${bot}|${top}|${kind}|${skin.join()}`, { kind, d, axis, c, y0: sa, y1: sb, ya, yb, look, bot, top, ex: skin }).set(a, [!cl && shutBy(-1), !cr && shutBy(1), cl, cr]);
         };
         for (const t of open) {
           const ta = cm(t.lo), tb = cm(t.hi);
@@ -1045,8 +1060,11 @@ export function meshChunk(F, cx, cz) {
       const X = x + (g.axis ? e : 0), Z = z + (g.axis ? 0 : e), P = X + SIDES[g.d][0], Q = Z + SIDES[g.d][1], on = F.look(P, Q).find((t) => t.lo < g.yb + 0.1 && t.hi > g.yb + 0.1);
       return airAt(F, X, Z, g.yb + 0.1) && (!on || (Math.abs(on.lo - g.yb) < 0.05 && climbs(F, P, Q, on).some((q) => (q & 1) !== (g.d & 1)))) ? n | 2 : n;
     };
-    const ends = (first[2] || bent(a0) ? 0 : goes(a0, -1)) | ((lastBits[3] || bent(a1) ? 0 : goes(a1 - 1, 1)) << 2) | (first[0] ? 16 : 0) | (lastBits[1] ? 32 : 0);
-    wall(B, g.axis, g.c, a0 + (first[2] || -LAP), a1 - (lastBits[3] || -LAP), g.y0 - LAP, g.y1 + LAP, g.look, KIND.wall, [g.bot, g.top, a0 + first[2], a1 - lastBits[3]], [g.ex[0], g.ex[1], ends, 0.4 * Math.min(0.95, a1 - a0 - first[2] - lastBits[3])]);
+    // (64, 128: the riser of a step, and a plain wall in one plane with it, or a rounded corner, goes on there. With 2, 8 unless that
+    // wall is but a step high too: the lip above throws the same shadow on both then)
+    const plain = (a, e) => { const [x, z] = g.axis === 0 ? [here, a + e] : [a + e, here], h = g.yb - 0.06, q = F.look(x, z).find((t) => t.lo < h && t.hi > h); if (!q || airAt(F, x + SIDES[g.d][0], z + SIDES[g.d][1], h) || (Math.abs(q.lo - g.ya) < 0.05 && stepSides(F, x, z, q)?.includes(g.d))) return 0; return g.yb - q.lo <= 0.45 && airAt(F, x + SIDES[g.d][0], z + SIDES[g.d][1], g.yb + 0.1) ? 1 : 2; };
+    const on = g.kind === KIND.step ? [[0, 64, 66][first[2] || bent(a0) ? 1 : plain(a0, -1)], [0, 128, 136][lastBits[3] || bent(a1) ? 1 : plain(a1 - 1, 1)]] : [0, 0], ends = on[0] | on[1] | (first[2] || bent(a0) ? 0 : goes(a0, -1)) | ((lastBits[3] || bent(a1) ? 0 : goes(a1 - 1, 1)) << 2) | (first[0] ? 16 : 0) | (lastBits[1] ? 32 : 0);
+    wall(B, g.axis, g.c, a0 + (first[2] || -LAP), a1 - (lastBits[3] || -LAP), g.y0 - LAP, g.y1 + LAP, g.look, g.kind, [g.bot, g.top, a0 + first[2], a1 - lastBits[3]], [g.ex[0], g.ex[1], ends, 0.4 * Math.min(0.95, a1 - a0 - first[2] - lastBits[3])]);
   });
   // greedy rectangles of equal tiles
   const rects = (cells, fn) => {

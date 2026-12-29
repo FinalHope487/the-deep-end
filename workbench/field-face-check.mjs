@@ -24,17 +24,19 @@ const near = (d, r) => { const k = 1 - Math.min(1, Math.max(0, d / r)); return k
 // what one sees at a point of a wall: its shade, the band
 function look(kind, n, u, y, ao, ex) {
   let s = 0.8 + 0.11 * n[0] + 0.05 * n[2];
-  if (kind === KIND.step) return { shade: s * 0.82, band: 0 };
-  const e = Math.round(ex[2]), long = Math.max(0.05, ex[3] * 2.5), end = [step(0, long, u - ao[2]), step(0, long, ao[3] - u)], foot = (e & 1 ? end[0] : 1) * (e & 4 ? end[1] : 1), head = (e & 2 ? end[0] : 1) * (e & 8 ? end[1] : 1);
+  const band = ex[1] > 0.5 && y > ex[0] - 0.4 && y < ex[0] ? 1 : 0;
+  const e = Math.round(ex[2]), whole = s, riser = (e & 64 ? step(0, 0.5, u - ao[2]) : 1) * (e & 128 ? step(0, 0.5, ao[3] - u) : 1);
+  if (kind === KIND.step && riser === 1) return { shade: s * 0.82, band };
+  const long = Math.max(0.05, ex[3] * 2.5), end = [step(0, long, u - ao[2]), step(0, long, ao[3] - u)], foot = (e & 1 ? end[0] : 1) * (e & 4 ? end[1] : 1), head = (e & 2 ? end[0] : 1) * (e & 8 ? end[1] : 1);
   if (ao[0] > -9000) s *= 1 - foot * 0.45 * near(y - ao[0], 0.75);
   const top = ao[1] > 15000 ? ao[1] - 20000 : ao[1];
   if (top < 9000) s *= 1 - head * 0.38 * near(top - y, 0.9);
   if (e & 16) s *= 1 - 0.3 * near(u - ao[2], 0.6);
   if (e & 32) s *= 1 - 0.3 * near(ao[3] - u, 0.6);
-  return { shade: s, band: ex[1] > 0.5 && y > ex[0] - 0.4 && y < ex[0] ? 1 : 0 };
+  return { shade: kind === KIND.step ? s + (whole * 0.82 - s) * riser : s, band };
 }
 // these sums are the shader's: when that changes, change look() above and the 3 and 2.5 in this file too, then set MIRRORS to the number told
-const MIRRORS = 336766552, text = `${WALL_SHADE}${WALL_TILES}`.replace(/\s+/g, ''), sum = [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5);
+const MIRRORS = 932431730, text = `${WALL_SHADE}${WALL_TILES}`.replace(/\s+/g, ''), sum = [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5);
 if (sum !== MIRRORS) { console.log(`FAIL the shader's sums for walls have changed and this check was not brought in line (MIRRORS = ${sum})`); process.exit(1); }
 const cells = new Map(), bad = { size: [], joint: [], shade: [] }, C = 0.25, key = (p) => `${Math.floor(p[0] / C)},${Math.floor(p[1] / C)},${Math.floor(p[2] / C)}`;
 let faces = 0, points = 0;

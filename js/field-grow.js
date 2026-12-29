@@ -6,6 +6,7 @@ import { layMarks, layMass, layLane, comb, settle, cutChambers, sinkPools, join,
 import { prune, evenTops, levelCeilings, fillSlits, fillStumps, evenWalls } from './field-trim.js';
 import { SIZE, BLOCK } from './field-size.js';
 import { raiseLands, evenCrossings } from './field-layers.js';
+import { evenFlights, flushBits } from './field-flush.js';
 import { tuckCeilings } from './field-lids.js';
 import { hollowFlights, thickenLandings } from './field-under.js';
 import { growForms, standForms } from './field-forms.js';
@@ -52,6 +53,6 @@ function mend(F) {
   const about = (list) => { const out = new Set(); for (const i of list) for (let c = -2; c <= 2; c++) for (let a = -2; a <= 2; a++) out.add(i + a + c * SIZE); return out; };
   begins(F, 'jogs'); evenWalls(F);
   begins(F, 'blocks'); slits(about(evenWalls(F, BLOCK)));
-  begins(F, 'last'); evenWalls(F, 3, true);
+  begins(F, 'last'); evenWalls(F, 3, true); evenFlights(F); flushBits(F);
   tuckCeilings(F); evenCrossings(F); hollowFlights(F);
 }

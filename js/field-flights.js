@@ -49,7 +49,7 @@ export function along(lo, d, up) {
 // ---------- the underside of flights ----------
 // a ceiling that comes down by one step to each next tile is one smooth slope: the side it falls to, or -1
 const ceilingAt = (F, x, z, y) => F.look(x, z).some((q) => Math.abs((q.slant ?? q.hi) - y) < 0.05);   // (slant: where the slants beside a landing run to, js/field-under.js)
-export function soffit(F, x, z, s) {
+function slopeOf(F, x, z, s) {
   // (under the foot of a flight it goes on down to the floor)
   if ((s.hi - s.lo < 2.2 && !s.ghost) || s.slant !== undefined) return -1;
   for (let d = 0; d < 4; d++) { const [dx, dz] = SIDES[d]; if ((ceilingAt(F, x + dx, z + dz, s.hi - 0.4) || (s.ghost && s.hi - s.lo < 0.75 && !airAt(F, x + dx, z + dz, s.lo + 0.1))) && ceilingAt(F, x - dx, z - dz, s.hi + 0.4)) return d; }
@@ -57,7 +57,27 @@ export function soffit(F, x, z, s) {
   const over = (X, Z, hi) => F.column(X, Z).some((t) => (t.k === 3 || (s.ghost && t.k !== 2)) && Math.abs(t.lo - hi - 0.4) < 0.05);   // (in the hollow under a flight by the heights alone: its lower steps can be plain floor)
   if (over(x, z, s.hi)) for (let d = 0; d < 4; d++) {
     const [dx, dz] = SIDES[d], t = F.look(x + dx, z + dz).find((q) => Math.abs(q.hi - s.hi + 0.4) < 0.05);
-    if (t && over(x + dx, z + dz, t.hi) && ceilingAt(F, x + dx * 2, z + dz * 2, t.hi - 0.4) && soffit(F, x + dx, z + dz, t) === d) return d;
+    if (t && over(x + dx, z + dz, t.hi) && ceilingAt(F, x + dx * 2, z + dz * 2, t.hi - 0.4) && slopeOf(F, x + dx, z + dz, t) === d) return d;
+  }
+  return -1;
+}
+// Over steps a ceiling that goes down with them by one step is a slope too: the top and the foot of the slant over a flight. Only where the
+// whole row does, from wall to wall or to where another ceiling begins: a slope beside a level piece would leave a notch
+export function soffit(F, x, z, s) {
+  const own = slopeOf(F, x, z, s);
+  if (own >= 0 || s.ghost || s.k === 2 || s.slant !== undefined || s.hi - s.lo < 2.2) return own;
+  const falls = (X, Z, q, d) => { const t = spanNear(F, X + SIDES[d][0], Z + SIDES[d][1], q.lo - 0.4); return Boolean(t) && Math.abs(t.hi - q.hi + 0.4) < 0.05; };
+  for (let d = 0; d < 4; d++) {
+    if (!falls(x, z, s, d)) continue;
+    const [dx, dz] = SIDES[d], row = (way) => {
+      for (let n = 1; n < 64; n++) {
+        const X = x + dz * way * n, Z = z + dx * way * n, q = F.look(X, Z).find((o) => Math.abs(o.hi - s.hi) < 0.05);
+        if (!q) return true;
+        if (q.ghost || q.k === 2 || q.slant !== undefined || q.hi - q.lo < 2.2 || !falls(X, Z, q, d) || ![-1, d].includes(slopeOf(F, X, Z, q))) return false;
+      }
+      return true;
+    };
+    if (row(1) && row(-1)) return d;
   }
   return -1;
 }

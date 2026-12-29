@@ -21,4 +21,10 @@ export const WALL_SHADE = `
       if (has(e, 4)) s *= 1.0 - 0.3 * near(vUv.x - vAO.z, 0.6);
       if (has(e, 5)) s *= 1.0 - 0.3 * near(vAO.w - vUv.x, 0.6);
       return s;
+    }
+    // the riser of a step: all are alike, but where a wall in one plane with it goes on it goes over into that one's shade
+    float riserShade() {
+      int e = int(vEx.z + 0.5); float k = 1.0;
+      if (has(e, 6)) k *= smoothstep(0.0, 0.5, vUv.x - vAO.z); if (has(e, 7)) k *= smoothstep(0.0, 0.5, vAO.w - vUv.x);
+      return k == 1.0 ? 0.82 : mix(wallShade(), 0.82, k);
     }`;

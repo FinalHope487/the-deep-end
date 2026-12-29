@@ -3,8 +3,9 @@
 // or two of low ceiling may be left hanging off a wall, or a slot of high ceiling between low ones. This is the last word on
 // ceilings, whatever they came from: such a rest takes the height of the air beside it. A lintel (wall on both sides), a
 // passage, and what is wider than a few metres stay. It works on the finished spans, so nothing may lay floors after it
-import { SIZE, HALF, SLAB } from './field-size.js';
+import { SIZE, HALF, SLAB, STEP } from './field-size.js';
 import { combWalls } from './field-comb.js';
+import { slopeCeilings, bornBy } from './field-slopes.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], AXES = [[0, 2, 1, 3], [2, 0, 1, 3], [1, 3, 0, 2], [3, 1, 0, 2]];
 const LEDGE = 0.05, JUMP = 0.45, DEEP = 3, SLOT = 2, ROOM = 2.8, PATCH = 150, FAR = 6, LIP = 0.35;   // a step of ceiling that counts, and one that counts on a slope; how deep a rest may be, and how wide a slot; least headroom; tiles below which a piece of ceiling is a patch, and how far it may go to join another; a step too small to be meant
@@ -188,13 +189,57 @@ export function tuckCeilings(F) {
     });
   }
 
+  // over the flights the ceiling goes up with the steps
+  const held = slopeCeilings(F, { own, next, lift, raise });
+
+  // What is left: bits of ceiling a metre or two deep, over a flight above all, where the ceilings of its parts did not come out alike: steps of a
+  // hand's breadth to half a metre between a high ceiling and a low one, or a single tile that hangs. They go up to the higher one,
+  // so that there is one clean edge; a notch of a few tiles comes down. What spans a way with higher ceilings on both sides is a
+  // lintel, and a slant of three rows or more is one: those stay
+  let strays = 0;
+  const runs = (x, z, s, d, e) => { let n = 0; for (let at = s; n < 4; n++) { const t = next(at, x + D4[d][0] * (n + 1), z + D4[d][1] * (n + 1)); if (!t || Math.abs(t.hi - at.hi - e) >= 0.06) break; at = t; } return n; };
+  const slant = (x, z, s) => [0, 1, 2, 3].some((d) => runs(x, z, s, d, STEP) + runs(x, z, s, (d + 2) % 4, -STEP) >= 3);
+  for (let pass = 0; pass < 8; pass++) {
+    const seen = new Set();
+    let changed = 0;
+    for (const [x0, z0] of all) for (const s0 of F.column(x0, z0)) {
+      if (seen.has(s0) || s0.hi - s0.lo < 1.9) continue;
+      const P = [[x0, z0, s0]], out = [];
+      seen.add(s0);
+      for (const [x, z, s] of P) for (let d = 0; d < 4; d++) {
+        const X = x + D4[d][0], Z = z + D4[d][1], t = next(s, X, Z);
+        if (!t) out.push([d, null]); else if (Math.abs(t.hi - s.hi) >= LEDGE) out.push([d, t.hi]); else if (!seen.has(t)) { seen.add(t); if (P.length < 40) P.push([X, Z, t]); }
+      }
+      if (P.length > 16) continue;
+      const xs = P.map((o) => o[0]), zs = P.map((o) => o[1]), deep = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + 1;
+      if (deep > 2 || !P.every(([x, z]) => own(x, z)) || P.some(([x, z, s]) => held.has(s) || slant(x, z, s))) continue;
+      const over = new Map();
+      for (const [, y] of out) if (y !== null && y > s0.hi) over.set(y, (over.get(y) ?? 0) + 1);
+      if (!over.size) {   // (a notch of a few tiles that goes up into nothing comes down)
+        const down = Math.max(...out.map((o) => o[1] ?? -99));
+        if (down > -99 && P.length <= 4 && s0.hi - down < FAR && P.every(([x, z, s]) => lowers(x, z, s, down) && !bornBy(F, x, z, s))) { for (const o of P) o[2].hi = down; changed++; }
+        continue;
+      }
+      const side = (d) => { const list = out.filter((o) => o[0] === d); return list.length && list.every((o) => o[1] === null) ? 'wall' : list.some((o) => o[1] !== null && o[1] > s0.hi) ? 'high' : 'low'; }, at = [0, 1, 2, 3].map(side);
+      if ([0, 1].some((d) => at[d] === 'wall' && at[d + 2] === 'wall' && at[1 - d] === 'high' && at[3 - d] === 'high')) continue;
+      const y = [...over].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+      if (y - s0.hi > FAR || !P.every(([x, z, s]) => lift(x, z, s, y).top >= y - 0.01)) continue;
+      for (const [x, z, s] of P) raise(x, z, s, y);
+      changed++;
+    }
+    strays += changed;
+    if (!changed) break;
+  }
+
   // A hole at the foot of a wall, too low to stand in, down into the storey below: nobody meant it. The ceiling below comes down
-  // behind it, a lintel's breadth
+  // behind it, a lintel's breadth. (Beside a flight that goes up through a ceiling there is always such a gap, and it is right: shut
+  // tile by tile it would leave a block hanging at every step)
   let holes = 0;
+  const floorAt = (x, z, y) => F.column(x, z).some((q) => Math.abs(q.lo - y) < 0.05), stepOf = (x, z, t) => D4.some(([dx, dz]) => [STEP, -STEP].some((e) => floorAt(x + dx, z + dz, t.lo + e) && (floorAt(x + 2 * dx, z + 2 * dz, t.lo + 2 * e) || floorAt(x - dx, z - dz, t.lo - e))));   // (one step up or down makes no flight)
   for (const [x, z] of all) if (own(x, z)) for (const s of F.column(x, z)) {
-    if (s.k === 3) continue;
+    if (s.k === 3 || held.has(s)) continue;
     let y = s.hi;
-    for (const [dx, dz] of D4) for (const t of F.column(x + dx, z + dz)) if (t.lo - s.lo > 1.7 && s.hi - t.lo > 0.05 && s.hi - t.lo < 1.9 && t.hi - t.lo >= 1.9) y = Math.min(y, r1(t.lo - SLAB));
+    for (const [dx, dz] of D4) for (const t of F.column(x + dx, z + dz)) if (t.lo - s.lo > 1.7 && s.hi - t.lo > 0.05 && s.hi - t.lo < 1.9 && t.hi - t.lo >= 1.9 && !stepOf(x + dx, z + dz, t)) y = Math.min(y, r1(t.lo - SLAB));
     if (y < s.hi && y - (s.wl > s.lo ? s.wl : s.lo) >= 2.3 && D4.every(([dx, dz]) => { const t = next(s, x + dx, z + dz); return !t || y - t.lo >= 2.3; })) { s.hi = y; holes++; }
   }
 
@@ -208,10 +253,10 @@ export function tuckCeilings(F) {
       const low = new Set();
       for (const [x, z, s] of P.tiles) for (const [dx, dz] of D4) { const t = next(s, x + dx, z + dz), Q = t && of.get(t), by = Q ? P.hi - Q.hi : 0; if (by > LEDGE && by <= LIP) low.add(Q); }
       for (const Q of [...low].sort((a, b) => b.tiles.length - a.tiles.length)) {
-        if (P.tiles.every(([x, z, s]) => own(x, z) && lowers(x, z, s, Q.hi))) { for (const [, , s] of P.tiles) s.hi = Q.hi; join(Q, P); break; }   // (its turn comes later: it is lower)
-        if (Q.tiles.every(([x, z, s]) => own(x, z) && lift(x, z, s, P.hi).top >= P.hi - 0.01)) { for (const [x, z, s] of Q.tiles) raise(x, z, s, P.hi); join(P, Q); again = true; break; }
+        if (P.tiles.every(([x, z, s]) => own(x, z) && !held.has(s) && lowers(x, z, s, Q.hi))) { for (const [, , s] of P.tiles) s.hi = Q.hi; join(Q, P); break; }   // (its turn comes later: it is lower)
+        if (Q.tiles.every(([x, z, s]) => own(x, z) && !held.has(s) && lift(x, z, s, P.hi).top >= P.hi - 0.01)) { for (const [x, z, s] of Q.tiles) raise(x, z, s, P.hi); join(P, Q); again = true; break; }
       }
     }
   }
-  F.tucked = { down: down.length, up: count, merged, lips, evened, holes };
+  F.tucked = { down: down.length, up: count, merged, lips, evened, holes, strays };
 }

@@ -326,17 +326,18 @@ const solidMaterial = new THREE.ShaderMaterial({
       return true;
     }
     // contact shadow of a floor or ceiling tile: walls and steps beside it, column feet
-    float flatShade(bool floorFace) {
-      vec2 f = fract(vIn);
+    // (tread: one of the fine steps of a flight, whose edge is a third of a tile from the next)
+    float flatShade(bool floorFace, bool tread) {
+      vec2 f = fract(vIn), g = tread ? fract(vIn * 3.0) / 3.0 : f;
       int walls = int(vAO.x + 0.5), nose = int(vBits + 0.5);
-      float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y);
+      float d[4] = float[4](1.0 - f.x, 1.0 - f.y, f.x, f.y), to = tread ? 1.0 / 3.0 : 1.0, front[4] = float[4](to - g.x, to - g.y, g.x, g.y);
       float strength = floorFace ? 0.46 : 0.36, s = 1.0;
       vec3 arc;
       for (int i = 0; i < 4; i++) if (arcAt(i, walls, arc)) s *= 1.0 - strength * near(arc.z, 0.75);
       for (int i = 0; i < 4; i++) {
         if (has(walls, i)) s *= 1.0 - strength * near(d[i], 0.75);
         // the edge of a tread: a darker band
-        if (floorFace && has(nose, i) && d[i] < 0.085) s *= 0.74;
+        if (floorFace && has(nose, i) && front[i] < 0.085) s *= 0.74;
       }
       if (one.z < 0.75) s *= 1.0 - strength * near(max(0.0, one.z), 0.75);
       if (two.z < 0.75) s *= 1.0 - strength * near(max(0.0, two.z), 0.75);
@@ -384,7 +385,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       bool level = abs(n.y) > 0.7;
       // down in the way out all that is under water is green, whichever way it looks
       bool sea = vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
-      if (level && kind <= ${KIND.ceiling}) slants();
+      if (level && (kind <= ${KIND.ceiling} || (kind == ${KIND.step} && vAO.x >= 0.0))) slants();
       bool plaster = !sea && kind == ${KIND.ceiling};
       if (plaster) n = normalize(n + coveOfCeiling());
       float facing = n.y > 0.7 ? 1.0 : mix(0.8 + 0.11 * n.x + 0.05 * n.z, 0.74, clamp(-n.y, 0.0, 1.0));
@@ -440,12 +441,12 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
       bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint} || sea);
       float band = 0.0;
-      if (sea) band = 1.0; else if (kind == ${KIND.wall} && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x);
+      if (sea) band = 1.0; else if ((kind == ${KIND.wall} || (kind == ${KIND.step} && !level)) && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x);
 
       float shade = facing;
-      if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
+      if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor}, false);
       else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
-      else if (kind == ${KIND.step}) shade *= level ? 1.0 : 0.82;
+      else if (kind == ${KIND.step}) shade *= !level ? riserShade() : vAO.x < 0.0 ? 1.0 : flatShade(true, true);
       // (only a touch of it: what is dark is so because no lamp shines there, and a wide grey rim along every wall would look like dirt)
       shade = mix(facing, shade, 0.6);
 
