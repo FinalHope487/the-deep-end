@@ -932,7 +932,7 @@ export function meshChunk(F, cx, cz) {
     for (let k = 0; k < 4; k++) roundSquare(x, z, k);
     for (const s of F.look(x, z)) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = wetTo(s);   // (full up to its ceiling it has no surface)
-      // wherever water touches a wall there is a band of mosaic: from one course under the pool's rim to one above it
+      // wherever water touches a wall there is a course of mosaic: the one the water stands in, up to the first joint above it
       // (2: down in the way out all that is under water is of it, floor, steps and ceiling too)
       const skin = skinOf(s), bare = s.dive ? skin : ZERO;
       const up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, bare);

@@ -354,7 +354,7 @@
   "js/styles/wells.js": "c01ce55bae1d6aa8231ea37bc695e9bbc97c6787",
   "js/tiles.js": "7b0687d2f9475e900c056da3e1dd4db4d7baf222",
   "workbench/js/field-art.js": "3f36e24e7a79b4c336e9958fb4955bd6c94a9d24",
-  "workbench/js/field-mesh.js": "73baf95aa1670c40dd61705a9aa615ee1e36c76a",
+  "workbench/js/field-mesh.js": "59e558cff4e3c50653de5c3cdb60ac092ced8446",
   "workbench/js/field-wall-shade.js": "b63cc081f8a83eeab718dd4c6c893731632e0263"
  },
  "prints": {

@@ -31,7 +31,7 @@ function look(kind, n, u, y, ao, ex) {
   if (top < 9000) s *= 1 - head * 0.38 * near(top - y, 0.9);
   if (e & 16) s *= 1 - 0.3 * near(u - ao[2], 0.6);
   if (e & 32) s *= 1 - 0.3 * near(ao[3] - u, 0.6);
-  return { shade: s, band: ex[1] > 0.5 && y > ex[0] - 0.4 && y < ex[0] + 0.4 ? 1 : 0, in: ao[1] < 9000 ? 0.34 * head - (ao[1] - y) : -1 };   // (in: how far into the plaster)
+  return { shade: s, band: ex[1] > 0.5 && y > ex[0] - 0.4 && y < ex[0] ? 1 : 0, in: ao[1] < 9000 ? 0.34 * head - (ao[1] - y) : -1 };   // (in: how far into the plaster)
 }
 // these sums are the shader's: when that changes, change look() above and the 3, 2.5 and 0.34 in this file too, then set MIRRORS to the number told
 const MIRRORS = 776207310, text = `${WALL_SHADE}${WALL_TILES}${COVE}`.replace(/\s+/g, ''), sum = [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5);
