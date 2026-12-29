@@ -9,6 +9,9 @@ import { PITCH, awayFrom } from '/v1js/field-areas.js';
 
 const EXIT = 3, EVERY = 5;   // seconds between two saves
 
+// the areas a place may belong to, the likeliest first
+const squares = ({ x, z }) => { const I = Math.round(x / PITCH), J = Math.round(z / PITCH), out = []; for (let j = J - 1; j <= J + 1; j++) for (let i = I - 1; i <= I + 1; i++) { const d = awayFrom(i, j, x, z); if (d < 40) out.push([i, j, d]); } return out.sort((a, b) => a[2] - b[2]); };
+
 export async function openGame(asked = null) {
   const { title } = await import('./field-title.js');
   const stored = loadSave();
@@ -19,7 +22,8 @@ export async function openGame(asked = null) {
   const store = (s) => { if (mine) keepSave(s); else held = parseSave(JSON.stringify({ v: 1, ...s })); };
   const save = mine ? stored : null;
   let seed = asked ?? save?.seed ?? newSeed();
-  const game = { title, seed, playing: false, dark: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
+  const game = { title, seed, playing: false, dark: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0,
+    far: save?.at ? squares(save.at)[0].slice(0, 2) : null };   // far: the area one goes on in
   const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
   title.show({ save: card(save) });
   title.wait();
@@ -37,8 +41,6 @@ export async function openGame(asked = null) {
     game.keep = () => { if (game.playing && !world.riding() && !player.climbing) store(tally()); };   // (on a slide or a ladder there is no floor to come back to)
     const wait = (test) => new Promise((done) => { const t = setInterval(() => { if (test()) { clearInterval(t); done(); } }, 60); });
 
-    // the areas a place may belong to, the likeliest first
-    const squares = ({ x, z }) => { const I = Math.round(x / PITCH), J = Math.round(z / PITCH), out = []; for (let j = J - 1; j <= J + 1; j++) for (let i = I - 1; i <= I + 1; i++) { const d = awayFrom(i, j, x, z); if (d < 40) out.push([i, j, d]); } return out.sort((a, b) => a[2] - b[2]); };
     // (inside the click itself)
     const grab = () => { fullscreen(); if (!world.touch) input.requestLock(); };
     // set down at a place, in the dark

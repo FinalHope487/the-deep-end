@@ -32,7 +32,7 @@ import { settings } from './field-settings.js';
 import { Pace, levelsFor } from './field-pace.js';
 import { openGame } from './field-game.js';
 import { startArea, worldVersion } from './field-start.js';
-import { areaKey, keptArea, keepArea } from './field-kept.js';
+import { areaKey, keptArea, keepArea, tookToMake, keepTook } from './field-kept.js';
 import { Loading, Making, told } from './field-progress.js';
 import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
@@ -650,18 +650,24 @@ function fail(why) {
 const ENDLESS = Boolean(game) || query.has('areas');
 let worker = null;
 // the area a world begins in, from a new worker: made before if it is one of those a new game begins in, else made now
-async function firstArea() {
+// (or on this machine before, or once more where neither is so). then: called as soon as the worker has been asked, with whether it is there already
+async function firstArea(then = null) {
   worker?.terminate();
   loading.begin('fetch', secs());
-  const frozen = ENDLESS && !space && String(styles) === String(ALL) ? await startArea(seed) : null, own = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), making = new Making(secs());
+  const made = ENDLESS && !space, before = made && String(styles) === String(ALL) ? await startArea(seed) : null;
+  const key = made && !before ? areaKey(await worldVersion(), seed, 0, 0, styles) : null, frozen = before ?? await keptArea(key), own = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), making = new Making(secs());
   worker = own;
   if (!frozen) loading.begin('make', secs(), making);
   return new Promise((resolve) => {
     own.onerror = (e) => fail(e.message || 'worker error');
-    own.onmessage = ({ data: m }) => { if (own !== worker) return; if (m.box) receive(m.box); else if (m.mesh) arrived.push(m); else if (m.to) making.step(m.from, m.to, secs()); else if (m.data) resolve(m); else fail(m.error); };
-    own.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, styles, keep: true, frozen, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) }, frozen ? [frozen] : []);
+    own.onmessage = ({ data: m }) => { if (own !== worker) return; if (m.box) receive(m.box); else if (m.mesh) arrived.push(m); else if (m.bytes) keep(m); else if (m.to) making.step(m.from, m.to, secs()); else if (m.data) resolve(m); else fail(m.error); };
+    own.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, styles, keep: true, frozen, key, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) }, frozen ? [frozen] : []);
+    then?.(Boolean(frozen));
   });
 }
+// (seconds: how long an area takes to make here, for reach(). One that was only read counts where nothing better is known)
+function timed({ seconds, anew }) { if (anew && ENDLESS && !space) keepTook(seconds); if (anew || !next.seconds) next.seconds = seconds; }
+const keep = (m) => keepArea(m.key, m.bytes, F.areas.map((A) => [A.area.i, A.area.j]));
 // The shaders take seconds to be made ready, and whoever draws with one that is not waits for it, page and all. So they are asked for
 // early, those of the walls and the water before there is a world, and nothing is drawn until they are there
 let painted = false;
@@ -676,7 +682,14 @@ async function paint(...more) {
   renderer.compile(some, camera, scene); renderer.compile(sky, camera, scene);
 }
 const F = new World(), ground = groundOf(F);   // ground: as it is drawn, for the feet
-const first = await firstArea();
+// Areas are made beside the page one at a time (areasAbout() below). on: how far on it is
+const next = { maker: null, making: null, on: null, began: 0, seconds: tookToMake(), hitch: 0, made: 1, gone: 0, last: null };
+let begin = null;
+const begun = new Promise((done) => { begin = done; });   // the page is there, and the first area in it: others can be taken in
+// One goes on far from the start: that area is asked for right away and not only when all is laid at the start. Two made at the same time
+// take twice the room, though, and a phone may not have it: there the first has to be there before
+const first = await firstArea((there) => { if (game?.far && String(game.far) !== '0,0' && (there || (!touch && navigator.hardwareConcurrency >= 4))) make(...game.far); });
+timed(first);
 
 // ---------- the box of light ----------
 // One box is shown (old), a newer one fades in over it (next). Boxes are asked of the worker one at a time
@@ -962,8 +975,6 @@ function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.li
 // Made beside the page one at a time, the one ahead first, as soon as one is within reach of it; what was built along its border
 // before is built again. One that is far behind is let go: made again it is the same. The two with the landmarks stay
 const SEEN = RADIUS + 15, LINGER = 70, KEPT = new Set(['0,0', '1,0']);
-const next = { maker: null, making: null, on: null,   // (on: how far on it is)
-  began: 0, seconds: first.seconds, hitch: 0, made: 1, gone: 0, last: null };
 // the slower the device, the earlier it has to begin: what one runs while two areas are made
 const reach = () => Math.min(170, Math.max(SEEN, RADIUS * 0.4 + next.seconds * 6 * 2));
 function areasAbout() {
@@ -986,9 +997,11 @@ function make(i, j) {
     const own = next.maker = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' });
     const link = new MessageChannel();
     worker.postMessage({ port: link.port1 }, [link.port1]); next.maker.postMessage({ port: link.port2 }, [link.port2]);
-    next.maker.onerror = (e) => fail(e.message || 'worker error');
+    // (it fails while the first area is not there yet, for want of room maybe: it is asked for again when that is done)
+    const lost = (why) => { if (begin) { own.terminate(); next.maker = next.making = null; } else fail(why); };
+    own.onerror = (e) => { if (own === next.maker) lost(e.message || 'worker error'); };
     own.onmessage = ({ data: m }) => { if (own !== next.maker) return;   // (of a world that is gone)
-      if (m.data) takeIn(m); else if (m.bytes) keepArea(m.key, m.bytes); else if (m.to) next.on.step(m.from, m.to, secs()); else fail(m.error); };
+      if (m.data) begun.then(() => { if (own === next.maker) takeIn(m); }); else if (m.bytes) keep(m); else if (m.to) next.on.step(m.from, m.to, secs()); else lost(m.error); };
   }
   next.making = [i, j]; next.began = performance.now(); next.on = new Making(secs());
   // (made here before? Then it only has to be read; if not, its bytes come back to be kept)
@@ -1055,7 +1068,7 @@ async function renew(to) {
   sounds.seed = arrivals.seed = seed; arrivals.begin();
   Object.assign(F, new World());
   const m = await coming;
-  found(m); next.seconds = m.seconds;
+  found(m); timed(m);
   paint();
   still = false;
   fillMenu();
@@ -1067,7 +1080,7 @@ function takeIn(m) {
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
   next.making = null; next.made++;
-  stream(true); light.stale = true; next.seconds = m.seconds; next.hitch = performance.now() - t;
+  stream(true); light.stale = true; timed(m); next.hitch = performance.now() - t;
 }
 function letGo(A) {
   const k = way.parts.findIndex((p) => p.A === A), [part] = way.parts.splice(k, 1);
@@ -1652,4 +1665,5 @@ game?.attach({ player, input, way, F, make, making: () => next.making, load, ren
 
 window.__field = { LIGHT, pace, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return whole && painted; }, get near() { return ready; }, get lightReady() { return lit(); } };
 paint([post.quad, post.camera]);
+begin(); begin = null;
 requestAnimationFrame(frame);

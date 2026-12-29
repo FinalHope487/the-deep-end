@@ -122,7 +122,8 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 - **近處先鋪**：48 m 內鋪好、光照好就能走。霧停在鋪到的地方，隨著鋪設往外退到平常的距離，牆不會憑空出現。
 - **重新開始不重載頁面**：`renew()` 在黑幕中換掉整個世界和兩個背景執行緒，全螢幕、聲音與著色器都留著。
 - **進度**：主畫面和黑幕都有進度條，寫出正在做什麼與百分比，只會往前。現算走完兩成才顯示剩餘秒數（更早估不準）。
-- **走過的區記在瀏覽器**：最多 8 區（IndexedDB `field-areas`），從遠處存檔繼續時直接讀。地圖程式一改就作廢。存不了就現算。
+- **走過的區記在瀏覽器**：最多 8 區（IndexedDB `field-areas`），繼續時直接讀，起始區也算（多數種子沒有事先算好）。最久沒用的先丟，還在世界裡的不丟。地圖程式一改就作廢。存不了就現算。
+- **遠處存檔的那區一開頁就要**，不等起始區鋪好。兩區都得現算時，手機仍一次一區，免得記憶體不夠。
 - 著色器一開頁就開始編，編好前不畫圖，否則整頁會卡 3 到 5 秒。
 
 ## 檔案
@@ -186,7 +187,7 @@ user 2026-12-26：載入太久、重新開始還要重載一次、看不到要�
 | 擺設：站在地上、不擋主線、不切斷路、不互相重疊、不被路牌蓋住 | `node workbench/field-props-check.mjs [種子,i,j …]` |
 | 水下出口：先走很長的乾樓梯、走得到、走得回、沒頂、最後才看到窗 | `node workbench/field-exit-check.mjs [種子…]` |
 | 空間樣品 | `node workbench/field-space-check.mjs` |
-| 載入、進度條、重新開始、從遠處繼續 | `node workbench/field-start-check.mjs [pack bar again far make]`，不指定就全部同時跑 |
+| 載入、進度條、重新開始、從遠處繼續 | `node workbench/field-start-check.mjs [pack bar kept ahead again far make]`，不指定就全部同時跑 |
 | 事先算好起始區 | `node workbench/field-worlds.mjs`；建置單檔時會自動跑 |
 | 單一 HTML | `npm run build:field`，產出 `dist/field.html` |
 | 截圖與每幀時間 | `NODE_MODULES=<有 playwright 的 node_modules> node workbench/field-shots.mjs` |

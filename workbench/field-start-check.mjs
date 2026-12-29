@@ -1,6 +1,6 @@
 // Loading /field.html and beginning anew: is what was made before the same as what is made, does the bar only go forward, does a new
 // game begin on the same page in the very world a fresh page would show, does one get on from a far place, does it work without areas made before.
-//   node workbench/field-start-check.mjs [pack] [bar] [again] [far] [make]      all of them beside each other when none is named; one to two minutes
+//   node workbench/field-start-check.mjs [pack] [bar] [kept] [ahead] [again] [far] [make]      all of them beside each other when none is named; one to two minutes
 // (again: run node workbench/field-worlds.mjs first)
 /* global indexedDB */
 import assert from 'node:assert/strict';
@@ -11,12 +11,13 @@ import { Loading, Making, told } from './js/field-progress.js';
 
 const PORT = 8417, URL0 = `http://127.0.0.1:${PORT}/field.html`, LIMIT = 170000;
 let browser;
-async function open(address, save = null) {
-  const page = await (await browser.newContext({ viewport: { width: 960, height: 540 } })).newPage(), wrong = [];
+async function open(address, save = null, viewport = { width: 960, height: 540 }) {
+  const page = await (await browser.newContext({ viewport })).newPage(), wrong = [];
   page.on('pageerror', (e) => wrong.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') wrong.push(m.text()); });
   await page.addInitScript((s) => {
     if (s && !sessionStorage.getItem('begun')) { localStorage.setItem('field-save', JSON.stringify(s)); sessionStorage.setItem('begun', '1'); }
-    window.__bars = [];
+    window.__bars = []; window.__asked = [];   // (what areas are asked for, and whether there was a world by then)
+    const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m, ...more) { if (m.area) window.__asked.push([m.area.i, m.area.j, Boolean(m.frozen), Boolean(window.__field)]); return post.call(this, m, ...more); };
     setInterval(() => { for (const id of ['title-load', 'fade-load']) { const el = document.getElementById(id); if (el && !el.hidden && el.innerText !== window.__bars.at(-1)) window.__bars.push(el.innerText); } }, 50);
   }, save);
   await page.goto(address);
@@ -29,6 +30,8 @@ const about = (page) => page.evaluate(() => {
   return { seed: F.seed, start: F.start, areas: F.areas.length, lamps: F.lamps.length, marks: F.marks.length, posts: F.by.size, bright: window.__field.uniforms.dim.value, chunks: Object.entries(out).sort() };
 });
 
+// a save far from the start, in a world like that of any player: none of those whose first area was made beforehand
+const FAR = { v: 1, seed: 999, at: { x: 30.5, y: 0, z: -290.5, yaw: 0 }, goal: 1, seconds: 60, distance: 100, slides: 0 };
 const CASES = {
   pack() {
     const same = { x: 1 }, rows = Float64Array.from({ length: 7000 }, (_, i) => (i % 7 ? Math.sin(i % 5) : i * 0.1)), rare = Float32Array.from([NaN, -0, 0, Infinity, 1.5]);
@@ -64,15 +67,37 @@ const CASES = {
     const other = await open(`${URL0}?seed=${now.seed}`);
     await other.free(); await other.page.click('#title-go'); await other.playing();
     assert.deepEqual(now, await about(other.page), 'the world begun anew is the one a fresh page shows');
-    // through the door (put before one's feet: the real one is far off), then back to the title: again another world, and one can go
-    await page.evaluate(() => { const { F, player } = window.__field, x = player.x - 0.5, z = player.z - 0.5, y = player.floorH; F.marks.push({ n: 3, x, y, z, at: [x, y, z], step: 1, out: { x, y, z } }); });
+    // through the door (put before one's feet, in the place of the real one, which is there already where the game began near its area), then back to the title: again another world, and one can go
+    await page.evaluate(() => { const { F, player } = window.__field, x = player.x - 0.5, z = player.z - 0.5, y = player.floorH; F.marks = F.marks.filter((m) => m.n !== 3); F.marks.push({ n: 3, x, y, z, at: [x, y, z], step: 1, out: { x, y, z } }); });
     await page.waitForSelector('#end:not([hidden])', { timeout: LIMIT }); await page.click('#end-menu');
     await page.waitForFunction((s) => window.__field.F.areas.length && window.__field.F.seed !== s, now.seed, { timeout: LIMIT }); await free(); await page.click('#title-go'); await playing();
     assert.equal(await page.evaluate(() => performance.timeOrigin), born);
     assert.deepEqual([...wrong, ...other.wrong], []);
   },
+  // which areas the browser keeps: never does one go that is in the world now, else the one longest not used
+  async kept() {
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(URL0.replace('field.html', 'js/field-kept.js'));
+    const left = await page.evaluate(async () => {
+      const { keepArea, keptArea, areaKey } = await import('/js/field-kept.js'), key = (i, seed = 5) => areaKey('v', seed, i, 0, [1, 2]), later = () => new Promise((r) => { setTimeout(r, 5); });
+      await keepArea(areaKey('old', 5, 0, 0, [1, 2]), new Uint8Array([9])); await later();
+      for (let i = 0; i < 8; i++) { await keepArea(key(i), new Uint8Array([i])); await later(); }
+      await keptArea(key(1)); await later();   // (read: used again)
+      for (let i = 8; i < 11; i++) { await keepArea(key(i), new Uint8Array([i]), [[0, 0], [i, 0]]); await later(); }
+      const out = [];
+      for (let i = 0; i < 11; i++) { const got = await keptArea(key(i)); if (got) out.push(new Uint8Array(got)[0]); }
+      return [out, await keptArea(areaKey('old', 5, 0, 0, [1, 2]))];
+    });
+    assert.deepEqual(left, [[0, 1, 5, 6, 7, 8, 9, 10], null]);
+  },
+  // going on far away: both areas are asked for before there is a world. A phone (lower than 600) has the first made before it asks for the other
+  async ahead() {
+    const asked = async (height) => { const { page } = await open(URL0, FAR, { width: 1280, height }); await page.waitForFunction(() => window.__asked.length > 0, null, { timeout: LIMIT }); await page.waitForTimeout(1500); const got = await page.evaluate(() => window.__asked); await page.context().close(); return got; };
+    assert.deepEqual(await asked(720), [[0, 0, false, false], [0, -1, false, false]]);
+    assert.deepEqual(await asked(540), [[0, 0, false, false]]);
+  },
   async far() {
-    const { page, wrong, free, playing } = await open(URL0, { v: 1, seed: 28, at: { x: 30.5, y: 0, z: -290.5, yaw: 0 }, goal: 1, seconds: 60, distance: 100, slides: 0 });
+    const { page, wrong, free, playing } = await open(URL0, FAR);
     const begun = Date.now();
     await free(); await page.click('#title-go');
     await page.waitForFunction(() => /生成世界 \d+%・約剩/.test(document.getElementById('fade-load').innerText), null, { timeout: LIMIT });
@@ -81,11 +106,13 @@ const CASES = {
     await playing();
     // the next time it is there at once, and it is the same
     const first = (Date.now() - begun) / 1000, was = await about(page);
-    await page.waitForFunction(() => new Promise((ok) => { const q = indexedDB.open('field-areas', 1); q.onsuccess = () => { const db = q.result, n = db.transaction('areas').objectStore('areas').count(); n.onsuccess = () => { db.close(); ok(n.result > 0); }; }; }), null, { timeout: LIMIT, polling: 500 });
+    await page.waitForFunction(() => new Promise((ok) => { const q = indexedDB.open('field-areas', 1); q.onsuccess = () => { const db = q.result, n = db.transaction('areas').objectStore('areas').count(); n.onsuccess = () => { db.close(); ok(n.result > 1); }; }; }), null, { timeout: LIMIT, polling: 500 });
     await page.reload(); const t = Date.now();
     await free(); await page.click('#title-go'); await playing();
     const took = (Date.now() - t) / 1000, now = await about(page);
     console.log(`  (far: ${first.toFixed(0)} s, ${took.toFixed(0)} s the second time)`);
+    assert.deepEqual(await page.evaluate(() => window.__asked.slice(0, 2)), [[0, 0, true, false], [0, -1, true, false]], 'both are read');
+    assert.deepEqual((await page.evaluate(() => window.__bars)).filter((s) => s.startsWith('生成')), [], 'nothing is made a second time');
     assert.deepEqual(now.chunks, was.chunks); assert.ok(took < first / 2, `${took} s after ${first} s`);
     assert.deepEqual(wrong, []);
   },

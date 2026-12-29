@@ -6,7 +6,7 @@
 //       frozen: the bytes of that area made before, field-make.js: then it is not made again),
 //     { port } where areas come from or go to, { drop: [i, j] } an area let go, { box, n, ny },
 //     { mesh: [cx, cz], areas } a chunk to mesh once so many areas have ever come
-// out: { from, to } how far on an area is, { data, net, ways, dress, seconds } per area, { box } or { mesh, made } each time; { error } if anything fails
+// out: { from, to } how far on an area is, { data, net, ways, dress, seconds, anew: made and not read } per area, { box } or { mesh, made } each time; { error } if anything fails
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { lightBox } from '/v1js/field-light.js';
@@ -46,7 +46,7 @@ onmessage = ({ data }) => {
       F.marks.forEach((m, k) => { ways[m.n] = wayTo(F, net, k); });
       if (data.area) for (const side of SIDES) if ([0, 1, 2, 3].some((n) => String(sideTo(data.area.i, data.area.j, n)) === String(side))) ways[side] = wayTo(F, net, side);
       const dress = data.space ? null : kept?.dress ?? dressing(F);
-      postMessage({ data: packed, net: thin, ways, dress, seconds: (performance.now() - t) / 1000 });
+      postMessage({ data: packed, net: thin, ways, dress, anew: !kept, seconds: (performance.now() - t) / 1000 });
       if (data.key && !kept) { const bytes = freezeMade(packed, dress); postMessage({ key: data.key, bytes }, [bytes.buffer]); }
     } else if (data.port) { port = data.port; port.onmessage = (e) => { take(Field.from(e.data.add)); }; } else if (data.drop) { const A = W.get(...data.drop); if (A) { W.drop(A); indexDrop(W, A); } } else if (data.mesh) mesh(data);
     else {
