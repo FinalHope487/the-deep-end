@@ -923,8 +923,10 @@ export function meshChunk(F, cx, cz) {
       if (below === above || own.some((t) => Math.abs((up > 0 ? t.lo : t.hi) - y) < 0.02)) continue;
       const on = up > 0 ? ways.reduce((n, d, i) => n | (F.look(x + SIDES[d][0], z + SIDES[d][1]).some((t) => Math.abs(t.lo - y) < 0.02) ? 0 : nosesOf(x + SIDES[ways[1 - i]][0], z + SIDES[ways[1 - i]][1], y) & 1 << d), 0) : 0;
       const b = mine.find((q) => !q.hollow && Math.abs((up > 0 ? q.from : q.to) - y) < 0.02);
+      // (it is as green as the floor or ceiling beside it, down in the way out)
+      const by = ways.flatMap((d) => F.look(x + SIDES[d][0], z + SIDES[d][1])).find((t) => t.dive && Math.abs((up > 0 ? t.lo : t.hi) - y) < 0.02), drowned = by && skinOf(by);
       // (shaded from within the square of the rock, with the shadow of a column too; the shader counts the corners from the one opposite)
-      for (const t of tris) level(B, t, y, up, up > 0 ? KIND.floor : KIND.ceiling, (up > 0 ? under : over).get(`${x},${z},${y}`), b ? [0, 0, on + 16384 * (JUTS.indexOf(r) << 2 * ((k + 2) % 4)), 0] : shadeOn(x, z, y, up > 0), t.map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]));
+      for (const t of tris) level(B, t, y, up, up > 0 ? KIND.floor : KIND.ceiling, (up > 0 ? under : over).get(`${x},${z},${y}`) ?? drowned, b ? [0, 0, on + 16384 * (JUTS.indexOf(r) << 2 * ((k + 2) % 4)), 0] : shadeOn(x, z, y, up > 0), t.map(([q, c]) => [Math.min(x + 1 - e, Math.max(x + e, q)), Math.min(z + 1 - e, Math.max(z + e, c))]));
     }
   };
 

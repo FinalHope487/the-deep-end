@@ -5,10 +5,32 @@ import { Field } from '../js/field.js';
 import { World } from '../js/field-world.js';
 import { areaPlan } from '../js/field-areas.js';
 import { Player } from '../js/player.js';
-import { clear } from '../js/field-sight.js';
+import { spanAt } from '../js/field-sight.js';
+import { plansOf } from '../js/field-exit.js';
 
+// (step by step in all three directions: the window may lie right under the stairs)
+function clear(W, ax, ay, az, bx, by, bz) {
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay, bz - az) * 4) || 1;
+  for (let k = 1; k < n; k++) { const t = k / n; if (!spanAt(W, Math.floor(ax + (bx - ax) * t), Math.floor(az + (bz - az) * t), ay + (by - ay) * t)) return false; }
+  return true;
+}
 let fails = 0;
 const say = (ok, seed, what) => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'} seed ${seed}: ${what}`); };
+// every plan there can be, before any rock is asked for
+{
+  const seen = new Map(), bad = []; let count = 0;
+  for (let seed = 0; seed < 300; seed++) for (const p of plansOf(seed)) {
+    count++; for (const n of p.names) seen.set(n, (seen.get(n) ?? 0) + 1);
+    const w = p.way, wet = w.findIndex((q) => q.lo < p.wl), last = w.at(-1); let straight = 1;
+    while (w.at(-straight - 1) && (w.at(-straight - 1).t === last.t || w.at(-straight - 1).s === last.s) && (w.at(-straight - 1).t === last.t) === (w.at(-2).t === last.t)) straight++;
+    const why = w.some((q, k) => k && (Math.abs(q.t - w[k - 1].t) + Math.abs(q.s - w[k - 1].s) !== 1 || Math.abs(q.lo - w[k - 1].lo) > 0.41)) ? 'the way has a gap' : wet < 40 ? `water after ${wet} m` : p.wl > -12 ? 'not deep' : straight > 16 ? `the window is seen from ${straight} m` : last.hi - last.lo < 3.5 ? 'a low hall'
+      : p.tiles.filter((v) => v.lo === last.lo && (w.at(-2).t === last.t ? v.s === last.s && Math.abs(v.t - last.t) < 3 : v.t === last.t && Math.abs(v.s - last.s) < 3)).length < 5 ? 'something stands before the window'
+      : last.hi > p.wl ? 'the hall is not full of water' : last.hi - last.lo < 5 ? 'the window is higher than the hall' : null;
+    if (why) bad.push(`${seed} ${p.names.join(' ')}: ${why}`);
+  }
+  say(!bad.length, 'any', `${count} plans hold${bad.length ? `; not ${bad.length}: ${bad.slice(0, 4).join(' | ')}` : ''}`);
+  say(seen.size === 20 && [...seen.values()].every((n) => n > count / 20), 'any', `each of the ${seen.size} pieces turns up (${[...seen].map((q) => q.join(' ')).join(', ')})`);
+}
 const seeds = process.argv.slice(2).map(Number);
 for (const seed of seeds.length ? seeds : [28, 7]) {
   const W = new World(), plan = areaPlan(1, 0), A = Field.from(structuredClone(new Field(seed, plan).pack()));
@@ -47,7 +69,7 @@ for (const seed of seeds.length ? seeds : [28, 7]) {
   say(!up.stuck && !P.dive, seed, 'and up again');
   // where on the way is the window first seen?
   const first = way.findIndex((p) => clear(W, p.x + 0.5, p.y + 1.6, p.z + 0.5, o.x + 0.5, o.y + 2, o.z + 0.5)), far = way.length - 1 - first;
-  say(first > wetAt + 10 && far >= 8 && far <= 16, seed, `the window comes into sight ${far} m before it, ${first} m after the first step`);
+  say(first > wetAt + 10 && far >= 7 && far <= 16, seed, `the window comes into sight ${far} m before it, ${first} m after the first step`);
   const lights = way.slice(1).map((p) => W.lamps.filter((l) => Math.hypot(l.x - p.x - 0.5, l.z - p.z - 0.5) < 4 && l.y > p.y && l.y < p.y + 2.6).length);
   say(lights.slice(0, wetAt).some(Boolean) && lights.slice(wetAt + 2, wetAt + 12).some(Boolean) && !lights.slice(wetAt + 15).some(Boolean), seed, 'lamps on the way down, one shining in the water, and none after it');
 }

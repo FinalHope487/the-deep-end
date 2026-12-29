@@ -9,7 +9,7 @@ import { Field } from '../js/field.js';
 import { areaPlan } from '../js/field-areas.js';
 import { HALF, SIZE } from '../js/field-size.js';
 import { soffit } from '../js/field-flights.js';
-import { WALL_SHADE, WALL_TILES, COVE } from './js/field-wall-shade.js';
+import { WALL_SHADE, WALL_TILES } from './js/field-wall-shade.js';
 
 // (the page's own module, its imports as node wants them)
 const own = new URL('./js/field-mesh.js', import.meta.url), tmp = new URL(`./js/.face-${process.pid}.mjs`, import.meta.url);
@@ -21,7 +21,7 @@ const { meshChunk, CHUNK, KIND } = M;
 const args = process.argv.slice(2), loud = args.includes('-v'), [job = '28,0,0', across = '99'] = args.filter((q) => q !== '-v'), [seed, i = 0, j = 0] = job.split(',').map(Number), name = `seed ${seed} area ${i},${j}`;
 const F = Field.from(new Field(seed, areaPlan(i, j)).pack()), most = Math.min(Number(across), Math.floor(HALF / CHUNK) - 1);
 const near = (d, r) => { const k = 1 - Math.min(1, Math.max(0, d / r)); return k * k; }, step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-// what one sees at a point of a wall: its shade, whether it is plaster, the band
+// what one sees at a point of a wall: its shade, the band
 function look(kind, n, u, y, ao, ex) {
   let s = 0.8 + 0.11 * n[0] + 0.05 * n[2];
   if (kind === KIND.step) return { shade: s * 0.82, band: 0 };
@@ -31,10 +31,10 @@ function look(kind, n, u, y, ao, ex) {
   if (top < 9000) s *= 1 - head * 0.38 * near(top - y, 0.9);
   if (e & 16) s *= 1 - 0.3 * near(u - ao[2], 0.6);
   if (e & 32) s *= 1 - 0.3 * near(ao[3] - u, 0.6);
-  return { shade: s, band: ex[1] > 0.5 && y > ex[0] - 0.4 && y < ex[0] ? 1 : 0, in: ao[1] < 9000 ? 0.34 * head - (ao[1] - y) : -1 };   // (in: how far into the plaster)
+  return { shade: s, band: ex[1] > 0.5 && y > ex[0] - 0.4 && y < ex[0] ? 1 : 0 };
 }
-// these sums are the shader's: when that changes, change look() above and the 3, 2.5 and 0.34 in this file too, then set MIRRORS to the number told
-const MIRRORS = 776207310, text = `${WALL_SHADE}${WALL_TILES}${COVE}`.replace(/\s+/g, ''), sum = [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5);
+// these sums are the shader's: when that changes, change look() above and the 3 and 2.5 in this file too, then set MIRRORS to the number told
+const MIRRORS = 336766552, text = `${WALL_SHADE}${WALL_TILES}`.replace(/\s+/g, ''), sum = [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5);
 if (sum !== MIRRORS) { console.log(`FAIL the shader's sums for walls have changed and this check was not brought in line (MIRRORS = ${sum})`); process.exit(1); }
 const cells = new Map(), bad = { size: [], joint: [], shade: [] }, C = 0.25, key = (p) => `${Math.floor(p[0] / C)},${Math.floor(p[1] / C)},${Math.floor(p[2] / C)}`;
 let faces = 0, points = 0;
@@ -86,7 +86,7 @@ for (const list of cells.values()) for (const s of list) {
     if ((du > 0.14 || dv > 0.12) && !seen.has(`j${k}`)) { seen.add(`j${k}`); bad.joint.push({ with: [s.uv, q.uv, D, q.n, s.A.id, q.A.id, s.A.ao, q.A.ao], at: s.at, how: `${du.toFixed(2)} of a tile across, ${dv.toFixed(2)} up`, k: [s.A.k, q.A.k], n: s.n }); }
     if (far < 0.05) {
       const p = look(s.A.k, s.n, s.uv[0], y, s.ao, s.A.ex), there = -along * Math.sign(q.A.U[0] * T[0] + q.A.U[2] * T[2]) / Math.hypot(...q.A.U), r = look(q.A.k, s.n, q.uv[0] + there, y, q.ao.map((v, h) => v + q.A.more[h] * there), q.A.ex);   // (both as they are at the one place)
-      if ((Math.abs(p.shade / r.shade - 1) > 0.1 || (Math.abs(p.in) > 0.03 && Math.abs(r.in) > 0.03 && p.in > 0 !== r.in > 0)) && !seen.has(`s${k}`)) { seen.add(`s${k}`); bad.shade.push({ with: [s.uv, q.uv, D, s.ao, q.ao, s.A.ex, q.A.ex], at: s.at, how: `${p.shade.toFixed(2)} / ${r.shade.toFixed(2)}${p.in > 0 !== r.in > 0 ? ' plaster beside tile' : ''}`, k: [s.A.k, q.A.k], n: s.n }); }
+      if (Math.abs(p.shade / r.shade - 1) > 0.1 && !seen.has(`s${k}`)) { seen.add(`s${k}`); bad.shade.push({ with: [s.uv, q.uv, D, s.ao, q.ao, s.A.ex, q.A.ex], at: s.at, how: `${p.shade.toFixed(2)} / ${r.shade.toFixed(2)}`, k: [s.A.k, q.A.k], n: s.n }); }
     }
   }
 }
