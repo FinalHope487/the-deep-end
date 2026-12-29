@@ -15,7 +15,7 @@ import { COVE } from './js/field-wall-shade.js';
 // does their sums over again: after changing them there, change them here too, then put the new sum here.
 const MIRRORS = 2948509874;
 // The places there are now. Their kinds are only told, to look for the cause by: "patch" is what a rounded corner cuts off or adds
-const LIMIT = { '28,0,0': 331, '1,0,0': 308, '7,0,0': 379 };
+const LIMIT = { '28,0,0': 307, '1,0,0': 281, '7,0,0': 354 };
 
 const args = process.argv.slice(2), jobs = args.filter((q) => q[0] !== '-'), loud = args.includes('-v'), given = args.find((q) => q.startsWith('--mesh='));
 const fail = (why) => { console.log('FAIL', why); process.exitCode = 1; };

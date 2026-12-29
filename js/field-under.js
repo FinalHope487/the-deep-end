@@ -3,7 +3,7 @@
 // the place below that hangs lower than the steps there, would break it off: seen from the side a block stands under half a stair.
 // Wherever a flight is hollow under one tile and solid under the next, though that is open to a side, the air is let in under it
 // too, down to the floor there is about it. A flight that is solid all along, or goes through the rock, stays as it is.
-import { stale } from './field-ground.js';
+import { carve } from './field-ground.js';
 import { SIZE, HALF, SLAB } from './field-size.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], N = SIZE * SIZE, ROOM = 2.1, DEEP = 4, HEAD = 1.9, STEP = 0.71, LANDING = 48, r1 = (v) => Math.round(v * 10) / 10;
@@ -16,7 +16,8 @@ export function hollowFlights(F) {
   const thick = (x, z, y) => { const b = below(x, z, y); return b ? y - b.hi : 99; };
   const flight = (x, z, y) => F.column(x, z).find((t) => t.k === 3 && Math.abs(t.lo - y) < 0.45);
   // what is open beside it, right under the steps
-  const side = (x, z, y) => { let got = null; for (const [dx, dz] of D4) for (const t of F.look(x + dx, z + dz)) if (t.k !== 3 && t.k !== 2 && t.lo < y - 0.75 && t.hi > y - 0.45 && (!got || t.lo > got.lo)) got = t; return got; };
+  const sides = (x, z, y) => D4.flatMap(([dx, dz]) => F.look(x + dx, z + dz).filter((t) => t.k !== 3 && t.k !== 2 && t.lo < y - 0.75 && t.hi > y - 0.45));
+  const highest = (list) => list.reduce((a, b) => (a && a.lo >= b.lo ? a : b), null), side = (x, z, y) => highest(sides(x, z, y));
   // Steps go up on one side of a tile and down on the other. A landing does not: it is let hollow only when most of what is round it is
   // open. One that lies against the rock stays the rock's, and the flight ends at a wall there, not in the air a metre before it
   const landings = new Map();
@@ -54,26 +55,25 @@ export function hollowFlights(F) {
   for (let q = 0; q < queue.length; q++) {
     const [x, z, y, deep] = queue[q], i = F.at(x, z), top = r1(y - SLAB);
     // the floor under it: the highest there is about it, under the same step beside it or in the open
-    let from = side(x, z, y);
-    for (const [dx, dz] of D4) { const t = flight(x + dx, z + dz, y), b = t && thick(x + dx, z + dz, t.lo) < 0.5 ? below(x + dx, z + dz, t.lo) : null; if (b && b.k !== 3 && b.k !== 2 && (!from || b.lo > from.lo)) from = b; }
+    const about = sides(x, z, y);
+    for (const [dx, dz] of D4) { const t = flight(x + dx, z + dz, y), b = t && thick(x + dx, z + dz, t.lo) < 0.5 ? below(x + dx, z + dz, t.lo) : null; if (b && b.k !== 3 && b.k !== 2) about.push(b); }
+    const from = highest(about);
     if (!from) continue;
-    const were = F.column(x, z), mine = below(x, z, y), steps = (F.floors.get(i) ?? []).find((f) => Math.abs(f.y - y) < 0.05);
-    if (mine && mine.hi > from.lo + 0.4) {   // there is a place under it, with a lower ceiling
+    // (the column as it stands is opened, not worked out anew from the heights: the ceilings have been gone over by now)
+    const mine = below(x, z, y);
+    // there is a place under it, with a lower ceiling: it goes up to the steps. So it does too where only a gap too low to stand in
+    // would be made, though what is open beside it goes on down to that place
+    if (mine && (mine.hi > from.lo + 0.4 || (top - from.lo < ROOM && about.some((t) => mine.hi > t.lo + 0.4) && !spills(x, z, mine.lo, top, mine.wl)))) {
       if (mine.k === 3 || mine.ghost) continue;
-      if (steps) delete steps.under;
-      const lids = F.lids?.get(i); if (lids) F.lids.set(i, lids.filter(([h]) => Math.abs(h - mine.lo) > 0.05));
-      (F.air.get(i) ?? F.air.set(i, []).get(i)).push([mine.lo, top]);
+      mine.hi = top;
     } else if (from.lo < top - 0.3 && (!mine || from.lo - mine.hi >= SLAB - 0.01)) {   // rock
       if (spills(x, z, from.lo, top, from.wl)) continue;
-      const lo = from.lo, shut = F.filled?.get(i);
-      if (F.mass[i] !== 1 && F.mass[i] !== 2 && shut?.some((h) => Math.abs(h - F.h[i]) < 0.05) && Math.abs(F.h[i] - lo) < 0.05) { F.filled.set(i, shut.filter((h) => Math.abs(h - lo) > 0.05)); (F.air.get(i) ?? F.air.set(i, []).get(i)).push([lo, top]); }
-      else if (top - lo >= ROOM) { if (steps) delete steps.under; if (shut) F.filled.set(i, shut.filter((h) => Math.abs(h - lo) > 0.05)); const lies = (F.floors.get(i) ?? []).find((f) => Math.abs(f.y - lo) < 0.05); if (lies) lies.head = Math.max(lies.head, r1(top - lo)); else F.floor(i, { y: lo, head: r1(top - lo), k: from.k, wl: from.wl }); }
+      const lo = from.lo;
+      if (top - lo >= ROOM) carve(F, i, { lo, hi: top, wl: from.wl, k: from.k });
       else if (!F.hollows?.has(i) || Math.abs(F.hollows.get(i).y - y) < 0.05 || F.look(x, z) === F.column(x, z)) (F.hollows ??= new Map()).set(i, { lo, y, wl: from.wl });   // (too low to go in: only seen)
       else continue;
     } else continue;
-    stale(F, i); made++;
-    // (every other place in this column keeps the ceiling it had)
-    for (const t of F.column(x, z).slice()) { const o = were.find((v) => Math.abs(v.lo - t.lo) < 0.05); if (o && o.hi < t.hi - 0.01 && !(mine && Math.abs(o.lo - mine.lo) < 0.05)) { F.lids ??= new Map(); (F.lids.get(i) ?? F.lids.set(i, []).get(i)).push([o.lo, o.hi]); stale(F, i); } }
+    made++;
     // on along the flight where that is open too, and a little way across it
     for (const [dx, dz] of D4) { const t = flight(x + dx, z + dz, y); if (!t) continue; if (side(x + dx, z + dz, t.lo)) ask(x + dx, z + dz, t.lo, 0); else if (deep < DEEP && Math.abs(t.lo - y) < 0.05) ask(x + dx, z + dz, t.lo, deep + 1); }
   }

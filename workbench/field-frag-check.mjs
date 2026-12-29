@@ -1,15 +1,16 @@
 // Broken bits about flights of steps, counted over the whole of a map and not from pictures:
-//   ceiling   a few tiles of ceiling within 3 m of a flight at a height of their own
+//   ceiling   a few tiles of ceiling within 3 m of a flight at a height of their own. Not counted: the underside of the floor of an upper
+//             storey (it is where that floor is), a lintel (a wall at both ends, higher ceiling on both sides), and what is too low to stand in (the hollow at the foot of a flight)
 //   floor     a few tiles of floor there that are no step and at a height of their own
 //   lanes     two lanes of one flight that begin at another step
 //   level     beside a step a lane that goes on level there, and only then down
-// Most of what is left is as it should be (lintels, edges of an upper storey), so each map has a limit. It only ever goes down.
+// What is left lies against the side of an upper storey's floor, mostly, and cannot move; so each map has a limit. It only ever goes down.
 //   node workbench/field-frag-check.mjs [seed ...] [-v]     (-v: where they are)
 import { Field } from '../js/field.js';
-import { HALF } from '../js/field-size.js';
+import { HALF, SLAB } from '../js/field-size.js';
 import { climbs, soffit, SIDES } from '../js/field-flights.js';
 
-const LIMIT = { 28: { ceiling: 69, floor: 8, lanes: 0, level: 0 }, 67: { ceiling: 66, floor: 7, lanes: 1, level: 0 } };
+const LIMIT = { 28: { ceiling: 21, floor: 8, lanes: 0, level: 0 }, 67: { ceiling: 21, floor: 7, lanes: 1, level: 0 } };
 const args = process.argv.slice(2), loud = args.includes('-v'), seeds = args.filter((q) => q !== '-v').map(Number);
 const H = HALF - 6, NEAR = 3, eq = (a, b) => Math.abs(a - b) < 0.05;
 let fails = 0;
@@ -39,8 +40,14 @@ for (const seed of seeds.length ? seeds : [28, 67]) {
   // (three equal steps in a row and more are a slope, and its first and last row are no bits)
   const inSlope = (t) => [0, 1, 2, 3].some((d) => [0.4, -0.4].some((by) => { let q = t; for (let n = 0; n < 3 && q; n++) { const y = q.hi + by; q = beside(q, d).find((w) => eq(w.hi, y)); } return Boolean(q); }));
   const topStep = (t) => [0, 1, 2, 3].some((d) => beside(t, d).some((q) => eq(q.lo, t.lo - 0.4) && beside(q, d).some((o) => eq(o.lo, t.lo - 0.8))));
+  const underFloor = (t) => { const c = F.look(t.x, t.z), over = c[c.indexOf(t.s) + 1]; return Boolean(over) && over.lo - t.hi < SLAB + 0.05; };
+  const lintel = (p) => {
+    const at = new Set(p), side = [0, 1, 2, 3].map((d) => p.filter((t) => !beside(t, d).some((q) => at.has(q))).map((t) => beside(t, d)));
+    return [0, 1].some((d) => [d, d + 2].every((k) => side[k].every((l) => !l.length)) && [1 - d, 3 - d].every((k) => side[k].some((l) => l.some((q) => q.hi > p[0].hi))));
+  };
   const found = {
-    ceiling: pieces(tiles.filter((t) => !t.slope), (a, b) => eq(a.hi, b.hi)).filter((p) => small(p, 4, 14) && p.some((t) => [0, 1, 2, 3].some((d) => beside(t, d).some((q) => !p.includes(q)))) && !p.some(inSlope)),
+    ceiling: pieces(tiles.filter((t) => !t.slope), (a, b) => eq(a.hi, b.hi)).filter((p) => small(p, 4, 14) && p.some((t) => [0, 1, 2, 3].some((d) => beside(t, d).some((q) => !p.includes(q)))) && !p.some(inSlope)
+      && p.some((t) => t.hi - t.lo >= 1.9 && !underFloor(t)) && !lintel(p)),
     // (the step at its own height counts with it: the inner tile of a flight that turns is no bit)
     floor: pieces(tiles.filter((t) => !t.s.ghost && !t.up.length), (a, b) => !b.s.ghost && eq(a.lo, b.lo), tiles).filter((p) => small(p, 3, 5) && !(p[0].s.wl > p[0].lo) && p.some((t) => t.hi - t.lo >= 1.9)
       && !p.some((t) => [0, 1, 2, 3].some((d) => !beside(t, (d + 2) % 4).length && beside(t, d).some((q) => q.up.includes((d + 2) % 4) && eq(q.lo + 0.4, t.lo))) || topStep(t))),   // (a top step against a wall)
