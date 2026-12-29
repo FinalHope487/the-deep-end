@@ -1,6 +1,6 @@
 # 現況
 
-最後更新：2026-12-28。上限 6 KiB。
+最後更新：2026-12-29。上限 6 KiB。
 
 ## 目標
 
@@ -27,7 +27,7 @@
 
 ## 下一步
 
-- **待驗收**：無盡版（已上線）。無盡延伸、多樓層、滑梯、主畫面與存檔都在 `/field.html`；見 [`docs/field-world.md`](docs/field-world.md)。另有 13 種空間風格可在設定逐項開關，**等 user 挑要留哪些**，見 [風格清單](docs/field-world.md#整片換一種樣子的空間jsstyles)。
+- **待驗收**：無盡版（已上線）。無盡延伸、多樓層、滑梯、主畫面與存檔都在 `/field.html`；見 [`docs/field-world.md`](docs/field-world.md)。13 種風格見 [風格清單](docs/field-world.md#整片換一種樣子的空間jsstyles)。
 - **待驗收**：無盡版 [載入](docs/field-world.md#載入)。
 - **待驗收**：[v1 連續世界 × 新版渲染](workbench/README.md#v1-連續世界--新版渲染)（`/?v1render=28`）。
 - **待驗收**：在手機實機檢查首頁、觸控移動、聲音與繼續遊戲。B 方案暫停，程式只在本機備份 `work/old-branches-2026-12-23/`。

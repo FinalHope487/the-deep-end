@@ -8,19 +8,16 @@ import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-sa
 import { PITCH, awayFrom } from '/v1js/field-areas.js';
 
 const EXIT = 3, EVERY = 5;   // seconds between two saves
-// a word to the page after a reload: go on from this very place
-const HERE = 'field-here';
-const once = { take(key) { try { const v = sessionStorage.getItem(key); sessionStorage.removeItem(key); return v; } catch { return null; } }, set(key, v = '1') { try { sessionStorage.setItem(key, v); } catch { /* then the title waits for a click */ } } };
 
 export async function openGame(asked = null) {
   const { title } = await import('./field-title.js');
-  const back = parseSave(once.take(HERE)), stored = loadSave();
+  const stored = loadSave();
   // the one save is this world's to write unless it holds another; then what is kept lasts as long as the page
   const mine = asked === null || !stored || stored.seed === asked;
   let held = null;
   const load = () => (mine ? loadSave() : held), drop = () => { if (mine) dropSave(); else held = null; };
   const store = (s) => { if (mine) keepSave(s); else held = parseSave(JSON.stringify({ v: 1, ...s })); };
-  const save = back ?? (mine ? stored : null);
+  const save = mine ? stored : null;
   let seed = asked ?? save?.seed ?? newSeed();
   const game = { title, seed, playing: false, dark: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0 };
   const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
@@ -104,9 +101,6 @@ export async function openGame(asked = null) {
     }
     // one may go; where one will be set down is laid by then
     const open = (at) => { world.load(null); title.ready(); world.soon(at); };
-    // the same world made again with other styles (field-settings.js), and one stands where one stood
-    game.anewHere = () => { if (game.playing) { game.keep(); once.set(HERE, JSON.stringify({ v: 1, ...tally() })); } location.reload(); };
-
     title.on({
       start: () => enter(null, 0),
       resume: () => { const s = load(); enter(s?.at ?? null, s?.goal); },
@@ -140,7 +134,6 @@ export async function openGame(asked = null) {
     document.addEventListener('visibilitychange', () => { if (document.hidden) game.keep(); });
 
     wait(world.settled).then(() => {
-      if (back) { enter(back.at, back.goal); return; }
       open(save?.at ?? world.start());
       if (save?.at) { const [[i, j]] = squares(save.at); if (!F.get(i, j) && !world.making()) world.make(i, j); }   // ready by the time one goes on
     });

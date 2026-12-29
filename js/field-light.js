@@ -4,11 +4,16 @@
 // slow fields of the position alone, so no line can show anywhere), and spreads through the
 // air: along each axis in turn, forward and back, stopping at walls and floors. A cell is 1 x 0.8 x 1 m. The answer for a
 // cell depends on the world and the place only, as long as it is MARGIN from the box's rim.
-export const CELL_Y = 0.8, TOP = 1.5, MARGIN = 20;   // TOP: the brightest light a byte can hold
+export const CELL_Y = 0.8, TOP = 6, MARGIN = 20;   // TOP: the brightest light a byte can hold
 // how much of the light goes on to the next cell: a near spread (pools of light under lamps) and a far one (the room, the doorway)
 const NEAR = 0.5, FAR = 0.915, FAR_Y = 0.9, NEAR_SHARE = 0.2, GAIN = 7;   // GAIN: what a source gives, all told
 const AIR = 0.004;      // the air gives off next to nothing: where no lamp, window or skylight reaches it is dark
 const FAINT = 1 / 32;   // the weight of a solid cell
+// What the air passes on is even all over a room. What a lamp shines on straight is not, and that is what one sees a room by: bright under
+// it, less and less towards the walls and between two lamps, nothing behind a corner. So the light of a cell is its share of the air's, LOW
+// of it where no lamp is seen and more and more the more of them shine on it, up to LOW + MOST. It is never cut off sharply: in a hall full
+// of lamps every tile would be at the limit, and all of them the same
+const LOW = 0.55, LIT = 0.85, MOST = 9, GLOW = 0.3, REACH = 48;   // GLOW: how much of it goes to the sides, on the ceiling a lamp hangs from; REACH: how far a light is followed at most (m): to where next to nothing is left of it, or its end would show on a wall
 
 // box: { x, y, z } its corner (world metres; x and z whole, y a multiple of CELL_Y), n: cells along x and z, ny: cells up
 // -> { ...box, n, ny, data, haze, wet }  wet: two bytes a cell, how near the air there is to a surface of water, and how much mist hangs in it;
@@ -21,7 +26,7 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const O = F.shape();
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) O.room(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
-    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive ? 26 : s.well ? 4 : 1);
+    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive ? 60 : s.well ? 4 : 1);
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {
       const c = k * sz + j * sy + i, a = Math.max(s.lo, Y + j * CELL_Y), b = Math.min(s.hi, Y + (j + 1) * CELL_Y);
       if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
@@ -48,7 +53,10 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
   }
   // the window at the way out, far down in the water, is the only light there is about it: it lies along the last reach, and a little of it gets round the corner
-  for (const { out: o } of F.marks ?? []) if (o) for (let d = 0; d < 14; d++) for (let y = o.y + 0.6; y < o.y + 4; y += CELL_Y) give(o.x + 0.5 + o.ux * d, y, o.z + 0.5 + o.uz * d, 0.34 * Math.exp(-d / 3), lamp(1, 0.95, 0.78), o.axis ? 1 : 0, 0, o.axis ? 0 : 1);
+  for (const { out: o } of F.marks ?? []) if (o) for (let d = 0; d < 14; d++) {
+    if (!F.column(o.x + o.ux * d, o.z + o.uz * d).some((s) => s.dive && s.lo < o.y + 2 && s.hi > o.y + 2)) break;   // (where the hall turns, as far as the wall over against it)
+    for (let y = o.y + 0.6; y < o.y + 4; y += CELL_Y) give(o.x + 0.5 + o.ux * d, y, o.z + 0.5 + o.uz * d, 1.5 * Math.exp(-d / 4.5), lamp(1, 0.95, 0.78), o.axis ? 1 : 0, 0, o.axis ? 0 : 1);
+  }
   for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {
@@ -90,10 +98,12 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   // (the last pass runs along rows: a row with a lamp in it would stand out against the next one, a wall black beside a bright one)
   spread(far, 1, 1, NEAR); spread(far, sz, 4, NEAR);
   spread(near, 1, 1, NEAR); spread(near, sz, 4, NEAR);
+  const seen = straight({ X, Y, Z, n, ny, id, lo, hi, open }, F);
   const data = new Uint8Array(N * 4), thick = new Uint8Array(N), full = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (id[c]) {
     full[c] = 1;
-    for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(255 * Math.sqrt(Math.min(1, (NEAR_SHARE * near[c * 4 + q] + (1 - NEAR_SHARE) * far[c * 4 + q]) / TOP)));
+    const direct = LIT * seen[c] ** 1.5, k0 = drowned.has(c) ? 1 : LOW + direct / (1 + direct / MOST);   // (under water in the stairwell there is a reckoning of its own, below)
+    for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(255 * Math.sqrt(Math.min(1, k0 * (NEAR_SHARE * near[c * 4 + q] + (1 - NEAR_SHARE) * far[c * 4 + q]) / TOP)));
     // (deep down what is dim is all but dark, and what is bright stays so)
     const k = drowned.get(c);
     if (k) for (let q = 0; q < 3; q++) { const v = data[c * 4 + q]; data[c * 4 + q] = Math.round((v * v) / (v + k)); }
@@ -110,6 +120,59 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   }
   for (let c = 0; c < N; c++) if (!id[c]) { for (let q = 0; q < 3; q++) data[c * 4 + q] = Math.round(data[c * 4 + q] * FAINT); data[c * 4 + 3] = full[c] ? Math.round(255 * FAINT) : 0; }
   return { x: X, y: Y, z: Z, n, ny, data, haze: thick, wet, id };
+}
+
+// how much of the lamps, the daylight and the windows comes to each cell of air: 1 on the floor right under a lamp, however high that hangs.
+// It falls off with the distance and the angle alone, and goes to a place through the air: the longer the way round a corner, the less of it.
+// So dark and light meet only where one sees why: at a corner, a doorway, a step of the ceiling. (Lines of sight through cells of a metre
+// would end in the middle of a wall, and leave blots there that nothing casts)
+function straight({ X, Y, Z, n, ny, id, lo, hi, open }, F) {
+  const N = n * ny * n, sy = n, sz = n * ny, out = new Float32Array(N), way = new Float32Array(N), of = new Uint32Array(N), queued = new Uint8Array(N), queue = new Int32Array(1 << 16);
+  let turn = 0;
+  const DIAG = Math.SQRT2;
+  // a light at (x, y, z), as broad as `wide`, that gives `all` at a metre straight ahead, followed for R metres; to: which way it looks, none: every way
+  const shine = (x, y, z, all, wide, R, to) => {
+    const I = Math.floor(x - X), K = Math.floor(z - Z), J = Math.min(to && to[1] < 0 ? ny - 1 : ny, Math.floor((y - 0.3 - Y) / CELL_Y)), i0 = Math.max(0, Math.floor(I - R)), i1 = Math.min(n - 1, Math.ceil(I + R)), k0 = Math.max(0, Math.floor(K - R)), k1 = Math.min(n - 1, Math.ceil(K + R));
+    if (I < 0 || K < 0 || I >= n || K >= n || J < 0 || J >= ny) return;   // (its light would end inside the box's rim, which nobody sees: MARGIN; daylight from above the box comes in by its top)
+    const r = Math.ceil(R / CELL_Y), j0 = Math.max(0, J - r), j1 = Math.min(ny - 1, to && to[1] < 0 ? J + 1 : J + r);
+    let from = K * sz + J * sy + I;
+    if (!id[from]) { from = J > 0 && id[from - sy] ? from - sy : -1; if (from < 0) return; }
+    turn++;
+    let head = 0, tail = 0;
+    const reach = (c, d) => { if (id[c] && (of[c] !== turn || d < way[c] - 0.001)) { of[c] = turn; way[c] = d; if (!queued[c]) { queued[c] = 1; queue[tail++ & 0xffff] = c; } } };
+    reach(from, 0);
+    const J0 = Math.floor(from / sy) % ny;
+    while (head !== tail) {
+      const c = queue[head++ & 0xffff], d = way[c], i = c % n, j = Math.floor(c / sy) % ny, k = Math.floor(c / sz);
+      queued[c] = 0;
+      const e = i < i1 && open[c] & 1, w = i > i0 && open[c - 1] & 1, s = k < k1 && open[c] & 4, o = k > k0 && open[c - sz] & 4;
+      if (e) reach(c + 1, d + 1); if (w) reach(c - 1, d + 1); if (s) reach(c + sz, d + 1); if (o) reach(c - sz, d + 1);
+      if (j < j1 && open[c] & 2) reach(c + sy, d + CELL_Y); if (j > j0 && open[c - sy] & 2) reach(c - sy, d + CELL_Y);
+      // (slantwise where one can go either way about)
+      if (e && s && open[c + 1] & 4 && open[c + sz] & 1) reach(c + 1 + sz, d + DIAG);
+      if (w && s && open[c - 1] & 4 && open[c + sz - 1] & 1) reach(c - 1 + sz, d + DIAG);
+      if (e && o && open[c + 1 - sz] & 4 && open[c - sz] & 1) reach(c + 1 - sz, d + DIAG);
+      if (w && o && open[c - 1 - sz] & 4 && open[c - sz - 1] & 1) reach(c - 1 - sz, d + DIAG);
+    }
+    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const c = k * sz + j * sy + i;
+      if (of[c] !== turn) continue;
+      const dx = X + i + 0.5 - x, dz = Z + k + 0.5 - z, dy = (lo[c] + hi[c]) / 2 - y, d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2), ahead = to ? Math.max(0, dx * to[0] + dy * to[1] + dz * to[2]) / Math.max(d, 0.01) : 0.8;
+      const a = Math.abs(i - I), b = Math.abs(k - K), about = Math.max(0, way[c] - Math.max(a, b) - (DIAG - 1) * Math.min(a, b) - CELL_Y * Math.abs(j - J0)), edge = Math.min(1, Math.max(0, (R - d) / (0.4 * R)));
+      out[c] += ((all * (to ? GLOW + (1 - GLOW) * ahead * ahead : ahead)) / (d2 + wide * wide)) * Math.exp(-about / 2.2) * edge * edge * (3 - 2 * edge);
+    }
+  };
+  const DOWN = [0, -1, 0];
+  for (const l of F.lamps) {
+    if (l.kind === 'wall') { shine(l.x + (l.nx ?? 0) * 0.3, l.y, l.z + (l.nz ?? 0) * 0.3, 3.6 * l.power, 0.9, 12); continue; }
+    const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), drop = Math.max(2, l.y - (s ? s.lo : l.y - 6) - 0.4), high = drop, sky = l.kind === 'sky', wide = sky ? Math.max(1.2, l.r) : 1.1;
+    shine(l.x, l.y - 0.1, l.z, (sky ? 0.45 : (1.5 * l.power) / Math.max(1, high / 4.2)) * (high * high + wide * wide), wide, Math.min(REACH, Math.max(12, 3 * high)), DOWN);
+  }
+  for (const w of F.windows) {
+    const parts = Math.max(1, Math.round(w.w / 3)), y = (w.y0 + w.y1) / 2;
+    for (let q = 0; q < parts; q++) { const m = ((q + 0.5) * w.w) / parts; shine(w.x + (w.dz ? m : 0.5) + w.dx * 0.6, y, w.z + (w.dx ? m : 0.5) + w.dz * 0.6, 3.2 * Math.max(1, w.y1 - w.y0), 1.4, 18, [w.dx, 0, w.dz]); }
+  }
+  return out;
 }
 
 // the tints of the reference pictures, one running over into the next: t 0..1

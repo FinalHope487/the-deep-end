@@ -11,7 +11,7 @@ import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
 import { Signs } from '/v1js/field-signs.js';
 import { follow as followWay, spanId, ahead, reached } from '/v1js/field-ways.js';
-import { clear, viewOf } from '/v1js/field-sight.js';
+import { clear } from '/v1js/field-sight.js';
 import { EXIT_W, SIGN_H } from '/v1js/field-size.js';
 import { AudioSys } from '/v1js/audio.js';
 import { Sounds } from './field-sound.js';
@@ -28,7 +28,8 @@ import { Lens } from './field-lens.js';
 import { Arrivals } from './field-arrive.js';
 import { fullscreen, shake, awake } from './field-phone.js';
 import { follow as holdOff, gridOf, around } from '/v1js/field-eye.js';
-import { settings, made as styles, stylesAre } from './field-settings.js';
+import { settings } from './field-settings.js';
+import { Pace, levelsFor } from './field-pace.js';
 import { openGame } from './field-game.js';
 import { startArea, worldVersion } from './field-start.js';
 import { areaKey, keptArea, keepArea } from './field-kept.js';
@@ -41,6 +42,8 @@ import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
+// all the styles of open space there are; &styles=a,b (or none) in the address: only those, for checks
+const styles = query.has('styles') ? query.get('styles').split(',').filter((id) => ALL.includes(id)) : ALL;
 const space = query.get('space');   // one of js/spaces/ alone
 const game = query.has('at') || shot || space ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
 let seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
@@ -120,7 +123,7 @@ const LIGHT = `
   // exposed, and rolled off softly well below white: that is left to lamps, windows and what mirrors them
   vec3 tone(vec3 c) {
     c *= expo;
-    const float knee = 0.42, most = 0.86;
+    const float knee = 0.52, most = 0.95;
     vec3 over = max(c - knee, 0.0);
     c = min(c, knee) + over * (most - knee) / (over + most - knee);
     // the filter of the place one is in, one for the whole picture. Lamps and windows do not come by here: they stay white
@@ -162,7 +165,7 @@ const LIGHT = `
     return near.x + near.y + 0.8 * near.z;
   }
   // the same light on a wall or a ceiling, so far out of focus that it has no line and no edge: one only sees it stir.
-  // It swings about 0.7, what the light below is taken against
+  // It swings about 0.7; only what is over that is light
   float glimmer(vec2 p) {
     float t = time * 0.9;
     return 0.7 + 0.5 * sin(p.x * 2.1 + t + 1.3 * sin(p.y * 1.2 - t * 0.7)) * sin(p.y * 1.8 - t * 0.8 + 1.1 * sin(p.x * 0.9 + t * 0.5))
@@ -349,8 +352,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       } else if (vEx.w > 3.5) s *= 1.0 - strength;
       return s;
     }
-    // Where a wall meets the ceiling the plaster comes down it in a hollow curve. Both faces stay flat: only their light bends, from
-    // each side to the same slant where they meet. -> how far into the curve (0 at its edge, 1 at the seam)
+    // Towards a wall the plaster of the ceiling is hollowed a little: it stays flat, only its light bends. What stands upright is tiled up
+    // to the ceiling, all of it: no plaster comes down a wall (user 2026-12-29)
     const float COVE = ${COVE};
     vec3 coveOfCeiling() {   // as a slant away from the walls about the tile
       vec2 f = fract(vIn), to = vec2(0.0);
@@ -382,10 +385,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       // down in the way out all that is under water is green, whichever way it looks
       bool sea = vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
       if (level && kind <= ${KIND.ceiling}) slants();
-      float cove = 0.0, high = kind == ${KIND.wall} ? COVE * runsOut().y : 0.0;
-      if (sea) {} else if (kind == ${KIND.wall}) { cove = coveOfWall(high); n = normalize(n + vec3(0.0, -cove, 0.0)); }
-      else if (kind == ${KIND.ceiling}) { vec3 to = coveOfCeiling(); cove = min(1.0, length(to)); n = normalize(n + to); }
-      bool plaster = !sea && (kind == ${KIND.ceiling} || cove > 0.0);
+      bool plaster = !sea && kind == ${KIND.ceiling};
+      if (plaster) n = normalize(n + coveOfCeiling());
       float facing = n.y > 0.7 ? 1.0 : mix(0.8 + 0.11 * n.x + 0.05 * n.z, 0.74, clamp(-n.y, 0.0, 1.0));
       vec3 ray = vWorld - cameraPosition;
       float dist = length(ray);
@@ -431,7 +432,9 @@ const solidMaterial = new THREE.ShaderMaterial({
           }
           // it comes and goes in patches
           float patchy = 0.5 + 0.5 * sin(vWorld.x * 0.31 + time * 0.13 + 1.4 * sin(vWorld.z * 0.23)) * sin(vWorld.z * 0.27 - time * 0.11 + vWorld.y * 0.4);
-          L *= 1.0 + off * (0.10 + 0.36 * patchy) * (glow - 0.7);
+          // (water throws light up there and never takes any away: dark patches between would be shadows of nothing)
+          float thrown = glow - 0.7; thrown = 0.5 * (thrown + sqrt(thrown * thrown + 0.03));
+          L *= 1.0 + off * (0.06 + 0.2 * patchy) * thrown;
         }
       }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
@@ -443,8 +446,8 @@ const solidMaterial = new THREE.ShaderMaterial({
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor});
       else if (kind == ${KIND.wall} || kind == ${KIND.round}) shade *= wallShade();
       else if (kind == ${KIND.step}) shade *= level ? 1.0 : 0.82;
-      // where the tiles end, a fine shadow
-      if (kind == ${KIND.wall} && !sea && vAO.y < 9000.0) shade *= 1.0 - 0.22 * (1.0 - smoothstep(0.008, 0.02 + fwidth(vWorld.y), abs(vAO.y - vWorld.y - high))) * clamp(high * 10.0, 0.0, 1.0) * clamp(1.3 - fwidth(vWorld.y) * 40.0, 0.0, 1.0);
+      // (only a touch of it: what is dark is so because no lamp shines there, and a wide grey rim along every wall would look like dirt)
+      shade = mix(facing, shade, 0.6);
 
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));
@@ -781,7 +784,9 @@ function relight(dt) {
   light.adapted = follow(light.adapted, luma(s), dt, 2.5);
   uniforms.camLight.value.set(light.seen[0], light.seen[1], light.seen[2]);
   uniforms.camHaze.value = Math.min(1, light.seen[3]);
-  uniforms.expo.value = bright * Math.min(1.9, Math.max(0.75, (1.1 / Math.max(0.02, light.adapted)) ** 0.4));
+  // (in a bright place the eye closes, more readily than it opens in a dark one: else all of it is white, and no lamp is seen to light anything)
+  const wide = 0.72 / Math.max(0.02, light.adapted);
+  uniforms.expo.value = bright * Math.min(3, Math.max(0.3, wide ** (wide < 1 ? 0.95 : 0.75)));
 }
 const lit = () => Boolean(light.old && !light.next && !light.coming && light.have >= 1 && covers(light.old, camera.position));
 
@@ -1384,22 +1389,6 @@ function hallPlace() {
   const S = F.areas[0].vast.sills.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)), m = S.from + ((S.to - S.from) % 4 >> 1) + 2.5 + 4 * Math.floor((S.to - S.from) / 8), d = S.axis ? [0, S.dir] : [S.dir, 0], { ox, oz } = F.areas[0];
   return { x: (S.axis ? m : S.p + 0.5) - d[0] * 1.6 + ox, z: (S.axis ? S.p + 0.5 : m) - d[1] * 1.6 + oz, y: S.y, yaw: facing(...d), pitch: -0.05 };
 }
-// the nearest open space of a style, from where one can see it; null: none in the areas that are there
-function stylePlace(id) {
-  const all = F.areas.flatMap((A) => (A.forms ?? []).filter((f) => f.form === id).map((f) => ({ A, f, d: Math.hypot(f.x + A.ox - player.x, f.z + A.oz - player.z) }))).sort((a, b) => a.d - b.d);
-  for (const { A, f } of all) { const p = viewOf(A, f); if (p) return { ...p, x: p.x + A.ox, z: p.z + A.oz }; }
-  return null;
-}
-stylesAre({
-  can: () => !game || game.playing,
-  go: (id) => { const p = stylePlace(id); if (p) go(p); return p !== null; },
-  again: () => {
-    if (game) { game.anewHere(); return; }
-    const to = new URL(location.href);
-    if (!space) to.searchParams.set('at', [player.x, player.floorH, player.z, player.yaw].map((v) => v.toFixed(2)).join());
-    location.replace(to);
-  },
-});
 function fillMenu() {
   if (document.getElementById('dev').hidden) return;   // (looking for the places takes a while)
   jump.replaceChildren();
@@ -1443,12 +1432,16 @@ settings.onOpen((open, clicked) => {
   if (held && clicked) input.requestLock();
   held = false;
 });
-// (both outside the frame loop: it asks the input how far one looked, and lowers the resolution of a slow machine)
+// (outside the frame loop: it asks the input how far one looked)
 const looked = input.consumeLook.bind(input);
 input.consumeLook = () => looked().map((v) => v * settings.get('sense'));
-const sharpen = renderer.setPixelRatio.bind(renderer);
-renderer.setPixelRatio = (r) => { if (settings.get('quality') === 'auto') sharpen(r); };   // a chosen quality stays
-if (!shot) settings.watch('quality', (q) => { sharpen(Math.min(devicePixelRatio, { auto: touch ? 1.25 : 1.5, high: 1.5, mid: 1, low: 0.7 }[q])); resize(); });
+// How fine the picture is: as chosen, or as fine as this machine draws it smoothly (field-pace.js)
+const levels = levelsFor(devicePixelRatio, touch), pace = new Pace(levels, levels.findLastIndex((l) => l.ratio <= Math.min(devicePixelRatio, touch ? 1.25 : 1.5) + 0.01));
+function sharpen() {
+  const q = settings.get('quality'), level = q === 'auto' ? pace.levels[pace.at] : { ratio: { high: levels.at(-1).ratio, mid: 1, low: 0.7 }[q], glow: true };
+  glass.spare = !level.glow;   // (the costly part of the lens goes, and the mist)
+  renderer.setPixelRatio(level.ratio); resize();
+}
 
 // the hint comes by itself the first time only; ticked, it comes every time
 const HINT = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步 · Esc 設定';
@@ -1481,13 +1474,15 @@ function report() {
 const keepSeen = () => { try { if (!shot) localStorage.setItem('field-hint', 'seen'); } catch { /* nothing is kept */ } };
 
 // ---------- loop ----------
-let last = performance.now(), frames = 0, since = last, slow = 0, lampClock = 0;
+let last = performance.now(), frames = 0, since = last, watched = false, lampClock = 0;
 const paces = [];   // frames a second while one played, every half second of the last thirty
 // ---------- failing eyes ----------
 // The longer one is about, the worse one sees, and things begin to be wrong (js/field-dread.js, field-anomaly.js). ?dread=0..1300:
 // as after so many seconds (for checks)
 const view = {}, post = new Post(renderer), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const glass = new Lens(calm);
+addEventListener('visibilitychange', () => { watched = false; });
+if (!shot) settings.watch('quality', sharpen);
 let dread = null, anomalies = null, went = 0;
 function unease(at, wells) {
   anomalies?.clear();
@@ -1570,7 +1565,7 @@ async function drawn() {
 function frame(now) {
   requestAnimationFrame(frame);   // (first of all: should something in here break once, the next frame still comes)
   if (still) { last = now; return; }   // (between two worlds, in the dark)
-  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  const took = now - last, dt = Math.min(0.05, Math.max(0, took / 1000));
   last = now;
   const started = performance.now();
   const [lx, ly] = input.consumeLook();
@@ -1612,14 +1607,13 @@ function frame(now) {
   stats.triangles = renderer.info.render.triangles;
   stats.chunks = built.size;
   frames++;
+  // (never judged while a place is still loading, nor by the first frame after something that is not play)
+  const playing = whole && !shot && !document.hidden && !settings.open && (!game || game.playing) && settings.get('quality') === 'auto';
+  if (!playing) pace.clear(); else if (watched && pace.frame(took)) sharpen();
+  watched = playing;   // (and see below: a page that was hidden comes back with one very long frame)
   if (now - since >= 500) {
     stats.fps = Math.round((frames * 1000) / (now - since));
     if (whole && !document.hidden && !settings.open && (!game || game.playing)) { paces.push(stats.fps); if (paces.length > 60) paces.shift(); }
-    // a machine that cannot keep up draws fewer pixels rather than fewer frames (never while a place is still loading)
-    slow = whole && !shot && !document.hidden && stats.fps < 48 ? slow + 1 : 0;
-    if (slow >= 2 && stats.fps < 30) slow = 4;   // (far too slow: no need to look on for long)
-    if (slow >= 4 && !glass.spare && settings.get('lens') && settings.get('quality') === 'auto') { glass.spare = true; slow = 0; }   // (first the costly part of the lens goes)
-    if (slow >= 4 && renderer.getPixelRatio() > 0.7) { renderer.setPixelRatio(Math.max(0.7, renderer.getPixelRatio() * 0.85)); resize(); slow = 0; }
     frames = 0; since = now;
     if (!hud.hidden) report();
   }
@@ -1641,7 +1635,7 @@ const mayHaveBetter = /Windows/.test(navigator.userAgent) && shared(renderer.get
 settings.onOpen((open) => {
   if (!open) return;
   const card = document.getElementById('card');
-  card.hidden = !mayHaveBetter || paces.filter((fps) => fps < 48).length < 8;
+  card.hidden = !mayHaveBetter || paces.filter((fps) => fps < 28).length < 8;
   if (!card.hidden) card.parentElement.scrollTop = 0;   // (the settings open as far down as they were left)
 });
 settings.watch('info', (v) => { hud.hidden = !v || shot; if (v) report(); });
@@ -1655,6 +1649,6 @@ fillMenu();
 const load = (plan) => { if (!plan) loading.end(); else { loading.begin(plan === 'area' ? 'make' : plan, secs(), plan === 'area' ? next.on : null); showLoading(); } };
 game?.attach({ player, input, way, F, make, making: () => next.making, load, renew, soon: (p) => { soon = p; stream(true); }, go, settled: () => ready && painted && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
 
-window.__field = { stylePlace, LIGHT, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return whole && painted; }, get near() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { LIGHT, pace, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return whole && painted; }, get near() { return ready; }, get lightReady() { return lit(); } };
 paint([post.quad, post.camera]);
 requestAnimationFrame(frame);
