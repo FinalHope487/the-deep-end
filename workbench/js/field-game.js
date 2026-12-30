@@ -28,7 +28,7 @@ export async function openGame(asked = null) {
   title.show({ save: card(save) });
   title.wait();
 
-  // world: { player, input, way, F, make(i, j), making(), load(plan or null): what is being waited for (field-progress.js), renew(seed): another world
+  // world: { player, input, way, F, make(i, j), behind(i, j): another area has to be done before that one, load(plan or null, for which area): what is being waited for (field-progress.js), renew(seed): another world
   // in the place of this one, soon(place or null): where one will be set down next, go(place), settled(): one could walk here by now, start(), view(), riding(), hint(), touch, unease(seconds, landmarks),
   // drawn(): resolves when the picture is there, begin(): one is set down, out(): one has got to the way out }
   game.attach = (world) => {
@@ -52,7 +52,7 @@ export async function openGame(asked = null) {
       title.hide();
       if (at) {
         // (the border wanders: near it the ground may be the next area's)
-        for (const [i, j] of squares(at)) { if (!F.get(i, j)) { if (world.making()) world.load('area'); await wait(() => !world.making()); if (!F.get(i, j)) { world.make(i, j); world.load('area'); await wait(() => F.get(i, j)); } } if (F.areaAt(Math.floor(at.x), Math.floor(at.z))) break; }
+        for (const [i, j] of squares(at)) { if (!F.get(i, j)) { world.make(i, j); if (world.behind(i, j)) { world.load('area', [i, j]); await wait(() => !world.behind(i, j)); } world.load('area', [i, j]); await wait(() => F.get(i, j)); } if (F.areaAt(Math.floor(at.x), Math.floor(at.z))) break; }
         const foot = F.footing(at.x, at.z, at.y);
         at = foot && { ...at, x: foot.x, y: foot.y, z: foot.z };   // (null: no floor there any more)
       }
@@ -137,7 +137,7 @@ export async function openGame(asked = null) {
 
     wait(world.settled).then(() => {
       open(save?.at ?? world.start());
-      if (save?.at) { const [[i, j]] = squares(save.at); if (!F.get(i, j) && !world.making()) world.make(i, j); }   // ready by the time one goes on
+      if (save?.at) { const [[i, j]] = squares(save.at); if (!F.get(i, j)) world.make(i, j); }   // ready by the time one goes on
     });
   };
   return game;

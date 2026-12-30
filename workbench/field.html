@@ -22,7 +22,7 @@
   #hud { left: max(8px, env(safe-area-inset-left)); top: max(8px, env(safe-area-inset-top)); padding: 6px 10px; white-space: pre; max-width: calc(100vw - 76px); overflow: hidden; }
   #note { left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 8px 14px; width: max-content; max-width: calc(100vw - 24px); text-align: center; }
   #note.loading { bottom: 50%; }
-  body.nohint #note:not(.loading) { display: none; }
+  body.nohint #note:not(.loading, .shut) { display: none; }
   .joy { position: fixed; z-index: 2; width: 112px; height: 112px; margin: -56px 0 0 -56px; border: 2px solid #fff9; border-radius: 50%; pointer-events: none; }
   .joy i { position: absolute; left: 36px; top: 36px; width: 40px; height: 40px; border-radius: 50%; background: #fffa; }
 

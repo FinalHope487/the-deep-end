@@ -3,8 +3,14 @@
 // Only the last few, and only of the code that made them: `version` is that of workbench/field-worlds.mjs, null: nothing is kept.
 // It is a convenience: whatever goes wrong here, the area is simply made.
 /* global indexedDB, IDBKeyRange, Response, DecompressionStream, CompressionStream */
-const MOST = 8, WAIT = 4000;   // areas; milliseconds until it is made after all: a store that never answers must not hold the game up
+const MOST = 16, WAIT = 4000;   // areas; milliseconds until it is made after all: a store that never answers must not hold the game up
 const through = (bytes, by) => new Response(new Blob([bytes]).stream().pipeThrough(by)).arrayBuffer();
+// the bytes of an area packed small, and back. A browser that cannot pack leaves them as they are: only what is packed begins with 31, 139
+export const shrink = async (bytes) => { try { return await through(bytes, new CompressionStream('gzip')); } catch { return new Uint8Array(bytes).slice().buffer; } };
+export async function grow(small) {
+  const [a, b] = new Uint8Array(small, 0, Math.min(2, small.byteLength));
+  try { return a === 31 && b === 139 ? await through(small, new DecompressionStream('gzip')) : small.slice(0); } catch { return null; }
+}
 const done = (q) => new Promise((ok, no) => { q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
 let opened = null;
 function store(mode) {
@@ -17,24 +23,22 @@ function store(mode) {
 }
 export const areaKey = (version, seed, i, j, styles) => (version ? [version, seed, i, j, styles.join()].join('/') : null);
 
-export const keptArea = (key) => (key ? Promise.race([look(key), new Promise((done) => { setTimeout(done, WAIT, null); })]) : null);
+export const keptSmall = async (key) => (key ? Promise.race([look(key), new Promise((done) => { setTimeout(done, WAIT, null); })]) : null);
+export const keptArea = async (key) => { const small = await keptSmall(key); return small && grow(small); };
 async function look(key) {
   try {
     const s = await store('readwrite'), got = await done(s.get(key));
     if (!got) return null;
     s.put({ ...got, at: Date.now() });   // (used again: not the next to go)
-    return await through(got.bytes, new DecompressionStream('gzip'));
+    return got.bytes;
   } catch { return null; }
 }
-// how many seconds this machine takes to make an area, as last seen (0: never seen). One that is read says nothing about it
-const TOOK = 'field-took';
-export const tookToMake = () => { try { return Number(localStorage.getItem(TOOK)) || 0; } catch { return 0; } };
-export const keepTook = (seconds) => { try { localStorage.setItem(TOOK, seconds.toFixed(1)); } catch { /* nothing is kept */ } };
-// here: the areas [i, j] that are in the world now. They stay, however long ago they were made: one will come back to them, and to the
+// small: as shrink() gives them. here: the areas [i, j] that are in the world now. They stay, however long ago they were made: one will come back to them, and to the
 // first one every time
-export async function keepArea(key, bytes, here = []) {
+export async function keepArea(key, small, here = []) {
+  if (!key) return;
   try {
-    const small = await through(bytes, new CompressionStream('gzip')), s = await store('readwrite');
+    const s = await store('readwrite');
     await done(s.put({ key, at: Date.now(), bytes: small }));
     // those longest not used go, and so does all that other code has made
     const all = await done(s.index('at').getAllKeys(IDBKeyRange.lowerBound(0))), [version, seed, , , styles] = key.split('/'), own = `${version}/`, mine = all.filter((k) => k.startsWith(own)), stay = here.map(([i, j]) => [version, seed, i, j, styles].join('/'));

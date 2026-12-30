@@ -1,6 +1,7 @@
 // Loading /field.html and beginning anew: is what was made before the same as what is made, does the bar only go forward, does a new
-// game begin on the same page in the very world a fresh page would show, does one get on from a far place, does it work without areas made before.
-//   node workbench/field-start-check.mjs [pack] [bar] [kept] [ahead] [again] [far] [make]      all of them beside each other when none is named; one to two minutes
+// game begin on the same page in the very world a fresh page would show, does one get on from a far place, does it work without areas made before,
+// and what does one meet who is at a border before the next area is made.
+//   node workbench/field-start-check.mjs [pack] [bar] [kept] [ahead] [again] [far] [make] [border]      all of them beside each other when none is named; some five minutes, `again` alone four to six
 // (again: run node workbench/field-worlds.mjs first)
 /* global indexedDB */
 import assert from 'node:assert/strict';
@@ -79,16 +80,16 @@ const CASES = {
     const page = await (await browser.newContext()).newPage();
     await page.goto(URL0.replace('field.html', 'js/field-kept.js'));
     const left = await page.evaluate(async () => {
-      const { keepArea, keptArea, areaKey } = await import('/js/field-kept.js'), key = (i, seed = 5) => areaKey('v', seed, i, 0, [1, 2]), later = () => new Promise((r) => { setTimeout(r, 5); });
+      const { keepArea, keptArea, areaKey, shrink } = await import('/js/field-kept.js'), key = (i, seed = 5) => areaKey('v', seed, i, 0, [1, 2]), later = () => new Promise((r) => { setTimeout(r, 5); });
       await keepArea(areaKey('old', 5, 0, 0, [1, 2]), new Uint8Array([9])); await later();
-      for (let i = 0; i < 8; i++) { await keepArea(key(i), new Uint8Array([i])); await later(); }
+      for (let i = 0; i < 16; i++) { await keepArea(key(i), await shrink(new Uint8Array([i]))); await later(); }
       await keptArea(key(1)); await later();   // (read: used again)
-      for (let i = 8; i < 11; i++) { await keepArea(key(i), new Uint8Array([i]), [[0, 0], [i, 0]]); await later(); }
+      for (let i = 16; i < 19; i++) { await keepArea(key(i), await shrink(new Uint8Array([i])), [[0, 0], [i, 0]]); await later(); }
       const out = [];
-      for (let i = 0; i < 11; i++) { const got = await keptArea(key(i)); if (got) out.push(new Uint8Array(got)[0]); }
+      for (let i = 0; i < 19; i++) { const got = await keptArea(key(i)); if (got) out.push(new Uint8Array(got)[0]); }
       return [out, await keptArea(areaKey('old', 5, 0, 0, [1, 2]))];
     });
-    assert.deepEqual(left, [[0, 1, 5, 6, 7, 8, 9, 10], null]);
+    assert.deepEqual(left, [[0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], null]);
   },
   // going on far away: both areas are asked for before there is a world. A phone (lower than 600) has the first made before it asks for the other
   async ahead() {
@@ -114,6 +115,21 @@ const CASES = {
     assert.deepEqual(await page.evaluate(() => window.__asked.slice(0, 2)), [[0, 0, true, false], [0, -1, true, false]], 'both are read');
     assert.deepEqual((await page.evaluate(() => window.__bars)).filter((s) => s.startsWith('生成')), [], 'nothing is made a second time');
     assert.deepEqual(now.chunks, was.chunks); assert.ok(took < first / 2, `${took} s after ${first} s`);
+    assert.deepEqual(wrong, []);
+  },
+  // quicker than the maker: one meets a wall, is told why, and goes on once the area is there. The others are made too, but not put into the world
+  async border() {
+    const { page, wrong, free, playing } = await open(`${URL0}?seed=28`), step = async (ms) => { await page.keyboard.down('KeyW'); await page.waitForTimeout(ms); await page.keyboard.up('KeyW'); return page.evaluate(() => { const { F, player: p } = window.__field; return F.areaAt(Math.floor(p.x), Math.floor(p.z)).area.i; }); };
+    await free(); await page.click('#title-go'); await playing();
+    await page.evaluate(() => { const { F, go, player } = window.__field, g = F.areas[0].gates.find((q) => q.dir[0] === 1), [dx, dz] = g.dir, x = g.x + 0.5 - dx * 8, z = g.z + 0.5 - dz * 8; go({ ...F.footing(x, z, player.floorH), yaw: Math.atan2(-dx, -dz) }); });
+    await page.waitForFunction(() => window.__field.near, null, { timeout: LIMIT });
+    const note = () => page.evaluate(() => { const n = document.getElementById('note'); return n.hidden ? null : n.textContent; });
+    assert.equal(await step(3000), 0);
+    assert.match(String(await note()), /^前方還在生成/);
+    await page.waitForFunction(() => window.__field.F.get(1, 0), null, { timeout: LIMIT }); await page.waitForTimeout(1500);
+    assert.equal(await note(), null); assert.equal(await step(5000), 1, 'the way is open');
+    await page.waitForFunction(() => window.__field.stock.held.size > 1, null, { timeout: LIMIT });
+    assert.ok(await page.evaluate(() => window.__field.F.areas.length) < 4);
     assert.deepEqual(wrong, []);
   },
   async make() {
