@@ -6,8 +6,8 @@
 //   every frame: d.update(dt, { moved, wells, left, toMark, area }); d.apply(view);
 //
 // view fields (apply writes every one of them each call):
-//   far 1..0.44 (scale of the haze's end), near 1..0.36 (of its start), dim 0..0.28, drain 0..0.8, cold 0..1,
-//   vignette 0..0.42, blur 0..1, double 0..0.62, grain 0..0.65, sway (roll now, radians, within +-0.02), warp 0..0.8,
+//   far 1..0.72 (scale of the haze's end), near 1..0.68 (of its start), dim 0..0.14, drain 0..0.8, cold 0..1,
+//   vignette 0..0.21, blur 0..1, double 0..0.31, grain 0..0.32, sway (roll now, radians, within +-0.02), warp 0..0.8,
 //   crawl 0..1, flicker (multiplies all light, 1 is normal), dead [] (spheres { x, y, z, r, k }, emptied here)
 import { hash2, mulberry32 } from './rng.js';
 
@@ -135,17 +135,17 @@ export class Dread {
     const drainBase = 0.25 * s1 + 0.05 * s2 + (this.calm ? 0.24 * s4 + 0.22 * s5 : 0);
     view.drain = Math.min(this.calm ? 0.8 : 0.35, drainBase * (1 + 0.12 * w));
     view.cold = Math.min(1, (0.88 * s2 + 0.04 * s3) * (1 + 0.06 * w));
-    view.far = Math.max(0.44, 1 - (0.52 * s2) * (1 + 0.08 * w));
-    view.near = Math.max(0.36, 1 - (0.60 * s2) * (1 + 0.06 * w));
-    view.dim = Math.min(0.28, (0.20 * s2 + 0.02 * s3) * (1 + 0.1 * w));
-    view.vignette = Math.min(0.42, (0.22 * s2 + 0.12 * s3) * (1 + 0.12 * w));
+    view.far = Math.max(0.72, 1 - (0.26 * s2) * (1 + 0.08 * w));
+    view.near = Math.max(0.68, 1 - (0.30 * s2) * (1 + 0.06 * w));
+    view.dim = Math.min(0.14, (0.10 * s2 + 0.01 * s3) * (1 + 0.1 * w));
+    view.vignette = Math.min(0.21, (0.11 * s2 + 0.06 * s3) * (1 + 0.12 * w));
     const blurBase = 0.64 * s3 + (this.calm ? 0.18 * s4 + 0.18 * s5 : 0);
     view.blur = Math.min(this.calm ? 1 : 0.72, blurBase * (1 + 0.12 * w));
-    view.grain = Math.min(0.65, (0.56 * s3) * (1 + 0.12 * w));
+    view.grain = Math.min(0.32, (0.28 * s3) * (1 + 0.12 * w));
     view.crawl = move * Math.min(1, (0.90 * s4) * (1 + 0.1 * w));
     view.warp = move * Math.min(0.8, (0.68 * s4) * (1 + 0.12 * w));
     view.sway = move * Math.min(0.02, 0.015 * s4 * (1 + 0.2 * w)) * (0.75 * Math.sin((t * 2 * Math.PI) / 11) + 0.25 * Math.sin((t * 2 * Math.PI) / 6.7));
-    view.double = move * Math.min(0.62, 0.55 * s5 * (1 + 0.12 * w));
+    view.double = move * Math.min(0.31, 0.27 * s5 * (1 + 0.12 * w));
     const p = this.dips, u = (t - p.from) / p.period;
     view.flicker = u > 0 && u < p.n ? 1 - p.depth * Math.sin(Math.PI * (u % 1)) ** 2 : 1;
     (view.dead ??= []).length = 0;

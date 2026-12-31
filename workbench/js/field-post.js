@@ -6,23 +6,19 @@
 //   post.render(scene, camera, view, seconds);   // instead of renderer.render(scene, camera)
 //
 // view: bend, soft, fringe, bloom, wet, rush, night, swim as Lens.apply() writes them, and
-// vignette, blur, double, grain, warp, drain, as Dread.apply() writes them, and signs [{ x, y, w, h, k }]: the plates the eye holds on to,
-// middle and half size in shares of the picture, k 0..1; there it stays sharp, single and lit. The scene is drawn to the screen exactly
+// vignette, blur, double, grain, warp, drain, as Dread.apply() writes them. The scene is drawn to the screen exactly
 // as always and the picture then copied and drawn over: the colours and the smoothing are the same with and without,
 // so nothing jumps when the first effect comes in. With all of them 0 there is only the plain draw: no copy, no cost.
 import * as THREE from 'three';
 
 const LENS = ['bend', 'soft', 'fringe', 'bloom', 'wet', 'rush', 'night', 'swim', 'close'], EFFECTS = ['vignette', 'blur', 'doubled', 'grain', 'warp', 'drain', 'cold', ...LENS];
 const VERTEX = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
-export const HELD = 4;   // signs at once
-const MIDDLE = '6.5', RIM = '6.5';   // how far out of focus at blur 1, in the middle and what the corners have besides
+const WIDE = '3.0';   // how far out of focus at blur 1, alike all over, in pixels of a picture 720 high
 const FRAGMENT = `
   uniform sampler2D picture;
   uniform vec2 size;
   uniform float time, vignette, blur, doubled, grain, warp, drain, cold, bend, soft, fringe, bloom, wet, rush, night, swim, close;
   uniform sampler2D glow;
-  uniform vec4 plate[${HELD}];
-  uniform float held[${HELD}];
   float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   void main() {
     vec2 uv = gl_FragCoord.xy / size;
@@ -60,30 +56,23 @@ const FRAGMENT = `
       // what is bright spills over: near it strongly, and faintly as far as a twelfth of the picture
       c = 1.0 - (1.0 - c) * exp(-texture2D(glow, uv).rgb * bloom);
     }
-    // the eye holds on to a sign: how much of what fails it is kept from this place, and whether it is the plate itself
-    float keep = 0.0, on = 0.0;
-    for (int i = 0; i < ${HELD}; i++) if (held[i] > 0.0) {
-      float off = length(max(abs(uv - plate[i].xy) - plate[i].zw, 0.0) * size) * 720.0 / size.y;
-      keep = max(keep, held[i] * (1.0 - smoothstep(3.0, 26.0, off))); on = max(on, held[i] * (1.0 - smoothstep(0.0, 4.0, off)));
-    }
-    float lost = blur * (1.0 - 0.95 * keep), twice = doubled * (1.0 - keep);
-    if (lost > 0.0) {
-      // (in pixels of a picture 720 high; all of it is out of focus, the middle a little less, so that a sign can still be read. Looks
-      // so far apart are taken from the smaller pictures, or each would be seen by itself)
-      float wide_ = lost * (${MIDDLE} + ${RIM} * edge * edge) * size.y / 720.0, small = max(0.0, log2(wide_ * 0.5));
+    if (blur > 0.0) {
+      // (signs and all: from afar one sees where a sign is, close by it can be read. Looks so far apart are taken from the smaller
+      // pictures, or each would be seen by itself)
+      float wide_ = blur * ${WIDE} * size.y / 720.0, small = max(0.0, log2(wide_ * 0.5));
       vec2 r = wide_ / size;
       vec3 sum = textureLod(picture, uv, small).rgb;
       for (int i = 0; i < 8; i++) { float a = float(i) * 2.399963; sum += textureLod(picture, uv + vec2(cos(a), sin(a)) * r * sqrt((float(i) + 0.5) / 8.0), small).rgb; }
       // (what shines goes on spilling over)
-      c = sum / 9.0;
-      if (bloom > 0.0) c = 1.0 - (1.0 - c) * exp(-texture2D(glow, uv).rgb * bloom);
+      sum /= 9.0;
+      if (bloom > 0.0) sum = 1.0 - (1.0 - sum) * exp(-texture2D(glow, uv).rgb * bloom);
+      c = mix(c, sum, min(1.0, blur * 6.0));   // (the softness of the lens at the edges gives way to it gradually)
     }
-    if (twice > 0.0) c = mix(c, texture2D(picture, uv + vec2(0.016 + 0.004 * sin(time * 0.9), 0.003) * (0.4 + doubled)).rgb, twice * 0.7);
-    c = mix(c, 1.0 - exp(-c * 2.2), on * min(1.0, blur * 1.5));
+    if (doubled > 0.0) c = mix(c, texture2D(picture, uv + vec2(0.016 + 0.004 * sin(time * 0.9), 0.003) * (0.4 + doubled)).rgb, doubled * 0.7);
     c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))), drain);
     if (cold > 0.0) c = mix(c, c * vec3(0.82, 0.94, 1.09) + vec3(0.0, 0.008, 0.022) * (1.0 - c), cold);
     c *= 1.0 - min(0.72, vignette + close * 0.45) * smoothstep(0.3, 1.0, edge);
-    float grit = (grain + night * 0.5) * (1.0 - 0.8 * keep);
+    float grit = grain + night * 0.5;
     if (grit > 0.0) c += (hash(gl_FragCoord.xy + 61.0 * floor(time * 24.0)) - 0.5) * grit * 0.13;
     gl_FragColor = vec4(c, 1.0);
   }`;
@@ -148,8 +137,6 @@ export class Post {
     this.glow = small();
     this.levels.forEach((l, i) => { this.together.uniforms[`level${i}`].value = l.texture; });
     this.material.uniforms.glow = { value: this.glow.texture };
-    this.material.uniforms.plate = { value: Array.from({ length: HELD }, () => new THREE.Vector4()) };
-    this.material.uniforms.held = { value: new Array(HELD).fill(0) };
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
     this.quad.frustumCulled = false;
     this.camera = new THREE.Camera();
@@ -170,7 +157,6 @@ export class Post {
     u.warp.value = calm ? 0 : view.warp ?? 0;
     u.drain.value = view.drain ?? 0;
     u.cold.value = view.cold ?? 0;
-    for (let i = 0; i < HELD; i++) { const s = view.signs?.[i]; u.held.value[i] = s?.k ?? 0; if (s) u.plate.value[i].set(s.x, s.y, s.w, s.h); }
     if (!EFFECTS.some((n) => u[n].value > 0.001)) return;
     // the window or the pixel ratio may have changed: the copy is as large as what is on the screen
     renderer.getDrawingBufferSize(this.size);

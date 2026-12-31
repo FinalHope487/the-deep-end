@@ -12,7 +12,7 @@ import { Input } from '/v1js/input.js';
 import { Signs } from '/v1js/field-signs.js';
 import { follow as followWay, spanId, ahead, reached } from '/v1js/field-ways.js';
 import { clear } from '/v1js/field-sight.js';
-import { EXIT_W, SIGN_W, SIGN_H } from '/v1js/field-size.js';
+import { EXIT_W, SIGN_H } from '/v1js/field-size.js';
 import { AudioSys } from '/v1js/audio.js';
 import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
@@ -23,7 +23,7 @@ import { bodiesOf, roomsOf } from '/v1js/field-props.js';
 import { themeOf, PLAIN } from '/v1js/field-themes.js';
 import { Dread, curve } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
-import { Post, HELD } from './field-post.js';
+import { Post } from './field-post.js';
 import { Lens } from './field-lens.js';
 import { Arrivals } from './field-arrive.js';
 import { fullscreen, shake, awake } from './field-phone.js';
@@ -889,25 +889,6 @@ const signMaterial = new THREE.ShaderMaterial({
 });
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
-// The signs the eye holds on to while all else goes out of focus (field-post.js): those near enough to be read, from their front and
-// with nothing between, the nearest first. It takes hold and lets go in a moment, never at once
-const READ = 30, holds = new Map();
-function hold(dt) {
-  camera.updateMatrixWorld();
-  for (const { w } of way.shown.values()) {
-    const dx = player.x - w.x, dz = player.z - w.z, near = Math.hypot(dx, dz), sees = near < READ && (w.nx * dx + w.nz * dz) / Math.max(near, 0.01) > 0.15 && inView(w), k = (holds.get(w) ?? 0) + (sees ? dt : -dt) * 3;
-    if (k > 0) holds.set(w, Math.min(1, k)); else holds.delete(w);
-  }
-  const shown = new Set([...way.shown.values()].map((q) => q.w));
-  for (const w of holds.keys()) if (!shown.has(w)) holds.delete(w);
-  view.signs = [...holds].map(([w, k]) => {
-    const half = (w.goal === EXIT ? EXIT_W : SIGN_W) / 2, xs = [], ys = [];
-    for (const a of [-half, half]) for (const b of [-SIGN_H / 2, SIGN_H / 2]) { eye.set(w.x + w.nz * a, w.y + b, w.z - w.nx * a).project(camera); if (eye.z < 1) { xs.push(eye.x / 2 + 0.5); ys.push(eye.y / 2 + 0.5); } }
-    if (xs.length < 4) return null;
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: (x1 - x0) / 2, h: (y1 - y0) / 2, k, near: Math.hypot(player.x - w.x, player.z - w.z) };
-  }).filter(Boolean).sort((a, b) => a.near - b.near).slice(0, HELD);
-}
 const dressed = new Map();   // area -> { murals, floats }
 const chores = [];   // what may wait: one a frame
 function plant(s, A) {
@@ -1610,7 +1591,6 @@ function look(dt) {
   // (it is dark enough down there: failing eyes do not take what little is left)
   if (k > 0) { uniforms.dim.value = (view.dim ?? 0) * (1 - 0.75 * k); uniforms.farK.value = Math.max(uniforms.farK.value, 0.7 + 0.3 * waking); }
   uniforms.mistK.value = glass.spare || settings.get('quality') === 'low' ? 0 : 1;
-  if (view.blur || view.double || view.grain) hold(dt); else view.signs = null;
 }
 function draw() {
   aim();

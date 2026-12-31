@@ -9,7 +9,7 @@ for (let t = 0, last = 0; t <= 2000; t += 1) { const d = curve(t); rising &&= d 
 ok('legacy curve rises from 0 to 1 and no further', rising && curve(0) === 0 && curve(2000) === 1);
 ok('FLOORS rise from 0 to 1 over three halls and the way out', MARK_COUNT === 4 && FLOORS[0] === 0 && FLOORS.at(-1) === 1 && FLOORS.every((v, i) => !i || v > FLOORS[i - 1]), FLOORS.join(','));
 
-const LIMIT = { far: [0.44, 1], near: [0.36, 1], dim: [0, 0.28], drain: [0, 0.8], cold: [0, 1], vignette: [0, 0.42], blur: [0, 1], double: [0, 0.62], grain: [0, 0.65], sway: [-0.02, 0.02], warp: [0, 0.8], crawl: [0, 1], flicker: [0.6, 1] };
+const LIMIT = { far: [0.72, 1], near: [0.68, 1], dim: [0, 0.14], drain: [0, 0.8], cold: [0, 1], vignette: [0, 0.21], blur: [0, 1], double: [0, 0.31], grain: [0, 0.32], sway: [-0.02, 0.02], warp: [0, 0.8], crawl: [0, 1], flicker: [0.6, 1] };
 
 // The main line of the shortest world measured (seed 101): 217, 478, 393 and 571 m; from the second hall to the third over a border
 const LEGS = [
@@ -121,10 +121,10 @@ const atD = (D) => new Dread(28, { D }).apply({});
 const v0 = atD(0), v1 = atD(0.2), v2 = atD(0.4), v3 = atD(0.58), v4 = atD(0.76), v5 = atD(1);
 ok('each stage introduces its own lead effect',
   v0.drain === 0 && v1.drain > 0.2 && v1.cold === 0 && v1.far === 1 && v1.blur === 0 &&
-  v2.cold > 0.8 && v2.far < 0.55 && v2.blur === 0 && v2.grain === 0 &&
-  v3.blur > 0.55 && v3.grain > 0.45 && v3.crawl === 0 && v3.warp === 0 &&
+  v2.cold > 0.8 && v2.far < 0.78 && v2.blur === 0 && v2.grain === 0 &&
+  v3.blur > 0.55 && v3.grain > 0.22 && v3.crawl === 0 && v3.warp === 0 &&
   v4.crawl > 0.8 && v4.warp > 0.6 && v4.double === 0 &&
-  v5.double > 0.5 && v5.far === v4.far && v5.blur === v4.blur && v5.crawl === v4.crawl && v5.warp === v4.warp,
+  v5.double > 0.25 && v5.far === v4.far && v5.blur === v4.blur && v5.crawl === v4.crawl && v5.warp === v4.warp,
   `s1.drain=${v1.drain.toFixed(2)} s2.cold=${v2.cold.toFixed(2)},far=${v2.far.toFixed(2)} s3.blur=${v3.blur.toFixed(2)},grain=${v3.grain.toFixed(2)} s4.crawl=${v4.crawl.toFixed(2)},warp=${v4.warp.toFixed(2)} s5.double=${v5.double.toFixed(2)}`);
 
 ok('MAX_DEAD', MAX_DEAD === 4);
