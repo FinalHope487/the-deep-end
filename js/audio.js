@@ -93,6 +93,7 @@ export class AudioSys {
     this.failed = 0;
     this.stood = 0;     // how long the clock of the context has not moved
     this.lost = 0;      // times the sound device was lost
+    this.water = 1;     // how loud drips, steps in water and landing in it are
     this.wades = false; // whether a step in water sounds as deep as it is
     this.places = false; // whether the sounds of places are wanted, too
     this.ring = null;   // the shares of three rings, once setRoom has been asked for
@@ -239,9 +240,9 @@ export class AudioSys {
   // one step in water of this depth (m): a patter over wet tiles, a splash, or the slow shove of someone wading
   wade(depth) {
     const splash = 'splash' + [1, 3, 4][(Math.random() * 3) | 0], off = Math.random() * 0.1;
-    if (depth < 0.2) { this.play('step' + ((Math.random() * 5) | 0), 0.28, 0.95 + off); this.play(splash, 0.05, 1.35 + off); return; }
+    if (depth < 0.2) { this.play('step' + ((Math.random() * 5) | 0), 0.28 * this.water, 0.95 + off); this.play(splash, 0.05 * this.water, 1.35 + off); return; }
     const deep = Math.min(1, (depth - 0.2) / 0.9);
-    this.play(splash, 0.3 + 0.12 * deep, 1.05 - 0.4 * deep + off);
+    this.play(splash, (0.3 + 0.12 * deep) * this.water, 1.05 - 0.4 * deep + off);
   }
 
   suspend() { this.ctx?.suspend(); }
@@ -261,7 +262,7 @@ export class AudioSys {
   }
 
   pickup() { this.play('pickup', 0.7); }
-  splash() { this.play('splash' + [1, 3, 4][(Math.random() * 3) | 0], 0.4, 0.95 + Math.random() * 0.1); }
+  splash() { this.play('splash' + [1, 3, 4][(Math.random() * 3) | 0], 0.4 * this.water, 0.95 + Math.random() * 0.1); }
 
   setGuide(name, rate) {
     const key = name + ':' + rate;
@@ -284,7 +285,7 @@ export class AudioSys {
     this.stood = t === this.clock ? this.stood + dt : 0;
     this.clock = t;
     if (this.stood > 0.5) { if (this.stood > 3) this.restart(this.ctx); return; }
-    this.ease(this.dripGain.gain, 0.45 * (1 - tension) + 0.08, 0.5);
+    this.ease(this.dripGain.gain, (0.45 * (1 - tension) + 0.08) * this.water, 0.5);
     this.ease(this.droneGain.gain, 0.65 * tension, 0.5);
     const ring = 0.3 + 0.5 * tension, now = this.ring?.now;
     this.ease(this.verbSend.gain, ring * (now?.mid ?? 1), 0.5);

@@ -945,7 +945,7 @@ function signpost() {
 // ---------- sound ----------
 // the original's: drips, steps, and a music box heard from the way that leads on. A browser wants a touch first
 const audio = new AudioSys();
-audio.wades = audio.places = true;
+audio.wades = audio.places = true; audio.water = 0.5;
 const sounds = new Sounds(audio, seed);
 const hear = () => { const v = settings.get('sound') ? settings.get('volume') : 0; if (audio.master) audio.setVolume(v); else audio.volume = v; };
 settings.watch('sound', hear);
