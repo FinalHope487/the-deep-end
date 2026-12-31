@@ -5,9 +5,9 @@
 import { settings } from './field-settings.js';
 import { fullscreen } from './field-phone.js';
 import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-save.js';
-import { PITCH, awayFrom } from '/v1js/field-areas.js';
+import { PITCH, EXIT_MARK, awayFrom } from '/v1js/field-areas.js';
 
-const EXIT = 3, EVERY = 5;   // seconds between two saves
+const EXIT = EXIT_MARK, EVERY = 5;   // seconds between two saves
 
 // the areas a place may belong to, the likeliest first
 const squares = ({ x, z }) => { const I = Math.round(x / PITCH), J = Math.round(z / PITCH), out = []; for (let j = J - 1; j <= J + 1; j++) for (let i = I - 1; i <= I + 1; i++) { const d = awayFrom(i, j, x, z); if (d < 40) out.push([i, j, d]); } return out.sort((a, b) => a[2] - b[2]); };

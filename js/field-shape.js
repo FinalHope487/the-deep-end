@@ -8,6 +8,7 @@
 //                  bands, band, upright, bit: square corners rounded (squares); room: the air of a tile with the round pits in it }     (x, z) are points of the squares, y a height
 import { climbs, stepSides, soffit, along } from './field-flights.js';
 import { mouth, rails, railsAt, holds } from './field-rails.js';
+import { BODY } from './field-size.js';
 const NONE = -10000;
 const cm = (v) => Math.round(v * 100) / 100;
 const BOW = 0.6, RUN = 3, SLANT = 3, STILL = { x: 0, z: 0, moved: false };
@@ -148,9 +149,12 @@ export function outlines(F, free = false) {
     const tiles = onLine ? [square(e[0], i), square(e[1], i)] : [square(e[0], e[1])], gains = onLine ? [square(e[0], i ^ 2), square(e[1], i ^ 2)] : [square(e[0] ^ 2, e[1] ^ 2)];
     // (a tile is drawn out from its middle: that has to lie well within what is left of it)
     if (tiles.some((m) => ((m[0] + 0.5 - E[0]) * half[0] + (m[1] + 0.5 - E[1]) * half[1]) / h < far - rad + 0.1)) return null;
+    // (an upper bow starting mid-span must not drop a low ceiling over a floor or lift a low ceiling into standable height, which field-walk cannot see at floor height)
+    const isAir = open(...tiles[0], y);
+    if (tiles.some(([a, c]) => F.look(a, c).some((t) => (isAir ? t.lo < q.from - 0.02 && t.hi > q.from + 0.02 && q.from - t.lo < BODY : Math.abs(t.hi - q.from) < 0.02 && t.hi - t.lo < BODY && q.to - t.lo >= BODY)))) return null;
     const a0 = Math.atan2(E[1] + u[0][1] * t - mid[1], E[0] + u[0][0] * t - mid[0]), turn = (Math.PI - phi) * -Math.sign(across(u[0], u[1])), n = Math.max(3, Math.ceil(Math.abs(turn) / 0.2));
     const pts = Array.from({ length: n + 1 }, (_, k) => [mid[0] + Math.cos(a0 + (turn * k) / n) * rad, mid[1] + Math.sin(a0 + (turn * k) / n) * rad]);
-    const w = { tile: tiles[0], gain: gains[0], air: open(...tiles[0], y), corner: [E[0], E[1]], pts, mid, r: rad, u, at: { [e[0]]: pts[0], [e[1]]: pts[n] }, from: q.from, to: q.to };
+    const w = { tile: tiles[0], gain: gains[0], air: isAir, corner: [E[0], E[1]], pts, mid, r: rad, u, at: { [e[0]]: pts[0], [e[1]]: pts[n] }, from: q.from, to: q.to };
     if (!onLine) return { ...w, parts: [w] };
     // where that edge crosses the arc (the arc as drawn, in straight bits)
     const Q = spot(x + TURN[i][0], z + TURN[i][1], y), d = [Q[0] - E[0], Q[1] - E[1]];

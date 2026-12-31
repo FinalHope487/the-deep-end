@@ -8,6 +8,7 @@
 //    turn: eighths of a full turn to the right from straight on (0 on, 2 right, 6 left; never back or aslant: user 2026-12-27); climb: 1 up, -1 down, 0 level;
 //    goal: which landmark it leads to, the last is the way out; px, pz: where one passes it
 import { SIZE, HALF, SIGN_W, EXIT_W } from './field-size.js';
+import { EXIT_MARK } from './field-areas.js';
 import { spanId, ahead } from './field-ways.js';
 import { spanAt, floorAt, taken, clear, wallFor } from './field-sight.js';
 
@@ -198,7 +199,7 @@ export class Signs {
     }
     return true;
   }
-  half() { return (this.goal === 3 ? EXIT_W : SIGN_W) / 2; }
+  half() { return (this.goal === EXIT_MARK ? EXIT_W : SIGN_W) / 2; }
   // Does one who does as arrow t of sign s says get on? From a he walks that way as far as five metres and is nearer to the goal
   // with every step but one. Beside an opening fewer will do, if the way goes on through that
   leads(s, a, t, { to, left }) {

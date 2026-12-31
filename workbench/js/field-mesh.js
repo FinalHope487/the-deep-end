@@ -19,6 +19,7 @@ import { turner } from '/v1js/field-turn.js';
 import { SIDES, airAt, spanNear, climbs, stepSides, solidAt, soffit } from '/v1js/field-flights.js';
 import { RAIL_IN, tileRails, joinRail } from '/v1js/field-rails.js';
 import { CORNERS, ARC, JUTS, arcFrom, quadrant, uneven } from '/v1js/field-shape.js';
+import { markOf } from '/v1js/field-areas.js';
 export const CHUNK = 16;
 export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11, slide: 12 };
 export const NONE = -10000;
@@ -94,12 +95,12 @@ function turned(B, x, z, profile, out, kind, ao, sides = 24) {
 }
 
 // a disc or a ring at height y
-function disc(B, x, z, r0, r1, y, up, kind, sides = 24) {
+function disc(B, x, z, r0, r1, y, up, kind, sides = 24, ao = ZERO, ex = ZERO) {
   for (let i = 0; i < sides; i++) {
     const a = (i / sides) * Math.PI * 2, b = ((i + 1) / sides) * Math.PI * 2;
     const p = (r, t) => [x + Math.cos(t) * r, y, z + Math.sin(t) * r];
     const pts = r0 > 0 ? [p(r0, a), p(r1, a), p(r1, b), p(r0, b)] : [p(0, 0), p(r1, a), p(r1, b)];
-    face(B, pts, [0, up, 0], pts.map((q) => [q[0], q[2]]), kind, ZERO);
+    face(B, pts, [0, up, 0], pts.map((q) => [q[0], q[2]]), kind, ao, ex);
   }
 }
 
@@ -515,7 +516,7 @@ function lamp(F, B, l) {
     const h = Math.min(2.4, 0.6 + l.r * 0.35), y = l.y;
     // ao: the heights of the mouth and of the pane above it, for the daylight that grows towards the top
     turned(B, l.x, l.z, [[l.r, y], [l.r, y + h]], -1, KIND.tube, [y, y + h, NONE, NONE], 32);
-    disc(B, l.x, l.z, 0, l.r, y + h, -1, KIND.lamp, 32);
+    disc(B, l.x, l.z, 0, l.r, y + h, -1, KIND.tube, 32, [y, y + h, NONE, NONE], [1, 0, 0, 0]);
     disc(B, l.x, l.z, l.r, l.r + 0.05, y - 0.04, -1, KIND.trim, 32);
     turned(B, l.x, l.z, [[l.r, y - 0.04], [l.r, y]], -1, KIND.trim, FREE, 32);
     turned(B, l.x, l.z, [[l.r + 0.05, y - 0.04], [l.r + 0.05, y]], 1, KIND.trim, FREE, 32);
@@ -639,7 +640,17 @@ export function meshChunk(F, cx, cz) {
   const O = F.shape();
   // shadows of column feet and heads, and skylight holes, by tile
   const under = new Map(), over = new Map();
-  const mark = (map, x, z, y, ex) => map.set(`${x},${z},${cm(y)}`, ex);
+  const far = (x, z, [a, b, rr, shape]) => { const qx = Math.max(x - a, 0, a - x - 1), qz = Math.max(z - b, 0, b - z - 1); return (shape === 1 ? Math.hypot(qx, qz) : Math.max(qx, qz)) - rr; };
+// (a tile in reach of two columns goes by the nearer, and keeps the other to be shared out between them: addFlat)
+  const mark = (map, x, z, y, ex) => {
+    const k = `${x},${z},${cm(y)}`, old = map.get(k);
+    if (ex[3] === 3) { map.set(k, ex); return; }
+    const d = far(x, z, ex);
+    if (d >= 0.55 || old?.[3] === 3) return;
+    if (old && far(x, z, old) <= d) { if (!old.other || far(x, z, old.other) > d) old.other = ex; return; }
+    if (old) ex.other = old;
+    map.set(k, ex);
+  };
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
     const near = I.chunks.get(keyOf(cx + dx, cz + dz));
     if (!near) continue;
@@ -671,6 +682,19 @@ export function meshChunk(F, cx, cz) {
   const addFlat = (x, z, y, up, kind, ao, ex) => {
     const p = bentTile(x, z, y);
     if (p) { const e = 0.001, mx = x + 0.5, mz = z + 0.5; face(B, p.map(([a, c, moved]) => [moved ? a : a + Math.sign(a - mx) * LAP, y, moved ? c : c + Math.sign(c - mz) * LAP]), [0, up, 0], p.map((q) => [q[3] === x ? x + e : x + 1 - e, q[4] === z ? z + e : z + 1 - e]), kind, ao, ex); return; }
+    // between two round columns of one width it is cut along the line midway, where the shadows of both are alike
+    if (ex.other && ex[3] === 1 && ex.other[3] === 1 && ex[2] === ex.other[2]) {
+      const e = 0.001, two = [ex, ex.other], n = [two[1][0] - ex[0], two[1][1] - ex[1]], side = ([a, c]) => (a - (ex[0] + two[1][0]) / 2) * n[0] + (c - (ex[1] + two[1][1]) / 2) * n[1];
+      const ring = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]], at = ring.map(side);
+      if (at.some((v) => v < -1e-6) && at.some((v) => v > 1e-6)) {
+        two.forEach((own, i) => {
+          const part = ring.flatMap((q, k) => { const m = (k + 1) % 4, f = at[k] / (at[k] - at[m]), keep = i ? at[k] >= 0 : at[k] <= 0; return [...(keep ? [q] : []), ...(at[k] * at[m] < 0 ? [[q[0] + (ring[m][0] - q[0]) * f, q[1] + (ring[m][1] - q[1]) * f]] : [])]; });
+          const out = (v, o) => (v === o ? v - LAP : v === o + 1 ? v + LAP : v), inside = (v, o) => Math.min(o + 1 - e, Math.max(o + e, v));
+          if (part.length > 2) face(B, part.map(([a, c]) => [out(a, x), y, out(c, z)]), [0, up, 0], part.map(([a, c]) => [inside(a, x), inside(c, z)]), kind, ao, own);
+        });
+        return;
+      }
+    }
     cellsOf(flats, `${up}|${y}|${ao.join()}|${ex.join()}`, { y, up, kind, ao: [...ao], ex }).set((z - z0) * CHUNK + x - x0, true);
   };
 
@@ -762,9 +786,9 @@ export function meshChunk(F, cx, cz) {
         }
       }
       if (!v.moved || Math.abs(v.x) !== 0.25 || Math.abs(v.z) !== 0.25) continue;
-      const open = (e) => airAt(F, Math.floor(X + Math.sign(v.x) * e), Math.floor(Z + Math.sign(v.z) * e), h), way = open(0.5) && !open(-0.5) ? 1 : open(-0.5) && !open(0.5) ? -1 : 0;
+      const ux = Math.sign(v.x), uz = Math.sign(v.z), open = (e) => airAt(F, Math.floor(X + ux * e), Math.floor(Z + uz * e), h), towards = ux * (x + 0.5 - X - v.x) + uz * (z + 0.5 - Z - v.z) >= 0 ? 1 : -1, side = (e) => { const a = open(e), b = open(-e); return a !== b ? (a ? 1 : -1) : a ? towards : 0; }, way = side(0.5) || side(1.5) || towards;
       // (of the two tiles that lie across the corner one is air and one rock; on a slant that is so every other time, else ask one on)
-      const sx = Math.sign(v.x) * (way || (open(1.5) ? 1 : -1)), sz = Math.sign(v.z) * (way || (open(1.5) ? 1 : -1)), off = sx * (X + v.x) + sz * (Z + v.z), far = (sx * (x + 0.5) + sz * (z + 0.5) - off) / Math.SQRT2;
+      const sx = ux * way, sz = uz * way, off = sx * (X + v.x) + sz * (Z + v.z), far = (sx * (x + 0.5) + sz * (z + 0.5) - off) / Math.SQRT2;
       if (far > 1.5 || far < -1.5) continue;
       // how far that wall goes, about here, from the middle of the tile (1 is a tile across): its points lie half apart or a
       // little more at an end, and where one is missing it ends, though another may go on in the same line behind a recess
@@ -1121,14 +1145,14 @@ function pack(B) {
   return { pos: new Float32Array(B.pos), nor: new Float32Array(B.nor), uv: new Float32Array(B.uv), kind: new Float32Array(B.kind), ao: new Float32Array(B.ao), ex: new Float32Array(B.ex), idx: new Uint32Array(B.idx) };
 }
 
-// ---------- the four landmarks ----------
+// ---------- the landmarks ----------
 export const forgetIndex = (F) => indexes.delete(F);
 export function meshMarks(F, marks = F.marks) {
   return marks.map((m) => {
-    const n = m.n;
+    const kind = markOf(m.n)?.kind;
     const B = buffer(), { x, z } = m.out ?? m, col = F.look(x, z);
     const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = m.out ? cm(m.out.y) : cm(s.lo), top = cm(s.hi);
-    if (n === 0) {
+    if (kind === 'core') {
       // a thick round core, banded every few metres
       const ao = [y, top, NONE, NONE];
       turned(B, x, z, [[2.6, y], [2.6, top]], 1, KIND.round, ao, 40);
@@ -1139,13 +1163,13 @@ export function meshMarks(F, marks = F.marks) {
         disc(B, x, z, 2.6, 2.85, h + 0.35, 1, KIND.round, 40);
         disc(B, x, z, 2.6, 2.85, h, -1, KIND.round, 40);
       }
-    } else if (n === 1) {
+    } else if (kind === 'funnel') {
       // an empty shaft, and from its sky a great white funnel that lets the daylight down
       const { r: wide, mouth, y: low } = funnelOf(s), neck = low + 1.2, ao = [NONE, top, NONE, NONE];
       turned(B, x, z, [[mouth, low], [mouth, neck], [wide, top]], 1, KIND.round, ao, 48);
       turned(B, x, z, [[mouth - 0.14, low], [mouth - 0.14, neck], [wide - 0.14, top]], -1, KIND.tube, [low - 2 * (top - low), top, NONE, NONE], 48);
       disc(B, x, z, mouth - 0.14, mouth, low, -1, KIND.trim, 48);
-    } else if (n === 2) {
+    } else if (kind === 'ring') {
       // a ring of slim columns under a ring beam
       const h = Math.min(top, y + 17);
       for (const [a, c] of m.ring ?? []) {
@@ -1157,11 +1181,11 @@ export function meshMarks(F, marks = F.marks) {
       turned(B, x, z, [[3.05, h - 0.5], [3.05, h]], -1, KIND.round, FREE, 40);
       disc(B, x, z, 3.05, 3.75, h - 0.5, -1, KIND.round, 40);
       disc(B, x, z, 3.05, 3.75, h, 1, KIND.round, 40);
-    } else if (m.out) {
+    } else if (kind === 'exit' && m.out) {
       // the way out under water: one great window in the wall at its end, let deep into it as all of them are
       const { ux, uz } = m.out;
       window_(B, { x, z, dx: ux, dz: uz, wide: 3.3, y0: y + 0.3, y1: y + 4.8, shape: 'capsule' }, buffer());
-    } else {
+    } else if (kind === 'exit') {
       // where there was no room for that: a glowing doorway, facing where the line comes from
       const alongX = m.across === 0;
       const put = (a0, a1, ya, yb, d, kind) => (alongX ? box(B, x + 0.5 - d, ya, z + 0.5 + a0, x + 0.5 + d, yb, z + 0.5 + a1, kind) : box(B, x + 0.5 + a0, ya, z + 0.5 - d, x + 0.5 + a1, yb, z + 0.5 + d, kind));

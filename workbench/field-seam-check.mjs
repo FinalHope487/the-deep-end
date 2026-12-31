@@ -2,7 +2,7 @@
 // areas are let go and made again? node workbench/field-seam-check.mjs [seed] [i,j]   (nine areas round i,j; else round the start)
 // PASS / FAIL lines, exit 1 on a FAIL. With --map=file.png a plan of all of them
 import { World } from '../js/field-world.js';
-import { PITCH, sideTo } from '../js/field-areas.js';
+import { PITCH, MARK_COUNT, EXIT_MARK, sideTo } from '../js/field-areas.js';
 import { SIZE } from '../js/field-size.js';
 import { Player } from '../js/player.js';
 import { network } from '../js/field-ways.js';
@@ -110,11 +110,11 @@ function walk(line) {
   let metres = 0, stuck = 0; const at = [];
   for (const F of made) { const line = F.line.map((p) => ({ x: p.x + F.ox, z: p.z + F.oz, y: p.y })).filter((p) => W.areaAt(p.x, p.z)); if (line.length < 2) { stuck++; at.push(['no way', F.area.i, F.area.j]); continue; } for (const l of [line, [...line].reverse()]) { const r = walk(l); metres += r.metres; stuck += r.stuck; at.push(...r.at); } }
   say(!stuck, 'ways walked', `${(metres / 1000).toFixed(1)} km there and back, stuck ${stuck} ${JSON.stringify(at.slice(0, 3))}`);
-  if (W.marks.length === 4) { const r = walk(W.line), b = walk([...W.line].reverse()); say(!r.stuck && !b.stuck, 'main line', `${r.metres.toFixed(0)} m there, stuck ${r.stuck}; back ${b.stuck} ${JSON.stringify([...r.at, ...b.at].slice(0, 3))}`); }
+  if (W.marks.length === MARK_COUNT) { const r = walk(W.line), b = walk([...W.line].reverse()); say(!r.stuck && !b.stuck, 'main line', `${r.metres.toFixed(0)} m there, stuck ${r.stuck}; back ${b.stuck} ${JSON.stringify([...r.at, ...b.at].slice(0, 3))}`); }
 }
 
 // ---- signs alone lead to the way out, from the start and from each area beside it
-if (W.marks.length === 4) {
+if (W.marks.length === MARK_COUNT) {
   const parts = made.map((F) => ({ F, A: F, net: network(F), ways: new Map() })), wayOf = (P, goal) => {
     const k = P.F.marks.findIndex((m) => m.n === goal), to = k >= 0 ? k : sideTo(P.F.area.i, P.F.area.j, goal), name = String(to);
     if (!P.ways.has(name)) P.ways.set(name, wayTo(P.F, P.net, to));
@@ -126,7 +126,7 @@ if (W.marks.length === 4) {
     const s0 = from.line.find((p) => W.areaAt(p.x + from.ox, p.z + from.oz) === from);
     let x = s0.x + from.ox, z = s0.z + from.oz, y = s0.y, goal = 0, steps = 0, dark = 0, home = false, P = null; const trail = [];
     for (; steps < 9000 && !home; steps++) {
-      while (goal < 3 && reached(W.marks[goal], x, z)) goal++;
+      while (goal < EXIT_MARK && reached(W.marks.find((m) => m.n === goal), x, z)) goal++;
       P = follow(P, parts.find((p) => p.F === W.areaAt(x, z)), x, z, y, (p) => wayOf(p, goal)); if (!P) break;
       const { F, net } = P, way = wayOf(P, goal), lx = x - F.ox, lz = z - F.oz;
       for (let k = 0; k < 4; k++) P.signs.update({ x: lx + 0.5, z: lz + 0.5, y }, goal, way);
@@ -134,7 +134,7 @@ if (W.marks.length === 4) {
       const id = net.first[F.at(lx, lz)] + F.column(lx, lz).findIndex((s) => Math.abs(s.lo - y) < 0.05), d = way.to[id];
       trail.push([x, z, y, d, way.left[id], F.area.i, F.area.j]);
       if (d < 0) {
-        if (F.marks.some((m) => m.n === goal)) { home = goal === 3; if (!home) goal++; continue; }
+        if (F.marks.some((m) => m.n === goal)) { home = goal === EXIT_MARK; if (!home) goal++; continue; }
         const side = sideTo(F.area.i, F.area.j, goal), g = [side, ...D4].find(([a, b]) => W.areaAt(x + a, z + b) !== F && W.column(x + a, z + b).length) ?? side;   // over the border
         x += g[0]; z += g[1]; const s = W.column(x, z)[0]; if (!s) break; y = s.lo; continue;
       }

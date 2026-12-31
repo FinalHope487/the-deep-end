@@ -23,7 +23,7 @@ const made = new Map();   // every sign that came into being in any test: -> the
 const stand = (p) => ({ x: p.x + 0.5, z: p.z + 0.5, y: p.y });
 // one step of the walker: the signs are told where it is; what comes out is noted
 function step(signs, p, goal, close) {
-  const at = stand(p), { made: s } = signs.update(at, goal, ways[goal]);
+  const at = stand(p), id = F.marks[goal].n, { made: s } = signs.update(at, id, ways[goal]);
   if (!s) return;
   const key = `${s.x},${s.y},${s.z},${s.nx},${s.nz},${s.goal}`;
   if (!made.has(key)) made.set(key, { s, at });
@@ -41,7 +41,7 @@ function repeat(path, goal, close) {
     let peak = 0;
     for (const p of path) {
       step(signs, p, goal, close); peak = Math.max(peak, signs.all.length);
-      thick = Math.max(thick, signs.all.filter((q) => q.goal === goal && Math.hypot(q.x - p.x, q.z - p.z) < 20 && Math.abs(q.floor - p.y) < STOREY).length);
+      thick = Math.max(thick, signs.all.filter((q) => q.goal === F.marks[goal].n && Math.hypot(q.x - p.x, q.z - p.z) < 20 && Math.abs(q.floor - p.y) < STOREY).length);
     }
     peaks.push(peak);
   }
@@ -105,7 +105,7 @@ function route(a, b, left) {
     step(signs, p, goal, close);
     const here = spanId(F, net, p.x, p.z, p.y), way = ways[goal], eye = stand(p);
     if (here < 0) break;
-    const seen = signs.all.filter((s) => s.goal === goal && readsSign(F, eye.x, eye.z, eye.y, s));
+    const seen = signs.all.filter((s) => s.goal === F.marks[goal].n && readsSign(F, eye.x, eye.z, eye.y, s));
     dark = seen.length ? 0 : dark + 1; worst = Math.max(worst, dark);
     if (goal === F.marks.length - 1 && way.left[here] === 0) { at.push(`way out after ${steps} steps`); home = true; break; }
     if (!path.length) {
@@ -118,7 +118,7 @@ function route(a, b, left) {
     if (to === undefined) { if (way.to[here] < 0) break; to = net.next[here * 4 + way.to[here]]; } else guided++;
     p = spot(to);
   }
-  say(home, 'the signs lead to all four landmarks', `${at.join(', ') || 'none reached'}${home ? '' : `; stopped at ${JSON.stringify(p)} with goal ${goal}`}`);
+  say(home, 'the signs lead to all landmarks', `${at.join(', ') || 'none reached'}${home ? '' : `; stopped at ${JSON.stringify(p)} with goal ${goal}`}`);
   info(`of ${steps} steps ${guided} went to a sign in view, ${steps - guided} by the way of wayTo for want of one; at most ${worst} steps in a row without a sign in view`);
   say(!close.size, `the walk there, none of one goal within ${APART} m`, `${close.size} pairs ${[...close].slice(0, 3).map(([k, d]) => `[${d.toFixed(1)} m: ${k}]`).join(' ')}`);
 }
@@ -134,7 +134,7 @@ function route(a, b, left) {
     const seen = (s) => { const dx = s.x - e.x, dz = s.z - e.z, d = Math.hypot(dx, dz) || 1; return los(e, s) && (dx * hx + dz * hz) / d > 0.45; };
     signs.pace = k ? 2 : Infinity;
     for (let f = 0; f < (k ? 18 : 1); f++) {   // (as many frames to a metre)
-      const u = signs.update({ x: q.x + 0.5 + (hx * f) / 18, y: p.y, z: q.z + 0.5 + (hz * f) / 18 }, goal, ways[goal], k ? seen : undefined);
+      const u = signs.update({ x: q.x + 0.5 + (hx * f) / 18, y: p.y, z: q.z + 0.5 + (hz * f) / 18 }, F.marks[goal].n, ways[goal], k ? seen : undefined);
       if (k && u.made && seen(u.made)) came++;
       went += u.gone.filter(seen).length;
     }
@@ -179,7 +179,7 @@ function route(a, b, left) {
 {
   const wrong = [];
   for (const { s } of made.values()) {
-    const { left } = ways[s.goal], a = spanId(F, net, Math.floor(s.x + s.nx * 0.5), Math.floor(s.z + s.nz * 0.5), s.floor), on = D4.findIndex(([x, z]) => x === -s.nx && z === -s.nz), d = (on + s.turn / 2) % 4;
+    const { left } = ways[F.marks.findIndex((m) => m.n === s.goal)], a = spanId(F, net, Math.floor(s.x + s.nx * 0.5), Math.floor(s.z + s.nz * 0.5), s.floor), on = D4.findIndex(([x, z]) => x === -s.nx && z === -s.nz), d = (on + s.turn / 2) % 4;
     const walk = (b, e, n) => { const out = []; while (out.length < n && net.next[b * 4 + e] >= 0) out.push(b = net.next[b * 4 + e]); return out; };
     const path = a < 0 ? [] : walk(a, d, 5), gain = path.length >= 3 && left[a] - left[path.at(-1)] >= path.length - 1;
     // or it hangs right beside the opening it shows

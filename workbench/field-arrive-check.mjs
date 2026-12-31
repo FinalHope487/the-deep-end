@@ -1,5 +1,7 @@
 // What happens on getting somewhere (workbench/js/field-arrive.js), without a browser: node workbench/field-arrive-check.mjs
-import { Arrivals, MARKS, LAST, nameOf } from './js/field-arrive.js';
+import { registerHooks } from 'node:module';
+registerHooks({ resolve: (spec, at, next) => next(spec.startsWith('/v1js/') ? new URL(`../js/${spec.slice(6)}`, import.meta.url).href : spec, at) });
+const { Arrivals, MARKS, LAST, nameOf } = await import('./js/field-arrive.js');
 import { Dread } from '../js/field-dread.js';
 
 let fails = 0;

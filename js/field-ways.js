@@ -2,6 +2,7 @@
 // Ways over the finished ground: which way leads to a goal, whose way one is on, what has been walked already. It only reads, and keeps
 // nothing. net: network(F). Of use to signs, line, checks and page alike, and belongs to none of them.
 import { SIZE, HALF } from './field-size.js';
+import { EXIT_MARK } from './field-areas.js';
 
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]], UP = 0.451, DOWN = 0.701, HEAD = 1.9;   // what a body climbs, drops and needs above it
 // numbers every span and lists where a body can go from it: next[id * 4 + d], -1 for nowhere; lo: its height,
@@ -48,7 +49,7 @@ export function trodden({ spans, first }, came, from) {
 // the next area is no short cut, or two areas would send one to and fro over their border
 // goal: the number of a landmark of F, or a side [di, dj] with an area beyond
 export function wayTo(F, net, goal) {
-  const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = m?.n === 3, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
+  const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = m?.n === EXIT_MARK, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
   const X = (a) => (tile[a] % SIZE) - HALF, Z = (a) => Math.floor(tile[a] / SIZE) - HALF, stuck = new Uint8Array(M);
   for (let a = 0; a < M; a++) stuck[a] = (!m && F.agreed && F.foreign[tile[a]] && !F.agreed[tile[a]]) || F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;   // (of the next area's ground only what both have agreed on is sure to be there)
   // n: the leg that leads there, if there is one

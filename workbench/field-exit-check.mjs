@@ -3,7 +3,7 @@
 //   node workbench/field-exit-check.mjs [seeds]
 import { Field } from '../js/field.js';
 import { World } from '../js/field-world.js';
-import { areaPlan } from '../js/field-areas.js';
+import { areaPlan, EXIT_MARK, markArea } from '../js/field-areas.js';
 import { Player } from '../js/player.js';
 import { spanAt } from '../js/field-sight.js';
 import { plansOf } from '../js/field-exit.js';
@@ -33,9 +33,9 @@ const say = (ok, seed, what) => { if (!ok) fails++; console.log(`${ok ? 'PASS' :
 }
 const seeds = process.argv.slice(2).map(Number);
 for (const seed of seeds.length ? seeds : [28, 7]) {
-  const W = new World(), plan = areaPlan(1, 0), A = Field.from(structuredClone(new Field(seed, plan).pack()));
+  const W = new World(), plan = areaPlan(...markArea(EXIT_MARK)), A = Field.from(structuredClone(new Field(seed, plan).pack()));
   W.add(A);
-  const m = W.marks.find((q) => q.n === 3), o = m.out;
+  const m = W.marks.find((q) => q.n === EXIT_MARK), o = m.out;
   if (!o) { say(false, seed, 'the way out lies under water'); continue; }
   const L = W.line, from = L.findIndex((p) => p.x === m.foot[0] && p.z === m.foot[2] && Math.abs(p.y - m.foot[1]) < 0.1);
   say(from > 0 && m.step === L.length - 1 && L.at(-1).x === o.x && L.at(-1).z === o.z, seed, `the line goes on down to the window, ${L.length - from} m from the first step`);

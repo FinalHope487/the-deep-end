@@ -79,7 +79,7 @@ export function groundOf(F) {
   const under = Object.create(F);
   let here = [];
   under.column = () => here;
-  ground.land = (x, z, y, limit) => { here = spans(x, z); return under.land(x, z, y, limit) ?? (here.length ? null : F.land(x, z, y, limit)); };
+  ground.land = (x, z, y, limit) => { here = spans(x, z); return under.land(x, z, y, limit) ?? (limit && !here.length ? F.land(x, z, y, limit) : null); };
   ground.blockedAt = (x, z, y) => !spans(x, z).some((s) => fits(s, y));
   ground.railPush = (x, z, r, y, x0, z0) => {
     if (!round(Math.floor(x), Math.floor(z)) && !round(Math.floor(x0), Math.floor(z0))) return null;

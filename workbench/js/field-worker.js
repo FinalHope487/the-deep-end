@@ -15,7 +15,7 @@ import { dressing, thawArea, freezeMade } from './field-make.js';
 import { onSteps, DRESSED } from '/v1js/field-grow.js';
 import { meshChunk, indexAdd, indexDrop } from './field-mesh.js';
 import { network } from '/v1js/field-ways.js';
-import { SIDES, sideTo } from '/v1js/field-areas.js';
+import { SIDES, ROUTE, sideTo } from '/v1js/field-areas.js';
 import { wayTo } from '/v1js/field-ways.js';
 import { gridOf } from '/v1js/field-eye.js';
 import { roomOf } from '/v1js/field-room.js';
@@ -52,7 +52,7 @@ onmessage = ({ data }) => {
       // the way to each landmark by its number, and to the borders one leaves by for the others
       const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next, lo: net.lo };
       F.marks.forEach((m, k) => { ways[m.n] = wayTo(F, net, k); });
-      if (data.area) for (const side of SIDES) if ([0, 1, 2, 3].some((n) => String(sideTo(data.area.i, data.area.j, n)) === String(side))) ways[side] = wayTo(F, net, side);
+      if (data.area) for (const side of SIDES) if (ROUTE.some(({ n }) => String(sideTo(data.area.i, data.area.j, n)) === String(side))) ways[side] = wayTo(F, net, side);
       const dress = data.space ? null : kept?.dress ?? dressing(F);
       if (!data.keep) port?.postMessage({ add: packed });   // (last, when nothing can go wrong any more: never twice)
       postMessage({ data: packed, net: thin, ways, dress, anew: !kept, seconds: (performance.now() - t) / 1000 });

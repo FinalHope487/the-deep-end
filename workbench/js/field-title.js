@@ -3,6 +3,7 @@
 // buttons do. Importing it shows nothing. The handlers are called inside the click itself, so sound and the pointer lock
 // may be asked for there
 import { settings } from './field-settings.js';
+import { HALL_COUNT } from '/v1js/field-areas.js';
 
 const $ = (id) => document.getElementById(id);
 const screen = $('title'), over = $('end'), fadeEl = $('fade'), whiteEl = $('white');
@@ -18,7 +19,7 @@ function paint() {
   primary.textContent = busy ?? (save ? '繼續' : '開始');
   screen.classList.toggle('loading', busy !== null);
   saved.hidden = again.hidden = !save;
-  if (save) saved.textContent = `已走了 ${span(save.minutes)} · 到過 ${save.marks} / 4 處地標`;
+  if (save) saved.textContent = `已走了 ${span(save.minutes)} · 到過 ${save.marks} / ${HALL_COUNT} 處地標`;
 }
 const span = (minutes) => (minutes < 1 ? '不到 1 分鐘' : `${Math.round(minutes)} 分鐘`);
 

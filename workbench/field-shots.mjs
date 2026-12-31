@@ -47,17 +47,17 @@ try {
       const i = Math.floor(((n + 0.5) / 10) * line.length), p = line[i], q = line[Math.min(line.length - 1, i + 7)];
       list.push([`line${n}`, { x: p.x + 0.5, y: p.y, z: p.z + 0.5, yaw: yawTo(q.x - p.x, q.z - p.z), pitch: Math.max(-0.45, Math.min(0.35, Math.atan2(q.y - p.y - 1.2, Math.hypot(q.x - p.x, q.z - p.z) || 1))) }]);
     }
-    for (let n = 0; n < 4; n++) list.push([`mark${n}`, W.markPlace(n)]);
+    for (const m of F.marks) list.push([`mark${m.n}`, W.markPlace(m.n)]);
     // each landmark from the ground below it too
-    for (let n = 0; n < 4; n++) {
-      const m = F.marks[n], foot = F.column(m.x, m.z)[0].lo;
+    for (const m of F.marks) {
+      const foot = F.column(m.x, m.z)[0].lo;
       let seen = null;
       for (const r of [11, 9, 13, 7]) for (let a = 0; a < 8 && !seen; a++) {
         const x = Math.floor(m.x + Math.cos((a * Math.PI) / 4) * r), z = Math.floor(m.z + Math.sin((a * Math.PI) / 4) * r);
         const s = F.column(x, z).find((q) => Math.abs(q.lo - foot) < 1.3 && q.hi - q.lo > 6);
         if (s && !F.blockedBy(x + 0.5, z + 0.5, s.lo)) seen = { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(m.x - x, m.z - z), pitch: 0.45 };
       }
-      if (seen) list.push([`mark${n}-ground`, seen]);
+      if (seen) list.push([`mark${m.n}-ground`, seen]);
     }
     for (const p of W.places()) list.push([p.id, p]);
     { const i = Math.floor(line.length * 0.83), p = line[i], q = line[i + 7]; list.push(['exit-way', { x: p.x + 0.5, y: p.y, z: p.z + 0.5, yaw: yawTo(q.x - p.x, q.z - p.z), pitch: 0 }]); }

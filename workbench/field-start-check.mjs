@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 import { freeze, thaw } from './js/field-pack.js';
 import { Loading, Making, told } from './js/field-progress.js';
+import { EXIT_MARK } from '../js/field-areas.js';
 
 const PORT = 8417, URL0 = `http://127.0.0.1:${PORT}/field.html`, LIMIT = 170000;
 let browser;
@@ -69,7 +70,7 @@ const CASES = {
     await other.free(); await other.page.click('#title-go'); await other.playing();
     assert.deepEqual(now, await about(other.page), 'the world begun anew is the one a fresh page shows');
     // through the door (put before one's feet, in the place of the real one, which is there already where the game began near its area), then back to the title: again another world, and one can go
-    await page.evaluate(() => { const { F, player } = window.__field, x = player.x - 0.5, z = player.z - 0.5, y = player.floorH; F.marks = F.marks.filter((m) => m.n !== 3); F.marks.push({ n: 3, x, y, z, at: [x, y, z], step: 1, out: { x, y, z } }); });
+    await page.evaluate((exit) => { const { F, player } = window.__field, x = player.x - 0.5, z = player.z - 0.5, y = player.floorH; F.marks = F.marks.filter((m) => m.n !== exit); F.marks.push({ n: exit, x, y, z, at: [x, y, z], step: 1, out: { x, y, z } }); }, EXIT_MARK);
     await page.waitForSelector('#end:not([hidden])', { timeout: LIMIT }); await page.click('#end-menu');
     await page.waitForFunction((s) => window.__field.F.areas.length && window.__field.F.seed !== s, now.seed, { timeout: LIMIT }); await free(); await page.click('#title-go'); await playing();
     assert.equal(await page.evaluate(() => performance.timeOrigin), born);

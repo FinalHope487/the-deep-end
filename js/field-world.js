@@ -57,7 +57,12 @@ export class World extends Field {
   // the main line runs through the areas that have landmarks, in their order; elsewhere there is none
   lines() {
     this.marks.sort((a, b) => a.n - b.n); this.line = [];
-    for (const A of new Set(this.marks.map((m) => m.of))) { const steps = this.line.length; for (const m of this.marks) if (m.of === A) m.step = A.marks.find((q) => q.n === m.n).step + steps; for (const p of A.line) this.line.push({ ...p, x: p.x + A.ox, z: p.z + A.oz }); }
+    for (const A of new Set(this.marks.map((m) => m.of))) {
+      const same = this.line.length && A.line.length && this.line.at(-1).x === A.line[0].x + A.ox && this.line.at(-1).z === A.line[0].z + A.oz && Math.abs(this.line.at(-1).y - A.line[0].y) < 0.05;
+      const steps = this.line.length - (same ? 1 : 0);
+      for (const m of this.marks) if (m.of === A) m.step = A.marks.find((q) => q.n === m.n).step + steps;
+      for (const p of same ? A.line.slice(1) : A.line) this.line.push({ ...p, x: p.x + A.ox, z: p.z + A.oz });
+    }
   }
   // A way storeys up goes over a border only where both areas found a stair for their half; neither can know of the other. Where
   // one did not, the way ends at the border: not at a blank wall but at a window, a place to look out from

@@ -11,6 +11,7 @@
 //   the floor before the doorway; wl the height of the water; at and step are those of the window
 import { carve } from './field-ground.js';
 import { HALF } from './field-size.js';
+import { EXIT_MARK } from './field-areas.js';
 import { hash2, mulberry32 } from './rng.js';
 
 const r1 = (v) => Math.round(v * 10) / 10, D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -170,7 +171,7 @@ export function plansOf(seed) {
 const LIGHT = [1.5, 1.2, 1];   // of the lamps on the landings, going down (the rest as the last one); under water one shines with all the water round it: 3
 
 export function digExit(F) {
-  const m = F.marks.find((q) => q.n === 3);
+  const m = F.marks.find((q) => q.n === EXIT_MARK);
   if (!m || m.step !== F.line.length - 1) return false;
   const inside = (x, z) => Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 6 && !F.foreign[F.at(x, z)];
   // nothing of what is there comes near (lo, hi) at (x, z)

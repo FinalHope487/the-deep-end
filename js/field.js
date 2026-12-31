@@ -218,7 +218,7 @@ export class Field {
     let best = null, bd = Infinity;
     for (const s of this.column(Math.floor(x), Math.floor(z))) {
       const d = s.lo - y;
-      if (s.hi - s.lo < HEAD || (limit && (d > this.stepUp + 1e-3 || -d > this.stepDown + 1e-3 || this.blockedBy(x, z, s.lo)))) continue;
+      if (s.hi - s.lo < HEAD || s.lo > y + HEAD || s.hi <= y || (limit && (d > this.stepUp + 1e-3 || -d > this.stepDown + 1e-3 || this.blockedBy(x, z, s.lo)))) continue;
       if (Math.abs(d) < bd) { bd = Math.abs(d); best = s; }
     }
     return best && { h: best.lo, wl: best.wl, up: false, dive: best.dive };

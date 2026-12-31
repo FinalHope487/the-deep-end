@@ -1,6 +1,7 @@
 // STAGE 0, pure reckoning
 // What a game of the continuous world leaves behind: the seed makes the same world again, so a place and a tally are enough.
 // Every field is checked by itself; a broken place means the start, a broken seed means no save. Without storage nothing is kept.
+import { EXIT_MARK } from './field-areas.js';
 const KEY = 'field-save', LAST = 'field-last';
 // worlds whose main line and ways have been walked by workbench/field-check.mjs and workbench/field-seam-check.mjs: the
 // checks take these, and their first areas are made at build time. A new game may be any world (user 2026-12-29)
@@ -15,7 +16,7 @@ export function parseSave(text) {
   try { s = JSON.parse(text); } catch { return null; }
   if (!s || typeof s !== 'object' || s.v !== 1 || !Number.isInteger(s.seed) || s.seed < 0) return null;
   const p = s.at, at = p && [p.x, p.y, p.z, p.yaw].every(Number.isFinite) && Math.max(Math.abs(p.x), Math.abs(p.z)) < 100000 && Math.abs(p.y) < 200 ? { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: 0 } : null;
-  return { seed: s.seed >>> 0, at, goal: Math.floor(count(s.goal, 3)), seconds: count(s.seconds, 1e7), distance: count(s.distance, 1e8), slides: Math.floor(count(s.slides, 1e6)) };
+  return { seed: s.seed >>> 0, at, goal: Math.floor(count(s.goal, EXIT_MARK)), seconds: count(s.seconds, 1e7), distance: count(s.distance, 1e8), slides: Math.floor(count(s.slides, 1e6)) };
 }
 export const loadSave = () => parseSave(read(KEY));
 export const keepSave = (s) => write(KEY, JSON.stringify({ v: 1, ...s }));

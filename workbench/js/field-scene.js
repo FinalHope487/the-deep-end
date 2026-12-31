@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
-import { areaPlan, awayFrom, sideTo, PITCH } from '/v1js/field-areas.js';
+import { areaPlan, awayFrom, sideTo, PITCH, EXIT_MARK, markArea } from '/v1js/field-areas.js';
 import { Ride, mouthAt } from '/v1js/field-ride.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
@@ -838,13 +838,13 @@ function addSolid(B) {
   return [addMesh(g, solidMaterial), addMesh(g, depthMaterial, -1)];
 }
 const hard = [];   // the landmarks, for the eye to keep off
-const addMark = (B) => { hard.push({ meshes: addSolid(B), grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
+const addMark = (B, A) => { if (B.idx.length) hard.push({ of: A, meshes: addSolid(B), grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
 
 // ---------- the signs ----------
 // painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
 // They grow ahead of the player (js/field-signs.js)
 // parts: for each area { A, net, ways, signs }
-const EXIT = 3, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
+const EXIT = EXIT_MARK, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
 const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: Object.assign(new Signs(A, net), { pace: 2 }) });
 const wayOf = ({ A, ways }) => ways[way.goal] ?? (A.area ? ways[sideTo(A.area.i, A.area.j, way.goal)] : undefined);
 const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
@@ -948,14 +948,14 @@ function listen(dt) {
   const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
   if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5 + A.ox, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 + A.oz }; }
   const l = way.sound;
-  audio.setGuide(l && settings.get('music') ? (goal === 2 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === 2 ? 0.85 : 1);
+  audio.setGuide(l && settings.get('music') ? (goal === EXIT - 1 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === EXIT - 1 ? 0.85 : 1);
   // four times as far off as it is, so that it is not at one's ear
   audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
   sounds.still = arrivals.still;
   sounds.update(dt, { player, F, view, D: (dread?.D ?? 0) * (1 - arrivals.relief), anomalies });
 }
 // who has got to a landmark is led to the next
-function lead() { const m = F.marks[way.goal]; if (m && way.goal < EXIT && reached(m, player.x, player.z)) arrivals.mark(way.goal++); }
+function lead() { const m = F.marks.find((q) => q.n === way.goal); if (m && way.goal < EXIT && reached(m, player.x, player.z)) { arrivals.mark(way.goal); way.goal = ENDLESS ? way.goal + 1 : F.marks.find((q) => q.n > way.goal)?.n ?? EXIT; } }
 // the name of a place, for a few seconds
 const placeEl = document.getElementById('place');
 let unsaid = 0;
@@ -975,12 +975,13 @@ function ring(rate, full) {
 }
 const arrivals = new Arrivals(seed, { say, ring, shake, calm: matchMedia('(prefers-reduced-motion: reduce)').matches });
 settings.watch('names', (v) => { if (!v) placeEl.classList.remove('on'); });
-function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, F.marks.length); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
+function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, (F.marks.at(-1)?.n ?? -1) + 1); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
 
 // ---------- areas come and go ----------
 // They are made beside the page long before one gets there (field-stock.js), and put into the world once one is near. What was built
-// along the border before is built again. One that is far behind is let go: read again it is the same. The two with the landmarks stay
-const SEEN = RADIUS + 15, LINGER = 70, KEPT = new Set(['0,0', '1,0']);
+// along the border before is built again. One that is far behind is let go: read again it is the same. Only where one stands and
+// the area of the next goal stay in memory
+const SEEN = RADIUS + 15, LINGER = 70;
 // how near is near: what one runs while two areas are read has to be left when it comes in sight
 const reach = () => Math.min(170, SEEN + next.read * 6 * 2);
 function facts() { return F.areas.map((A) => [A.area.i, A.area.j]); }
@@ -994,7 +995,10 @@ function areasAbout() {
   const { x, z } = game && !game.playing ? soon : player, l = next.last ?? { x, z, dx: 0, dz: 0 }, step = Math.hypot(x - l.x, z - l.z);
   // the way one has been heading for the last metres
   if (step > 30) next.last = { x, z, dx: 0, dz: 0 }; else if (step > 3) next.last = { x, z, dx: l.dx * 0.6 + ((x - l.x) / step) * 0.4, dz: l.dz * 0.6 + ((z - l.z) / step) * 0.4 }; else if (!next.last) next.last = l;
-  for (const A of [...F.areas]) if (!KEPT.has(`${A.area.i},${A.area.j}`) && awayFrom(A.area.i, A.area.j, x, z) > reach() + LINGER) letGo(A);
+  const here = F.areaAt(Math.floor(x), Math.floor(z))?.area, at = F.areaAt(Math.floor(player.x), Math.floor(player.z))?.area;
+  const kept = new Set([`${here ? here.i : Math.round(x / PITCH)},${here ? here.j : Math.round(z / PITCH)}`, markArea(way.goal).join(',')]);
+  if (at) kept.add(`${at.i},${at.j}`);
+  for (const A of [...F.areas]) if (!kept.has(`${A.area.i},${A.area.j}`) && awayFrom(A.area.i, A.area.j, x, z) > reach() + LINGER) letGo(A);
   stock.tend(x, z, next.last.dx, next.last.dz, way.goal, reach());
 }
 // Somebody was quicker than that after all: where the way over the border is still shut it says so
@@ -1037,9 +1041,10 @@ function undress(A) {
 }
 // the area a world begins in is there: all that hangs on it at once
 function found(m) {
-  F.add(Field.from(m.data)); ground.forget();
-  for (const B of meshMarks(F)) addMark(B);
-  partOf(m, F.areas[0]); dress(F.areas[0], m.dress);
+  const A = Field.from(m.data);
+  F.add(A); ground.forget();
+  for (const B of meshMarks(F, F.marks.filter((q) => q.of === A))) addMark(B, A);
+  partOf(m, A); dress(A, m.dress);
   while (chores.length) chores.shift()();
   // (most go that way, and until one can go it is half done)
   if (ENDLESS && SPARE && !stock.making) stock.make([1, 0]);
@@ -1077,9 +1082,10 @@ async function renew(to) {
   fillMenu();
 }
 function takeIn(m) {
-  const t = performance.now(), A = Field.from(m.data), marks = F.marks.length;
+  const t = performance.now(), A = Field.from(m.data);
   F.add(A); ground.forget(); partOf(m, A); dress(A, m.dress);
-  if (F.marks.length > marks) { for (const B of meshMarks(F, F.marks.slice(marks))) addMark(B); fillMenu(); }
+  const mine = F.marks.filter((q) => q.of === A);
+  if (mine.length) { for (const B of meshMarks(F, mine)) addMark(B, A); fillMenu(); }
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
   next.made++; if (!m.anew) next.read = m.seconds;
@@ -1088,7 +1094,9 @@ function takeIn(m) {
 function letGo(A) {
   const k = way.parts.findIndex((p) => p.A === A), [part] = way.parts.splice(k, 1);
   part.signs.all.forEach(pull); undress(A);
+  for (let i = hard.length - 1; i >= 0; i--) if (hard[i].of === A) { remove(hard[i]); hard.splice(i, 1); }
   F.drop(A); ground.forget();
+  if (A.marks.length) fillMenu();
   worker.postMessage({ drop: [A.area.i, A.area.j] });
   for (const [key, b] of built) if (gap(b, A) === 0) { remove(b); built.delete(key); }
   next.gone++;
@@ -1277,7 +1285,8 @@ const longest = (x, z, s) => D4.map((d) => [reachOf(x, z, s, d), d]).sort((a, b)
 // where to look up and down a well of air: up under the skylight of the way out, down from the best edge of any well
 function atria() {
   let atrium = null, balcony = null;
-  F.shafts.forEach((w, n) => {
+  const exit = F.marks.find((m) => m.n === EXIT);
+  F.shafts.forEach((w) => {
     const cx = w.x + w.w / 2, cz = w.z + w.w / 2;
     let foot = null, edge = null;
     for (let z = w.z - 2; z < w.z + w.w + 2; z++) for (let x = w.x - 2; x < w.x + w.w + 2; x++) for (const s of F.column(x, z)) {
@@ -1294,7 +1303,7 @@ function atria() {
         if (open > 2 && (!edge || score > edge.score)) edge = { x, z, s, e, score };
       }
     }
-    if (foot && n === F.marks.length - 1 && F.marks[n].n === EXIT) atrium = { ...foot, yaw: yawTo(cx - foot.x - 0.5, cz - foot.z - 0.5) };
+    if (foot && exit && Math.abs(cx - exit.x) < 1 && Math.abs(cz - exit.z) < 1) atrium = { ...foot, yaw: yawTo(cx - foot.x - 0.5, cz - foot.z - 0.5) };
     if (edge && (!balcony || edge.score > balcony.score)) balcony = edge;
   });
   return { atrium, balcony };
@@ -1374,7 +1383,9 @@ function startPlace() {
   return { x: x + 0.5, y: s.lo, z: z + 0.5, yaw: yawTo(...way), pitch: 0 };
 }
 function markPlace(n) {
-  const m = F.marks[n], [x, y, z] = m.at, foot = m.out ? y - 6 : F.column(m.x, m.z)[0]?.lo ?? y;
+  const m = F.marks.find((q) => q.n === n);
+  if (!m) return startPlace();
+  const [x, y, z] = m.at, foot = m.out ? y - 6 : F.column(m.x, m.z)[0]?.lo ?? y;
   let px = x, pz = z;
   // where the line's end is right under the thing, a few steps back along the line
   if (Math.hypot(m.x - x, m.z - z) < 6) for (let k = m.step; k >= 0; k--) {
@@ -1398,7 +1409,7 @@ function gatePlace(n, back = false) {
 const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
 // ---------- interface ----------
-const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：柱環', '地標四：出口'];
+const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：斷梯空井', '地標四：柱環', '地標五：深淵跳台', '出口'];
 const facing = (dx, dz) => Math.atan2(-dx, -dz);
 function slidePlace(n) { const e = F.slides[n].entry; return { x: e.x - e.dx * 2, z: e.z - e.dz * 2, y: e.y, yaw: facing(e.dx, e.dz), pitch: -0.1 }; }
 // before the widest opening of the hall
@@ -1409,7 +1420,7 @@ function hallPlace() {
 function fillMenu() {
   if (document.getElementById('dev').hidden) return;   // (looking for the places takes a while)
   jump.replaceChildren();
-  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((_, n) => [`mark:${n}`, MARK_NAMES[n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((m) => [`mark:${m.n}`, MARK_NAMES[m.n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }
 jump.addEventListener('change', () => {
   const [kind, arg] = jump.value.split(':');

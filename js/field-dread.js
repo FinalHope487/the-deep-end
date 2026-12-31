@@ -10,11 +10,12 @@
 //   vignette 0..0.21, blur 0..1, double 0..0.31, grain 0..0.32, sway (roll now, radians, within +-0.02), warp 0..0.8,
 //   crawl 0..1, flicker (multiplies all light, 1 is normal), dead [] (spheres { x, y, z, r, k }, emptied here)
 import { hash2, mulberry32 } from './rng.js';
+import { MARK_COUNT } from './field-areas.js';
 
 // Legacy time curve (kept for ?dread=<seconds> > 1 debug usage)
 const CURVE = [[0, 0], [90, 0.03], [300, 0.4], [660, 0.74], [1080, 0.96], [1300, 1]];
-// Guaranteed floor of D upon reaching landmarks 0..MARK_COUNT (start, three halls, the way out)
-export const FLOORS = [0, 0.3, 0.58, 0.85, 1], MARK_COUNT = FLOORS.length - 1;
+// Guaranteed floor of D upon reaching landmarks 0..MARK_COUNT (start, halls 1..5, exit)
+export const FLOORS = [0, 0.2, 0.4, 0.58, 0.76, 0.9, 1];
 const TIME_CAP = 0.08, TIME_TAU = 240;     // max time helper per segment; seconds for ~63% of it
 const MAX_RATE = 0.009, EASE_TAU = 6;      // max D/s (a 0.2 floor takes ~25 s to arrive); gentle lag, never a frame jump
 const WALKING = 1.2;                       // m/s from which time counts in full

@@ -14,15 +14,35 @@ const CELL = PITCH / PER, REACH = 22, APART = 56;   // how far from the border b
 
 export const siteKey = (I, J) => (I + 4096) * 8192 + J + 4096;
 export const SIDES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-// what area (i, j) holds. The main line starts in (0, 0) and ends in (1, 0); in the others it is the way that joins all gates
+// The main line: five halls in five areas in a row, plus the exit in the last area.
+// Other files read this table instead of hardcoding landmark numbers, counts or areas.
+export const ROUTE = [
+  { n: 0, area: [0, 0], top: true, kind: 'core' },
+  { n: 1, area: [1, 0], top: false, kind: 'funnel' },
+  { n: 2, area: [2, 0], top: true, kind: 'empty' },
+  { n: 3, area: [3, 0], top: true, kind: 'ring' },
+  { n: 4, area: [4, 0], top: false, kind: 'empty' },
+  { n: 5, area: [4, 0], top: false, kind: 'exit', exit: true },
+];
+export const MARK_COUNT = ROUTE.length;
+export const HALL_COUNT = ROUTE.filter((m) => !m.exit).length;
+export const EXIT_MARK = ROUTE.find((m) => m.exit).n;
+export const markOf = (n) => ROUTE[n] ?? null;
+export const markArea = (n) => (ROUTE[n] ?? ROUTE[EXIT_MARK]).area;
+
+// what area (i, j) holds. The main line runs from (0, 0) to (4, 0); in the others it is the way that joins all gates
 export function areaPlan(i, j) {
   const plan = { i, j, open: SIDES, marks: [] };
-  if (j === 0 && i === 0) return { ...plan, begins: true, marks: [0, 1], to: [1, 0] };
-  if (j === 0 && i === 1) return { ...plan, marks: [2, 3], from: [-1, 0] };
-  return plan;
+  const marks = ROUTE.filter((m) => m.area[0] === i && m.area[1] === j).map((m) => m.n);
+  if (!marks.length) return plan;
+  const first = marks[0], last = marks.at(-1);
+  if (first === 0) plan.begins = true;
+  else { const [pi, pj] = ROUTE[first - 1].area; plan.from = [Math.sign(pi - i), Math.sign(pj - j)]; }
+  if (last < EXIT_MARK) { const [ni, nj] = ROUTE[last + 1].area; plan.to = [Math.sign(ni - i), Math.sign(nj - j)]; }
+  return { ...plan, marks };
 }
 // the side to leave (i, j) by, for one who wants to get to the area of landmark n
-export const sideTo = (i, j, n) => { const di = (n > 1 ? 1 : 0) - i; return di ? [Math.sign(di), 0] : j ? [0, -Math.sign(j)] : null; };
+export const sideTo = (i, j, n) => { const [ti, tj] = markArea(n), di = ti - i, dj = tj - j; return di ? [Math.sign(di), 0] : dj ? [0, Math.sign(dj)] : null; };
 // how far (x, z) is from the square of area (i, j)
 export const awayFrom = (i, j, x, z) => Math.hypot(Math.max(0, Math.abs(x - i * PITCH) - PITCH / 2), Math.max(0, Math.abs(z - j * PITCH) - PITCH / 2));
 // the height of the ground at a gate, on the side of a site: a slow swell of the whole world, and one terrace up or not.

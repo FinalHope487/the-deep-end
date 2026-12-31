@@ -1,5 +1,6 @@
 // Dread is pure data: node workbench/field-dread-check.mjs
-import { Dread, FLOORS, MARK_COUNT, curve, MAX_DEAD } from '../js/field-dread.js';
+import { Dread, FLOORS, curve, MAX_DEAD } from '../js/field-dread.js';
+import { MARK_COUNT } from '../js/field-areas.js';
 
 let fails = 0;
 const ok = (name, cond, extra = '') => { if (!cond) fails++; console.log(cond ? 'PASS' : 'FAIL', name, extra); };
@@ -7,16 +8,18 @@ const ok = (name, cond, extra = '') => { if (!cond) fails++; console.log(cond ? 
 let rising = true;
 for (let t = 0, last = 0; t <= 2000; t += 1) { const d = curve(t); rising &&= d >= last && d >= 0 && d <= 1; last = d; }
 ok('legacy curve rises from 0 to 1 and no further', rising && curve(0) === 0 && curve(2000) === 1);
-ok('FLOORS rise from 0 to 1 over three halls and the way out', MARK_COUNT === 4 && FLOORS[0] === 0 && FLOORS.at(-1) === 1 && FLOORS.every((v, i) => !i || v > FLOORS[i - 1]), FLOORS.join(','));
+ok('FLOORS match 5 halls + exit', FLOORS.length === MARK_COUNT + 1 && FLOORS.join(',') === '0,0.2,0.4,0.58,0.76,0.9,1', FLOORS.join(','));
 
 const LIMIT = { far: [0.72, 1], near: [0.68, 1], dim: [0, 0.14], drain: [0, 0.8], cold: [0, 1], vignette: [0, 0.21], blur: [0, 1], double: [0, 0.31], grain: [0, 0.32], sway: [-0.02, 0.02], warp: [0, 0.8], crawl: [0, 1], flicker: [0.6, 1] };
 
-// The main line of the shortest world measured (seed 101): 217, 478, 393 and 571 m; from the second hall to the third over a border
+// Route through 5 halls (halls 1..4 cross an area border; hall 0 and exit stay in one area)
 const LEGS = [
-  { wells: 0, parts: [{ area: '0,0', toMark: true, len: 217 }] },
-  { wells: 1, parts: [{ area: '0,0', toMark: true, len: 478 }] },
-  { wells: 2, parts: [{ area: '0,0', toMark: false, len: 200 }, { area: '1,0', toMark: true, len: 193 }] },
-  { wells: 3, parts: [{ area: '1,0', toMark: true, len: 571 }] },
+  { wells: 0, parts: [{ area: '0,0', toMark: true, len: 220 }] },
+  { wells: 1, parts: [{ area: '0,0', toMark: false, len: 160 }, { area: '1,0', toMark: true, len: 170 }] },
+  { wells: 2, parts: [{ area: '1,0', toMark: false, len: 150 }, { area: '2,0', toMark: true, len: 180 }] },
+  { wells: 3, parts: [{ area: '2,0', toMark: false, len: 160 }, { area: '3,0', toMark: true, len: 165 }] },
+  { wells: 4, parts: [{ area: '3,0', toMark: false, len: 155 }, { area: '4,0', toMark: true, len: 175 }] },
+  { wells: 5, parts: [{ area: '4,0', toMark: true, len: 150 }] },
 ];
 
 function walkRoute(seed, speed, opts = {}) {
@@ -76,7 +79,7 @@ ok('same seed, same run', fast.out === fast2.out);
 ok('another seed, another run', fast.out !== other.out);
 ok('never three dips a second', slow.dips > 0 && slow.fastest > 1 / 3 && fast.fastest > 1 / 3, `dips ${slow.dips}, closest ${Math.min(slow.fastest, fast.fastest).toFixed(2)} s apart`);
 
-// Staying 30 minutes in segment 1 (both walking in circles and standing still) never exceeds the end of the segment
+// Staying 30 minutes in segment 1 (both walking in circles and standing still) never exceeds 0.2
 const lingerWalk = new Dread(28);
 const lingerStill = new Dread(28);
 let lingerJump = 0, lastW = 0;
@@ -86,7 +89,7 @@ for (let i = 0; i < 1800 * 10; i++) {
   lingerJump = Math.max(lingerJump, Math.abs(lingerWalk.D - lastW));
   lastW = lingerWalk.D;
 }
-ok('staying 30 min in segment 1 never exceeds its end', lingerWalk.D <= FLOORS[1] && lingerStill.D <= FLOORS[1] && lingerWalk.D > 0.05 && lingerJump < 0.01, `walk:${lingerWalk.D.toFixed(3)} still:${lingerStill.D.toFixed(3)}`);
+ok('staying 30 min in segment 1 never exceeds 0.2', lingerWalk.D <= 0.2 && lingerStill.D <= 0.2 && lingerWalk.D > 0.05 && lingerJump < 0.01, `walk:${lingerWalk.D.toFixed(3)} still:${lingerStill.D.toFixed(3)}`);
 
 // Sudden floor jump (skipping straight to hall 3) eases over tens of seconds, < 0.01 per frame
 const jumpTest = new Dread(28);
@@ -103,10 +106,10 @@ ok('landmark floor eases in smoothly over tens of seconds', maxFloorStep < 0.01 
 // Save resume from goal + seconds
 const r0 = new Dread(28, { at: 0, wells: 0 });
 const r2 = new Dread(28, { at: 600, wells: 2 });
-const r3 = new Dread(28, { at: 1200, wells: 3 });
+const r5 = new Dread(28, { at: 1200, wells: 5 });
 const rFull = new Dread(28, { at: 0, wells: MARK_COUNT });
 const rDebug = new Dread(28, { D: 0.6 });
-ok('save resume gives sensible D from goal and seconds', r0.D === 0 && r2.D >= FLOORS[2] && r2.D <= FLOORS[3] && r3.D >= FLOORS[3] && r3.D <= 1 && rFull.D === 1 && Math.abs(rDebug.D - 0.6) < 1e-9, `0:${r0.D} 2:${r2.D.toFixed(3)} 3:${r3.D.toFixed(3)} dbg:${rDebug.D}`);
+ok('save resume gives sensible D from goal and seconds', r0.D === 0 && r2.D >= FLOORS[2] && r2.D <= FLOORS[3] && r5.D >= FLOORS[5] && r5.D <= 1 && rFull.D === 1 && Math.abs(rDebug.D - 0.6) < 1e-9, `0:${r0.D} 2:${r2.D.toFixed(3)} 5:${r5.D.toFixed(3)} dbg:${rDebug.D}`);
 
 // Reduced motion: four motion effects stay 0; drain & blur increase across stages 4 and 5
 const calmRun = walkRoute(28, 5.1, { calm: true });

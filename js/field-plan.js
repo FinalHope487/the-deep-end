@@ -6,33 +6,35 @@ import { combWalls, jogs, SIDES } from './field-comb.js';
 import { hash2, mulberry32 } from './rng.js';
 import { bordersOf, sameBorders, layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
-import { sitesOf } from './field-areas.js';
+import { sitesOf, ROUTE } from './field-areas.js';
 
 const CELL = 8, B = 4, NB = SIZE / B, N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]], r1 = (v) => Math.round(v * 10) / 10;
 
-// the start and four landmarks, one in each quarter, so that the line runs round the whole square
+// the start and the landmarks: in endless mode one hall per area (alternating north/south so adjacent halls are >= 300 m apart,
+// with the exit in the opposite corner of the last area); in a closed square arranged round the whole square
 export function layMarks(F) {
   const r = mulberry32(hash2(F.seed, 1, 2, 9100)), q = HALF * 0.52, turn = Math.floor(r() * 4), way = r() < 0.5 ? 1 : -1;
   const spot = (k, j) => { const a = ((turn + way * k) * Math.PI) / 2 + Math.PI / 4, s = CELL; return [s * Math.round((Math.cos(a) * q * Math.SQRT2 + (r() - 0.5) * j) / s) + 4, s * Math.round((Math.sin(a) * q * Math.SQRT2 + (r() - 0.5) * j) / s) + 4]; };
-  const lift = r() < 0.5 ? 1 : -1;
+  const lift = r() < 0.5 ? 1 : -1, high = [2.4, -4.8, 4.8, 7.2, -2.4, 0];
   if (F.area) {
-    // one on the side one comes from, one on the side one goes to; well away from the borders
-    const f = F.area.i + F.area.j ? 1 : -1, up = r() < 0.5 ? 1 : -1, near = (v) => 4 + 8 * Math.round((v * 72 + (r() - 0.5) * 20) / 8), high = [2.4, -4.8, 7.2, 0];
+    // well away from the borders; flip comes from F.base so neighbouring areas always alternate north and south
+    const flip = hash2(F.base, 1, 2, 9105) & 1 ? 1 : -1, near = (v) => 4 + 8 * Math.round((v * 72 + (r() - 0.5) * 20) / 8);
     F.start = !F.area.begins ? null : [4 + 8 * Math.round((r() - 0.5) * 2), 4 + 8 * Math.round((r() - 0.5) * 2)];
     // (where the areas round this one would then see another border than it does, they stand somewhere else)
     const grid = { seed: F.base, sites: sitesOf(F.base, F.area.i, F.area.j), here: [F.area.i, F.area.j], open: F.area.open };
     const seen = (fixed) => bordersOf((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.wide(s, x, z, w), { salt: 9310, fixed, grid }), theirs = F.area.marks.length && seen([]);
     for (let t = 0; t < 40; t++) {
-      F.marks = F.area.marks.map((n, k) => ({ n, x: near(k ? 1 : -1), z: near(k ? -up * f : up * f), y: high[n] * lift }));
+      F.marks = F.area.marks.map((n, k) => ({ n, x: near(k ? 1 : -1), z: near((n % 2 === 0 ? 1 : -1) * flip), y: high[n] * lift }));
       if (!F.marks.length || sameBorders(theirs, seen([...(F.start ? [F.start] : []), ...F.marks.map((m) => [m.x, m.z])]))) break;
       F.moves = t + 1;
     }
     return;
   }
   const at = [spot(0, 40), spot(1, 50), spot(2, 50), spot(3, 50)];
+  const closed = ROUTE.filter((m) => m.kind !== 'empty').map((m) => m.n);
   const level = [2.4 * lift, -4.8 * lift, 7.2 * lift, 0].map((v) => Math.max(-7.2, Math.min(7.2, v)));
   F.start = [4 + 8 * Math.round((r() - 0.5) * 3), 4 + 8 * Math.round((r() - 0.5) * 3)];
-  F.marks = at.map(([x, z], n) => ({ n, x, z, y: level[n] }));
+  F.marks = at.map(([x, z], k) => ({ n: closed[k], x, z, y: level[k] }));
 }
 
 // thick solid between the reaches of open space (js/field-districts.js); inside a reach a few of v1's smaller regions are
@@ -154,7 +156,7 @@ function layHall(F, D, level) {
 // where one begins there is a single picture: one way along a wall, a wide sheet of dark
 // water beside it, one bright opening at its end
 function layStart(F) {
-  const [sx, sz] = F.start, m = F.marks[0], axis = Math.abs(m.x - sx) > Math.abs(m.z - sz) ? 0 : 1, dir = Math.sign(axis ? m.z - sz : m.x - sx) || 1;
+  const [sx, sz] = F.start, m = F.marks.find((q) => q.n === 0) ?? F.marks[0], axis = Math.abs(m.x - sx) > Math.abs(m.z - sz) ? 0 : 1, dir = Math.sign(axis ? m.z - sz : m.x - sx) || 1;
   const c = [sx + 2, sz + 2], len = 30, side = F.u(1, 2, 9331) < 0.5 ? 1 : -1, a = side > 0 ? -4 : -20, b = a + 24, H = (F.hall = { axis, dir, x: c[0], z: c[1], len, side });   // the lane runs in the middle of a 4 m block
   const tile = (p, s) => { const q = dir > 0 ? p : -1 - p; return axis ? [c[0] + s, c[1] + q] : [c[0] + q, c[1] + s]; };
   H.tiles = []; F.shut = new Set();   // no way is cut through the walls of it

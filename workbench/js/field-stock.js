@@ -5,13 +5,13 @@
 //   maker, reader   two workers, so that what is near can be read while another is being made
 //   making, reading the area [i, j] either is on, or null. on: how far the making is (field-progress.js)
 //   due             an area that somebody waits for: it comes before all others
-import { PITCH, areaPlan, awayFrom, sideTo } from '/v1js/field-areas.js';
+import { PITCH, EXIT_MARK, areaPlan, awayFrom, sideTo } from '/v1js/field-areas.js';
 import { areaKey, keptSmall, keepArea, shrink, grow } from './field-kept.js';
 import { worldVersion } from './field-start.js';
 import { Making } from './field-progress.js';
 
 const MOST = 12, PATIENCE = 3, REST = 60;   // areas that lie here: the nine about one and a few more; how often in a row a worker may fail, and the seconds it is left alone then
-const LAST = 3;   // the landmark the main line ends at
+const LAST = EXIT_MARK;   // the landmark the main line ends at
 const name = ([i, j]) => `${i},${j}`, secs = () => performance.now() / 1000;
 
 export class Stock {

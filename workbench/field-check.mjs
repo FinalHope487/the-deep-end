@@ -322,7 +322,7 @@ function checkSolid(S, solid) {
 function allSigns(F) {
   const net = network(F), out = [], S = new Signs(F, net), at = (a) => ({ x: (net.tile[a] % SIZE) - HALF + 0.5, z: Math.floor(net.tile[a] / SIZE) - HALF + 0.5, y: net.spans[a].lo });
   let a = net.spans.findIndex((s, k) => s.line && net.tile[k] === F.at(F.line[0].x, F.line[0].z));
-  F.marks.forEach((m, goal) => { const to = wayTo(F, net, goal); for (let n = 0; n < 4000; n++) { const { made } = S.update(at(a), goal, to); if (made) out.push(made); if (to.to[a] < 0) break; a = net.next[a * 4 + to.to[a]]; } });
+  F.marks.forEach((m, k) => { const to = wayTo(F, net, k); for (let n = 0; n < 4000; n++) { const { made } = S.update(at(a), m.n, to); if (made) out.push(made); if (to.to[a] < 0) break; a = net.next[a * 4 + to.to[a]]; } });
   return out;
 }
 
