@@ -48,7 +48,7 @@ export function along(lo, d, up) {
 
 // ---------- the underside of flights ----------
 // a ceiling that comes down by one step to each next tile is one smooth slope: the side it falls to, or -1
-const ceilingAt = (F, x, z, y) => F.look(x, z).some((q) => Math.abs((q.slant ?? q.hi) - y) < 0.05);   // (slant: where the slants beside a landing run to, js/field-under.js)
+const ceilingAt = (F, x, z, y) => F.look(x, z).some((q) => Math.abs(q.hi - y) < 0.05 || (q.slant !== undefined && Math.abs(q.slant - y) < 0.05));   // (slant: where the slants beside a landing run to, js/field-under.js)
 function slopeOf(F, x, z, s) {
   // (under the foot of a flight it goes on down to the floor)
   if ((s.hi - s.lo < 2.2 && !s.ghost) || s.slant !== undefined) return -1;

@@ -492,7 +492,7 @@ const solidMaterial = new THREE.ShaderMaterial({
           bool onBoard = abyssBoard.z > abyssBoard.x && vWorld.x >= abyssBoard.x - 0.08 && vWorld.x <= abyssBoard.z + 0.08 && vWorld.z >= abyssBoard.y - 0.08 && vWorld.z <= abyssBoard.w + 0.08 && vWorld.y >= abyssHall.w - 0.15;
           if (!onBoard) {
             float at = smoothstep(abyssHall.z, abyssHall.z - 4.5, hd);
-            tile = mix(tile, vec3(0.075, 0.185, 0.21), at);
+            tile = mix(tile, level || kind == ${KIND.step} ? vec3(0.115, 0.255, 0.28) : vec3(0.095, 0.215, 0.24), at);
           }
         }
       }
@@ -1735,7 +1735,7 @@ const CORE_GEL = { high: [0.97, 1.0, 1.03], low: [0.91, 0.98, 1.05] };
 const INVERTED_GEL = { high: [0.89, 0.99, 1.07], low: [0.78, 0.95, 1.08] };
 const BROKEN_GEL = { high: [0.81, 0.85, 0.90], low: [0.71, 0.77, 0.83] };
 const RING_GEL = { high: [0.78, 0.88, 0.97], low: [0.54, 0.66, 0.76] };
-const ABYSS_GEL = { high: [0.70, 0.84, 0.89], low: [0.48, 0.66, 0.72] };
+const ABYSS_GEL = { high: [0.75, 0.87, 0.92], low: [0.56, 0.72, 0.78] };
 const mixGel = (a, b, t) => ({ high: a.high.map((v, q) => v + (b.high[q] - v) * t), low: a.low.map((v, q) => v + (b.low[q] - v) * t) });
 function hallGel(base) {
   let out = base;

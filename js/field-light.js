@@ -60,15 +60,15 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     if (l.kind === 'wall') {
       if (l.hall === 'broken') { give(l.x, l.y, l.z, l.power * 0.44, SLATE_DIM, 1, 1, 1); continue; }
       if (l.hall === 'ring') { give(l.x, l.y, l.z, l.power * 0.26, RING_DIM, 0, 1, 0); continue; }
-      if (l.hall === 'abyss') { give(l.x, l.y, l.z, l.power * 0.42, ABYSS_DEEP, 1, 1, 1); continue; }
+      if (l.hall === 'abyss') { give(l.x, l.y, l.z, l.power * 0.56, ABYSS_DEEP, 1, 1, 1); continue; }
       give(l.x, l.y, l.z, l.power, hallTone(l.x, l.z, mix(tintOf(F.mood(l.x, l.z, l.y).tint), SUN, 0.35)), 0, 1, 0);
       continue;
     }
     if (l.hall === 'abyss' && l.kind === 'panel') {
-      // Restrained cold-teal spotlight down onto the white diving board; upper walls remain the darkest of all six halls
+      // Restrained cold-teal spotlight down onto the white diving board; upper walls remain the darkest of all six halls while walkways & railings stay legible
       const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 24;
-      give(l.x, l.y - 0.6, l.z, 0.16 * l.power, ABYSS_DEEP, 1, 1, 1);
-      for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.10 * l.power, ABYSS_DEEP, 1, 0, 1);
+      give(l.x, l.y - 0.6, l.z, 0.22 * l.power, ABYSS_DEEP, 1, 1, 1);
+      for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.14 * l.power, ABYSS_DEEP, 1, 0, 1);
       continue;
     }
     if (l.hall === 'broken' && l.kind === 'panel') {
@@ -241,14 +241,14 @@ function straight({ X, Y, Z, n, ny, id, lo, hi, open }, F) {
     if (l.kind === 'wall') {
       if (l.hall === 'broken') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 1.8 * l.power, 2.2, 18, null, 2, GLOW, 5.5); continue; }
       if (l.hall === 'ring') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 1.1 * l.power, 1.0, 11, null, 2, GLOW, 4.0); continue; }
-      if (l.hall === 'abyss') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 1.75 * l.power, 1.3, 13, null, 2, GLOW, 4.5); continue; }
+      if (l.hall === 'abyss') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 2.25 * l.power, 1.8, 16, null, 2, GLOW, 5.2); continue; }
       shine(l.x + (l.nx ?? 0) * 0.3, l.y, l.z + (l.nz ?? 0) * 0.3, 3.6 * l.power, 0.9, 12);
       continue;
     }
     const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), drop = Math.max(2, l.y - (s ? s.lo : l.y - 6) - 0.4), high = drop, sky = l.kind === 'sky', wide = sky ? Math.max(1.2, l.r) : 1.1;
     if (l.hall === 'abyss' && l.kind === 'panel') {
-      // Tight downward pool of light onto the white diving board so it stands out sharply from the dark-teal abyss
-      shine(l.x, l.y - 0.1, l.z, 1.55 * l.power * (high * high + 5.76), 2.4, Math.min(REACH, high + 6), DOWN, 8.5, 0.015, 4.8);
+      // Soft downward pool of light onto the white diving board & surrounding pool rim so board, walkways and railings stay clearly outlined
+      shine(l.x, l.y - 0.1, l.z, 1.85 * l.power * (high * high + 9.0), 3.0, Math.min(REACH, high + 10), DOWN, 6.0, 0.035, 5.5);
     } else if (l.hall === 'broken' && l.kind === 'panel') {
       // Split each long linear ceiling strip into two smooth wide emitters along its length so the ceiling stays silky smooth (no cloudy single-point blobs)
       // and light carries evenly all the way down to the lower broken stairs & balconies

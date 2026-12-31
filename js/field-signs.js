@@ -133,7 +133,7 @@ export class Signs {
       const { value, done } = this.job.look.next(hidden);
       if (!done) continue;
       // (he has gone on since the search began)
-      if (value && hidden(value) && !this.beside(value) && !this.crowded(value.id, way) && !this.crowdedAt(value)) made = value;
+      if (value && hidden(value) && !this.beside(value) && !this.crowded(value.id, way) && !this.crowdedAt(value, way)) made = value;
       this.job.done(value ? made : value); this.job = null;
     }
     if (made) { this.all.push(made); this.since = 0; }
@@ -161,7 +161,7 @@ export class Signs {
       if (to[w[k]] < 0 || this.crowded(w[k], way)) continue;
       const v = this.at(w[Math.max(0, k - 8)]), p = this.at(w[k]);
       for (const s of places(this.F, p, v.x, v.z, this.half())) {
-        if (s.how !== how || !hidden(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.crowdedAt(s) || this.beside(s)) continue;
+        if (s.how !== how || !hidden(s) || !readsSign(this.F, v.x + 0.5, v.z + 0.5, v.y, s) || this.crowdedAt(s, way) || this.beside(s)) continue;
         if (this.point(s, w[k], way) && this.plain(s, v)) return s;
       }
     }
@@ -184,10 +184,16 @@ export class Signs {
   crowded(a, { left }, back = false) {
     return this.all.some((q) => { const n = this.round(q).get(a); return n !== undefined && n < (!back && q.goal === this.goal && left[a] < left[q.id] && Math.abs(left[q.id] - left[a] - n) < 8 ? ON : BACK); });
   }
-  crowdedAt(s, back = false) { const a = this.foot(s); return a >= 0 && this.all.some((q) => (this.round(q).get(a) ?? BACK) < (back ? BACK : ON)); }
-  // or would it be seen together with one that is as near as that?
+  crowdedAt(s, way, back = false) { const a = this.foot(s); return a >= 0 && this.crowded(a, way, back); }
+  // or would it be seen together with one that is as near as that, or crowd a place that has enough already?
   beside(s, back = false) {
-    return this.all.some((q) => { const d = Math.hypot(q.x - s.x, q.z - s.z); return d < (back ? BACK : ON) && Math.abs(q.y - s.y) < 9 && clear(this.F, q.x + q.nx * 0.3, q.y, q.z + q.nz * 0.3, s.x + s.nx * 0.3, s.y, s.z + s.nz * 0.3); });
+    let near = 0;
+    for (const q of this.all) {
+      const d = Math.hypot(q.x - s.x, q.z - s.z);
+      if (d < (back ? BACK : ON) && Math.abs(q.y - s.y) < 9 && clear(this.F, q.x + q.nx * 0.3, q.y, q.z + q.nz * 0.3, s.x + s.nx * 0.3, s.y, s.z + s.nz * 0.3)) return true;
+      if (q.goal === this.goal && d < 28 && ++near >= 3) return true;
+    }
+    return false;
   }
   // can one walk straight from p to q, with room on either side?
   straight(p, q) {
@@ -264,7 +270,7 @@ export class Signs {
         // (straight on is what one follows without a thought)
         const gain = worth - s.cost - off + (s.turn ? 0 : 6) - (s.how === 'hung' ? 14 : s.how === 'post' ? 30 : 0);
         if (best && gain <= best.gain) continue;
-        if (!reads(v0, s) || !reads(v1, s) || !this.plain(s, v1) || this.crowdedAt(s) || this.beside(s)) continue;
+        if (!reads(v0, s) || !reads(v1, s) || !this.plain(s, v1) || this.crowdedAt(s, way) || this.beside(s)) continue;
         if (s.how === 'post' && P.some((q) => Math.hypot(q.x + 0.5 - s.x, q.z + 0.5 - s.z) < 2.5)) continue;   // the way itself stays clear
         if (!hidden(s)) { waits = true; continue; }
         best = { ...s, k, gain };

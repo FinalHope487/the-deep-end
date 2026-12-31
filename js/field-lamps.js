@@ -111,7 +111,7 @@ export function lightUp(F) {
       if (H?.board) {
         const b = H.board, bx = (b.x0 + b.x1) / 2, bz = (b.z0 + b.z1) / 2;
         if (F.inside(Math.floor(bx), Math.floor(bz)) && F.column(Math.floor(bx), Math.floor(bz)).some((s) => Math.abs(s.hi - top) < 0.05)) {
-          F.lamps.push({ kind: 'panel', shape: 'round', x: Math.round(bx * 2) / 2, z: Math.round(bz * 2) / 2, r: 0.55, y: top, power: 0.44, hall: 'abyss' });
+          F.lamps.push({ kind: 'panel', shape: 'round', x: Math.round(bx * 2) / 2, z: Math.round(bz * 2) / 2, r: 0.6, y: top, power: 0.56, hall: 'abyss' });
         }
       }
       const foot = H?.y0 ?? m.y;
@@ -123,12 +123,12 @@ export function lightUp(F) {
           if (s.hi - s.lo < 2.3 || s.wl > s.lo + 1.8) continue;
           const isGround = Math.abs(s.lo - foot) < 0.45, isStair = s.k === 3;
           if (!isGround && !isStair) continue;
-          const y = s.lo + 2.05, minGap = isGround ? 9.5 : 12.0;
+          const y = s.lo + 2.05, minGap = isGround ? 9.0 : 11.5;
           if (placed.some((l) => Math.hypot(l.x - X, l.z - Z, (l.y - y) * 1.2) < minGap)) continue;
           const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
           if (at) {
             const [nx, nz] = at;
-            const l = { kind: 'wall', nx, nz, y, r: 0.17, power: isGround ? 0.55 : 0.34, hall: 'abyss', x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 };
+            const l = { kind: 'wall', nx, nz, y, r: 0.17, power: isGround ? 0.68 : 0.46, hall: 'abyss', x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 };
             placed.push(l);
             F.lamps.push(l);
           }
