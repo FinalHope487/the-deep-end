@@ -12,7 +12,7 @@ import * as THREE from 'three';
 export const KINDS = ['lamps', 'brownout', 'figure', 'ripples', 'pale', 'footprints', 'row'];
 const WEIGHT = { lamps: 3, brownout: 2, figure: 2, ripples: 2, pale: 2, footprints: 2, row: 1 };
 export const NONE_UNDER = 0.2;
-export const interval = (D) => (D < 0.5 ? 75 - ((D - NONE_UNDER) / 0.3) * 25 : Math.max(20, 50 - ((D - 0.5) / 0.4) * 30));   // mean s between events
+export const interval = (D) => (D < 0.4 ? 75 - ((D - NONE_UNDER) / 0.2) * 20 : Math.max(20, 55 - ((D - 0.4) / 0.5) * 35));   // mean s between events
 const CLEAR = 3.2;          // nothing this close to what marks the way (m)
 const MAX_DEAD = 4;
 const EYE = 1.6;

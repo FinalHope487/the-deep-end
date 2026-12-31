@@ -12,7 +12,7 @@ import { Input } from '/v1js/input.js';
 import { Signs } from '/v1js/field-signs.js';
 import { follow as followWay, spanId, ahead, reached } from '/v1js/field-ways.js';
 import { clear } from '/v1js/field-sight.js';
-import { EXIT_W, SIGN_H } from '/v1js/field-size.js';
+import { EXIT_W, SIGN_W, SIGN_H } from '/v1js/field-size.js';
 import { AudioSys } from '/v1js/audio.js';
 import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
@@ -21,9 +21,9 @@ import { floatsMesh } from './field-floats-mesh.js';
 import { propsMesh } from './field-props-mesh.js';
 import { bodiesOf, roomsOf } from '/v1js/field-props.js';
 import { themeOf, PLAIN } from '/v1js/field-themes.js';
-import { Dread } from '/v1js/field-dread.js';
+import { Dread, curve } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
-import { Post } from './field-post.js';
+import { Post, HELD } from './field-post.js';
 import { Lens } from './field-lens.js';
 import { Arrivals } from './field-arrive.js';
 import { fullscreen, shake, awake } from './field-phone.js';
@@ -80,7 +80,7 @@ const uniforms = {
   volA: { value: null }, volB: { value: null }, wetA: { value: null }, wetB: { value: null }, mistK: { value: 1 }, atA: { value: new THREE.Vector3() }, atB: { value: new THREE.Vector3() }, volSize: { value: new THREE.Vector3(1, 1, 1) },
   volMix: { value: 0 }, volHave: { value: 0 },
   // how badly one sees by now (js/field-dread.js)
-  farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
+  farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, cold: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
   gelLow: { value: new THREE.Vector3(1, 1, 1) }, gelHigh: { value: new THREE.Vector3(1, 1, 1) }, lampOwn: { value: 0.72 },   // the colour a place is seen in (js/field-themes.js)
   sunk: { value: 0 }, seaY: { value: 0 },   // is the eye under water, and how high that stands
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
@@ -94,7 +94,7 @@ const LIGHT = `
   uniform sampler3D volA, volB, wetA, wetB;
   uniform vec3 atA, atB, volSize, camLight, gelLow, gelHigh;
   uniform float lampOwn;
-  uniform float sunk, seaY, mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, flicker, time;
+  uniform float sunk, seaY, mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, cold, flicker, time;
   uniform vec4 dead[4];
   uniform float deadK[4];
   // rgb: light in the cell; a: 1 well inside the box, 0 at its rim and beyond
@@ -136,14 +136,20 @@ const LIGHT = `
   vec3 hazeColour(vec3 there, vec3 dir, float dist) {
     float w = 0.5 * (1.0 - smoothstep(0.6, 0.95, dist / (fogFar * farK)));
     float low = mix(0.6, 1.0, smoothstep(-0.85, 0.12, dir.y));
-    return tone(mix(grade(camLight) * flicker * (1.0 - 0.92 * dim), there, w) * vec3(0.94, 1.0, 1.03) * low * 0.85);
+    vec3 tint = mix(vec3(0.94, 1.0, 1.03), vec3(0.74, 0.87, 0.98), cold);
+    float hold = mix(0.85, 0.66, cold);
+    return tone(mix(grade(camLight) * flicker * (1.0 - 0.92 * dim), there, w) * tint * low * hold);
   }
   float hazeAmount(float dist) {
     float h = camHaze;
-    float start = mix(30.0, 8.0, h) * nearK, end = max(start + 4.0, fogFar * mix(1.0, 0.75, h) * farK);
+    float baseStart = mix(30.0, 8.0, h), baseEnd = max(baseStart + 4.0, fogFar * mix(1.0, 0.75, h));
+    float edge = smoothstep(baseStart, baseEnd, dist);
+    float start = baseStart * nearK, end = max(start + 6.0, baseEnd * farK);
+    float close = smoothstep(start, end, dist) * 0.62;
     float deep = max(dist - start * 0.4, 0.0);
-    float veil = 0.55 * h * h * deep / (deep + 18.0 * farK);
-    return 1.0 - (1.0 - smoothstep(start, end, dist)) * (1.0 - veil);
+    float veil = 0.42 * h * h * deep / (deep + 18.0 * farK);
+    float haze = max(edge, close);
+    return 1.0 - (1.0 - haze) * (1.0 - veil);
   }
   // near water: x how much of its light gets there, y how much mist hangs there
   vec2 wetIn(sampler3D wet, sampler3D vol, vec3 at, vec3 p) {
@@ -396,7 +402,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       // three tiles to a metre, and on walls one to a step's rise; fade out before they shimmer
       vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * ${WALL_TILES};
       // (by where it is in the world: the uv begins anew with every piece of wall, and the courses would jump there)
-      if (crawl > 0.0 && !level) q += crawl * 0.3 * vec2(sin(time * 0.13 + vWorld.y * 0.9), sin(time * 0.09 + vWorld.x * 0.6 + vWorld.z * 0.4));
+      if (crawl > 0.0 && !level) q += crawl * 0.55 * vec2(sin(time * 0.13 + vWorld.y * 0.9), sin(time * 0.09 + vWorld.x * 0.6 + vWorld.z * 0.4));
       vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
       vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
       // (each way by itself: on a wall seen aslant the upright joints close up long before the level ones, which must stay)
@@ -490,10 +496,10 @@ const solidMaterial = new THREE.ShaderMaterial({
       } else if (kind == ${KIND.trim}) {
         colour = tone(vec3(0.46, 0.52, 0.52) * facing * (L + sight + 0.002));
       } else if (kind == ${KIND.tube}) {
-        // the shaft of a skylight: lit from above, brighter the higher
+        // the shaft of a skylight (and its top pane, vEx.x > 0.5): lit from above, dimmed and hazed with the room
         float up = clamp((vWorld.y - vAO.x) / max(vAO.y - vAO.x, 0.1), 0.0, 1.0);
-        colour = mix(vec3(0.50, 0.57, 0.58), vec3(0.93, 0.96, 0.94), up * up) * surface;
-        haze *= 0.4;
+        vec3 base = vEx.x > 0.5 ? vec3(0.92, 0.95, 0.93) : mix(vec3(0.50, 0.57, 0.58), vec3(0.92, 0.95, 0.93), up * up) * surface;
+        colour = mix(base, tone(base * (0.65 + 0.35 * L)), 0.45) * flicker * (1.0 - 0.55 * dim);
       } else if (kind == ${KIND.door}) {
         colour = vec3(1.0, 0.93, 0.74) * (0.9 + 0.1 * sin(vWorld.y * 1.7 - time * 1.4));
         haze *= 0.3; shines = 1.0;
@@ -883,6 +889,25 @@ const signMaterial = new THREE.ShaderMaterial({
 });
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
+// The signs the eye holds on to while all else goes out of focus (field-post.js): those near enough to be read, from their front and
+// with nothing between, the nearest first. It takes hold and lets go in a moment, never at once
+const READ = 30, holds = new Map();
+function hold(dt) {
+  camera.updateMatrixWorld();
+  for (const { w } of way.shown.values()) {
+    const dx = player.x - w.x, dz = player.z - w.z, near = Math.hypot(dx, dz), sees = near < READ && (w.nx * dx + w.nz * dz) / Math.max(near, 0.01) > 0.15 && inView(w), k = (holds.get(w) ?? 0) + (sees ? dt : -dt) * 3;
+    if (k > 0) holds.set(w, Math.min(1, k)); else holds.delete(w);
+  }
+  const shown = new Set([...way.shown.values()].map((q) => q.w));
+  for (const w of holds.keys()) if (!shown.has(w)) holds.delete(w);
+  view.signs = [...holds].map(([w, k]) => {
+    const half = (w.goal === EXIT ? EXIT_W : SIGN_W) / 2, xs = [], ys = [];
+    for (const a of [-half, half]) for (const b of [-SIGN_H / 2, SIGN_H / 2]) { eye.set(w.x + w.nz * a, w.y + b, w.z - w.nx * a).project(camera); if (eye.z < 1) { xs.push(eye.x / 2 + 0.5); ys.push(eye.y / 2 + 0.5); } }
+    if (xs.length < 4) return null;
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: (x1 - x0) / 2, h: (y1 - y0) / 2, k, near: Math.hypot(player.x - w.x, player.z - w.z) };
+  }).filter(Boolean).sort((a, b) => a.near - b.near).slice(0, HELD);
+}
 const dressed = new Map();   // area -> { murals, floats }
 const chores = [];   // what may wait: one a frame
 function plant(s, A) {
@@ -1058,7 +1083,7 @@ async function renew(to) {
   show('old', null); show('next', null);
   Object.assign(light, { coming: null, mix: 0, have: 0, pending: false, stale: false, seen: null, adapted: null });
   anomalies?.clear(); anomalies = dread = null;
-  for (const [name, u] of Object.entries({ farK: 1, nearK: 1, dim: 0, flicker: 1, crawl: 0 })) uniforms[name].value = u;
+  for (const [name, u] of Object.entries({ farK: 1, nearK: 1, dim: 0, cold: 0, flicker: 1, crawl: 0 })) uniforms[name].value = u;
   uniforms.deadK.value.fill(0);
   for (const k of Object.keys(view)) delete view[k];
   ride = null; places.found = null; soon = null; ready = whole = false; gel.x = NaN; gel.theme = null;
@@ -1488,34 +1513,65 @@ const keepSeen = () => { try { if (!shot) localStorage.setItem('field-hint', 'se
 let last = performance.now(), frames = 0, since = last, watched = false, lampClock = 0;
 const paces = [];   // frames a second while one played, every half second of the last thirty
 // ---------- failing eyes ----------
-// The longer one is about, the worse one sees, and things begin to be wrong (js/field-dread.js, field-anomaly.js). ?dread=0..1300:
-// as after so many seconds (for checks)
+// Driven by landmark progress with time as a bounded helper (js/field-dread.js, field-anomaly.js).
+// ?dread=0..1 sets D directly; > 1 keeps the old seconds form (for checks).
 const view = {}, post = new Post(renderer), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const glass = new Lens(calm);
 addEventListener('visibilitychange', () => { watched = false; });
 if (!shot) settings.watch('quality', sharpen);
-let dread = null, anomalies = null, went = 0;
-function unease(at, wells) {
+let dread = null, anomalies = null, went = 0, waking = 0;
+function unease(at, wells, forcedD = null) {
   anomalies?.clear();
-  dread = new Dread(seed, { at, wells, calm });
+  waking = 0;
+  dread = new Dread(seed, { at, wells, D: forcedD, calm });
   const lit = (x, y, z) => Math.min(1, (light.old ? luma(read(light.old, x, y, z)) : 0.5) * uniforms.expo.value) * (1 - 0.92 * (view.dim ?? 0));
   anomalies = new Anomalies(seed, dread, { light: lit, reach: RADIUS * 0.85 });
   went = player.distance;
 }
-if (query.has('dread')) unease(Number(query.get('dread')) || 0, 0);
+if (query.has('dread')) {
+  const raw = Number(query.get('dread'));
+  const d = Number.isFinite(raw) ? (raw > 1 ? curve(raw) : Math.max(0, raw)) : 0;
+  unease(0, 0, d);
+}
 // nothing strange comes near what shows the way
 const keepOff = () => [...F.line.filter((q) => Math.hypot(q.x - player.x, q.z - player.z) < 40), ...way.parts.flatMap((p) => p.signs.all.map((s) => ({ x: s.x + p.A.ox, y: s.y, z: s.z + p.A.oz })))];
 let keepIn = 0, kept = [];
+function stepsLeft() {
+  const part = way.parts.includes(way.on) ? way.on : null;
+  if (!part) return { left: null, toMark: true, area: null };
+  const { A, net, ways } = part, w = wayOf(part);
+  const toMark = Boolean(ways[way.goal]), area = A.area ? `${A.area.i},${A.area.j}` : '0,0';
+  if (!w) return { left: null, toMark, area };
+  const X = Math.floor(player.x) - A.ox, Z = Math.floor(player.z) - A.oz;
+  const a = A.inside(X, Z) ? spanId(A, net, X, Z, player.floorH) : -1;
+  const raw = a >= 0 ? w.left[a] : 65535;
+  return { left: raw < 65535 ? raw : null, toMark, area };
+}
+function wakeTarget() {
+  if (!player.dive) return 0;
+  const o = F.marks.find((q) => q.n === EXIT)?.out;
+  if (!o) return 0;
+  const dist = Math.hypot(player.x - (o.x + 0.5), player.z - (o.z + 0.5), player.floorH - o.y);
+  if (dist >= 16) return 0;
+  if (dist >= 4 && !clear(F, player.x, player.y, player.z, o.x + 0.5, o.y + 2.5, o.z + 0.5)) return 0;
+  const t = Math.min(1, Math.max(0, (16 - dist) / (16 - 2.5)));
+  return t * t * (3 - 2 * t);
+}
 function worsen(dt) {
   if (!dread) return;
   const moved = Math.max(0, player.distance - went);
   went = player.distance;
   if ((keepIn -= dt) <= 0) { keepIn = 0.5; kept = keepOff(); }
-  dread.update(dt, { moved, wells: way.goal });
+  dread.update(dt, { moved, wells: way.goal, ...stepsLeft() });
   dread.apply(view);
   anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.rest || player.dive });
   arrivals.apply(view);
-  uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
+  waking += (wakeTarget() - waking) * (1 - Math.exp(-dt / 0.6));
+  if (waking > 0.001) {
+    for (const k of ['far', 'near']) view[k] += (1 - view[k]) * waking;
+    for (const k of ['dim', 'drain', 'cold', 'vignette', 'grain', 'sway', 'blur', 'crawl', 'warp', 'double']) view[k] *= 1 - waking;
+  }
+  uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.cold.value = view.cold; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
   for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
 }
 // the eye goes under where the floor leads down into the water (js/field-exit.js), and comes up again
@@ -1548,12 +1604,13 @@ function colourIn(dt) {
 function look(dt) {
   glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0 });
   glass.apply(view, settings.get('lens') && query.get('lens') !== '0');
-  // under water: soft and swimming, and dark towards the edges
-  const k = under();
-  if (k > 0) { view.swim = Math.max(view.swim ?? 0, k); view.soft = (view.soft ?? 0) + 0.5 * k; view.bloom = (view.bloom ?? 0) + 0.8 * k; view.vignette = Math.min(0.55, (view.vignette ?? 0) + 0.3 * k); view.wet = 0; }
+  // under water: soft and swimming, and dark towards the edges; approaching the exit window clears it like waking up
+  const k = under(), uw = k * (1 - waking);
+  if (k > 0) { view.swim = Math.max(view.swim ?? 0, uw); view.soft = (view.soft ?? 0) + 0.5 * uw; view.bloom = (view.bloom ?? 0) + 0.8 * k; view.vignette = Math.min(0.55, (view.vignette ?? 0) + 0.3 * uw); view.wet = 0; }
   // (it is dark enough down there: failing eyes do not take what little is left)
-  if (k > 0) { uniforms.dim.value = (view.dim ?? 0) * (1 - 0.75 * k); uniforms.farK.value = Math.max(uniforms.farK.value, 0.7); }
+  if (k > 0) { uniforms.dim.value = (view.dim ?? 0) * (1 - 0.75 * k); uniforms.farK.value = Math.max(uniforms.farK.value, 0.7 + 0.3 * waking); }
   uniforms.mistK.value = glass.spare || settings.get('quality') === 'low' ? 0 : 1;
+  if (view.blur || view.double || view.grain) hold(dt); else view.signs = null;
 }
 function draw() {
   aim();

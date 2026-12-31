@@ -15,7 +15,7 @@ export const MARKS = [
   { name: '柱環', sub: '地標 3 / 4 · 跟著綠色的出口牌', low: 0.18, bell: 2.6, high: 1.15, rate: 0.4, quiet: 9 },
   { name: '出口', sub: '', low: 1, bell: 0, high: 1, rate: 0.75, quiet: 3 },
 ];
-const CLEAR = 22, FADING = 20;   // s one sees well, and s until that has worn off
+const CLEAR = 10, FADING = 10;   // s one sees well, and s until that has worn off
 
 const FIRST = { '0,0': '淺水大廳', '1,0': '深水黑池' };   // the two with the landmarks, called as in the original
 const NAMES = ['靜水區', '回聲區', '無人泳道', '白磚迴廊', '午後池', '緩坡池', '長廊池', '無聲池', '柱影區', '溫水灣', '遠光池', '空池區', '低語區', '倒影池', '夜間池', '交界水域', '薄霧池', '無風帶', '深處淺池', '沉睡池', '無名水域', '晚場池', '盡頭之前'];
@@ -89,6 +89,6 @@ export class Arrivals {
     view.flicker = (view.flicker ?? 1) * this.light;
     if (!w) return;
     for (const k of ['far', 'near']) view[k] += (1 - view[k]) * w;
-    for (const k of ['dim', 'drain', 'vignette', 'grain', 'sway', 'blur', 'crawl', 'warp', 'double']) view[k] *= 1 - w;
+    for (const k of ['dim', 'drain', 'cold', 'vignette', 'grain', 'sway', 'blur', 'crawl', 'warp', 'double']) if (view[k] !== undefined) view[k] *= 1 - w;
   }
 }

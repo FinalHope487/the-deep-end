@@ -27,17 +27,18 @@ run(a, 320, next); run(a, 5, home); ok('back at the start much later, only its n
 
 for (const calm of [false, true]) for (let n = 0; n < LAST; n++) {
   a = make(calm); run(a, 10, home); said.length = rung.length = 0;
-  let steep = 0, was = 1, lo = 9, hi = 0, bad = 0, seen = 0;
-  const d = new Dread(28, { at: 900 }), v = {}, plain = {};
+  let steep = 0, was = 1, lo = 9, hi = 0, bad = 0, seen = 0, wornOff = 1;
+  const d = new Dread(28, { D: 0.7 }), v = {}, plain = {};
   a.mark(n);
   run(a, 80, home, (t) => {
     const l = a.light; steep = Math.max(steep, Math.abs(l - was) / dt); was = l; lo = Math.min(lo, l); hi = Math.max(hi, l);
     d.update(dt, { moved: 0.03 }); d.apply(plain); d.apply(v); a.apply(v);
     for (const k in v) if (typeof v[k] === 'number' && !Number.isFinite(v[k])) bad++;
-    if (Math.abs(t - 12) < dt) seen = (v.far - plain.far) / (1 - plain.far);
+    if (Math.abs(t - 8) < dt) seen = (v.far - plain.far) / (1 - plain.far);
+    if (Math.abs(t - 25) < dt) wornOff = a.relief;
   });
   const m = MARKS[n];
-  ok(`${m.name}${calm ? ' (calm)' : ''}: one bell, one name, no flash, and one sees well for a while`, rung.length === 1 && said.length === 1 && said[0][0] === m.name && steep < 1.4 && seen > 0.99 && bad === 0 && a.light === 1 && a.still === 1 && a.relief === 0 && (!calm || (lo >= 0.74 && hi <= 1)), `light ${lo.toFixed(2)}..${hi.toFixed(2)}, ${steep.toFixed(2)} a second`);
+  ok(`${m.name}${calm ? ' (calm)' : ''}: one bell, one name, no flash, and one sees well for a while`, rung.length === 1 && said.length === 1 && said[0][0] === m.name && steep < 1.4 && seen > 0.99 && wornOff === 0 && bad === 0 && a.light === 1 && a.still === 1 && a.relief === 0 && (!calm || (lo >= 0.74 && hi <= 1)), `light ${lo.toFixed(2)}..${hi.toFixed(2)}, ${steep.toFixed(2)} a second`);
 }
 a = make(); rung.length = said.length = 0; a.mark(LAST);
 ok('the way out rings at once and leaves the words to the end', rung.length === 1 && said.length === 0);
