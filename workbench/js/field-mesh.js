@@ -73,9 +73,9 @@ function box(B, x0, y0, z0, x1, y1, z1, kind, skip = '', ex = ZERO) {
   if (!skip.includes('z1')) wall(B, 1, z1, x0, x1, y0, y1, 1, kind, ao, ex);
 }
 
-// surface of revolution round (x, z): profile [[r, y], ...] from the bottom up; out = 1 seen from outside, -1 from inside
-function turned(B, x, z, profile, out, kind, ao, sides = 24) {
-  const around = Math.max(1, Math.round(2 * Math.PI * profile[0][0] * 3)) / 3;   // whole tiles round the shaft
+// surface of revolution round (x, z), full or partial arc [a0, a1]: profile [[r, y], ...] from the bottom up; out = 1 outside, -1 inside
+function arcTurned(B, x, z, profile, a0, a1, out, kind, ao, sides = 24, ex = ZERO) {
+  const span = a1 - a0, around = Math.max(1, Math.round(span * profile[0][0] * 3)) / 3;   // whole tiles round the arc
   const rows = profile.map(([r, y], k) => {
     const [ra, ya] = profile[Math.max(0, k - 1)], [rb, yb] = profile[Math.min(profile.length - 1, k + 1)];
     const l = Math.hypot(rb - ra, yb - ya) || 1, nr = (yb - ya) / l, ny = -(rb - ra) / l;
@@ -83,8 +83,8 @@ function turned(B, x, z, profile, out, kind, ao, sides = 24) {
     for (let q = 1; q <= k; q++) v += Math.hypot(profile[q][0] - profile[q - 1][0], profile[q][1] - profile[q - 1][1]);
     const row = [];
     for (let i = 0; i <= sides; i++) {
-      const a = (i / sides) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-      row.push(vert(B, [x + c * r, y, z + s * r], [out * c * nr, out * ny, out * s * nr], [(i / sides) * around, profile[0][1] + v], kind, ao, ZERO));
+      const a = a0 + (i / sides) * span, c = Math.cos(a), s = Math.sin(a);
+      row.push(vert(B, [x + c * r, y, z + s * r], [out * c * nr, out * ny, out * s * nr], [(i / sides) * around, profile[0][1] + v], kind, ao, ex));
     }
     return row;
   });
@@ -94,14 +94,23 @@ function turned(B, x, z, profile, out, kind, ao, sides = 24) {
   }
 }
 
-// a disc or a ring at height y
-function disc(B, x, z, r0, r1, y, up, kind, sides = 24, ao = ZERO, ex = ZERO) {
+function turned(B, x, z, profile, out, kind, ao, sides = 24, ex = ZERO) {
+  arcTurned(B, x, z, profile, 0, Math.PI * 2, out, kind, ao, sides, ex);
+}
+
+// a disc or ring (full or partial arc [a0, a1]) at height y
+function arcDisc(B, x, z, r0, r1, y, a0, a1, up, kind, sides = 24, ao = ZERO, ex = ZERO) {
+  const span = a1 - a0;
   for (let i = 0; i < sides; i++) {
-    const a = (i / sides) * Math.PI * 2, b = ((i + 1) / sides) * Math.PI * 2;
+    const a = a0 + (i / sides) * span, b = a0 + ((i + 1) / sides) * span;
     const p = (r, t) => [x + Math.cos(t) * r, y, z + Math.sin(t) * r];
     const pts = r0 > 0 ? [p(r0, a), p(r1, a), p(r1, b), p(r0, b)] : [p(0, 0), p(r1, a), p(r1, b)];
     face(B, pts, [0, up, 0], pts.map((q) => [q[0], q[2]]), kind, ao, ex);
   }
+}
+
+function disc(B, x, z, r0, r1, y, up, kind, sides = 24, ao = ZERO, ex = ZERO) {
+  arcDisc(B, x, z, r0, r1, y, 0, Math.PI * 2, up, kind, sides, ao, ex);
 }
 
 // ---------- what lies where, sorted once per world ----------
@@ -137,7 +146,7 @@ function skyOf(F, l) {
   if (y === null) return null;
   let r = l.r;
   while (r >= 0.6 && !discTiles(l.x, l.z, r + 0.02).every(([a, c]) => hasCeiling(F, a, c, y))) r -= 0.2;
-  return r >= 0.6 ? { x: l.x, z: l.z, r: cm(r), y, power: l.power } : null;
+  return r >= 0.6 ? { x: l.x, z: l.z, r: cm(r), y, power: l.power, ...(l.hall ? { hall: l.hall } : {}), ...(l.bright ? { bright: l.bright } : {}) } : null;
 }
 
 // discs by squares of 4 m, to ask only the near ones
@@ -169,7 +178,7 @@ function layLamps(F, I) {
   }
   for (const s of I.skies) chunkIn(I, s.x, s.z).lamps.push({ sky: true, ...s });
   for (const l of F.lamps) {
-    if (l.kind === 'sky') continue;
+    if (l.kind === 'sky' || l.noMesh) continue;
     if (l.kind === 'wall') { chunkIn(I, l.x, l.z).lamps.push(l); continue; }
     if (panels.some(l, l.r, (p) => Math.abs(p.y - l.y) < 0.1 && Math.abs(p.x - l.x) < p.r + l.r && Math.abs(p.z - l.z) < p.r + l.r)) continue;
     if (skies.some(l, l.r * 1.5, (s) => Math.abs(s.y - l.y) < 0.1 && Math.hypot(s.x - l.x, s.z - l.z) < s.r + l.r * 1.5)) continue;
@@ -419,7 +428,7 @@ function fineSteps(F, B, x, z, s, ex, shade) {
 // How wide a pit is and which tiles it takes is GROUND WORK (stage 1): only the drawing belongs here.
 function pit(B, W, c) {
   const { x, z, wide: r, top: y, y0: low } = c, sides = Math.min(96, Math.max(48, Math.round(r * 24))), around = Math.max(1, Math.round(2 * Math.PI * r * 3)) / 3, wl = c.wl > low ? cm(c.wl) : null;
-  const ex = wl === null ? ZERO : [cm(Math.ceil((wl - 0.01) / 0.4) * 0.4), 1, 0, 0], ao = [c.open ? NONE : low, -NONE, NONE, NONE];
+  const ex = wl === null ? ZERO : [cm(Math.ceil((wl - 0.01) / 0.4) * 0.4), y - low > 6 ? 3 : 1, 0, 0], ao = [c.open ? NONE : low, -NONE, NONE, NONE];
   const at = (k, q = r) => { const a = (k / sides) * Math.PI * 2; return [x + Math.cos(a) * q, z + Math.sin(a) * q, Math.cos(a), Math.sin(a)]; };
   for (let k = 0; k < sides; k++) {
     const p = [k, k + 1].map((q) => [...at(q), (q / sides) * around]), v = [[p[0], low], [p[1], low], [p[1], y], [p[0], y]].map(([[X, Z, cos, sin, u], h]) => vert(B, [X, h, Z], [-cos, 0, -sin], [u, h], KIND.wall, ao, ex));
@@ -513,13 +522,14 @@ function lamp(F, B, l) {
     return;
   }
   if (l.sky) {
-    const h = Math.min(2.4, 0.6 + l.r * 0.35), y = l.y;
+    const h = l.bright ? Math.min(3.0, 0.8 + l.r * 0.25) : Math.min(2.4, 0.6 + l.r * 0.35), y = l.y, sides = l.r > 6 ? 64 : 32;
+    const glow = l.bright ? 1 : l.hall === 'core' || l.hall === 'ring' ? 0.85 : 0;
     // ao: the heights of the mouth and of the pane above it, for the daylight that grows towards the top
-    turned(B, l.x, l.z, [[l.r, y], [l.r, y + h]], -1, KIND.tube, [y, y + h, NONE, NONE], 32);
-    disc(B, l.x, l.z, 0, l.r, y + h, -1, KIND.tube, 32, [y, y + h, NONE, NONE], [1, 0, 0, 0]);
-    disc(B, l.x, l.z, l.r, l.r + 0.05, y - 0.04, -1, KIND.trim, 32);
-    turned(B, l.x, l.z, [[l.r, y - 0.04], [l.r, y]], -1, KIND.trim, FREE, 32);
-    turned(B, l.x, l.z, [[l.r + 0.05, y - 0.04], [l.r + 0.05, y]], 1, KIND.trim, FREE, 32);
+    turned(B, l.x, l.z, [[l.r, y], [l.r, y + h]], -1, KIND.tube, [y, y + h, NONE, NONE], sides, [0, glow, 0, 0]);
+    disc(B, l.x, l.z, 0, l.r, y + h, -1, KIND.tube, sides, [y, y + h, NONE, NONE], [1, glow, 0, 0]);
+    disc(B, l.x, l.z, l.r, l.r + 0.05, y - 0.04, -1, KIND.trim, sides);
+    turned(B, l.x, l.z, [[l.r, y - 0.04], [l.r, y]], -1, KIND.trim, FREE, sides);
+    turned(B, l.x, l.z, [[l.r + 0.05, y - 0.04], [l.r + 0.05, y]], 1, KIND.trim, FREE, sides);
     return;
   }
   // a shallow fitting under the ceiling: a white rim and the glass in it, round or with corners
@@ -1149,38 +1159,385 @@ function pack(B) {
 export const forgetIndex = (F) => indexes.delete(F);
 export function meshMarks(F, marks = F.marks) {
   return marks.map((m) => {
-    const kind = markOf(m.n)?.kind;
+    const kind = m.kind ?? markOf(m.n)?.kind;
     const B = buffer(), { x, z } = m.out ?? m, col = F.look(x, z);
-    const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = m.out ? cm(m.out.y) : cm(s.lo), top = cm(s.hi);
+    const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = m.out ? cm(m.out.y) : cm(s.lo), top = cm(col.at(-1)?.hi ?? s.hi);
     if (kind === 'core') {
-      // a thick round core, banded every few metres
-      const ao = [y, top, NONE, NONE];
-      turned(B, x, z, [[2.6, y], [2.6, top]], 1, KIND.round, ao, 40);
-      turned(B, x, z, [[3.1, y], [3.1, y + 0.5]], 1, KIND.round, ao, 40);
-      disc(B, x, z, 2.6, 3.1, y + 0.5, 1, KIND.round, 40);
+      // A monumental hollow column with a walkable doorway at ground level and a glowing circular well straight to the skylight
+      const H = m.hall ?? { rIn: 1.8, rOut: 2.6, doorH: 3.2, doorVis: 0.54, doorAngle: 0 };
+      const { rIn, rOut, doorH, doorVis, doorAngle } = H, rBase = rOut + 0.45, dTop = cm(y + doorH);
+      const a0 = doorAngle + doorVis, a1 = doorAngle + Math.PI * 2 - doorVis;
+      const radialWall = (a, ra, rb, ya, yb, sign) => {
+        const c = Math.cos(a), sn = Math.sin(a), n = [sign * sn, 0, -sign * c], len = rb - ra;
+        face(B, [[x + c * ra, ya, z + sn * ra], [x + c * rb, ya, z + sn * rb], [x + c * rb, yb, z + sn * rb], [x + c * ra, yb, z + sn * ra]], n, [[0, ya], [len, ya], [len, yb], [0, yb]], KIND.wall, [ya === y ? y : NONE, yb === dTop ? dTop : -NONE, NONE, NONE]);
+      };
+      // Outer shell below lintel (broken for doorway) + base plinth with clean radial end caps
+      arcTurned(B, x, z, [[rOut, y], [rOut, dTop]], a0, a1, 1, KIND.round, [y, -NONE, NONE, NONE], 40);
+      arcTurned(B, x, z, [[rBase, y], [rBase, y + 0.5]], a0, a1, 1, KIND.round, [y, -NONE, NONE, NONE], 40);
+      arcDisc(B, x, z, rOut, rBase, y + 0.5, a0, a1, 1, KIND.round, 40);
+      radialWall(a0, rOut, rBase, y, y + 0.5, 1);
+      radialWall(a1, rOut, rBase, y, y + 0.5, -1);
+      // Outer shell above lintel (full ring up into skylight drum) + banded ribs every 4.8 m
+      turned(B, x, z, [[rOut, dTop], [rOut, top + 0.25]], 1, KIND.round, [NONE, top, NONE, NONE], 48);
       for (let h = y + 4.8; h < top - 1; h += 4.8) {
-        turned(B, x, z, [[2.85, h], [2.85, h + 0.35]], 1, KIND.round, FREE, 40);
-        disc(B, x, z, 2.6, 2.85, h + 0.35, 1, KIND.round, 40);
-        disc(B, x, z, 2.6, 2.85, h, -1, KIND.round, 40);
+        turned(B, x, z, [[rOut + 0.22, h], [rOut + 0.22, h + 0.32]], 1, KIND.round, FREE, 48);
+        disc(B, x, z, rOut, rOut + 0.22, h + 0.32, 1, KIND.round, 48);
+        disc(B, x, z, rOut, rOut + 0.22, h, -1, KIND.round, 48);
+      }
+      // Doorway jambs & lintel soffit connecting outer and inner walls
+      radialWall(a0, rIn, rOut, y, dTop, 1);
+      radialWall(a1, rIn, rOut, y, dTop, -1);
+      arcDisc(B, x, z, rIn, rOut, dTop, doorAngle - doorVis, doorAngle + doorVis, -1, KIND.ceiling, 12);
+      // Inner cylindrical well: tiled lower/mid wall with subtle vertical rings, opening into a blazing white sky well at the top
+      const glowFrom = Math.max(dTop + 1, top - 5.5), wellTop = cm(top + 1.8);
+      arcTurned(B, x, z, [[rIn, y], [rIn, dTop]], a0, a1, -1, KIND.round, [y, -NONE, NONE, NONE], 36);
+      turned(B, x, z, [[rIn, dTop], [rIn, glowFrom]], -1, KIND.round, [NONE, -NONE, NONE, NONE], 40);
+      for (let h = y + 4.8; h < glowFrom - 0.6; h += 4.8) {
+        turned(B, x, z, [[rIn - 0.08, h], [rIn - 0.08, h + 0.22]], -1, KIND.round, FREE, 40);
+        disc(B, x, z, rIn - 0.08, rIn, h + 0.22, 1, KIND.round, 40);
+        disc(B, x, z, rIn - 0.08, rIn, h, -1, KIND.round, 40);
+      }
+      turned(B, x, z, [[rIn, glowFrom], [rIn, wellTop]], -1, KIND.tube, [glowFrom, wellTop, NONE, NONE], 40, [0, 1, 0, 0]);
+      disc(B, x, z, 0, rIn, wellTop, -1, KIND.tube, 40, [glowFrom, wellTop, NONE, NONE], [1, 1, 0, 0]);
+    } else if (kind === 'skylight') {
+      // Giant skylight replaces the old white funnel: ceiling opening is drawn by lamp(), soft static shaft by meshBeams()
+    } else if (kind === 'inverted' && m.hall) {
+      // A complete upside-down swimming pool suspended from the ceiling: basin walls, green waterline, tiled lane lines,
+      // floating lane ropes, inverted steel ladders, inverted diving tower & board, and starting blocks.
+      const H = m.hall, { axis, deckHx, deckHz, poolHx, poolHz, top, bedY, deckY, waterY, diveSign, hasDive, lanes, ladderAt } = H;
+      const deckL = axis === 0 ? deckHx : deckHz, deckW = axis === 0 ? deckHz : deckHx;
+      const poolL = axis === 0 ? poolHx : poolHz, poolW = axis === 0 ? poolHz : poolHx;
+      const pt = (u, h, v) => (axis === 0 ? [x + u, h, z + v] : [x + v, h, z + u]);
+      const rBox = (u0, y0, v0, u1, y1, v1, k, skip = '', ex = ZERO) => {
+        const a0 = Math.min(u0, u1), a1 = Math.max(u0, u1), b0 = Math.min(v0, v1), b1 = Math.max(v0, v1);
+        if (axis === 0) box(B, x + a0, y0, z + b0, x + a1, y1, z + b1, k, skip, ex);
+        else box(B, x + b0, y0, z + a0, x + b1, y1, z + a1, k, skip, ex);
+      };
+      const rFlat = (u0, v0, u1, v1, h, up, k, ex = ZERO) => {
+        const a0 = Math.min(u0, u1), a1 = Math.max(u0, u1), b0 = Math.min(v0, v1), b1 = Math.max(v0, v1);
+        if (axis === 0) flat(B, x + a0, z + b0, x + a1, z + b1, h, up, k, ZERO, ex);
+        else flat(B, x + b0, z + a0, x + b1, z + a1, h, up, k, ZERO, ex);
+      };
+      const rWallU = (u, v0, v1, y0, y1, s, k, ao = FREE, ex = ZERO) => {
+        const b0 = Math.min(v0, v1), b1 = Math.max(v0, v1);
+        if (axis === 0) wall(B, 0, x + u, z + b0, z + b1, y0, y1, s, k, ao, ex);
+        else wall(B, 1, z + u, x + b0, x + b1, y0, y1, s, k, ao, ex);
+      };
+      const rWallV = (v, u0, u1, y0, y1, s, k, ao = FREE, ex = ZERO) => {
+        const a0 = Math.min(u0, u1), a1 = Math.max(u0, u1);
+        if (axis === 0) wall(B, 1, z + v, x + a0, x + a1, y0, y1, s, k, ao, ex);
+        else wall(B, 0, x + v, z + a0, z + a1, y0, y1, s, k, ao, ex);
+      };
+      const seaEx = [9999, 2, 0, 0], bandEx = [cm(waterY + 0.42), 1, 0, 0];
+      // Outer skirt walls up to the real ceiling + inverted tiled deck surround
+      rWallU(-deckL, -deckW, deckW, deckY, top + 0.04, -1, KIND.wall, [NONE, top, NONE, NONE]);
+      rWallU(deckL, -deckW, deckW, deckY, top + 0.04, 1, KIND.wall, [NONE, top, NONE, NONE]);
+      rWallV(-deckW, -deckL, deckL, deckY, top + 0.04, -1, KIND.wall, [NONE, top, NONE, NONE]);
+      rWallV(deckW, -deckL, deckL, deckY, top + 0.04, 1, KIND.wall, [NONE, top, NONE, NONE]);
+      rFlat(-deckL, -deckW, -poolL, deckW, deckY, -1, KIND.floor);
+      rFlat(poolL, -deckW, deckL, deckW, deckY, -1, KIND.floor);
+      rFlat(-poolL, -deckW, poolL, -poolW, deckY, -1, KIND.floor);
+      rFlat(-poolL, poolW, poolL, deckW, deckY, -1, KIND.floor);
+      // Coping lip around the inverted pool rim
+      const cp = 0.22, ch = 0.09;
+      rBox(-poolL - cp, deckY - ch, -poolW - cp, -poolL, deckY, poolW + cp, KIND.wall, 'y1');
+      rBox(poolL, deckY - ch, -poolW - cp, poolL + cp, deckY, poolW + cp, KIND.wall, 'y1');
+      rBox(-poolL, deckY - ch, -poolW - cp, poolL, deckY, -poolW, KIND.wall, 'y1');
+      rBox(-poolL, deckY - ch, poolW, poolL, deckY, poolW + cp, KIND.wall, 'y1');
+      // Four inner basin walls with inverted green-mosaic waterline band + recessed underwater strip lights
+      rWallU(-poolL, -poolW, poolW, deckY, bedY, 1, KIND.wall, FREE, bandEx);
+      rWallU(poolL, -poolW, poolW, deckY, bedY, -1, KIND.wall, FREE, bandEx);
+      rWallV(-poolW, -poolL, poolL, deckY, bedY, 1, KIND.wall, FREE, bandEx);
+      rWallV(poolW, -poolL, poolL, deckY, bedY, -1, KIND.wall, FREE, bandEx);
+      for (const s of [-1, 1]) for (let k = 0; k < 4; k++) {
+        const lu = -poolL + ((k + 0.5) / 4) * (2 * poolL);
+        rWallV(s * (poolW - 0.02), lu - 0.38, lu + 0.38, waterY + 0.82, waterY + 1.18, -s, KIND.lamp);
+      }
+      // Inverted pool floor + dark-teal swimming lane lines, T-bars & end-wall target crosses
+      rFlat(-poolL, -poolW, poolL, poolW, bedY, -1, KIND.floor);
+      const laneW = (2 * poolW) / lanes, barU = Math.max(1.5, poolL - 1.25);
+      for (let k = 0; k < lanes; k++) {
+        const vc = -poolW + (k + 0.5) * laneW;
+        rFlat(-barU, vc - 0.14, barU, vc + 0.14, bedY - 0.015, -1, KIND.floor, seaEx);
+        for (const s of [-1, 1]) {
+          rFlat(s * barU - 0.14, vc - 0.62, s * barU + 0.14, vc + 0.62, bedY - 0.015, -1, KIND.floor, seaEx);
+          rWallU(s * (poolL - 0.02), vc - 0.45, vc + 0.45, waterY + 1.05, waterY + 1.25, -s, KIND.wall, FREE, seaEx);
+          rWallU(s * (poolL - 0.02), vc - 0.10, vc + 0.10, waterY + 0.72, waterY + 1.58, -s, KIND.wall, FREE, seaEx);
+        }
+      }
+      // Floating lane ropes with alternating cyan & white buoys suspended at the downward water surface
+      const buoyY = waterY - 0.04, buoyStep = 0.62;
+      for (let k = 1; k < lanes; k++) {
+        const vr = -poolW + k * laneW;
+        tube(B, pt(-poolL, buoyY, vr), pt(poolL, buoyY, vr), 0.016, 6);
+        let idx = 0;
+        for (let u = -poolL + 0.35; u < poolL - 0.35; u += buoyStep, idx++) {
+          const endZone = Math.abs(u) > poolL - 2.6;
+          const col = endZone ? (idx % 2 ? [0.85, 0.24, 0.22, 0] : [0.94, 0.96, 0.98, 0]) : (idx % 2 ? [0.10, 0.58, 0.78, 0] : [0.92, 0.96, 0.98, 0]);
+          rBox(u - 0.20, buoyY - 0.065, vr - 0.065, u + 0.20, buoyY + 0.065, vr + 0.065, KIND.slide, '', col);
+        }
+      }
+      // Four upside-down curved steel pool ladders gripping the inverted deck & climbing UP into the water
+      const invLadder = (uPos, vSide) => {
+        const atL = (du, out, h) => pt(uPos + du, h, vSide * (poolW - out));
+        const R = 0.032, topRung = Math.min(bedY - 0.3, deckY + 2.1);
+        for (const du of [-0.30, 0.30]) {
+          const line = [[-0.56, deckY], [-0.56, deckY - 0.74]];
+          for (let k = 1; k < 8; k++) { const a = (k / 8) * Math.PI; line.push([-0.21 - 0.35 * Math.cos(a), deckY - 0.74 - 0.28 * Math.sin(a)]); }
+          line.push([0.14, deckY - 0.74], [0.14, topRung], [0.02, topRung + 0.06]);
+          for (let k = 0; k + 1 < line.length; k++) tube(B, atL(du, ...line[k]), atL(du, ...line[k + 1]), R, 8);
+          tube(B, atL(du, -0.56, deckY), atL(du, -0.56, deckY - 0.04), 0.065, 10);
+        }
+        for (let h = deckY + 0.22; h < topRung - 0.1; h += 0.32) {
+          for (const d of [0.10, 0.15]) tube(B, atL(-0.30, d, h), atL(0.30, d, h), 0.018, 6);
+        }
+      };
+      for (const vSide of [-1, 1]) for (const lu of ladderAt ?? []) invLadder(lu, vSide);
+      // Upside-down diving tower & cantilevered diving board hanging downward from one end
+      if (hasDive) {
+        const s = diveSign, inn = -s, uEdge = s * poolL, uBack = uEdge - inn * 1.1;
+        const towerBot = deckY - 2.65, boardBot = deckY - 2.82, uTip = uEdge + inn * 4.0;
+        // Solid stepped white-tiled pedestal hanging down from the inverted deck (no floating treads)
+        rBox(uEdge - inn * 0.92, towerBot, -0.46, uEdge + inn * 0.18, deckY, 0.46, KIND.wall, 'y1');
+        for (let st = 0; st < 5; st++) {
+          const sy = deckY - 0.44 * (st + 1), su0 = uEdge - inn * (0.92 + 0.24 * (st + 1)), su1 = uEdge - inn * (0.92 + 0.24 * st);
+          rBox(su0, sy, -0.36, su1, deckY, 0.36, KIND.wall, 'y1');
+          rFlat(su0, -0.36, su1, 0.36, sy, -1, KIND.floor);
+        }
+        // Cantilevered white diving board + dark-teal non-slip underside strip + steel fulcrum
+        rBox(uBack, boardBot, -0.38, uTip, towerBot, 0.38, KIND.floor);
+        rFlat(uEdge + inn * 0.2, -0.32, uTip - inn * 0.08, 0.32, boardBot - 0.012, -1, KIND.floor, seaEx);
+        tube(B, pt(uEdge + inn * 0.65, towerBot + 0.08, -0.42), pt(uEdge + inn * 0.65, towerBot + 0.08, 0.42), 0.045, 10, 3);
+        // Brushed-steel upside-down handrails hanging down below the diving board & climbing back up the steps
+        const railY = boardBot - 0.92, uRailEnd = uEdge + inn * 2.25, uStepTop = uEdge - inn * 2.12;
+        for (const rv of [-0.36, 0.36]) {
+          tube(B, pt(uBack, railY, rv), pt(uRailEnd, railY, rv), 0.028, 8, 3);
+          tube(B, pt(uBack, boardBot - 0.48, rv), pt(uRailEnd, boardBot - 0.48, rv), 0.016, 6, 3);
+          tube(B, pt(uBack, railY, rv), pt(uStepTop, deckY - 0.92, rv), 0.026, 8, 3);
+          tube(B, pt(uStepTop, deckY, rv), pt(uStepTop, deckY - 0.92, rv), 0.024, 8);
+          for (const pu of [uBack + inn * 0.08, uEdge, uRailEnd - inn * 0.06]) tube(B, pt(pu, boardBot, rv), pt(pu, railY, rv), 0.024, 8);
+          tube(B, pt(uBack, deckY, rv), pt(uBack, railY, rv), 0.028, 8);
+        }
+      }
+      // Upside-down starting blocks along the opposite end, one per lane
+      const opp = -diveSign, uOpp = opp * (poolL + 0.52);
+      for (let k = 0; k < lanes; k++) {
+        const vc = -poolW + (k + 0.5) * laneW;
+        rBox(uOpp - 0.28, deckY - 0.72, vc - 0.28, uOpp + 0.28, deckY, vc + 0.28, KIND.wall, 'y1');
+        rBox(uOpp - 0.34, deckY - 0.82, vc - 0.32, uOpp + 0.34, deckY - 0.72, vc + 0.32, KIND.floor);
+        tube(B, pt(uOpp - opp * 0.32, deckY - 0.78, vc - 0.24), pt(uOpp - opp * 0.32, deckY - 0.78, vc + 0.24), 0.018, 6, 3);
+      }
+    } else if (kind === 'broken' && m.hall) {
+      // Empty shaft: staggered cantilevered white-tiled broken stairs, doorless balconies, and giant dark upper wall openings
+      const H = m.hall;
+      // Exact wall-frame mapping matching js/field-halls.js toWorld(): inward moves by -dx*inn / -dz*inn
+      const wPt = (d, wallOff, u, h, inn) => {
+        const [dx, dz] = SIDES[d], ux = -dz, uz = dx;
+        return [x + (dx ? wallOff - dx * inn : ux * u), h, z + (dz ? wallOff - dz * inn : uz * u)];
+      };
+      const wBox = (d, wallOff, u0, y0, in0, u1, y1, in1, k, skip = '') => {
+        const p0 = wPt(d, wallOff, u0, y0, in0), p1 = wPt(d, wallOff, u1, y1, in1);
+        box(B, Math.min(p0[0], p1[0]), Math.min(y0, y1), Math.min(p0[2], p1[2]), Math.max(p0[0], p1[0]), Math.max(y0, y1), Math.max(p0[2], p1[2]), k, skip);
+      };
+      const railSeg = (p, q, posts = 2) => {
+        const topP = [p[0], p[1] + 0.95, p[2]], topQ = [q[0], q[1] + 0.95, q[2]];
+        const midP = [p[0], p[1] + 0.50, p[2]], midQ = [q[0], q[1] + 0.50, q[2]];
+        tube(B, topP, topQ, 0.027, 8, 3);
+        tube(B, midP, midQ, 0.014, 6, 3);
+        for (let k = 0; k <= posts; k++) {
+          const t = k / posts;
+          const bx = p[0] + (q[0] - p[0]) * t, by = p[1] + (q[1] - p[1]) * t, bz = p[2] + (q[2] - p[2]) * t;
+          tube(B, [bx, by, bz], [bx, by + 0.95, bz], 0.02, 6);
+        }
+      };
+
+      // 1. Giant dark upper wall openings (parallax deep-recessed pitch-black tunnels + crisp white-tiled surround frame)
+      // Align quad +u with shader's along2 = vec3(abs(n.z), 0, abs(n.x)) so 3D perspective parallax is exact on all 4 walls
+      for (const v of H.voids ?? []) {
+        const [dx, dz] = SIDES[v.d], n = [-dx, 0, -dz], hx = (v.u1 - v.u0) / 2, hy = (v.y1 - v.y0) / 2;
+        const uMid = (v.u0 + v.u1) / 2, yMid = (v.y0 + v.y1) / 2;
+        const [cx, , cz] = wPt(v.d, v.wallOff, uMid, yMid, 0.025);
+        const ax = Math.abs(n[2]), az = Math.abs(n[0]);
+        const qAt = (du, dv) => [cx + ax * du, yMid + dv, cz + az * du];
+        face(B, [qAt(-hx, -hy), qAt(hx, -hy), qAt(hx, hy), qAt(-hx, hy)], n, [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]], KIND.pane, ZERO, [hx, hy, 0.03, -1.0]);
+        // Crisp proud white-tiled lintel & jamb architrave frame around the dark void
+        const fw = 0.26, fd = 0.18;
+        wBox(v.d, v.wallOff, v.u0 - fw, v.y1, 0, v.u1 + fw, v.y1 + fw, fd, KIND.wall);
+        wBox(v.d, v.wallOff, v.u0 - fw, v.y0 - fw, 0, v.u1 + fw, v.y0, fd, KIND.wall);
+        wBox(v.d, v.wallOff, v.u0 - fw, v.y0, 0, v.u0, v.y1, fd, KIND.wall);
+        wBox(v.d, v.wallOff, v.u1, v.y0, 0, v.u1 + fw, v.y1, fd, KIND.wall);
+      }
+
+      // 2. Doorless white-tiled cantilevered balconies (blank wall behind, stepped corbel underside, 3-sided steel railings)
+      for (const b of H.balconies ?? []) {
+        wBox(b.d, b.wallOff, b.u0, b.y - 0.36, 0, b.u1, b.y, b.proj, KIND.wall, 'y1,y0');
+        const c0 = wPt(b.d, b.wallOff, b.u0, b.y, 0), c1 = wPt(b.d, b.wallOff, b.u1, b.y, b.proj);
+        flat(B, Math.min(c0[0], c1[0]), Math.min(c0[2], c1[2]), Math.max(c0[0], c1[0]), Math.max(c0[2], c1[2]), b.y, 1, KIND.floor);
+        flat(B, Math.min(c0[0], c1[0]), Math.min(c0[2], c1[2]), Math.max(c0[0], c1[0]), Math.max(c0[2], c1[2]), b.y - 0.36, -1, KIND.ceiling);
+        wBox(b.d, b.wallOff, b.u0 + 0.25, b.y - 0.72, 0, b.u1 - 0.25, b.y - 0.36, b.proj * 0.55, KIND.wall, 'y1');
+        const pL0 = wPt(b.d, b.wallOff, b.u0 + 0.08, b.y, 0.08), pL1 = wPt(b.d, b.wallOff, b.u0 + 0.08, b.y, b.proj - 0.08);
+        const pR0 = wPt(b.d, b.wallOff, b.u1 - 0.08, b.y, 0.08), pR1 = wPt(b.d, b.wallOff, b.u1 - 0.08, b.y, b.proj - 0.08);
+        railSeg(pL0, pL1, 2);
+        railSeg(pR0, pR1, 2);
+        railSeg(pL1, pR1, Math.max(2, Math.round((b.u1 - b.u0) / 1.4)));
+      }
+
+      // 3. Staggered cantilevered white-tiled broken staircases: crisp treads, shaded risers, smooth sloped soffit & sheared broken ends
+      for (const st of H.stairs ?? []) {
+        const N = st.steps, rise = (st.y1 - st.y0) / N, slab = 0.42;
+        const [dx, dz] = SIDES[st.d], ux = -dz, uz = dx;
+        if (st.mode === 'jut') {
+          const run = st.proj / N;
+          const yStart = st.dir > 0 ? st.y0 : st.y1, yEnd = st.dir > 0 ? st.y1 : st.y0;
+          const bot0 = yStart - slab, bot1 = yEnd - slab;
+          const slopeLen = Math.hypot(st.proj, bot1 - bot0) || 1;
+          const sofN = [-dx * (-(bot1 - bot0) / slopeLen), -st.proj / slopeLen, -dz * (-(bot1 - bot0) / slopeLen)];
+          // Smooth sloped plaster soffit underneath
+          const sA = wPt(st.d, st.wallOff, st.u0, bot0, 0), sB = wPt(st.d, st.wallOff, st.u1, bot0, 0);
+          const sC = wPt(st.d, st.wallOff, st.u1, bot1, st.proj), sD = wPt(st.d, st.wallOff, st.u0, bot1, st.proj);
+          face(B, [sA, sB, sC, sD], sofN, [[0, 0], [st.u1 - st.u0, 0], [st.u1 - st.u0, slopeLen], [0, slopeLen]], KIND.ceiling, ZERO);
+          // Crisp sheared vertical broken end face at tip (inDist = st.proj)
+          const eA = wPt(st.d, st.wallOff, st.u0, bot1, st.proj), eB = wPt(st.d, st.wallOff, st.u1, bot1, st.proj);
+          const eC = wPt(st.d, st.wallOff, st.u1, yEnd, st.proj), eD = wPt(st.d, st.wallOff, st.u0, yEnd, st.proj);
+          face(B, [eA, eB, eC, eD], [-dx, 0, -dz], [[st.u0, bot1], [st.u1, bot1], [st.u1, yEnd], [st.u0, yEnd]], KIND.wall, FREE);
+          for (let k = 0; k < N; k++) {
+            const in0 = k * run, in1 = (k + 1) * run;
+            const sy = st.dir > 0 ? st.y0 + (k + 1) * rise : st.y1 - k * rise;
+            const b0 = bot0 + (bot1 - bot0) * (k / N), b1 = bot0 + (bot1 - bot0) * ((k + 1) / N);
+            // White-tiled tread (KIND.floor)
+            const q0 = wPt(st.d, st.wallOff, st.u0, sy, in0), q1 = wPt(st.d, st.wallOff, st.u1, sy, in1);
+            flat(B, Math.min(q0[0], q1[0]), Math.min(q0[2], q1[2]), Math.max(q0[0], q1[0]), Math.max(q0[2], q1[2]), sy, 1, KIND.floor);
+            // Shaded riser (KIND.step so steps separate sharply from treads)
+            const rIn = st.dir > 0 ? in0 : in1, rN = st.dir > 0 ? [dx, 0, dz] : [-dx, 0, -dz];
+            if ((st.dir > 0 && k > 0) || (st.dir < 0 && k < N - 1)) {
+              const rA = wPt(st.d, st.wallOff, st.u0, sy - rise, rIn), rB = wPt(st.d, st.wallOff, st.u1, sy - rise, rIn);
+              const rC = wPt(st.d, st.wallOff, st.u1, sy, rIn), rD = wPt(st.d, st.wallOff, st.u0, sy, rIn);
+              face(B, [rA, rB, rC, rD], rN, [[st.u0, sy - rise], [st.u1, sy - rise], [st.u1, sy], [st.u0, sy]], KIND.step, FREE);
+            }
+            // Side cheeks (KIND.wall) connecting tread down to smooth sloped soffit
+            for (const [su, sgn] of [[st.u0, -1], [st.u1, 1]]) {
+              const cA = wPt(st.d, st.wallOff, su, b0, in0), cB = wPt(st.d, st.wallOff, su, b1, in1);
+              const cC = wPt(st.d, st.wallOff, su, sy, in1), cD = wPt(st.d, st.wallOff, su, sy, in0);
+              face(B, [cA, cB, cC, cD], [ux * sgn, 0, uz * sgn], [[in0, b0], [in1, b1], [in1, sy], [in0, sy]], KIND.wall, FREE);
+            }
+          }
+          const ya = st.dir > 0 ? st.y0 + rise : st.y1, yb = st.dir > 0 ? st.y1 : st.y0 + rise;
+          for (const ru of [st.u0 + 0.08, st.u1 - 0.08]) {
+            railSeg(wPt(st.d, st.wallOff, ru, ya, 0.08), wPt(st.d, st.wallOff, ru, yb, st.proj - 0.08), 3);
+          }
+        } else {
+          const len = st.u1 - st.u0, run = len / N;
+          const yStart = st.dir > 0 ? st.y0 : st.y1, yEnd = st.dir > 0 ? st.y1 : st.y0;
+          const bot0 = yStart - slab, bot1 = yEnd - slab;
+          const slopeLen = Math.hypot(len, bot1 - bot0) || 1;
+          const sofN = [ux * (-(bot1 - bot0) / slopeLen), -len / slopeLen, uz * (-(bot1 - bot0) / slopeLen)];
+          // Smooth sloped soffit underneath
+          const sA = wPt(st.d, st.wallOff, st.u0, bot0, 0), sB = wPt(st.d, st.wallOff, st.u0, bot0, st.proj);
+          const sC = wPt(st.d, st.wallOff, st.u1, bot1, st.proj), sD = wPt(st.d, st.wallOff, st.u1, bot1, 0);
+          face(B, [sA, sB, sC, sD], sofN, [[0, 0], [st.proj, 0], [st.proj, slopeLen], [0, slopeLen]], KIND.ceiling, ZERO);
+          // Sheared vertical broken end faces at BOTH ends (u0 and u1)
+          for (const [eu, ey, eb, sgn] of [[st.u0, yStart + (st.dir > 0 ? rise : 0), bot0, -1], [st.u1, yEnd + (st.dir < 0 ? rise : 0), bot1, 1]]) {
+            const eA = wPt(st.d, st.wallOff, eu, eb, 0), eB = wPt(st.d, st.wallOff, eu, eb, st.proj);
+            const eC = wPt(st.d, st.wallOff, eu, ey, st.proj), eD = wPt(st.d, st.wallOff, eu, ey, 0);
+            face(B, [eA, eB, eC, eD], [ux * sgn, 0, uz * sgn], [[0, eb], [st.proj, eb], [st.proj, ey], [0, ey]], KIND.wall, FREE);
+          }
+          for (let k = 0; k < N; k++) {
+            const su0 = st.u0 + k * run, su1 = st.u0 + (k + 1) * run;
+            const sy = st.dir > 0 ? st.y0 + (k + 1) * rise : st.y1 - k * rise;
+            const b0 = bot0 + (bot1 - bot0) * (k / N), b1 = bot0 + (bot1 - bot0) * ((k + 1) / N);
+            // White-tiled tread
+            const q0 = wPt(st.d, st.wallOff, su0, sy, 0), q1 = wPt(st.d, st.wallOff, su1, sy, st.proj);
+            flat(B, Math.min(q0[0], q1[0]), Math.min(q0[2], q1[2]), Math.max(q0[0], q1[0]), Math.max(q0[2], q1[2]), sy, 1, KIND.floor);
+            // Shaded riser
+            const ru = st.dir > 0 ? su0 : su1, rN = st.dir > 0 ? [-ux, 0, -uz] : [ux, 0, uz];
+            if ((st.dir > 0 && k > 0) || (st.dir < 0 && k < N - 1)) {
+              const rA = wPt(st.d, st.wallOff, ru, sy - rise, 0), rB = wPt(st.d, st.wallOff, ru, sy - rise, st.proj);
+              const rC = wPt(st.d, st.wallOff, ru, sy, st.proj), rD = wPt(st.d, st.wallOff, ru, sy, 0);
+              face(B, [rA, rB, rC, rD], rN, [[0, sy - rise], [st.proj, sy - rise], [st.proj, sy], [0, sy]], KIND.step, FREE);
+            }
+            // Outer white-tiled cheek facing into the shaft
+            const cA = wPt(st.d, st.wallOff, su0, b0, st.proj), cB = wPt(st.d, st.wallOff, su1, b1, st.proj);
+            const cC = wPt(st.d, st.wallOff, su1, sy, st.proj), cD = wPt(st.d, st.wallOff, su0, sy, st.proj);
+            face(B, [cA, cB, cC, cD], [-dx, 0, -dz], [[su0, b0], [su1, b1], [su1, sy], [su0, sy]], KIND.wall, FREE);
+          }
+          const ya = st.dir > 0 ? st.y0 + rise : st.y1, yb = st.dir > 0 ? st.y1 : st.y0 + rise;
+          railSeg(wPt(st.d, st.wallOff, st.u0 + 0.08, ya, st.proj - 0.08), wPt(st.d, st.wallOff, st.u1 - 0.08, yb, st.proj - 0.08), 4);
+          tube(B, wPt(st.d, st.wallOff, st.u0 + 0.08, ya + 0.95, 0.09), wPt(st.d, st.wallOff, st.u1 - 0.08, yb + 0.95, 0.09), 0.025, 8, 3);
+        }
       }
     } else if (kind === 'funnel') {
-      // an empty shaft, and from its sky a great white funnel that lets the daylight down
+      // Legacy fallback if explicitly requested
       const { r: wide, mouth, y: low } = funnelOf(s), neck = low + 1.2, ao = [NONE, top, NONE, NONE];
       turned(B, x, z, [[mouth, low], [mouth, neck], [wide, top]], 1, KIND.round, ao, 48);
       turned(B, x, z, [[mouth - 0.14, low], [mouth - 0.14, neck], [wide - 0.14, top]], -1, KIND.tube, [low - 2 * (top - low), top, NONE, NONE], 48);
       disc(B, x, z, mouth - 0.14, mouth, low, -1, KIND.trim, 48);
     } else if (kind === 'ring') {
-      // a ring of slim columns under a ring beam
-      const h = Math.min(top, y + 17);
+      // Deep-teal glazed tile column ring framing a bottomless central black pool under a focused cold-white ring beam
+      const H = m.hall ?? { ringR: 4.1, colR: 0.34, poolR: 3.15, ringH: cm(Math.min(top, y + 18)) };
+      const { ringR = 4.1, colR = 0.34, poolR = 3.15 } = H, h = Math.min(top, H.ringH ?? y + 18);
+      const teal = [0, 3, 0, 0];
+      // Low deep-teal coping curb around the central black well
+      const curbOut = cm(poolR + 0.28), curbH = 0.07;
+      turned(B, x, z, [[poolR, y], [poolR, y + curbH]], -1, KIND.round, FREE, 48, teal);
+      turned(B, x, z, [[curbOut, y], [curbOut, y + curbH]], 1, KIND.round, FREE, 48, teal);
+      disc(B, x, z, poolR, curbOut, y + curbH, 1, KIND.floor, 48, ZERO, teal);
+      // 8 monumental deep-teal glazed columns with stepped plinths and capitals
       for (const [a, c] of m.ring ?? []) {
-        turned(B, x + a, z + c, [[0.36, y], [0.36, y + 0.16]], 1, KIND.trim, FREE, 20);
-        disc(B, x + a, z + c, 0.26, 0.36, y + 0.16, 1, KIND.trim, 20);
-        turned(B, x + a, z + c, [[0.26, y], [0.26, h - 0.5]], 1, KIND.round, [y, h - 0.5, NONE, NONE], 20);
+        turned(B, x + a, z + c, [[colR + 0.14, y], [colR + 0.14, y + 0.24]], 1, KIND.round, [y, -NONE, NONE, NONE], 24, teal);
+        disc(B, x + a, z + c, colR, colR + 0.14, y + 0.24, 1, KIND.round, 24, ZERO, teal);
+        turned(B, x + a, z + c, [[colR + 0.16, y + 0.24], [colR + 0.16, y + 0.28]], 1, KIND.trim, FREE, 24);
+        disc(B, x + a, z + c, colR + 0.14, colR + 0.16, y + 0.28, 1, KIND.trim, 24);
+        turned(B, x + a, z + c, [[colR, y + 0.24], [colR, h - 0.9]], 1, KIND.round, [y, h - 0.72, NONE, NONE], 24, teal);
+        turned(B, x + a, z + c, [[colR + 0.11, h - 0.9], [colR + 0.11, h - 0.72]], 1, KIND.round, FREE, 24, teal);
+        disc(B, x + a, z + c, colR, colR + 0.11, h - 0.9, -1, KIND.round, 24, ZERO, teal);
       }
-      turned(B, x, z, [[3.75, h - 0.5], [3.75, h]], 1, KIND.round, FREE, 40);
-      turned(B, x, z, [[3.05, h - 0.5], [3.05, h]], -1, KIND.round, FREE, 40);
-      disc(B, x, z, 3.05, 3.75, h - 0.5, -1, KIND.round, 40);
-      disc(B, x, z, 3.05, 3.75, h, 1, KIND.round, 40);
+      // Heavy deep-teal entablature ring beam with crisp inner steel collar framing the cold-white shaft
+      const bOut = cm(ringR + 0.44), bIn = cm(ringR - 0.44), bBot = cm(h - 0.72);
+      turned(B, x, z, [[bOut, bBot], [bOut, h]], 1, KIND.round, FREE, 48, teal);
+      turned(B, x, z, [[bIn, bBot], [bIn, h]], -1, KIND.round, FREE, 48, teal);
+      disc(B, x, z, bIn, bOut, bBot, -1, KIND.round, 48, ZERO, teal);
+      disc(B, x, z, bIn, bOut, h, 1, KIND.round, 48, ZERO, teal);
+      turned(B, x, z, [[bIn - 0.04, bBot + 0.06], [bIn - 0.04, bBot + 0.14]], -1, KIND.trim, FREE, 48);
+      disc(B, x, z, bIn - 0.04, bIn, bBot + 0.06, -1, KIND.trim, 48);
+    } else if (kind === 'abyss' && m.hall) {
+      // Underwater sunken arcade colonnade & slow-breathing submerged exit-precursor glow (cleanly cantilevered white diving board needs no underwater posts)
+      const H = m.hall, { arches = [] } = H, ox = m.of?.ox ?? 0, oz = m.of?.oz ?? 0;
+      const teal = [0, 3, 0, 0];
+      // Sunken arcade piers, rounded arches and slow-pulsing underwater exit-precursor glow (revealed only when peering down into the deep green water)
+      const drawSunkenArch = (a, idx) => {
+        const ax = a.x + ox, az = a.z + oz, { axis, half, thick, y: ay, top: aTop } = a;
+        const pierH = aTop - ay, rise = Math.min(1.2, pierH * 0.42), foot = aTop - rise - 0.14;
+        for (const sgn of [-1, 1]) {
+          const cx = axis === 0 ? ax + sgn * (half + thick) : ax, cz = axis === 0 ? az : az + sgn * (half + thick);
+          box(B, cx - thick, ay, cz - thick, cx + thick, aTop, cz + thick, KIND.wall, 'y0', teal);
+        }
+        const n = 14, ptU = (k) => { const t = Math.PI * (1 - k / n); return [Math.cos(t) * half, foot + Math.sin(t) * rise]; };
+        const spot = (u, h, d) => (axis === 0 ? [ax + u, h, az + d] : [ax + d, h, az + u]);
+        const out = (d) => (axis === 0 ? [0, 0, d] : [d, 0, 0]);
+        for (let k = 0; k < n; k++) {
+          const [u, h] = ptU(k), [v, w] = ptU(k + 1), mid = Math.PI * (1 - (k + 0.5) / n), inn = [-Math.cos(mid), -Math.sin(mid) * 1.1];
+          for (const d of [-1, 1]) face(B, [spot(u, h, d * thick), spot(v, w, d * thick), spot(v, aTop, d * thick), spot(u, aTop, d * thick)], out(d), [[u, h], [v, w], [v, aTop], [u, aTop]], KIND.wall, FREE, teal);
+          face(B, [spot(u, h, -thick), spot(u, h, thick), spot(v, w, thick), spot(v, w, -thick)], axis === 0 ? [inn[0], inn[1], 0] : [0, inn[1], inn[0]], [[0, k * 0.24], [0.8, k * 0.24], [0.8, k * 0.24 + 0.24], [0, k * 0.24 + 0.24]], KIND.round, FREE, teal);
+        }
+        if (axis === 0) flat(B, ax - half - thick * 2, az - thick, ax + half + thick * 2, az + thick, aTop, 1, KIND.floor, ZERO, teal);
+        else flat(B, ax - thick, az - half - thick * 2, ax + thick, az + half + thick * 2, aTop, 1, KIND.floor, ZERO, teal);
+        if (a.glow) {
+          // Soft sunken luminous aperture standing inside the underwater arch, prefiguring the underwater exit window
+          const phase = idx * 1.15;
+          const halfW = a.portal ? 1.15 : 0.78, dy0 = cm(ay + 0.2), dy1 = cm(Math.min(foot + 0.55, ay + (a.portal ? 2.6 : 1.9)));
+          const gEx = [phase, a.portal ? 1.0 : 0.62, 0, 1.0];
+          for (const sgn of [-1, 1]) {
+            const p0 = spot(-halfW, dy0, sgn * 0.04), p1 = spot(halfW, dy0, sgn * 0.04), p2 = spot(halfW, dy1, sgn * 0.04), p3 = spot(-halfW, dy1, sgn * 0.04);
+            face(B, [p0, p1, p2, p3], out(sgn), [[0, 0], [1, 0], [1, 1], [0, 1]], KIND.door, FREE, gEx);
+          }
+          // Subtle upward halo on the pool bed right beneath the portal arch
+          if (a.portal) {
+            const p0 = spot(-halfW, ay + 0.06, -0.7), p1 = spot(halfW, ay + 0.06, -0.7), p2 = spot(halfW, ay + 0.06, 0.7), p3 = spot(-halfW, ay + 0.06, 0.7);
+            face(B, [p0, p1, p2, p3], [0, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]], KIND.door, ZERO, [phase, 0.78, 0, 1.0]);
+          }
+        }
+      };
+      arches.forEach(drawSunkenArch);
     } else if (kind === 'exit' && m.out) {
       // the way out under water: one great window in the wall at its end, let deep into it as all of them are
       const { ux, uz } = m.out;
@@ -1199,4 +1556,50 @@ export function meshMarks(F, marks = F.marks) {
     }
     return pack(B);
   });
+}
+
+// Static soft volumetric light beams for skylight and ring halls: pure geometry from terrain-recorded m.hall (no runtime shape guessing)
+export function meshBeams(F, marks = F.marks) {
+  const pos = [], nor = [], uv = [], idx = [];
+  const sides = 44;
+  for (const m of marks) {
+    const kind = m.kind ?? markOf(m.n)?.kind;
+    if ((kind !== 'skylight' && kind !== 'ring') || !m.hall) continue;
+    const isRing = kind === 'ring';
+    const { skyR = isRing ? 3.2 : 10.2, top, wl, poolWl, y0 } = m.hall;
+    const bot = cm(isRing ? (poolWl ?? y0) : (wl ?? y0)), hi = cm(top + 0.08), dy = hi - bot;
+    if (!(dy > 1)) continue;
+    const layers = isRing ? [[0.42, 0.46], [0.72, 0.28]] : [[0.30, 0.50], [0.50, 0.38], [0.74, 0.24]];
+    const taper = isRing ? 0.82 : 0.68;
+    for (const [scale, weight] of layers) {
+      const rTop = skyR * scale, rBot = rTop * taper, dr = rTop - rBot, nl = Math.hypot(dy, dr) || 1, nr = dy / nl, ny = -dr / nl;
+      const base = pos.length / 3;
+      for (let i = 0; i <= sides; i++) {
+        const a = (i / sides) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+        pos.push(m.x + c * rBot, bot, m.z + s * rBot, m.x + c * rTop, hi, m.z + s * rTop);
+        nor.push(c * nr, ny, s * nr, c * nr, ny, s * nr);
+        uv.push(weight, 0, weight, 1);
+      }
+      for (let i = 0; i < sides; i++) {
+        const a = base + i * 2, b = a + 2, c = b + 1, d = a + 1;
+        idx.push(a, d, c, a, c, b);
+      }
+    }
+  }
+  return { pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv), idx: new Uint32Array(idx) };
+}
+
+// Downward-facing water surface for inverted ceiling pools: pure geometry read from terrain-recorded m.hall
+export function meshHallWater(F, marks = F.marks) {
+  const pos = [], depth = [], idx = [];
+  for (const m of marks) {
+    const kind = m.kind ?? markOf(m.n)?.kind;
+    if (kind !== 'inverted' || !m.hall) continue;
+    const { poolHx, poolHz, waterY, bedY } = m.hall, d = cm(Math.max(0.5, bedY - waterY));
+    const x0 = m.x - poolHx, x1 = m.x + poolHx, z0 = m.z - poolHz, z1 = m.z + poolHz;
+    const base = pos.length / 3;
+    for (const [px, pz] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) { pos.push(px, waterY, pz); depth.push(d); }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return { pos: new Float32Array(pos), depth: new Float32Array(depth), idx: new Uint32Array(idx) };
 }

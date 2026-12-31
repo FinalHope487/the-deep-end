@@ -6,7 +6,7 @@ import { combWalls, jogs, SIDES } from './field-comb.js';
 import { hash2, mulberry32 } from './rng.js';
 import { bordersOf, sameBorders, layDistricts, levelReaches, reachOf } from './field-districts.js';
 import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
-import { sitesOf, ROUTE } from './field-areas.js';
+import { sitesOf, markOf, EXIT_MARK } from './field-areas.js';
 
 const CELL = 8, B = 4, NB = SIZE / B, N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]], r1 = (v) => Math.round(v * 10) / 10;
 
@@ -24,17 +24,17 @@ export function layMarks(F) {
     const grid = { seed: F.base, sites: sitesOf(F.base, F.area.i, F.area.j), here: [F.area.i, F.area.j], open: F.area.open };
     const seen = (fixed) => bordersOf((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.wide(s, x, z, w), { salt: 9310, fixed, grid }), theirs = F.area.marks.length && seen([]);
     for (let t = 0; t < 40; t++) {
-      F.marks = F.area.marks.map((n, k) => ({ n, x: near(k ? 1 : -1), z: near((n % 2 === 0 ? 1 : -1) * flip), y: high[n] * lift }));
+      F.marks = F.area.marks.map((n, k) => ({ n, kind: markOf(n, F.halls).kind, x: near(k ? 1 : -1), z: near((n % 2 === 0 ? 1 : -1) * flip), y: high[n] * lift }));
       if (!F.marks.length || sameBorders(theirs, seen([...(F.start ? [F.start] : []), ...F.marks.map((m) => [m.x, m.z])]))) break;
       F.moves = t + 1;
     }
     return;
   }
   const at = [spot(0, 40), spot(1, 50), spot(2, 50), spot(3, 50)];
-  const closed = ROUTE.filter((m) => m.kind !== 'empty').map((m) => m.n);
+  const closed = [0, 1, 3, EXIT_MARK];
   const level = [2.4 * lift, -4.8 * lift, 7.2 * lift, 0].map((v) => Math.max(-7.2, Math.min(7.2, v)));
   F.start = [4 + 8 * Math.round((r() - 0.5) * 3), 4 + 8 * Math.round((r() - 0.5) * 3)];
-  F.marks = at.map(([x, z], k) => ({ n: closed[k], x, z, y: level[k] }));
+  F.marks = at.map(([x, z], k) => ({ n: closed[k], kind: markOf(closed[k], F.halls).kind, x, z, y: level[k] }));
 }
 
 // thick solid between the reaches of open space (js/field-districts.js); inside a reach a few of v1's smaller regions are
@@ -305,8 +305,16 @@ export function sinkPools(F) {
   for (const i of F.vast?.tiles ?? []) { F.pool[i] = 1; F.rim[i] = F.vast.wl; }
   for (let i = 0; i < N; i++) if (F.near[i] <= 1) F.walk[i] = F.near[i] ? 1 : 2;
   for (const i of F.hall?.path ?? []) F.walk[i] = 2;
-  // dry ground at the foot of each landmark, and a way round the first, which is a thick column
-  for (const m of F.marks) { const w = m.n === 0 ? 5 : 3; for (let c = -w; c <= w; c++) for (let a = -w; a <= w; a++) F.walk[F.at(m.x + a, m.z + c)] = 2; }
+  // dry ground at the foot of each landmark: wide ring for core and skylight (skylight cuts its central pool right after)
+  const dryHall = new Uint8Array(N);
+  for (const m of F.marks) {
+    const w = m.kind === 'inverted' || m.kind === 'abyss' ? 13 : m.kind === 'skylight' ? 8 : m.kind === 'ring' ? 7 : m.kind === 'core' ? 5 : 3;
+    for (let c = -w; c <= w; c++) for (let a = -w; a <= w; a++) if (F.inside(m.x + a, m.z + c)) {
+      const idx = F.at(m.x + a, m.z + c);
+      F.walk[idx] = 2;
+      if (m.kind === 'inverted' || m.kind === 'ring' || m.kind === 'abyss') dryHall[idx] = 1;
+    }
+  }
   for (const n of F.necks) {
     const near = F.reaches.map((R, k) => [Math.hypot(R.x - n.x, R.z - n.z), k]).sort((a, b) => a[0] - b[0]).slice(0, 2);
     for (const [, k] of near) {
@@ -317,7 +325,7 @@ export function sinkPools(F) {
   const wall = fromWall(F), ok = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const R = F.reaches[F.own[i]];
-    if (F.mass[i] || F.keep[i] || F.vista?.[i] || F.cap[i] === F.cap[i] || R.water === 'none' || (R.water !== 'wade' && F.walk[i] > (R.narrow ? 1 : 0)) || (R.water === 'basin' && wall[i] < 5)) continue;
+    if (F.mass[i] || F.keep[i] || F.vista?.[i] || dryHall[i] || F.cap[i] === F.cap[i] || R.water === 'none' || (R.water !== 'wade' && F.walk[i] > (R.narrow ? 1 : 0)) || (R.water === 'basin' && wall[i] < 5)) continue;
     let flat = true;
     for (let c = -1; c <= 1 && flat; c++) for (let a = -1; a <= 1; a++) { const o = i + a + c * SIZE; if (!F.mass[o] && (Math.abs(F.h[o] - F.h[i]) > 0.01 || F.own[o] !== F.own[i])) { flat = false; break; } }
     if (flat) ok[i] = 1;
@@ -398,7 +406,7 @@ export function join(F) {
     // the nearest reached ground, as the crow flies, then a passage two metres wide, stepping as it goes
     let best = null;
     // (a large piece looks further, and may cross a basin on a causeway)
-    for (const [reach, loose] of piece.length > 300 || gated(piece) ? [[60], [200], [60, true]] : [[60]]) if (!best && !(loose && loosened.has(piece[0]))) for (let k = 0; k < piece.length; k += reach > 60 ? 3 : 5) { const v = piece[k], x = v % SIZE, z = Math.floor(v / SIZE); for (const [dx, dz] of D4) for (let n = 1; n < reach; n++) { const X = x + dx * n, Z = z + dz * n, o = Z * SIZE + X; if (X < 4 || Z < 4 || X >= SIZE - 5 || Z >= SIZE - 5 || held(o, loose) || F.vista?.[o] || (F.pool[o] && !F.mass[o] && reach < 100)) break; if (got[o] && !F.pool[o]) { const need = Math.ceil(Math.abs(F.h[o] - F.h[v]) / STEP - 0.01), c = n + Math.max(0, need - n) * 40; if ((!best || c < best.c) && !tried.has(`${[v, dx, dz, n]}`)) best = { c, x, z, dx, dz, n, a: F.h[v], b: F.h[o], need, loose }; break; } } }
+    for (const [reach, loose] of piece.length > 300 || gated(piece) ? [[60], [200], [60, true]] : [[60]]) if (!best && !(loose && loosened.has(piece[0]))) for (let k = 0; k < piece.length; k += reach > 60 ? 3 : 5) { const v = piece[k], x = v % SIZE, z = Math.floor(v / SIZE); for (const [dx, dz] of D4) for (let n = 1; n < reach; n++) { const X = x + dx * n, Z = z + dz * n, o = Z * SIZE + X; if (X < 4 || Z < 4 || X >= SIZE - 5 || Z >= SIZE - 5 || held(o, loose) || F.vista?.[o] || (F.pool[o] && !F.mass[o] && (reach < 100 || F.rim[o] - F.h[o] >= 4))) break; if (got[o] && !F.pool[o]) { const need = Math.ceil(Math.abs(F.h[o] - F.h[v]) / STEP - 0.01), c = n + Math.max(0, need - n) * 40; if ((!best || c < best.c) && !tried.has(`${[v, dx, dz, n]}`)) best = { c, x, z, dx, dz, n, a: F.h[v], b: F.h[o], need, loose }; break; } } }
     if (!best) {
       // (never the larger part for the sake of the smaller: then one comes in by another gate)
       const gate = piece.length > got.reduce((n, v) => n + v, 0) && F.gates.find((g) => { const o = F.at(g.x, g.z); return done[o] && piece.includes(o); });

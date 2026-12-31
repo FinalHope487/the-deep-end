@@ -3,8 +3,11 @@
 // The lamps in the ceilings, and one more wherever it is still dark
 import { SIZE, HALF } from './field-size.js';
 import { spanAt, floorAt, clear, wallFor } from './field-sight.js';
+import { markOf } from './field-areas.js';
 
 const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const markKind = (F, m) => m.kind ?? markOf(m.n, F.halls)?.kind;
+const hallNear = (F, x, z, pad = 14) => F.marks.find((m) => Math.abs(x - m.x) <= pad && Math.abs(z - m.z) <= pad);
 
 // How lamps hang: by the ceiling they are in, never by a grid of the world.
 //   A ceiling is what lies at one height without a break. The largest rectangle in it is lit first, then the next one that is
@@ -20,7 +23,121 @@ const KINDS = {
 // the ceilings, the walls along the way, and last what is still dark
 export function lightUp(F) {
   F.lamps = F.fittings.map((l) => ({ ...l }));
-  for (const m of F.marks) F.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: F.column(m.x, m.z).at(-1).hi, power: 1 });
+  for (const m of F.marks) {
+    const kind = markKind(F, m), top = F.column(m.x, m.z).at(-1).hi;
+    if (kind === 'core') {
+      F.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: m.hall?.skyR ?? 5.6, y: top, power: 1.6, focus: 0.75, hall: 'core' });
+    } else if (kind === 'skylight') {
+      F.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: m.hall?.skyR ?? 10.2, y: top, power: 2.2, bright: 1, hall: 'skylight' });
+    } else if (kind === 'inverted') {
+      const H = m.hall;
+      F.lamps.push({ kind: 'pool', x: m.x, z: m.z, r: H ? Math.max(H.poolHx, H.poolHz) : 6.4, hx: H?.poolHx ?? 6.4, hz: H?.poolHz ?? 5.2, y: H?.waterY ?? (top - 2.4), bedY: H?.bedY ?? (top - 0.12), power: 1.25, hall: 'inverted', noMesh: true });
+    } else if (kind === 'broken') {
+      // No central skylight: high perimeter linear ceiling strips wash the shaft walls evenly in medium-dim cool grey,
+      // paired with restrained bulkhead lamps along the winding gallery & ground perimeter so paths, stairs, balconies & signs read clearly while upper voids stay pitch-black.
+      const H = m.hall, placed = [];
+      for (const st of H?.strips ?? []) {
+        const sx = m.x + st.ox, sz = m.z + st.oz;
+        // Uniform strip power avoids cloudy uneven ceiling patches while keeping subtle directional wash down the shaft
+        const len = Math.hypot(st.ox, st.oz) || 1;
+        F.lamps.push({ kind: 'panel', shape: 'long', x: sx, z: sz, y: top, hx: st.hx, hz: st.hz, r: 0.55, power: 0.72, hall: 'broken', slant: [-st.ox / len * 0.24, -0.97, -st.oz / len * 0.24] });
+      }
+      for (let dz = -13; dz <= 13; dz++) for (let dx = -13; dx <= 13; dx++) {
+        const X = m.x + dx, Z = m.z + dz;
+        if (!F.inside(X, Z)) continue;
+        for (const s of F.column(X, Z)) {
+          if (s.k !== 3 || s.hi - s.lo < 2.3 || s.wl > s.lo + 1.8) continue;
+          const y = s.lo + 2.05;
+          if (placed.some((l) => Math.hypot(l.x - X, l.z - Z, (l.y - y) * 1.2) < 10.5)) continue;
+          const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
+          if (at) {
+            const [nx, nz] = at;
+            const l = { kind: 'wall', nx, nz, y, r: 0.17, power: 0.44, hall: 'broken', x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 };
+            placed.push(l);
+            F.lamps.push(l);
+          }
+        }
+      }
+      // Wall bulkhead lamps mounted near the ground perimeter so walkways, lower broken stairs & signs are clearly legible from both ground and upper gallery
+      const foot = F.column(m.x, m.z)[0]?.lo ?? m.y;
+      for (const [dx, dz] of D4) {
+        const y = foot + 2.15;
+        for (let r = 8; r <= 14; r++) {
+          const X = m.x + dx * r, Z = m.z + dz * r;
+          if (!F.inside(X, Z)) break;
+          if (wallFor(F, X, Z, y, -dx, -dz)) {
+            const l = { kind: 'wall', nx: -dx, nz: -dz, y, r: 0.17, power: 0.68, hall: 'broken', x: -dx ? X + (-dx > 0 ? 0.08 : 0.92) : X + 0.5, z: -dz ? Z + (-dz > 0 ? 0.08 : 0.92) : Z + 0.5 };
+            if (!placed.some((o) => Math.hypot(o.x - l.x, o.z - l.z, o.y - l.y) < 8)) { placed.push(l); F.lamps.push(l); }
+            break;
+          }
+        }
+      }
+    } else if (kind === 'ring') {
+      // Small cold-white skylight focused tightly inside the column ring; subtle wall bulkheads keep winding gallery & signs legible while hall stays dim
+      const H = m.hall, placed = [];
+      F.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: H?.skyR ?? 3.2, y: top, power: 1.5, hall: 'ring' });
+      for (let dz = -13; dz <= 13; dz++) for (let dx = -13; dx <= 13; dx++) {
+        const X = m.x + dx, Z = m.z + dz;
+        if (!F.inside(X, Z)) continue;
+        for (const s of F.column(X, Z)) {
+          if (s.k !== 3 || s.hi - s.lo < 2.3 || s.wl > s.lo + 1.8) continue;
+          const y = s.lo + 2.05;
+          if (placed.some((l) => Math.hypot(l.x - X, l.z - Z, (l.y - y) * 1.2) < 12.5)) continue;
+          const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
+          if (at) {
+            const [nx, nz] = at;
+            const l = { kind: 'wall', nx, nz, y, r: 0.17, power: 0.30, hall: 'ring', x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 };
+            placed.push(l);
+            F.lamps.push(l);
+          }
+        }
+      }
+      const foot = H?.y0 ?? F.column(m.x, m.z)[0]?.lo ?? m.y;
+      for (const [dx, dz] of D4) {
+        const y = foot + 2.15;
+        for (let r = 8; r <= 14; r++) {
+          const X = m.x + dx * r, Z = m.z + dz * r;
+          if (!F.inside(X, Z)) break;
+          if (wallFor(F, X, Z, y, -dx, -dz)) {
+            const l = { kind: 'wall', nx: -dx, nz: -dz, y, r: 0.17, power: 0.28, hall: 'ring', x: -dx ? X + (-dx > 0 ? 0.08 : 0.92) : X + 0.5, z: -dz ? Z + (-dz > 0 ? 0.08 : 0.92) : Z + 0.5 };
+            if (!placed.some((o) => Math.hypot(o.x - l.x, o.z - l.z, o.y - l.y) < 11)) { placed.push(l); F.lamps.push(l); }
+            break;
+          }
+        }
+      }
+    } else if (kind === 'abyss') {
+      // Darkest hall: no central skylight; one restrained overhead lamp over the white diving board + dim perimeter wall bulkheads so walkways & signs read clearly
+      const H = m.hall, placed = [];
+      if (H?.board) {
+        const b = H.board, bx = (b.x0 + b.x1) / 2, bz = (b.z0 + b.z1) / 2;
+        if (F.inside(Math.floor(bx), Math.floor(bz)) && F.column(Math.floor(bx), Math.floor(bz)).some((s) => Math.abs(s.hi - top) < 0.05)) {
+          F.lamps.push({ kind: 'panel', shape: 'round', x: Math.round(bx * 2) / 2, z: Math.round(bz * 2) / 2, r: 0.55, y: top, power: 0.44, hall: 'abyss' });
+        }
+      }
+      const foot = H?.y0 ?? m.y;
+      for (let dz = -13; dz <= 13; dz++) for (let dx = -13; dx <= 13; dx++) {
+        if (Math.abs(dx) < 8 && Math.abs(dz) < 8) continue;
+        const X = m.x + dx, Z = m.z + dz;
+        if (!F.inside(X, Z)) continue;
+        for (const s of F.column(X, Z)) {
+          if (s.hi - s.lo < 2.3 || s.wl > s.lo + 1.8) continue;
+          const isGround = Math.abs(s.lo - foot) < 0.45, isStair = s.k === 3;
+          if (!isGround && !isStair) continue;
+          const y = s.lo + 2.05, minGap = isGround ? 9.5 : 12.0;
+          if (placed.some((l) => Math.hypot(l.x - X, l.z - Z, (l.y - y) * 1.2) < minGap)) continue;
+          const at = D4.find(([nx, nz]) => wallFor(F, X, Z, y, nx, nz));
+          if (at) {
+            const [nx, nz] = at;
+            const l = { kind: 'wall', nx, nz, y, r: 0.17, power: isGround ? 0.55 : 0.34, hall: 'abyss', x: nx ? X + (nx > 0 ? 0.08 : 0.92) : X + 0.5, z: nz ? Z + (nz > 0 ? 0.08 : 0.92) : Z + 0.5 };
+            placed.push(l);
+            F.lamps.push(l);
+          }
+        }
+      }
+    } else {
+      F.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: top, power: 1 });
+    }
+  }
   if (F.hall) { const { lx, lz } = F.hall, c = F.column(lx, lz)[0]; if (c) F.lamps.push({ kind: 'sky', x: lx, z: lz, r: 2.5, y: c.hi, power: 1 }); }   // what shines round the corner one sees first
   for (const p of F.hall ? [0, 11, 22] : []) { const H = F.hall, x = F.start[0] + (H.axis ? 0 : H.dir * p), z = F.start[1] + (H.axis ? H.dir * p : 0), c = F.column(x, z)[0]; if (c) F.lamps.push({ kind: 'panel', shape: 'round', x, z, r: 0.5, y: c.hi, power: 0.8 }); }   // and a row of lamps over the path
   hangLamps(F); wallLamps(F); lightDark(F);
@@ -59,7 +176,12 @@ function hangLamps(F) {
   for (const c of F.chambers) for (let z = c.z0; z < c.z1; z++) for (let x = c.x0; x < c.x1; x++) if (F.inside(x, z)) chamber[F.at(x, z)] = 1;
   const placeOf = (i, s) => (s.k === 0 ? F.reaches[F.own[i]] : s.k >= 4 ? F.lands[s.k - 4].reaches[F.lands[s.k - 4].own[i]] : null);
   const under = (i, y) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.column(x, z).find((s) => Math.abs(s.hi - y) < 0.05); };
-  const may = (i, s) => !F.foreign[i] && !chamber[i] && !vast.has(i) && s.k !== 3 && s.k !== 2 && s.hi - s.lo >= 1.9 && !(s.k === 0 && F.covered?.has(i)) && !(F.hall && s.k === 0 && !F.own[i]);
+  const may = (i, s) => {
+    if (F.foreign[i] || chamber[i] || vast.has(i) || s.k === 3 || s.k === 2 || s.hi - s.lo < 1.9 || (s.k === 0 && F.covered?.has(i)) || (F.hall && s.k === 0 && !F.own[i])) return false;
+    const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF, m = hallNear(F, x, z, 14);
+    if (m && s.hi > m.y + 8) { const k = markKind(F, m); if (k === 'core' || k === 'skylight' || k === 'inverted' || k === 'broken' || k === 'ring' || k === 'abyss') return false; }
+    return true;
+  };
   const posts = new Map(), sky = F.lamps.filter((l) => l.kind === 'sky');
   for (const c of F.columns) if (c.kind !== 'slide') { const k = `${Math.floor(c.x / 8)},${Math.floor(c.z / 8)}`; (posts.get(k) ?? posts.set(k, []).get(k)).push(c); }
   const postsIn = (x0, z0, x1, z1, y) => { const out = []; for (let b = Math.floor(z0 / 8); b <= Math.floor(z1 / 8); b++) for (let a = Math.floor(x0 / 8); a <= Math.floor(x1 / 8); a++) for (const c of posts.get(`${a},${b}`) ?? []) if (c.x > x0 && c.x < x1 && c.z > z0 && c.z < z1 && c.y1 > y - 0.3 && c.y0 < y) out.push(c); return out; };
@@ -165,6 +287,8 @@ function wallLamps(F) {
       const x = p.x - nx * k, z = p.z - nz * k;
       if (!spanAt(F, x, z, y)) break;
       if (!wallFor(F, x, z, y, nx, nz)) continue;
+      const m = hallNear(F, p.x, p.z, 15) ?? hallNear(F, x, z, 15), mk = m && markKind(F, m);
+      if (mk === 'skylight' || mk === 'core' || mk === 'inverted' || mk === 'broken' || mk === 'ring' || mk === 'abyss') return;
       const l = { kind: 'wall', nx, nz, y, r: 0.17, power: narrow ? 0.34 : 0.6, x: nx ? x + (nx > 0 ? 0.08 : 0.92) : x + 0.5, z: nz ? z + (nz > 0 ? 0.08 : 0.92) : z + 0.5 };
       put.push(l);
       return;
@@ -174,6 +298,8 @@ function wallLamps(F) {
   for (let i = 0; i < SIZE * SIZE; i++) {
     if (F.foreign[i]) continue;
     const X = (i % SIZE) - HALF, Z = Math.floor(i / SIZE) - HALF;
+    const m = hallNear(F, X, Z, 15), mk = m && markKind(F, m);
+    if (mk === 'skylight' || mk === 'core' || mk === 'inverted' || mk === 'broken' || mk === 'ring' || mk === 'abyss') continue;
     for (const s of F.column(X, Z)) {
       if (s.k !== 3 || s.hi - s.lo < 2.3 || s.wl > s.lo + 1.8) continue;
       // (a high one only in a shaft: by an open place it has the light of that)
@@ -215,6 +341,8 @@ function lightDark(F, far = 14) {
     if (dist[a] <= far || s.hi - floorOf(s) < 1.9 || F.foreign[i] || hall.has(i)) continue;
     const X = (i % SIZE) - HALF, Z = Math.floor(i / SIZE) - HALF;
     if (Math.max(Math.abs(X), Math.abs(Z)) > HALF - 6) continue;
+    const hm = hallNear(F, X, Z, 14), hmk = hm && markKind(F, hm);
+    if (hmk === 'core' || hmk === 'skylight' || hmk === 'inverted' || hmk === 'broken' || hmk === 'ring' || hmk === 'abyss') continue;
     // a few metres in from where it gets dark
     let at = null;
     for (let c = 0; c <= 6 && !at; c++) for (const [x, z] of [[X + c, Z + c], [X + c, Z], [X, Z + c], [X + (c >> 1), Z + c], [X + c, Z + (c >> 1)]]) {

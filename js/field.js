@@ -17,7 +17,7 @@ import { shapeOf } from './field-shape.js';
 import { grow } from './field-grow.js';
 import { lightUp } from './field-lamps.js';
 import { ALL } from './styles/index.js';
-import { PITCH } from './field-areas.js';
+import { PITCH, parseHalls } from './field-areas.js';
 
 export { SIZE, HALF, STEP, TERRACE, SLAB, STEP_UP, STEP_DOWN, BODY, HEAD };
 const N = SIZE * SIZE;
@@ -28,9 +28,10 @@ const r1 = (v) => Math.round(v * 10) / 10;
 export class Field {
   // area: null for one closed world, else one square of many, js/field-areas.js areaPlan: which borders have another beyond
   // them, which landmarks stand here, whether the main line begins here, and the borders it comes and goes by
-  constructor(seed, area = null, hall = 0, styles = ALL) {
+  constructor(seed, area = null, hall = 0, styles = ALL, halls = null) {
     if (seed === null) return;
     this.styles = new Set(styles);   // which kinds of open space there may be (js/styles/index.js)
+    this.halls = parseHalls(area?.halls ?? halls);
     this.base = seed >>> 0; this.area = area; this.ox = area ? area.i * PITCH : 0; this.oz = area ? area.j * PITCH : 0;
     this.seed = area ? hash2(this.base, area.i, area.j, 9300) : this.base;
     this.foreign = new Uint8Array(N); this.keep = new Uint8Array(N); this.gates = []; this.hall = null;   // foreign: a neighbour's; keep: what both have agreed on
@@ -45,7 +46,7 @@ export class Field {
     this.floors = new Map();   // tile -> [{ y, head, k, wl }] over or under its ground; k 3 a stair or gallery, 4 and up the lands
     this.air = new Map();      // tile -> [[lo, hi]] rock taken out besides
     this.by = new Map(); this.spans = null;
-    if (!grow(this, hall < 6 ? hall : null)) return new Field(seed, area, hall + 1, styles);   // (the hall it has cuts the area apart: the next best place for it)
+    if (!grow(this, hall < 6 ? hall : null)) return new Field(seed, area, hall + 1, styles, this.halls);   // (the hall it has cuts the area apart: the next best place for it)
     lightUp(this);
   }
 
@@ -203,7 +204,7 @@ export class Field {
       const next = cuts[n + 1];
       if (next) hi = Math.min(hi, next.y - SLAB - (next.under ?? 0));
       for (const [y, top] of this.lids?.get(i) ?? []) if (Math.abs(y - c.y) < 0.05) hi = Math.min(hi, top);
-      if (hi - c.y > 0.4 && !this.filled?.get(i)?.some((y) => Math.abs(y - c.y) < 0.05)) out.push({ lo: c.y, hi: r1(hi), wl: c.wl, k: c.k });
+      if (hi - c.y > 0.4 && !this.filled?.get(i)?.some((y) => Math.abs(y - c.y) < 0.05)) out.push({ lo: Math.round(c.y * 100) / 100, hi: r1(hi), wl: c.wl, k: c.k });
     });
     if (this.spans) lay(this, i, out);
     return out;
@@ -223,7 +224,7 @@ export class Field {
     }
     return best && { h: best.lo, wl: best.wl, up: false, dive: best.dive };
   }
-  blockedAt(x, z, y) { return !this.column(Math.floor(x), Math.floor(z)).some((s) => Math.abs(s.lo - y) <= 1 && s.hi >= Math.max(y, s.lo) + BODY); }
+  blockedAt(x, z, y) { return !this.column(Math.floor(x), Math.floor(z)).some((s) => y - s.lo <= this.stepDown + 1e-3 && s.lo - y <= 1 && s.hi >= Math.max(y, s.lo) + BODY); }
   railHit() { return false; }
   railPush() { return null; }
   slideAt() { return null; }

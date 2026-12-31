@@ -95,6 +95,8 @@ export function outlines(F, free = false) {
   // the levels at which the upright line through (x, z) may bend: every wall that ends on this line asks for the same ones
   const lines = new Map();
   const bends = (x, z) => { const k = `${x},${z}`; let v = lines.get(k); if (!v) lines.set(k, v = [...new Set([[0, 0], [-1, 0], [0, -1], [-1, -1]].flatMap(([a, c]) => F.look(x + a, z + c).flatMap((s) => [cm(s.lo), cm(s.hi)])))].sort((p, q) => p - q)); return v; };
+  // a way through that is one tile wide, rock on both its sides, is just wide enough for a body: its corners stay
+  const neck = (x, z, q) => [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => { const y = t.lo + 1; return t.hi - t.lo >= BODY && y > q.from && y < q.to && ((!open(x + a - 1, z + c, y) && !open(x + a + 1, z + c, y)) || (!open(x + a, z + c - 1, y) && !open(x + a, z + c + 1, y))); }));
   // An upright line moves as one piece from end to end, or tall walls would lean and twist: by what its longest stretch asks for
   const uprights = new Map(), pieceAt = (x, z, y) => upright(x, z).find((q) => y > q.from - 0.015 && y < q.to + 0.015);
   const upright = (x, z) => {
@@ -112,7 +114,7 @@ export function outlines(F, free = false) {
       run.to = L[i + 1];
       if (long > run.best) { run.best = long; run.mid = mid; }
     }
-    for (const q of out) q.held = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || [0, 1, 2, 3].some((d) => mouth(F, x + a, z + c, t.lo, d)) || climbs(F, x + a, z + c, t).length))));
+    for (const q of out) q.held = neck(x, z, q) || [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, c]) => F.look(x + a, z + c).some((t) => (t.k === 3 && Math.abs(t.hi - q.from) < 0.05) || (t.lo > q.from - 0.35 && t.lo < q.to + 0.35 && (t.k === 3 || [0, 1, 2, 3].some((d) => mouth(F, x + a, z + c, t.lo, d)) || climbs(F, x + a, z + c, t).length))));
     uprights.set(name, out);
     return out;
   };

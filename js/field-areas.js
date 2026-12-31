@@ -14,25 +14,51 @@ const CELL = PITCH / PER, REACH = 22, APART = 56;   // how far from the border b
 
 export const siteKey = (I, J) => (I + 4096) * 8192 + J + 4096;
 export const SIDES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+// The six hall archetypes; names, arrival point (top of winding gallery vs ground) and arrival cue live here alone.
+export const HALLS = {
+  core: { name: '巨柱', top: true, arrive: { low: 0.3, bell: 1.8, high: 1.3, rate: 0.5, quiet: 5 } },
+  skylight: { name: '天光井', top: false, arrive: { low: 0.35, bell: 1.8, high: 1.45, rate: 0.6, quiet: 5 } },
+  inverted: { name: '倒掛泳池', top: false, arrive: { low: 0.32, bell: 1.9, high: 1.32, rate: 0.54, quiet: 5 } },
+  broken: { name: '斷梯空井', top: true, arrive: { low: 0.28, bell: 2.0, high: 1.28, rate: 0.48, quiet: 6 } },
+  ring: { name: '柱環', top: true, arrive: { low: 0.24, bell: 2.2, high: 1.22, rate: 0.44, quiet: 7 } },
+  abyss: { name: '深淵跳台', top: false, arrive: { low: 0.18, bell: 2.6, high: 1.15, rate: 0.4, quiet: 9 } },
+};
+export const HALL_KINDS = Object.keys(HALLS);
+export const DEFAULT_HALLS = ['core', 'skylight', 'broken', 'ring', 'abyss'];
+export function parseHalls(raw) {
+  if (!raw) return DEFAULT_HALLS.slice();
+  const list = Array.isArray(raw) ? raw : String(raw).split(',');
+  return DEFAULT_HALLS.map((def, i) => { const k = list[i]?.trim(); return k && k in HALLS ? k : def; });
+}
+export const isDefaultHalls = (halls) => !halls || DEFAULT_HALLS.every((k, i) => halls[i] === k);
+export const hallKind = (n, halls = null) => {
+  if (n === EXIT_MARK) return 'exit';
+  if (n < 0 || n >= HALL_COUNT) return null;
+  const k = halls?.[n];
+  return k && k in HALLS ? k : DEFAULT_HALLS[n];
+};
+
 // The main line: five halls in five areas in a row, plus the exit in the last area.
 // Other files read this table instead of hardcoding landmark numbers, counts or areas.
 export const ROUTE = [
-  { n: 0, area: [0, 0], top: true, kind: 'core' },
-  { n: 1, area: [1, 0], top: false, kind: 'funnel' },
-  { n: 2, area: [2, 0], top: true, kind: 'empty' },
-  { n: 3, area: [3, 0], top: true, kind: 'ring' },
-  { n: 4, area: [4, 0], top: false, kind: 'empty' },
+  ...DEFAULT_HALLS.map((kind, n) => ({ n, area: [n, 0], top: HALLS[kind].top, kind })),
   { n: 5, area: [4, 0], top: false, kind: 'exit', exit: true },
 ];
 export const MARK_COUNT = ROUTE.length;
 export const HALL_COUNT = ROUTE.filter((m) => !m.exit).length;
 export const EXIT_MARK = ROUTE.find((m) => m.exit).n;
-export const markOf = (n) => ROUTE[n] ?? null;
+export const markOf = (n, halls = null) => {
+  const r = ROUTE[n];
+  if (!r) return null;
+  if (r.exit) return r;
+  const kind = hallKind(n, halls);
+  return kind === r.kind ? r : { ...r, kind, top: HALLS[kind].top };
+};
 export const markArea = (n) => (ROUTE[n] ?? ROUTE[EXIT_MARK]).area;
 
 // what area (i, j) holds. The main line runs from (0, 0) to (4, 0); in the others it is the way that joins all gates
-export function areaPlan(i, j) {
-  const plan = { i, j, open: SIDES, marks: [] };
+export function areaPlan(i, j, halls = null) {
+  const plan = { i, j, open: SIDES, marks: [], ...(halls && !isDefaultHalls(halls) ? { halls: parseHalls(halls) } : {}) };
   const marks = ROUTE.filter((m) => m.area[0] === i && m.area[1] === j).map((m) => m.n);
   if (!marks.length) return plan;
   const first = marks[0], last = marks.at(-1);

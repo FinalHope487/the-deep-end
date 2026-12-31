@@ -39,13 +39,13 @@ onmessage = ({ data }) => {
     if (data.seed !== undefined) {
       const t = performance.now(), kept = data.frozen ? thawed(data.frozen) : null;
       if (data.ahead) {
-        const F = new Field(data.seed, data.area, 0, data.styles);
+        const F = new Field(data.seed, data.area, 0, data.styles, data.halls);
         postMessage({ from: DRESSED, to: 1 });
         const bytes = freezeMade(F.pack(), dressing(F));
         postMessage({ key: data.key, at: [data.area.i, data.area.j], bytes }, [bytes.buffer]);
         return;
       }
-      const F = kept ? Field.from({ ...kept.data }) : data.space ? roomOf(data.space, makeSpace(data.space, data.vary), data.seed) : new Field(data.seed, data.area, 0, data.styles);
+      const F = kept ? Field.from({ ...kept.data }) : data.space ? roomOf(data.space, makeSpace(data.space, data.vary), data.seed) : new Field(data.seed, data.area, 0, data.styles, data.halls);
       if (!kept) postMessage({ from: DRESSED, to: 1 });
       const net = network(F), packed = kept?.data ?? F.pack();
       if (data.keep) take(F);

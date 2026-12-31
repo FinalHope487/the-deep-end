@@ -21,7 +21,7 @@ function store(mode) {
   });
   return opened.then((db) => db.transaction('areas', mode).objectStore('areas'));
 }
-export const areaKey = (version, seed, i, j, styles) => (version ? [version, seed, i, j, styles.join()].join('/') : null);
+export const areaKey = (version, seed, i, j, styles, halls = null) => (version ? [version, seed, i, j, styles.join(), ...(halls ? [halls.join()] : [])].join('/') : null);
 
 export const keptSmall = async (key) => (key ? Promise.race([look(key), new Promise((done) => { setTimeout(done, WAIT, null); })]) : null);
 export const keptArea = async (key) => { const small = await keptSmall(key); return small && grow(small); };
@@ -41,7 +41,7 @@ export async function keepArea(key, small, here = []) {
     const s = await store('readwrite');
     await done(s.put({ key, at: Date.now(), bytes: small }));
     // those longest not used go, and so does all that other code has made
-    const all = await done(s.index('at').getAllKeys(IDBKeyRange.lowerBound(0))), [version, seed, , , styles] = key.split('/'), own = `${version}/`, mine = all.filter((k) => k.startsWith(own)), stay = here.map(([i, j]) => [version, seed, i, j, styles].join('/'));
+    const all = await done(s.index('at').getAllKeys(IDBKeyRange.lowerBound(0))), [version, seed, , , styles, ...rest] = key.split('/'), own = `${version}/`, mine = all.filter((k) => k.startsWith(own)), stay = here.map(([i, j]) => [version, seed, i, j, styles, ...rest].join('/'));
     for (const k of [...all.filter((q) => !q.startsWith(own)), ...mine.filter((q) => !stay.includes(q)).slice(0, Math.max(0, mine.length - MOST))]) s.delete(k);
   } catch { /* nothing is kept */ }
 }

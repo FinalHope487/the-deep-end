@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
-import { areaPlan, awayFrom, sideTo, PITCH, EXIT_MARK, markArea } from '/v1js/field-areas.js';
+import { areaPlan, awayFrom, sideTo, PITCH, EXIT_MARK, markArea, HALLS, DEFAULT_HALLS, parseHalls, isDefaultHalls, hallKind } from '/v1js/field-areas.js';
 import { Ride, mouthAt } from '/v1js/field-ride.js';
 import { Player } from '/v1js/player.js';
 import { Input } from '/v1js/input.js';
@@ -37,7 +37,7 @@ import { Stock } from './field-stock.js';
 import { Loading, Making, told } from './field-progress.js';
 import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
-import { meshMarks, meshSigns, CHUNK, KIND } from './field-mesh.js';
+import { meshMarks, meshBeams, meshHallWater, meshSigns, CHUNK, KIND } from './field-mesh.js';
 import { JUTS } from '/v1js/field-shape.js';
 import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
 
@@ -45,6 +45,9 @@ const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
 // all the styles of open space there are; &styles=a,b (or none) in the address: only those, for checks
 const styles = query.has('styles') ? query.get('styles').split(',').filter((id) => ALL.includes(id)) : ALL;
+// five hall archetypes for the five main-line slots; &halls=core,inverted,broken,ring,abyss overrides the default order
+const halls = query.has('halls') ? parseHalls(query.get('halls')) : DEFAULT_HALLS;
+const hallsKey = isDefaultHalls(halls) ? null : halls;
 const space = query.get('space');   // one of js/spaces/ alone
 const game = query.has('at') || shot || space ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
 let seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
@@ -82,6 +85,9 @@ const uniforms = {
   // how badly one sees by now (js/field-dread.js)
   farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, cold: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
   gelLow: { value: new THREE.Vector3(1, 1, 1) }, gelHigh: { value: new THREE.Vector3(1, 1, 1) }, lampOwn: { value: 0.72 },   // the colour a place is seen in (js/field-themes.js)
+  invPool: { value: new THREE.Vector4(0, 0, 0, 0) },   // nearest inverted ceiling pool [cx, waterY, cz, radius] for floor caustics
+  abyssHall: { value: new THREE.Vector4(0, 0, 0, 0) }, // nearest abyss hall [cx, cz, half, waterY] for deep-teal walls
+  abyssBoard: { value: new THREE.Vector4(0, 0, 0, 0) }, // white diving board bounds [x0, z0, x1, z1] kept pure white inside abyssHall
   sunk: { value: 0 }, seaY: { value: 0 },   // is the eye under water, and how high that stands
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
@@ -385,13 +391,15 @@ const solidMaterial = new THREE.ShaderMaterial({
       return vec3(to.x, 0.0, to.y);
     }
     ${WALL_SHADE}
+    uniform vec4 invPool, abyssHall, abyssBoard;
     void main() {
       ${HOLE}
       int kind = int(vKind + 0.5);
       vec3 n = normalize(vNormal);
       bool level = abs(n.y) > 0.7;
-      // down in the way out all that is under water is green, whichever way it looks
-      bool sea = vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
+      // down in the way out all that is under water is green, whichever way it looks; vEx.y > 2.5 marks deep-teal glazed hall tiles
+      bool darkTeal = vEx.y > 2.5 && vEx.w < 0.5 && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.round} || kind == ${KIND.step});
+      bool sea = !darkTeal && vEx.y > 1.5 && vEx.w < 0.5 && vWorld.y < vEx.x && (kind == ${KIND.wall} || kind == ${KIND.floor} || kind == ${KIND.ceiling} || kind == ${KIND.step});
       if (level && (kind <= ${KIND.ceiling} || (kind == ${KIND.step} && vAO.x >= 0.0))) slants();
       bool plaster = !sea && kind == ${KIND.ceiling};
       if (plaster) n = normalize(n + coveOfCeiling());
@@ -445,10 +453,28 @@ const solidMaterial = new THREE.ShaderMaterial({
           L *= 1.0 + off * (0.06 + 0.2 * patchy) * thrown;
         }
       }
+      // cool aqua caustics cast downward from an inverted ceiling pool onto the dry floor & hall walls
+      if (invPool.w > 0.5 && vWorld.y < invPool.y - 4.0) {
+        float pd = length(vWorld.xz - invPool.xz);
+        if (pd < invPool.w * 1.85) {
+          float pFall = 1.0 - smoothstep(invPool.w * 0.68, invPool.w * 1.75, pd);
+          if (level && n.y > 0.7 && kind == ${KIND.floor}) {
+            float cNet = net(vWorld.xz * 0.82, 3.2, 0.032);
+            float cNet2 = net(vWorld.xz * 0.42 + vec2(3.1, -1.7), 2.4, 0.055);
+            L *= 1.0 + pFall * (0.48 * cNet + 0.24 * cNet2) * vec3(0.55, 1.08, 1.32);
+          } else if (!level && (kind == ${KIND.wall} || kind == ${KIND.round})) {
+            float wFall = pFall * smoothstep(invPool.y - 26.0, invPool.y - 4.0, vWorld.y);
+            float side = n.x * n.x / max(n.x * n.x + n.z * n.z, 0.0001);
+            float wg = side * glimmer(vec2(vWorld.z, vWorld.y * 0.55 + 5.0) * 0.9) + (1.0 - side) * glimmer(vec2(vWorld.x + 9.0, vWorld.y * 0.55) * 0.9);
+            float wt = max(0.0, wg - 0.68);
+            L *= 1.0 + wFall * 0.28 * wt * vec3(0.68, 1.06, 1.24);
+          }
+        }
+      }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
       bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint} || sea);
       float band = 0.0;
-      if (sea) band = 1.0; else if ((kind == ${KIND.wall} || (kind == ${KIND.step} && !level)) && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x);
+      if (sea) band = 1.0; else if (!darkTeal && (kind == ${KIND.wall} || (kind == ${KIND.step} && !level)) && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x);
 
       float shade = facing;
       if (kind == ${KIND.floor} || kind == ${KIND.ceiling}) shade *= flatShade(kind == ${KIND.floor}, false);
@@ -459,7 +485,17 @@ const solidMaterial = new THREE.ShaderMaterial({
 
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));
-      vec3 tile = vec3(0.90, 0.92, 0.90);
+      vec3 tile = darkTeal ? vec3(0.045, 0.13, 0.155) : vec3(0.90, 0.92, 0.90);
+      if (abyssHall.z > 0.5 && !plaster && !darkTeal && !sea) {
+        float hd = max(abs(vWorld.x - abyssHall.x), abs(vWorld.z - abyssHall.y));
+        if (hd < abyssHall.z) {
+          bool onBoard = abyssBoard.z > abyssBoard.x && vWorld.x >= abyssBoard.x - 0.08 && vWorld.x <= abyssBoard.z + 0.08 && vWorld.z >= abyssBoard.y - 0.08 && vWorld.z <= abyssBoard.w + 0.08 && vWorld.y >= abyssHall.w - 0.15;
+          if (!onBoard) {
+            float at = smoothstep(abyssHall.z, abyssHall.z - 4.5, hd);
+            tile = mix(tile, vec3(0.075, 0.185, 0.21), at);
+          }
+        }
+      }
       if (band > 0.0 || kind == ${KIND.paint}) {
         // mosaic: four small stones to a tile, each of its own depth
         vec2 m = floor(q * 2.0);
@@ -477,19 +513,39 @@ const solidMaterial = new THREE.ShaderMaterial({
         colour = max(tone(clay * (L + sight)), clay * 0.56);
         haze *= 0.5;
       } else if (kind == ${KIND.pane}) {
-        // looking into the depth of the wall: one meets the glass, or the side of the hole first
+        // looking into the depth of the wall: one meets the glass (or dark tunnel void when vEx.w < -0.5), or the side of the hole first
         vec3 along2 = vec3(abs(n.z), 0.0, abs(n.x)), into = ray / dist;
-        float deep = 0.34, inward = max(0.05, -dot(into, n));
+        float inward = max(0.05, -dot(into, n));
         vec2 slide = vec2(dot(into, along2), into.y) / inward;
-        vec3 white = mix(vec3(1.0, 1.0, 0.97), vec3(1.0, 0.96, 0.84), sunk);
-        shines = sunk;   // (through water a window is seen farther than what it lights)
-        colour = white;
-        if (shaped(vUv + slide * deep, vEx.xyz) > 0.0) {
-          float a = 0.0, b = deep;
-          for (int i = 0; i < 6; i++) { float m = (a + b) * 0.5; if (shaped(vUv + slide * m, vEx.xyz) > 0.0) b = m; else a = m; }
-          colour = mix(vec3(0.62, 0.65, 0.60), vec3(0.93, 0.95, 0.90), a / deep);
-        } else if (vEx.w > 0.5 && abs(vUv.y + slide.y * deep) < 0.03) colour = vec3(0.45, 0.48, 0.46);
-        haze *= 0.25;
+        if (vEx.w < -0.5) {
+          // giant dark recessed opening in a tall shaft wall: 3D parallax tiled tunnel receding into pitch-black abyss
+          float deep = 4.8;
+          if (shaped(vUv + slide * deep, vEx.xyz) > 0.0) {
+            float a = 0.0, b = deep;
+            for (int i = 0; i < 8; i++) { float m = (a + b) * 0.5; if (shaped(vUv + slide * m, vEx.xyz) > 0.0) b = m; else a = m; }
+            vec2 hit = vUv + slide * a;
+            float sideHit = step(abs(hit.x) - vEx.x, abs(hit.y) - vEx.y);
+            vec2 tuv = mix(vec2(a, hit.y), vec2(hit.x, a), sideHit) * vec2(3.0, 2.5);
+            vec2 e = abs(fract(tuv - 0.5) - 0.5);
+            float tLine = min(smoothstep(0.02, 0.08, e.x), smoothstep(0.02, 0.08, e.y));
+            float fall = exp(-a * 0.85);
+            colour = tone(vec3(0.58, 0.62, 0.65) * (L + sight * 0.25 + 0.002)) * (0.85 + 0.15 * tLine) * fall + vec3(0.002, 0.003, 0.005) * (1.0 - fall);
+          } else {
+            colour = vec3(0.002, 0.003, 0.005);
+          }
+          haze *= 0.2;
+        } else {
+          float deep = 0.34;
+          vec3 white = mix(vec3(1.0, 1.0, 0.97), vec3(1.0, 0.96, 0.84), sunk);
+          shines = sunk;   // (through water a window is seen farther than what it lights)
+          colour = white;
+          if (shaped(vUv + slide * deep, vEx.xyz) > 0.0) {
+            float a = 0.0, b = deep;
+            for (int i = 0; i < 6; i++) { float m = (a + b) * 0.5; if (shaped(vUv + slide * m, vEx.xyz) > 0.0) b = m; else a = m; }
+            colour = mix(vec3(0.62, 0.65, 0.60), vec3(0.93, 0.95, 0.90), a / deep);
+          } else if (vEx.w > 0.5 && abs(vUv.y + slide.y * deep) < 0.03) colour = vec3(0.45, 0.48, 0.46);
+          haze *= 0.25;
+        }
       } else if (kind == ${KIND.lamp}) {
         colour = min(vec3(1.0), vec3(0.93, 0.96, 0.93) + tone(L) * 0.12);
         haze *= 0.4;
@@ -497,12 +553,34 @@ const solidMaterial = new THREE.ShaderMaterial({
         colour = tone(vec3(0.46, 0.52, 0.52) * facing * (L + sight + 0.002));
       } else if (kind == ${KIND.tube}) {
         // the shaft of a skylight (and its top pane, vEx.x > 0.5): lit from above, dimmed and hazed with the room
+        // vEx.y > 0.5 marks bright hall skylights (skylight hall, core ring & well) that stay luminous white
         float up = clamp((vWorld.y - vAO.x) / max(vAO.y - vAO.x, 0.1), 0.0, 1.0);
-        vec3 base = vEx.x > 0.5 ? vec3(0.92, 0.95, 0.93) : mix(vec3(0.50, 0.57, 0.58), vec3(0.92, 0.95, 0.93), up * up) * surface;
-        colour = mix(base, tone(base * (0.65 + 0.35 * L)), 0.45) * flicker * (1.0 - 0.55 * dim);
+        if (vEx.y > 0.5) {
+          float hi = clamp(vEx.y, 0.0, 1.0);
+          vec3 skyW = vec3(1.0, 1.0, 0.99);
+          vec3 base = vEx.x > 0.5 ? skyW : mix(vec3(0.70, 0.76, 0.78), skyW, up) * mix(surface, 1.0, 0.55);
+          colour = mix(mix(base, tone(base * (0.65 + 0.35 * L)), 0.45), base, hi) * flicker * (1.0 - 0.55 * dim);
+          haze *= vEx.x > 0.5 ? 0.15 : 0.35;
+          shines = vEx.x > 0.5 ? hi : 0.0;
+        } else {
+          vec3 base = vEx.x > 0.5 ? vec3(0.92, 0.95, 0.93) : mix(vec3(0.50, 0.57, 0.58), vec3(0.92, 0.95, 0.93), up * up) * surface;
+          colour = mix(base, tone(base * (0.65 + 0.35 * L)), 0.45) * flicker * (1.0 - 0.55 * dim);
+        }
       } else if (kind == ${KIND.door}) {
-        colour = vec3(1.0, 0.93, 0.74) * (0.9 + 0.1 * sin(vWorld.y * 1.7 - time * 1.4));
-        haze *= 0.3; shines = 1.0;
+        if (vEx.w > 0.5) {
+          // slow-breathing submerged glow in the abyss pool, hidden at grazing angles and emerging softly when looking down
+          float pulse = 0.78 + 0.22 * sin(time * 0.55 + vEx.x);
+          float steep = smoothstep(0.42, 0.78, abs(ray.y / max(dist, 0.001)));
+          vec2 u = vUv * 2.0 - 1.0;
+          float soft = clamp(1.0 - dot(u * vec2(0.95, 0.95), u * vec2(0.95, 0.95)), 0.0, 1.0);
+          soft = soft * soft;
+          vec3 subGlow = mix(vec3(0.24, 0.76, 0.70), vec3(0.96, 0.95, 0.74), soft * 0.68);
+          colour = subGlow * (1.15 * vEx.y * pulse * steep * (0.28 + 0.72 * soft));
+          haze *= 0.2; shines = 0.75 * steep;
+        } else {
+          colour = vec3(1.0, 0.93, 0.74) * (0.9 + 0.1 * sin(vWorld.y * 1.7 - time * 1.4));
+          haze *= 0.3; shines = 1.0;
+        }
       } else if (kind == ${KIND.sphere}) {
         float rim = 1.0 - abs(dot(n, ray / dist));
         colour = tone(vec3(0.95) * (0.7 + 0.3 * n.y) * (L * 1.3 + 0.16)) + 0.16 * rim * rim;
@@ -583,8 +661,14 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
       // All water is of one colour. How much of it one sees goes by the way a look has through it down to the bed (bent where it goes
       // in), and by nothing else: so a shallow pool beside a deep one is the same water, only clearer
-      float way = vDepth / sqrt(1.0 - (1.0 - v.y * v.y) / 1.77), alpha = min(0.95, 1.0 - exp(-way * ${MURK}));
-      vec3 colour = tone(vec3(0.05, 0.24, 0.23) * (L * 0.95 + 0.002));
+      float way = vDepth / sqrt(1.0 - (1.0 - v.y * v.y) / 1.77);
+      // Deep 4-6 m abyss pools clear slightly when peering straight down so sunken arches & glow emerge; >8.5 m black wells stay opaque black
+      float lookDown = smoothstep(0.42, 0.82, abs(dot(n, v)));
+      float subWindow = smoothstep(3.0, 4.2, vDepth) * (1.0 - smoothstep(6.5, 8.5, vDepth));
+      float maxAlpha = mix(0.95, 0.48, lookDown * subWindow);
+      float alpha = min(maxAlpha, 1.0 - exp(-way * ${MURK}));
+      float abyssDark = mix(1.0, 0.12, smoothstep(3.2, 8.5, vDepth));
+      vec3 colour = tone(vec3(0.05, 0.24, 0.23) * abyssDark * (L * 0.95 + 0.002));
       // on the bed of shallow water the same net, where the look through the surface meets it
       float bed = (1.0 - smoothstep(12.0, 26.0, dist)) * smoothstep(0.04, 0.25, vDepth) * exp(-vDepth * 0.9);
       if (bed > 0.01) {
@@ -618,6 +702,60 @@ const glowMaterial = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: VERTEX,
   fragmentShader: `varying vec2 vUv; varying vec4 vEx; varying vec3 vWorld; ${SHAPE}
     void main() { float d = shaped(vUv, vEx.xyz); if (d < 0.0) discard; float g = clamp(1.0 - d / 1.1, 0.0, 1.0); gl_FragColor = vec4(vec3(1.0, 1.0, 0.94) * g * g * g * 0.34 / (1.0 + distance(vWorld, cameraPosition) * 0.03), 1.0); }`,
+});
+
+// faint static daylight column falling from a giant skylight to the pool below
+const beamMaterial = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  vertexShader: `varying vec3 vWorld, vNormal; varying vec2 vUv;
+    void main() { vWorld = position; vNormal = normal; vUv = uv; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }`,
+  fragmentShader: `${LIGHT} varying vec3 vWorld, vNormal; varying vec2 vUv;
+    void main() {
+      vec3 ray = vWorld - cameraPosition;
+      float dist = length(ray);
+      vec3 V = -ray / max(dist, 0.001);
+      vec2 nh = normalize(vNormal.xz + vec2(1e-5, 0.0));
+      float hlen = length(V.xz);
+      float horiz = hlen > 0.02 ? abs(dot(nh, V.xz / hlen)) : 0.5;
+      float rim = pow(horiz, 2.0);
+      float vert = smoothstep(0.0, 0.05, vUv.y) * mix(0.76, 1.18, vUv.y);
+      float close = smoothstep(1.2, 4.0, dist);
+      float rays = 0.90 + 0.10 * sin(atan(vNormal.z, vNormal.x) * 8.0 + 0.3);
+      float a = vUv.x * rim * vert * close * rays * 0.132 * flicker * (1.0 - 0.8 * dim);
+      vec3 col = vec3(0.97, 0.995, 1.0) * a * (1.0 - hazeAmount(dist) * 0.3);
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
+
+// downward-facing translucent turquoise water surface of an inverted ceiling pool
+const invertedWaterMaterial = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: `
+    attribute float aDepth; varying vec3 vWorld; varying float vDepth;
+    void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }`,
+  fragmentShader: `
+    ${LIGHT}
+    varying vec3 vWorld; varying float vDepth;
+    void main() {
+      vec2 p = vWorld.xz + 0.65 * vec2(sin(vWorld.z * 0.71 + time * 0.34) + sin(vWorld.x * 0.31 + vWorld.z * 0.43), sin(vWorld.x * 0.59 - time * 0.29) + sin(vWorld.z * 0.25 - vWorld.x * 0.39));
+      float gx = 0.055 * cos(p.x * 3.1 + p.y * 1.1 + time * 1.35) + 0.028 * cos(p.x * 1.6 - p.y * 5.1 - time * 1.85);
+      float gz = 0.055 * cos(p.y * 3.5 - p.x * 0.9 + time * 1.15) + 0.028 * cos(p.y * 1.8 + p.x * 5.7 + time * 1.65);
+      vec3 ray = vWorld - cameraPosition;
+      float dist = length(ray);
+      vec3 v = -ray / max(dist, 0.001);
+      float calm = 1.0 / (1.0 + dist * 0.025);
+      vec3 n = normalize(vec3(gx * calm, -1.0, gz * calm));
+      float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+      float fresnel = 0.08 + 0.82 * pow(1.0 - ndv, 3.2);
+      vec3 L = lightAt(vWorld + vec3(0.0, 0.9, 0.0));
+      float caust = net(vWorld.xz * 1.45, 3.8, 0.024);
+      vec3 body = tone(vec3(0.07, 0.54, 0.66) * (L * 1.1 + 0.12)) + vec3(0.10, 0.25, 0.30) * caust * 0.32;
+      vec3 sheen = tone(vec3(0.66, 0.93, 1.02) * (L * 1.0 + 0.16));
+      vec3 colour = mix(body, sheen, fresnel * 0.62) + vec3(0.24, 0.38, 0.44) * smoothstep(0.068, 0.11, gx + gz) * calm;
+      float alpha = clamp(0.38 + 0.34 * fresnel + 0.06 * caust, 0.34, 0.80);
+      float f = hazeAmount(dist) * 0.45;
+      gl_FragColor = vec4(dither(mix(colour, hazeColour(L, -v, dist), f)), mix(alpha, 0.92, f));
+    }`,
 });
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.ShaderMaterial({
@@ -661,14 +799,14 @@ let worker = null;
 async function firstArea(then = null) {
   worker?.terminate();
   loading.begin('fetch', secs());
-  const made = ENDLESS && !space, before = made && String(styles) === String(ALL) ? await startArea(seed) : null;
-  const key = made && !before ? areaKey(await worldVersion(), seed, 0, 0, styles) : null, frozen = before ?? await keptArea(key), own = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), making = new Making(secs());
+  const made = ENDLESS && !space, before = made && String(styles) === String(ALL) && !hallsKey ? await startArea(seed) : null;
+  const key = made && !before ? areaKey(await worldVersion(), seed, 0, 0, styles, hallsKey) : null, frozen = before ?? await keptArea(key), own = new Worker(new URL('./field-worker.js', import.meta.url), { type: 'module' }), making = new Making(secs());
   worker = own;
   if (!frozen) loading.begin('make', secs(), making);
   return new Promise((resolve) => {
     own.onerror = (e) => fail(e.message || 'worker error');
     own.onmessage = ({ data: m }) => { if (own !== worker) return; if (m.box) receive(m.box); else if (m.mesh) arrived.push(m); else if (m.bytes) keep(m); else if (m.to) making.step(m.from, m.to, secs()); else if (m.data) resolve(m); else fail(m.error); };
-    own.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0) : null, styles, keep: true, frozen, key, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) }, frozen ? [frozen] : []);
+    own.postMessage({ seed, area: ENDLESS ? areaPlan(0, 0, halls) : null, styles, halls, keep: true, frozen, key, ...(space ? { space, vary: Number(query.get('vary')) || 0 } : {}) }, frozen ? [frozen] : []);
     then?.(Boolean(frozen));
   });
 }
@@ -683,7 +821,7 @@ async function paint(...more) {
 }
 {
   const some = new THREE.Group(), none = new THREE.BufferGeometry();
-  for (const m of [solidMaterial, depthMaterial, waterMaterial, glowMaterial]) some.add(new THREE.Mesh(none, m));
+  for (const m of [solidMaterial, depthMaterial, waterMaterial, invertedWaterMaterial, glowMaterial, beamMaterial]) some.add(new THREE.Mesh(none, m));
   renderer.compile(some, camera, scene); renderer.compile(sky, camera, scene);
 }
 const F = new World(), ground = groundOf(F);   // ground: as it is drawn, for the feet
@@ -837,8 +975,11 @@ function addSolid(B) {
   const g = geometry(B, SOLID);
   return [addMesh(g, solidMaterial), addMesh(g, depthMaterial, -1)];
 }
-const hard = [];   // the landmarks, for the eye to keep off
+const hard = [], beams = [];   // the landmarks (for the eye to keep off) and their static daylight beams
+const BEAM = [['position', 'pos', 3], ['normal', 'nor', 3], ['uv', 'uv', 2]];
 const addMark = (B, A) => { if (B.idx.length) hard.push({ of: A, meshes: addSolid(B), grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
+const addBeams = (B, A) => { if (B.idx.length) beams.push({ of: A, meshes: [addMesh(geometry(B, BEAM), beamMaterial, 3)] }); };
+const addHallWater = (B, A) => { if (B.idx.length) beams.push({ of: A, meshes: [addMesh(geometry(B, WATER), invertedWaterMaterial, 2)] }); };
 
 // ---------- the signs ----------
 // painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
@@ -973,7 +1114,7 @@ function ring(rate, full) {
   audio.play('pickup', full ? 0.34 : 0.13, rate);
   if (full) audio.play('pickup', 0.3, rate / 2);
 }
-const arrivals = new Arrivals(seed, { say, ring, shake, calm: matchMedia('(prefers-reduced-motion: reduce)').matches });
+const arrivals = new Arrivals(seed, { say, ring, shake, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, halls });
 settings.watch('names', (v) => { if (!v) placeEl.classList.remove('on'); });
 function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, (F.marks.at(-1)?.n ?? -1) + 1); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
 
@@ -987,7 +1128,7 @@ const reach = () => Math.min(170, SEEN + next.read * 6 * 2);
 function facts() { return F.areas.map((A) => [A.area.i, A.area.j]); }
 // (asked for before the lines above are run: the first one is made while the page is still being put together)
 function stockUp() {
-  const to = { seed, styles, here: facts, link: (port) => worker.postMessage({ port }, [port]), fail,
+  const to = { seed, styles, halls, here: facts, link: (port) => worker.postMessage({ port }, [port]), fail,
     arrive: (m) => begun.then(() => { if (stock === own && !own.over) takeIn(m); }) }, own = new Stock(to);
   return own;
 }
@@ -1043,7 +1184,10 @@ function undress(A) {
 function found(m) {
   const A = Field.from(m.data);
   F.add(A); ground.forget();
-  for (const B of meshMarks(F, F.marks.filter((q) => q.of === A))) addMark(B, A);
+  const mine = F.marks.filter((q) => q.of === A);
+  for (const B of meshMarks(F, mine)) addMark(B, A);
+  addBeams(meshBeams(F, mine), A);
+  addHallWater(meshHallWater(F, mine), A);
   partOf(m, A); dress(A, m.dress);
   while (chores.length) chores.shift()();
   // (most go that way, and until one can go it is half done)
@@ -1062,7 +1206,8 @@ async function renew(to) {
   for (const A of [...dressed.keys()]) undress(A);
   for (const b of built.values()) remove(b);
   for (const m of hard) remove(m);
-  for (const list of [chores, hard, arrived, wanted, way.parts]) list.length = 0;
+  for (const b of beams) remove(b);
+  for (const list of [chores, hard, beams, arrived, wanted, way.parts]) list.length = 0;
   built.clear(); asked.clear();
   Object.assign(way, { goal: 0, on: null, sound: null, fresh: true });
   for (const b of [light.old, light.next, light.coming]) retire(b);
@@ -1085,7 +1230,7 @@ function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data);
   F.add(A); ground.forget(); partOf(m, A); dress(A, m.dress);
   const mine = F.marks.filter((q) => q.of === A);
-  if (mine.length) { for (const B of meshMarks(F, mine)) addMark(B, A); fillMenu(); }
+  if (mine.length) { for (const B of meshMarks(F, mine)) addMark(B, A); addBeams(meshBeams(F, mine), A); addHallWater(meshHallWater(F, mine), A); fillMenu(); }
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
   next.made++; if (!m.anew) next.read = m.seconds;
@@ -1095,6 +1240,7 @@ function letGo(A) {
   const k = way.parts.findIndex((p) => p.A === A), [part] = way.parts.splice(k, 1);
   part.signs.all.forEach(pull); undress(A);
   for (let i = hard.length - 1; i >= 0; i--) if (hard[i].of === A) { remove(hard[i]); hard.splice(i, 1); }
+  for (let i = beams.length - 1; i >= 0; i--) if (beams[i].of === A) { remove(beams[i]); beams.splice(i, 1); }
   F.drop(A); ground.forget();
   if (A.marks.length) fillMenu();
   worker.postMessage({ drop: [A.area.i, A.area.j] });
@@ -1409,7 +1555,8 @@ function gatePlace(n, back = false) {
 const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
 // ---------- interface ----------
-const MARK_NAMES = ['地標一：巨柱', '地標二：天光井', '地標三：斷梯空井', '地標四：柱環', '地標五：深淵跳台', '出口'];
+const MARK_NUMS = ['一', '二', '三', '四', '五'];
+const markLabel = (n) => (n === EXIT ? '出口' : `地標${MARK_NUMS[n] ?? n + 1}：${HALLS[hallKind(n, halls)]?.name ?? ''}`);
 const facing = (dx, dz) => Math.atan2(-dx, -dz);
 function slidePlace(n) { const e = F.slides[n].entry; return { x: e.x - e.dx * 2, z: e.z - e.dz * 2, y: e.y, yaw: facing(e.dx, e.dz), pitch: -0.1 }; }
 // before the widest opening of the hall
@@ -1420,7 +1567,7 @@ function hallPlace() {
 function fillMenu() {
   if (document.getElementById('dev').hidden) return;   // (looking for the places takes a while)
   jump.replaceChildren();
-  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((m) => [`mark:${m.n}`, MARK_NAMES[m.n]]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((m) => [`mark:${m.n}`, markLabel(m.n)]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
 }
 jump.addEventListener('change', () => {
   const [kind, arg] = jump.value.split(':');
@@ -1584,12 +1731,47 @@ function themeHere() {
   const i = A.at(Math.floor(x - A.ox), Math.floor(z - A.oz)), s = A.column(Math.floor(x - A.ox), Math.floor(z - A.oz)).find((q) => Math.abs(q.lo - player.floorH) < 0.3), L = s && s.k >= 4 ? A.lands[s.k - 4] : A, R = L.reaches[L.own[i]];
   return R ? themeOf(F.seed, R.x + A.ox, R.z + A.oz) : gel.theme;
 }
+const CORE_GEL = { high: [0.97, 1.0, 1.03], low: [0.91, 0.98, 1.05] };
+const INVERTED_GEL = { high: [0.89, 0.99, 1.07], low: [0.78, 0.95, 1.08] };
+const BROKEN_GEL = { high: [0.81, 0.85, 0.90], low: [0.71, 0.77, 0.83] };
+const RING_GEL = { high: [0.78, 0.88, 0.97], low: [0.54, 0.66, 0.76] };
+const ABYSS_GEL = { high: [0.70, 0.84, 0.89], low: [0.48, 0.66, 0.72] };
+const mixGel = (a, b, t) => ({ high: a.high.map((v, q) => v + (b.high[q] - v) * t), low: a.low.map((v, q) => v + (b.low[q] - v) * t) });
+function hallGel(base) {
+  let out = base;
+  for (const m of F.marks) {
+    if (m.kind !== 'skylight' && m.kind !== 'core' && m.kind !== 'inverted' && m.kind !== 'broken' && m.kind !== 'ring' && m.kind !== 'abyss') continue;
+    const d = Math.hypot(player.x - m.x, player.z - m.z);
+    if (d >= 22) continue;
+    const t = Math.min(1, Math.max(0, (22 - d) / 8)), w = t * t * (3 - 2 * t);
+    const tgt = m.kind === 'skylight' ? PLAIN : m.kind === 'inverted' ? INVERTED_GEL : m.kind === 'broken' ? BROKEN_GEL : m.kind === 'ring' ? RING_GEL : m.kind === 'abyss' ? ABYSS_GEL : CORE_GEL;
+    out = mixGel(out, tgt, w);
+  }
+  return out;
+}
 function colourIn(dt) {
   const on = settings.get('gel') && !gel.off;
   const { x, z } = player, set = !(Math.hypot(x - gel.x, z - gel.z) < 40);
   gel.x = x; gel.z = z; gel.theme = themeHere();
+  let inv = null, invD = 32, aby = null, abyD = 46;
+  for (const m of F.marks) {
+    const d = Math.hypot(x - m.x, z - m.z);
+    if (m.kind === 'inverted' && m.hall && d < invD) { invD = d; inv = m; }
+    if (m.kind === 'abyss' && m.hall && d < abyD) { abyD = d; aby = m; }
+  }
+  if (inv) uniforms.invPool.value.set(inv.x, inv.hall.waterY, inv.z, Math.max(inv.hall.poolHx, inv.hall.poolHz));
+  else uniforms.invPool.value.set(0, 0, 0, 0);
+  if (aby) {
+    const ox = aby.of?.ox ?? 0, oz = aby.of?.oz ?? 0, b = aby.hall.board;
+    uniforms.abyssHall.value.set(aby.x, aby.z, 17.5, aby.hall.wl ?? aby.hall.y0);
+    if (b) uniforms.abyssBoard.value.set(b.x0 + ox - (b.dx > 0 ? 1 : 0), b.z0 + oz - (b.dz > 0 ? 1 : 0), b.x1 + ox + (b.dx < 0 ? 1 : 0), b.z1 + oz + (b.dz < 0 ? 1 : 0));
+    else uniforms.abyssBoard.value.set(0, 0, 0, 0);
+  } else {
+    uniforms.abyssHall.value.set(0, 0, 0, 0);
+    uniforms.abyssBoard.value.set(0, 0, 0, 0);
+  }
   uniforms.lampOwn.value = on ? 0.28 : 0.72;   // (the lamps' own tints step back, or a cool place under a yellow lamp turns green)
-  const to = deepDown || !on ? PLAIN : gel.theme ?? PLAIN, k = set || gel.off ? 1 : 1 - Math.exp(-dt / 2.2);
+  const to = deepDown || !on ? PLAIN : hallGel(gel.theme ?? PLAIN), k = set || gel.off ? 1 : 1 - Math.exp(-dt / 2.2);
   for (const [name, u] of [['low', uniforms.gelLow], ['high', uniforms.gelHigh]]) { gel[name] = gel[name].map((v, q) => v + (to[name][q] - v) * k); u.value.set(...gel[name]); }
 }
 // (?lens=0: none, for checks that read the picture)

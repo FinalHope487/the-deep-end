@@ -1,27 +1,16 @@
 // STAGE 1: where columns stand, and the wells in the floors
-import { HALF, ringOf, funnelOf } from './field-size.js';
-import { markOf } from './field-areas.js';
+import { HALF } from './field-size.js';
+import { buildHalls, hallKindOf } from './field-halls.js';
 
 const R = 0.3;
 
 // columns keep to one lattice across the whole world, so a grid begun in one region runs on into the next
 export function standColumns(F) {
-  // the first landmark is a thick round core: the page draws it, here it is only solid
-  const core = F.marks.find((m) => m.n === 0), foot = core && F.column(core.x, core.z)[0];
-  if (foot) F.add({ x: core.x, z: core.z, r: 2.6, y0: foot.lo, y1: foot.hi, kind: 'core' });
-  // so with the ring of columns of the third (none stands where one comes straight at it), and the posts of the door out
+  buildHalls(F);
+  // the posts of the door out (fallback when there was no room for the underwater stairwell)
   for (const m of F.marks) {
-    const s = F.column(m.x, m.z)[0], kind = markOf(m.n)?.kind;
+    const s = F.column(m.x, m.z)[0], kind = hallKindOf(F, m);
     if (!s) continue;
-    if (kind === 'funnel') { const { r, y } = funnelOf(s); F.add({ x: m.x, z: m.z, r, y0: y, y1: s.hi, kind: 'hung' }); }
-    if (kind === 'ring') {
-      // the ring is turned until the main line goes between its columns; one that would still stand in the way is left out
-      const near = F.line.filter((p) => Math.hypot(p.x + 0.5 - m.x, p.z + 0.5 - m.z) < 5.5);
-      const clear = ([a, c]) => near.every((p) => Math.hypot(p.x + 0.5 - m.x - a, p.z + 0.5 - m.z - c) >= 0.26 + R);
-      const rings = [0, 0.25, -0.25, 0.5].map((turn) => ringOf(turn).filter(clear));
-      m.ring = rings.reduce((a, b) => (b.length > a.length ? b : a));
-      for (const [a, c] of m.ring) F.add({ x: m.x + a, z: m.z + c, r: 0.26, y0: s.lo, y1: Math.min(s.hi, s.lo + 17), kind: 'mark' });
-    }
     if (kind === 'exit') {
       const from = F.line[Math.max(0, F.line.length - 5)];
       m.across = Math.abs(from.x - m.x) >= Math.abs(from.z - m.z) ? 0 : 1;   // the door is gone through along x, or along z

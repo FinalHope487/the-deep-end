@@ -24,9 +24,22 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
   const N = n * ny * n, id = new Uint8Array(N), lo = new Float32Array(N), hi = new Float32Array(N), src = new Float32Array(N * 4), damp = new Float32Array(N * 2);
   const sy = n, sz = n * ny, drowned = new Map();   // cells of the flooded stairwell: how much their water takes of a weak light
   const O = F.shape();
+  // Hall lighting palettes: each themed hall owns its own colour within 22 m; beyond 22 m untouched
+  const hallCenters = (F.marks ?? []).filter((m) => ['core', 'skylight', 'inverted', 'broken', 'ring', 'abyss'].includes(m.kind));
+  const hallTone = (x, z, base) => {
+    for (const h of hallCenters) {
+      const d = Math.hypot(x - h.x, z - h.z);
+      if (d < 22) {
+        const k = Math.min(1, Math.max(0, (22 - d) / 8));
+        const tgt = h.kind === 'core' ? COOL_DAY : h.kind === 'inverted' ? AQUA_POOL : h.kind === 'broken' ? SLATE_DIM : h.kind === 'ring' ? RING_DIM : h.kind === 'abyss' ? ABYSS_DEEP : PURE_DAY;
+        return mix(base, tgt, k);
+      }
+    }
+    return base;
+  };
   for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) O.room(X + i, Z + k).forEach((s, m) => {
     if (s.hi <= Y || s.lo >= Y + ny * CELL_Y) return;
-    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = tintOf(M.tint), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive ? 60 : s.well ? 4 : 1);
+    const M = F.mood(X + i, Z + k, s.lo, s.far ?? 255), c3 = hallTone(X + i + 0.5, Z + k + 0.5, tintOf(M.tint)), high = Math.max(1, (s.hi - s.lo) / 6), e = (AIR / high ** 0.35) * (s.dive ? 60 : s.well ? 4 : 1);
     for (let j = Math.max(0, Math.floor((s.lo - Y) / CELL_Y)); j < ny && Y + j * CELL_Y < s.hi; j++) {
       const c = k * sz + j * sy + i, a = Math.max(s.lo, Y + j * CELL_Y), b = Math.min(s.hi, Y + (j + 1) * CELL_Y);
       if (b - a < 0.12 || b - a <= hi[c] - lo[c]) continue;
@@ -44,24 +57,84 @@ export function lightBox(F, { x: X, y: Y, z: Z }, n, ny) {
     for (let k = k0 - rz; k <= k0 + rz; k++) for (let j = j0 - ry; j <= j0 + ry; j++) for (let i = i0 - rx; i <= i0 + rx; i++) if (i >= 0 && j >= 0 && k >= 0 && i < n && j < ny && k < n) { const c = k * sz + j * sy + i; if (id[c]) for (let q = 0; q < 3; q++) src[c * 4 + q] += GAIN * e * tint[q]; }
   };
   for (const l of F.lamps) {
-    if (l.kind === 'wall') { give(l.x, l.y, l.z, l.power, mix(tintOf(F.mood(l.x, l.z, l.y).tint), SUN, 0.35), 0, 1, 0); continue; }
-    const t = tintOf(F.mood(l.x, l.z, l.y).tint), sky = l.kind === 'sky', R = Math.round(l.r);
+    if (l.kind === 'wall') {
+      if (l.hall === 'broken') { give(l.x, l.y, l.z, l.power * 0.44, SLATE_DIM, 1, 1, 1); continue; }
+      if (l.hall === 'ring') { give(l.x, l.y, l.z, l.power * 0.26, RING_DIM, 0, 1, 0); continue; }
+      if (l.hall === 'abyss') { give(l.x, l.y, l.z, l.power * 0.42, ABYSS_DEEP, 1, 1, 1); continue; }
+      give(l.x, l.y, l.z, l.power, hallTone(l.x, l.z, mix(tintOf(F.mood(l.x, l.z, l.y).tint), SUN, 0.35)), 0, 1, 0);
+      continue;
+    }
+    if (l.hall === 'abyss' && l.kind === 'panel') {
+      // Restrained cold-teal spotlight down onto the white diving board; upper walls remain the darkest of all six halls
+      const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 24;
+      give(l.x, l.y - 0.6, l.z, 0.16 * l.power, ABYSS_DEEP, 1, 1, 1);
+      for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.10 * l.power, ABYSS_DEEP, 1, 0, 1);
+      continue;
+    }
+    if (l.hall === 'broken' && l.kind === 'panel') {
+      // High perimeter linear ceiling strips wash the entire shaft evenly from top to bottom with no ceiling hotspot so neither ceiling blotches nor high-perch exposure darkening occur
+      const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 24;
+      const rx = Math.max(2, Math.round((l.hx ?? 1) * 0.85)), rz = Math.max(2, Math.round((l.hz ?? 1) * 0.85));
+      for (let y = l.y - 0.8; y > foot; y -= CELL_Y) {
+        const drop = (l.y - y) / Math.max(4, l.y - foot);
+        const w = 0.065 + 0.165 * drop;   // gentler at ceiling, richer lower down so stairs & balconies read clearly from upper gallery
+        give(l.x, y, l.z, w * l.power, SLATE_DIM, rx, 0, rz);
+      }
+      continue;
+    }
+    if (l.hall === 'inverted') {
+      // Cool cyan-aqua illumination emitted downward from the inverted ceiling pool and upward into its backlit basin
+      const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 24;
+      const rx = Math.max(2, Math.round((l.hx ?? l.r) * 0.55)), rz = Math.max(2, Math.round((l.hz ?? l.r) * 0.55));
+      // Even backlit pool cavity and outer housing surround so the inverted pool skirt has no sudden shadow band
+      const outerX = Math.max(3, Math.round((l.hx ?? l.r) + 2.5)), outerZ = Math.max(3, Math.round((l.hz ?? l.r) + 2.5));
+      for (let y = l.y - 0.4; y <= (l.bedY ?? l.y + 2.0); y += CELL_Y) {
+        give(l.x, y, l.z, 1.25 * l.power, AQUA_BRIGHT, Math.max(2, Math.round(l.hx ?? l.r)), 0, Math.max(2, Math.round(l.hz ?? l.r)));
+        give(l.x, y, l.z, 0.14 * l.power, AQUA_POOL, outerX, 0, outerZ);
+      }
+      // Medium cool aqua glow descending smoothly to the dry empty floor below
+      for (let y = l.y - 0.8; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.22 * l.power, AQUA_POOL, rx, 0, rz);
+      continue;
+    }
+    const t = hallTone(l.x, l.z, tintOf(F.mood(l.x, l.z, l.y).tint)), sky = l.kind === 'sky', R = Math.round(l.r);
     // daylight falls as far as the air goes: a shaft of light seen from every floor about it
     const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), foot = s ? s.lo : l.y - 6;
     // a panel throws a weaker one, and leaves a pool of light on the floor under it
     if (!sky) { give(l.x, l.y - 0.6, l.z, 2 * l.power, t); for (let y = l.y - 1.4; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.7 * l.power, t, 1, 0, 1); continue; }
-    for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
+    if (l.hall === 'ring' && sky) {
+      // Cold-white light confined strictly to the ring interior so outer floor & walls stay dramatically dim
+      for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.16 * l.power, RING_COLD, 1, 0, 1);
+    } else if (l.focus) {
+      // Smooth cool-neutral diffuse shaft tight around the column, fading evenly into deep dark outer walls
+      const cr = Math.max(1, Math.min(2, Math.round(l.r * 0.42)));
+      for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.24 * l.power, COOL_DAY, cr, 0, cr);
+    } else if (l.bright) {
+      // Crisp daylight white concentrated over the central pool so outer walkways & corners step down visibly in brightness
+      const br = Math.max(2, Math.round(l.r * 0.36));
+      for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.48 * l.power, PURE_DAY, br, 0, br);
+    } else {
+      for (let y = l.y - 0.6; y > foot; y -= CELL_Y) give(l.x, y, l.z, 0.95 * l.power, mix(t, DAY, 0.7), Math.max(1, R - 1), 0, Math.max(1, R - 1));
+    }
+  }
+  // submerged arcade glow inside abyss pools: softly lights the sunken piers & arches underwater without brightening the dry hall above
+  for (const m of F.marks ?? []) if (m.kind === 'abyss' && m.hall?.arches?.length) {
+    const ox = m.of?.ox ?? 0, oz = m.of?.oz ?? 0, wl = m.hall.wl ?? (m.y - 0.12);
+    for (const a of m.hall.arches) {
+      if (!a.glow) continue;
+      const p = a.portal ? 0.42 : 0.20;
+      for (let y = a.y + 0.6; y < wl - 0.5; y += CELL_Y) give(a.x + ox, y, a.z + oz, p, ABYSS_SUB, 2, 0, 2);
+    }
   }
   // the window at the way out, far down in the water, is the only light there is about it: it lies along the last reach, and a little of it gets round the corner
   for (const { out: o } of F.marks ?? []) if (o) for (let d = 0; d < 14; d++) {
     if (!F.column(o.x + o.ux * d, o.z + o.uz * d).some((s) => s.dive && s.lo < o.y + 2 && s.hi > o.y + 2)) break;   // (where the hall turns, as far as the wall over against it)
     for (let y = o.y + 0.6; y < o.y + 4; y += CELL_Y) give(o.x + 0.5 + o.ux * d, y, o.z + 0.5 + o.uz * d, 1.5 * Math.exp(-d / 4.5), lamp(1, 0.95, 0.78), o.axis ? 1 : 0, 0, o.axis ? 0 : 1);
   }
-  for (const w of F.windows) { const t = mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
+  for (const w of F.windows) { const t = hallTone(w.x + 0.5, w.z + 0.5, mix(tintOf(F.mood(w.x, w.z, w.y0).tint), DAY, 0.35)); for (let k = 0; k < w.w; k += 2) for (let y = w.y0 + 0.4; y < w.y1; y += 1.6) give(w.x + (w.dz ? k : 0) + 0.5, y, w.z + (w.dx ? k : 0) + 0.5, 0.9, t, 0, 0, 0); }
   // and the sun through them: it slants down into the place and lies on the floor or the water
   for (const w of F.windows) {
     if (w.x < X - 22 || w.z < Z - 22 || w.x > X + n + 22 || w.z > Z + n + 22) continue;
-    const t = mix(SUN, DAY, 0.3), top = w.y1 - 0.4;
+    const t = hallTone(w.x + 0.5, w.z + 0.5, mix(SUN, DAY, 0.3)), top = w.y1 - 0.4;
     for (let k = 0; k < w.w; k++) for (let y = top; y > w.y0; y -= 0.8) for (let d = 0.5; d < 14; d += 1) {
       const x = w.x + (w.dz ? k + 0.5 : w.dx > 0 ? d : 1 - d), z = w.z + (w.dx ? k + 0.5 : w.dz > 0 ? d : 1 - d), h = y - d * 0.62;
       if (!F.column(Math.floor(x), Math.floor(z)).some((s) => s.lo < h + 0.62 && s.hi > h)) break;
@@ -131,7 +204,7 @@ function straight({ X, Y, Z, n, ny, id, lo, hi, open }, F) {
   let turn = 0;
   const DIAG = Math.SQRT2;
   // a light at (x, y, z), as broad as `wide`, that gives `all` at a metre straight ahead, followed for R metres; to: which way it looks, none: every way
-  const shine = (x, y, z, all, wide, R, to) => {
+  const shine = (x, y, z, all, wide, R, to, sharp = 2, glow = GLOW, soft = 2.2) => {
     const I = Math.floor(x - X), K = Math.floor(z - Z), J = Math.min(to && to[1] < 0 ? ny - 1 : ny, Math.floor((y - 0.3 - Y) / CELL_Y)), i0 = Math.max(0, Math.floor(I - R)), i1 = Math.min(n - 1, Math.ceil(I + R)), k0 = Math.max(0, Math.floor(K - R)), k1 = Math.min(n - 1, Math.ceil(K + R));
     if (I < 0 || K < 0 || I >= n || K >= n || J < 0 || J >= ny) return;   // (its light would end inside the box's rim, which nobody sees: MARGIN; daylight from above the box comes in by its top)
     const r = Math.ceil(R / CELL_Y), j0 = Math.max(0, J - r), j1 = Math.min(ny - 1, to && to[1] < 0 ? J + 1 : J + r);
@@ -159,14 +232,45 @@ function straight({ X, Y, Z, n, ny, id, lo, hi, open }, F) {
       if (of[c] !== turn) continue;
       const dx = X + i + 0.5 - x, dz = Z + k + 0.5 - z, dy = (lo[c] + hi[c]) / 2 - y, d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2), ahead = to ? Math.max(0, dx * to[0] + dy * to[1] + dz * to[2]) / Math.max(d, 0.01) : 0.8;
       const a = Math.abs(i - I), b = Math.abs(k - K), about = Math.max(0, way[c] - Math.max(a, b) - (DIAG - 1) * Math.min(a, b) - CELL_Y * Math.abs(j - J0)), edge = Math.min(1, Math.max(0, (R - d) / (0.4 * R)));
-      out[c] += ((all * (to ? GLOW + (1 - GLOW) * ahead * ahead : ahead)) / (d2 + wide * wide)) * Math.exp(-about / 2.2) * edge * edge * (3 - 2 * edge);
+      const cone = to ? glow + (1 - glow) * (sharp === 2 ? ahead * ahead : ahead ** sharp) : ahead;
+      out[c] += ((all * cone) / (d2 + wide * wide)) * Math.exp(-about / soft) * edge * edge * (3 - 2 * edge);
     }
   };
   const DOWN = [0, -1, 0];
   for (const l of F.lamps) {
-    if (l.kind === 'wall') { shine(l.x + (l.nx ?? 0) * 0.3, l.y, l.z + (l.nz ?? 0) * 0.3, 3.6 * l.power, 0.9, 12); continue; }
+    if (l.kind === 'wall') {
+      if (l.hall === 'broken') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 1.8 * l.power, 2.2, 18, null, 2, GLOW, 5.5); continue; }
+      if (l.hall === 'ring') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 1.1 * l.power, 1.0, 11, null, 2, GLOW, 4.0); continue; }
+      if (l.hall === 'abyss') { shine(l.x + (l.nx ?? 0) * 0.35, l.y, l.z + (l.nz ?? 0) * 0.35, 1.75 * l.power, 1.3, 13, null, 2, GLOW, 4.5); continue; }
+      shine(l.x + (l.nx ?? 0) * 0.3, l.y, l.z + (l.nz ?? 0) * 0.3, 3.6 * l.power, 0.9, 12);
+      continue;
+    }
     const s = F.column(Math.floor(l.x), Math.floor(l.z)).find((q) => q.hi >= l.y - 0.5 && q.lo < l.y), drop = Math.max(2, l.y - (s ? s.lo : l.y - 6) - 0.4), high = drop, sky = l.kind === 'sky', wide = sky ? Math.max(1.2, l.r) : 1.1;
-    shine(l.x, l.y - 0.1, l.z, (sky ? 0.45 : (1.5 * l.power) / Math.max(1, high / 4.2)) * (high * high + wide * wide), wide, Math.min(REACH, Math.max(12, 3 * high)), DOWN);
+    if (l.hall === 'abyss' && l.kind === 'panel') {
+      // Tight downward pool of light onto the white diving board so it stands out sharply from the dark-teal abyss
+      shine(l.x, l.y - 0.1, l.z, 1.55 * l.power * (high * high + 5.76), 2.4, Math.min(REACH, high + 6), DOWN, 8.5, 0.015, 4.8);
+    } else if (l.hall === 'broken' && l.kind === 'panel') {
+      // Split each long linear ceiling strip into two smooth wide emitters along its length so the ceiling stays silky smooth (no cloudy single-point blobs)
+      // and light carries evenly all the way down to the lower broken stairs & balconies
+      const w = 13.5, sx = (l.hx ?? 0) > (l.hz ?? 0) ? (l.hx ?? 0) * 0.52 : 0, sz = (l.hz ?? 0) > (l.hx ?? 0) ? (l.hz ?? 0) * 0.52 : 0;
+      const each = 0.21 * l.power * (high * high + w * w);
+      for (const sgn of [-1, 1]) shine(l.x + sx * sgn, l.y - 0.15, l.z + sz * sgn, each, w, Math.min(REACH, high + 20), l.slant ?? DOWN, 1.35, 0.42, 7.0);
+    } else if (l.hall === 'inverted') {
+      const w = Math.max(4.5, wide * 0.62);
+      shine(l.x, l.y - 0.1, l.z, 1.75 * l.power * (high * high + w * w), w, Math.min(REACH, high + 16), DOWN, 5.2, 0.06, 6.0);
+    } else if (sky && l.hall === 'ring') {
+      // Laser-focused cold-white shaft locked inside the deep-teal column ring, leaving outer hall floor & walls strongly dim
+      shine(l.x, l.y - 0.1, l.z, 3.8 * l.power * (high * high + 3.24), 1.8, Math.min(REACH, high + 8), DOWN, 14.0, 0.008, 5.0);
+    } else if (sky && l.focus) {
+      // Wide-area ring skylight with very soft penumbra (no stair-grid blotches), strong spotlight on column & dark walls
+      shine(l.x, l.y - 0.1, l.z, 2.9 * l.power * (high * high + 10.24), 3.2, Math.min(REACH, high + 14), DOWN, 6.2, 0.04, 6.0);
+    } else if (sky && l.bright) {
+      // Giant daylight skylight: brilliant under the skylight & over the central pool, stepping down visibly toward corners and walkways
+      const w = Math.max(4.0, wide * 0.52);
+      shine(l.x, l.y - 0.1, l.z, 2.7 * l.power * (high * high + w * w), w, REACH, DOWN, 6.0, 0.04, 6.0);
+    } else {
+      shine(l.x, l.y - 0.1, l.z, (sky ? 0.45 : (1.5 * l.power) / Math.max(1, high / 4.2)) * (high * high + wide * wide), wide, Math.min(REACH, Math.max(12, 3 * high)), DOWN);
+    }
   }
   for (const w of F.windows) {
     const parts = Math.max(1, Math.round(w.w / 3)), y = (w.y0 + w.y1) / 2;
@@ -177,7 +281,7 @@ function straight({ X, Y, Z, n, ny, id, lo, hi, open }, F) {
 
 // the tints of the reference pictures, one running over into the next: t 0..1
 const lamp = (r, g, b) => { const l = 0.3 * r + 0.55 * g + 0.15 * b; return [r / l, g / l, b / l]; };
-const DAY = lamp(1, 1, 0.97), RUN = [lamp(1.22, 0.97, 0.58), lamp(1.14, 1, 0.74), DAY, lamp(0.8, 1.07, 0.8), lamp(0.64, 1.06, 1.06), lamp(0.68, 0.96, 1.32)];
+const DAY = lamp(1, 1, 0.97), PURE_DAY = lamp(0.98, 1.0, 1.02), COOL_DAY = lamp(0.93, 0.99, 1.05), AQUA_POOL = lamp(0.76, 1.03, 1.18), AQUA_BRIGHT = lamp(0.84, 1.04, 1.12), SLATE_DIM = lamp(0.87, 0.95, 1.07), RING_COLD = lamp(0.85, 0.99, 1.15), RING_DIM = lamp(0.76, 0.92, 1.08), ABYSS_DEEP = lamp(0.68, 0.96, 1.04), ABYSS_SUB = lamp(0.62, 1.06, 1.02), RUN = [lamp(1.22, 0.97, 0.58), lamp(1.14, 1, 0.74), DAY, lamp(0.8, 1.07, 0.8), lamp(0.64, 1.06, 1.06), lamp(0.68, 0.96, 1.32)];
 const SUN = lamp(1.12, 1, 0.8);
 const mix = (a, b, t) => a.map((v, q) => v + (b[q] - v) * t);
 function tintOf(t) { const u = Math.max(0, Math.min(0.999, t * 1.5 - 0.25)) * (RUN.length - 1), i = Math.floor(u); return mix(RUN[i], RUN[i + 1], u - i); }

@@ -15,6 +15,7 @@ import { standColumns } from './field-columns.js';
 import { laySlides } from './field-slides.js';
 import { cutWindows } from './field-windows.js';
 import { digExit } from './field-exit.js';
+import { sinkHallPools, prepareHalls, finishHalls } from './field-halls.js';
 
 // How far on it is, for one who waits: the share of the whole time that is gone when each of some steps begins (measured; the same to
 // a few hundredths from seed to seed). The rest, from DRESSED on, is spent on the ways and on what an area is dressed with
@@ -28,12 +29,12 @@ const begins = (F, name) => told?.(GONE[name], GONE[ORDER[ORDER.indexOf(name) + 
 export function grow(F, hall) {
   if (!plan(F, hall)) return false;
   mend(F);
-  growForms(F); layLine(F); begins(F, 'columns'); standColumns(F); standForms(F); laySlides(F); begins(F, 'windows'); cutWindows(F); digExit(F); thickenLandings(F);
+  growForms(F); prepareHalls(F); layLine(F); begins(F, 'columns'); standColumns(F); standForms(F); laySlides(F); finishHalls(F); begins(F, 'windows'); cutWindows(F); digExit(F); thickenLandings(F);
   return true;   // the ground is finished: from here on nobody changes it
 }
 
 function plan(F, hall) {
-  begins(F, 'land'); layMarks(F); layMass(F, hall); layLane(F); comb(F); settle(F); begins(F, 'pools'); cutChambers(F); sinkPools(F);
+  begins(F, 'land'); layMarks(F); layMass(F, hall); layLane(F); comb(F); settle(F); begins(F, 'pools'); cutChambers(F); sinkPools(F); sinkHallPools(F);
   const open = F.vast ? F.mass.reduce((n, m, i) => n + (m || F.vista[i] ? 0 : 1), 0) : 0;
   join(F);
   if (F.vast) { const got = F.flood(); if (got.reduce((n, v) => n + v, 0) < open * 0.6 || F.gates.some((g) => !got[F.at(g.x, g.z)])) return false; }

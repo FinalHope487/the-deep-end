@@ -5,7 +5,7 @@
 //   maker, reader   two workers, so that what is near can be read while another is being made
 //   making, reading the area [i, j] either is on, or null. on: how far the making is (field-progress.js)
 //   due             an area that somebody waits for: it comes before all others
-import { PITCH, EXIT_MARK, areaPlan, awayFrom, sideTo } from '/v1js/field-areas.js';
+import { PITCH, EXIT_MARK, areaPlan, awayFrom, sideTo, isDefaultHalls } from '/v1js/field-areas.js';
 import { areaKey, keptSmall, keepArea, shrink, grow } from './field-kept.js';
 import { worldVersion } from './field-start.js';
 import { Making } from './field-progress.js';
@@ -48,11 +48,11 @@ export class Stock {
 
   async make(at) {
     this.making = at; this.began = secs(); this.on = new Making(this.began);
-    const { seed, styles } = this.world, key = areaKey(await worldVersion(), seed, ...at, styles), kept = await keptSmall(key);
+    const { seed, styles, halls } = this.world, hKey = isDefaultHalls(halls) ? null : halls, key = areaKey(await worldVersion(), seed, ...at, styles, hKey), kept = await keptSmall(key);
     if (this.over) return;
     // (made here on an earlier visit)
     if (kept) this.made(at, kept);
-    else (this.maker ??= this.worker('maker', 'making')).postMessage({ seed, area: areaPlan(...at), styles, key, ahead: true });
+    else (this.maker ??= this.worker('maker', 'making')).postMessage({ seed, area: areaPlan(...at, halls), styles, halls, key, ahead: true });
   }
   made(at, bytes) {
     this.held.set(name(at), bytes); this.making = this.on = null; this.failed = 0;
@@ -64,8 +64,8 @@ export class Stock {
   }
   async read(at) {
     this.reading = at;
-    const { seed, styles } = this.world, frozen = await grow(this.held.get(name(at))), key = areaKey(await worldVersion(), seed, ...at, styles);
-    if (!this.over) (this.reader ??= this.worker('reader', 'reading')).postMessage({ seed, area: areaPlan(...at), styles, frozen, key }, frozen ? [frozen] : []);   // (bytes that are no good: it is made once more, and they are replaced)
+    const { seed, styles, halls } = this.world, hKey = isDefaultHalls(halls) ? null : halls, frozen = await grow(this.held.get(name(at))), key = areaKey(await worldVersion(), seed, ...at, styles, hKey);
+    if (!this.over) (this.reader ??= this.worker('reader', 'reading')).postMessage({ seed, area: areaPlan(...at, halls), styles, halls, frozen, key }, frozen ? [frozen] : []);   // (bytes that are no good: it is made once more, and they are replaced)
   }
 
   worker(who, does) {

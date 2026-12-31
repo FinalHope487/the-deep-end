@@ -5,20 +5,21 @@
 //
 //   const a = new Arrivals(seed, { say, ring, shake, calm });   say: false if names are not wanted
 //   a.mark(n) on reaching landmark n · a.begin() when one is set down · every frame: a.update(dt, area), then a.apply(view)
-import { EXIT_MARK, HALL_COUNT } from '/v1js/field-areas.js';
+import { EXIT_MARK, HALL_COUNT, HALLS, ROUTE, DEFAULT_HALLS, hallKind } from '/v1js/field-areas.js';
 
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export const LAST = EXIT_MARK;   // the way out: the end of the game tells of it
 // low: what is left of the light; bell: s until it rings; high: the light after it; rate: how deep it rings; quiet: s without a sound of the place
-export const MARKS = [
-  { name: '巨柱', sub: `地標 1 / ${HALL_COUNT}`, low: 0.3, bell: 1.8, high: 1.3, rate: 0.5, quiet: 5 },
-  { name: '天光井', sub: `地標 2 / ${HALL_COUNT}`, low: 0.35, bell: 1.8, high: 1.45, rate: 0.6, quiet: 5 },
-  { name: '斷梯空井', sub: `地標 3 / ${HALL_COUNT}`, low: 0.28, bell: 2.0, high: 1.28, rate: 0.48, quiet: 6 },
-  { name: '柱環', sub: `地標 4 / ${HALL_COUNT}`, low: 0.24, bell: 2.2, high: 1.22, rate: 0.44, quiet: 7 },
-  { name: '深淵跳台', sub: `地標 5 / ${HALL_COUNT} · 跟著綠色的出口牌`, low: 0.18, bell: 2.6, high: 1.15, rate: 0.4, quiet: 9 },
-  { name: '出口', sub: '', low: 1, bell: 0, high: 1, rate: 0.75, quiet: 3 },
-];
+export function marksFor(halls = DEFAULT_HALLS) {
+  return ROUTE.map((r) => {
+    if (r.exit) return { name: '出口', sub: '', low: 1, bell: 0, high: 1, rate: 0.75, quiet: 3 };
+    const h = HALLS[hallKind(r.n, halls)];
+    const extra = r.n === HALL_COUNT - 1 ? ' · 跟著綠色的出口牌' : '';
+    return { name: h.name, sub: `地標 ${r.n + 1} / ${HALL_COUNT}${extra}`, ...h.arrive };
+  });
+}
+export const MARKS = marksFor();
 const CLEAR = 10, FADING = 10;   // s one sees well, and s until that has worn off
 
 const FIRST = { '0,0': '淺水大廳', '1,0': '天光水廊', '2,0': '斷階天井', '3,0': '迴柱深池', '4,0': '深水黑池' };   // the five main-line areas
@@ -32,15 +33,15 @@ export function nameOf(seed, i, j) {
 
 const SETTLED = 1.2, AGAIN = 300;   // s one has to be there (borders wind); s until a place says its name once more
 export class Arrivals {
-  constructor(seed, { say = () => {}, ring = () => {}, shake = () => {}, calm = false } = {}) {
-    Object.assign(this, { seed, say, ring, shake, calm });
+  constructor(seed, { say = () => {}, ring = () => {}, shake = () => {}, calm = false, halls = DEFAULT_HALLS } = {}) {
+    Object.assign(this, { seed, say, ring, shake, calm, marks: marksFor(halls) });
     this.time = 0; this.told = new Map(); this.busy = 0;
     this.now = null; this.at = null; this.since = 0;
   }
   begin() { this.now = null; this.at = null; this.since = 0; this.told.clear(); }
 
   mark(n) {
-    const m = MARKS[n];
+    const m = this.marks[n];
     if (!m) return;
     this.now = { m, n, t: 0, rung: false };
     if (!m.bell) this.toll();   // (the way out: the game stands still from now on)

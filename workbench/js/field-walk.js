@@ -71,7 +71,7 @@ export function groundOf(F) {
     return r;
   };
   const spans = (x, z) => round(Math.floor(x), Math.floor(z))?.filter(([, p]) => !p || inside(p, x, z)).map(([s]) => s) ?? F.column(Math.floor(x), Math.floor(z));
-  const fits = (s, y) => Math.abs(s.lo - y) <= 1 && s.hi >= Math.max(y, s.lo) + BODY;
+  const fits = (s, y) => y - s.lo <= F.stepDown + 1e-3 && s.lo - y <= 1 && s.hi >= Math.max(y, s.lo) + BODY;
   function forget() { tiles.clear(); about.clear(); }
 
   const ground = Object.create(F);

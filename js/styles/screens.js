@@ -21,8 +21,16 @@ export function make(F, P, u) {
         else if (!here && run !== null) close(s, pair.every(rock));
       }
     }
-    // room before and behind all of a wall, or none at all
-    const clear = (p, s, dir) => { let n = 0; while (n < 4 && !rock(at(axis, p + dir * (n + 1), s))) n++; return n; };
+    // room before and behind all of a wall (without trapping a narrow strip against a cliff or deep pool edge), or none at all
+    const edge = (i, y0) => rock(i) || Math.abs((F.spans[i]?.[0]?.lo ?? P.y) - y0) > 0.7;
+    const clear = (p, s, dir) => {
+      const first = at(axis, p + dir, s);
+      if (rock(first)) return 0;
+      const y0 = F.spans[first]?.[0]?.lo ?? P.y;
+      let n = 0;
+      while (n < 4 && !edge(at(axis, p + dir * (n + 1), s), y0)) n++;
+      return n;
+    };
     const good = runs.filter(({ p, from, to }) => { for (let s = from; s < to; s++) for (const [q, d] of [[p, -1], [p + 1, 1]]) { const n = clear(q, s, d); if (n > 0 && n < 4) return false; } return true; });
     const long = good.reduce((n, r) => n + r.to - r.from, 0);
     if (good.length >= 2 && (!best || long > best.long)) best = { axis, runs: good, long };

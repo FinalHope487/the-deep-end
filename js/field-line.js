@@ -17,8 +17,17 @@ export function layLine(F) {
   got[start] = 1;
   for (const a of q) for (let d = 0; d < 4; d++) { const b = next[a * 4 + d]; if (b >= 0 && !got[b]) { got[b] = 1; q.push(b); } }
   // what a step costs: the middle of broad dry ground is the way to go
-  const cost = new Uint8Array(M), core = F.marks.find((m) => m.n === 0);
-  for (let a = 0; a < M; a++) { let c = 2; for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3; const s = spans[a]; if (s.wl === s.wl) c += s.wl - s.lo > 0.5 ? 3 : 1; if (F.mass[tile[a]] !== 1 && s.k === 2) c += 9; if (core && Math.hypot((tile[a] % SIZE) - HALF + 0.5 - core.x, Math.floor(tile[a] / SIZE) - HALF + 0.5 - core.z) < 4.5) c += 200; cost[a] = c; }
+  const cost = new Uint8Array(M), cores = F.marks.filter((m) => (m.kind ?? markOf(m.n, F.halls)?.kind) === 'core'), rings = F.marks.filter((m) => (m.kind ?? markOf(m.n, F.halls)?.kind) === 'ring');
+  for (let a = 0; a < M; a++) {
+    let c = 2;
+    for (let d = 0; d < 4; d++) if (next[a * 4 + d] < 0) c += 3;
+    const s = spans[a], px = (tile[a] % SIZE) - HALF + 0.5, pz = Math.floor(tile[a] / SIZE) - HALF + 0.5;
+    if (s.wl === s.wl) c += s.wl - s.lo > 0.5 ? 3 : 1;
+    if (F.mass[tile[a]] !== 1 && s.k === 2) c += 9;
+    if (cores.some((core) => Math.hypot(px - core.x, pz - core.z) < 4.5)) c += 200;
+    if (rings.some((ring) => Math.hypot(px - ring.x, pz - ring.z) < 5.6)) c += 200;
+    cost[a] = c;
+  }
   const route = (from, to, old = null, shun = 0) => {
     const best = new Int32Array(M * 4).fill(0x7fffffff), back = new Int32Array(M * 4).fill(-1), buckets = [];
     const put = (k, c) => { (buckets[c] ??= []).push(k); };
@@ -47,12 +56,17 @@ export function layLine(F) {
   };
   const walked = (n, leg) => { for (const a of leg) { cost[a] = 1; if (F.marks.length) spans[a].leg = (spans[a].leg ?? 0) | (1 << n); } };
   F.marks.forEach((m, n) => {
-    // some landmarks are reached at the top of their gallery, the others at the foot (js/field-areas.js ROUTE)
+    // some landmarks are reached at the top of their gallery, the others at the foot (js/field-areas.js ROUTE / HALLS)
     let to = -1;
-    const S = F.shafts[n];
-    if (markOf(m.n)?.top) for (let z = S.z; z < S.z + S.w; z++) for (let x = S.x; x < S.x + S.w; x++) { const i = F.at(x, z); for (let a = first[i]; a < first[i + 1]; a++) if (got[a] && spans[a].k === 3 && next[a * 4] >= 0 && next[a * 4 + 1] >= 0 && next[a * 4 + 2] >= 0 && next[a * 4 + 3] >= 0 && (to < 0 || spans[a].lo > spans[to].lo)) to = a; }
-    // (where no gallery has come about: at the foot, and beside the thick core, not in it)
-    if (to < 0) for (const [a, c] of m.n === 0 ? [[5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [-4, 4], [4, -4], [-4, -4]] : []) { const id = idAt(m.x + a, m.z + c, (p, q) => p.lo < q.lo); if (id >= 0 && got[id]) { to = id; break; } }
+    const S = F.shafts[n], info = markOf(m.n, F.halls), kind = m.kind ?? info?.kind;
+    if (info?.top) for (let z = S.z; z < S.z + S.w; z++) for (let x = S.x; x < S.x + S.w; x++) { const i = F.at(x, z); for (let a = first[i]; a < first[i + 1]; a++) if (got[a] && spans[a].k === 3 && next[a * 4] >= 0 && next[a * 4 + 1] >= 0 && next[a * 4 + 2] >= 0 && next[a * 4 + 3] >= 0 && (to < 0 || spans[a].lo > spans[to].lo)) to = a; }
+    // (where no gallery has come about: at the foot, and beside the thick core/ring or at the abyss diving-board entry)
+    if (to < 0 && kind === 'abyss' && m.hall?.board) {
+      const b = m.hall.board;
+      const id = idAt(b.entryX, b.entryZ, (p, q) => Math.abs(p.lo - m.hall.y0) < Math.abs(q.lo - m.hall.y0));
+      if (id >= 0 && got[id]) to = id;
+    }
+    if (to < 0) for (const [a, c] of kind === 'core' || kind === 'ring' ? [[6, 0], [-6, 0], [0, 6], [0, -6], [5, 5], [-5, 5], [5, -5], [-5, -5]] : kind === 'abyss' ? [[10, 0], [-10, 0], [0, 10], [0, -10], [9, 9], [-9, 9], [9, -9], [-9, -9]] : []) { const id = idAt(m.x + a, m.z + c, (p, q) => p.lo < q.lo); if (id >= 0 && got[id]) { to = id; break; } }
     if (to < 0) to = idAt(m.x, m.z, (a, b) => a.lo < b.lo);
     const leg = onward(at, to);
     // where it comes back it runs in its own track, not beside it
