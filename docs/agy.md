@@ -21,7 +21,7 @@ Codex 負責計畫、授權核對、獨立驗收與 Git。agy 負責限範圍實
 | `npm run --silent agy:usage -- sample` | 查歷次用量、毫秒與合計 |
 | `npm run --silent agy:resume -- sample` | 有續接授權且符合委派程序時，依序讀取同目錄的 `feedback-1.md`、`feedback-2.md`，沿用記錄的對話 ID |
 
-沿用本機預設模型和工具權限。停用斜線命令展開，單次限 30 分鐘。不自動重試、不自動提交。原有 `npm run --silent agy` 是單次提示入口，不經調度器，見下節。
+沿用本機預設模型和工具權限。停用斜線命令展開，單次不設時限。執行中用 `agy:status` 看 `quiet_seconds`（距最後一次活動的秒數），久無動靜才查是否卡住。不自動重試、不自動提交。原有 `npm run --silent agy` 是單次提示入口，不經調度器，見下節。
 
 ## 單次提示入口
 

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +17,16 @@ function save(path, value) {
   renameSync(tmp, path);
 }
 
+// No time limit on a run: whether it still works shows in when agy last wrote to a conversation.
+function activity(started) {
+  const brain = join(homedir(), '.gemini', 'antigravity-cli', 'brain');
+  if (!existsSync(brain)) return {};
+  const times = readdirSync(brain).map(n => join(brain, n, '.system_generated', 'logs', 'transcript.jsonl'))
+    .filter(existsSync).map(f => statSync(f).mtimeMs).filter(t => t >= Date.parse(started));
+  const last = times.length ? Math.max(...times) : Date.parse(started);
+  return { last_activity: new Date(last), quiet_seconds: Math.round((Date.now() - last) / 1000) };
+}
+
 function usage(turns) {
   const totals = {};
   for (const key of metrics) {
@@ -27,12 +38,12 @@ function usage(turns) {
 }
 
 function invoke(prompt, conversation) {
-  const args = ['--disable-slash-commands', '--output-format', 'json', '--print-timeout', '30m'];
+  const args = ['--disable-slash-commands', '--output-format', 'json', '--print-timeout', '0'];
   if (conversation) args.push('--conversation', conversation);
   args.push('-p', prompt);
   const at = new Date();
   const p = spawnSync('agy', args, { cwd: root, encoding: 'utf8', windowsHide: true,
-    timeout: 1810000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   const ms = Date.now() - at.getTime();
   if (p.stderr) process.stderr.write(p.stderr);
   let data, parseError;
@@ -55,7 +66,7 @@ function main([action, id, ...extra]) {
   const dir = join(base, id);
   const result = join(dir, 'result.json');
   if (existsSync(lock) && read(lock).id === id && action === 'status')
-    return { state: 'locked', ...read(lock) };
+    return { state: 'locked', ...read(lock), ...activity(read(lock).started) };
   if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) throw new Error('Missing or linked task directory: ' + dir);
   if (action === 'status' || action === 'usage') {
     if (!existsSync(result)) {
