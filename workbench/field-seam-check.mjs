@@ -4,7 +4,8 @@
 import { World } from '../js/field-world.js';
 import { PITCH, MARK_COUNT, EXIT_MARK, sideTo } from '../js/field-areas.js';
 import { SIZE } from '../js/field-size.js';
-import { Player } from '../js/player.js';
+import { Walker } from '../js/field-walker.js';
+import { upToLeap } from '../js/field-exit.js';
 import { network } from '../js/field-ways.js';
 import { Signs, readsSign } from '../js/field-signs.js';
 import { follow, wayTo, reached } from '../js/field-ways.js';
@@ -94,15 +95,15 @@ say(leads > 0 && !astray.length, 'signs over the borders', `${astray.length} of 
 
 // ---- the body walks the way through each area, there and back
 function walk(line) {
-  const p = new Player(); let stuck = 0, metres = 0, frames = 0; const at = [];
+  const p = new Walker(); let stuck = 0, metres = 0, frames = 0; const at = [];
   p.teleport(W, line[0].x + 0.5, line[0].z + 0.5, 0, line[0].y);
   let last = line[0];
   for (const q of line.slice(1)) {
     if (Math.abs(q.x - last.x) + Math.abs(q.z - last.z) > 1) p.teleport(W, q.x + 0.5, q.z + 0.5, p.yaw, q.y);   // (the way went out over a border with nothing beyond)
     last = q;
     let n = 0;
-    for (; Math.hypot(p.x - q.x - 0.5, p.z - q.z - 0.5) > 0.2 && n < 240; n++) { p.yaw = Math.atan2(-(q.x + 0.5 - p.x), -(q.z + 0.5 - p.z)); const { x, z } = p; p.update(W, 1 / 60, { x: 0, z: 1, run: false }); metres += Math.hypot(p.x - x, p.z - z); frames++; }
-    if (n >= 240 || Math.abs(p.floorH - q.y) > 0.8) { stuck++; at.push([q.x, q.z, q.y]); p.teleport(W, q.x + 0.5, q.z + 0.5, p.yaw, q.y); }
+    for (; (p.air || Math.hypot(p.x - q.x - 0.5, p.z - q.z - 0.5) > 0.2) && n < 400; n++) { p.yaw = Math.atan2(-(q.x + 0.5 - p.x), -(q.z + 0.5 - p.z)); const { x, z } = p; p.update(W, 1 / 60, { x: 0, z: 1, run: false }); metres += Math.hypot(p.x - x, p.z - z); frames++; }
+    if (n >= 400 || Math.abs(p.floorH - q.y) > 0.8) { stuck++; at.push([q.x, q.z, q.y]); p.teleport(W, q.x + 0.5, q.z + 0.5, p.yaw, q.y); }
   }
   return { stuck, metres, at };
 }
@@ -110,7 +111,7 @@ function walk(line) {
   let metres = 0, stuck = 0; const at = [];
   for (const F of made) { const line = F.line.map((p) => ({ x: p.x + F.ox, z: p.z + F.oz, y: p.y })).filter((p) => W.areaAt(p.x, p.z)); if (line.length < 2) { stuck++; at.push(['no way', F.area.i, F.area.j]); continue; } for (const l of [line, [...line].reverse()]) { const r = walk(l); metres += r.metres; stuck += r.stuck; at.push(...r.at); } }
   say(!stuck, 'ways walked', `${(metres / 1000).toFixed(1)} km there and back, stuck ${stuck} ${JSON.stringify(at.slice(0, 3))}`);
-  if (W.marks.length === MARK_COUNT) { const r = walk(W.line), b = walk([...W.line].reverse()); say(!r.stuck && !b.stuck, 'main line', `${r.metres.toFixed(0)} m there, stuck ${r.stuck}; back ${b.stuck} ${JSON.stringify([...r.at, ...b.at].slice(0, 3))}`); }
+  if (W.marks.length === MARK_COUNT) { const r = walk(W.line), b = walk([...upToLeap(W, W.line)].reverse()); say(!r.stuck && !b.stuck, 'main line', `${r.metres.toFixed(0)} m there, stuck ${r.stuck}; back ${b.stuck} ${JSON.stringify([...r.at, ...b.at].slice(0, 3))}`); }
 }
 
 // ---- signs alone lead to the way out, from the start and from each area beside it

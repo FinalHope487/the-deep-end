@@ -4,7 +4,8 @@ import { SIDES, airAt, climbs, along } from './field-flights.js';
 const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7;
 const cm = (v) => Math.round(v * 100) / 100;
 // is side d of tile (x, z) at height y where a slide begins? There the railing leaves a gap two tiles wide
-export const mouth = (F, x, z, y, d) => (F.slides ?? []).some(({ entry: e }) => e && e.dx === SIDES[d][0] && e.dz === SIDES[d][1] && Math.abs(e.y - y) < 0.1 && Math.abs(x + 0.5 + e.dx * 0.5 - e.x) < 0.6 && Math.abs(z + 0.5 + e.dz * 0.5 - e.z) < 0.6);
+export const mouth = (F, x, z, y, d) => (F.slides ?? []).some(({ entry: e }) => e && e.dx === SIDES[d][0] && e.dz === SIDES[d][1] && Math.abs(e.y - y) < 0.1 && Math.abs(x + 0.5 + e.dx * 0.5 - e.x) < 0.6 && Math.abs(z + 0.5 + e.dz * 0.5 - e.z) < 0.6)
+  || (F.marks ?? []).some(({ leap: l }) => l && l.dx === SIDES[d][0] && l.dz === SIDES[d][1] && Math.abs(l.y - y) < 0.1 && Math.abs((x - l.x) * l.dx + (z - l.z) * l.dz) < 0.1 && Math.abs((x - l.x) * l.dz + (z - l.z) * l.dx) < 1.6);   // (nor is there one where one steps off the board into the deep, js/field-exit.js)
 const CLIFF = 1.2;   // a drop from here on gets a railing; beside a flight any that cannot be stepped over does, so that the rail goes with it from its foot
 // bits of the sides of span s of column (x, z) that fall away and cannot be stepped over; a pool's edge counts by its water, not by its bed
 export function rails(F, x, z, s) {

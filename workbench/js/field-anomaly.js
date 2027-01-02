@@ -6,11 +6,13 @@
 //   every frame, after dread.apply(view):  a.update(dt, { player, camera, scene, F, view, keep: [{ x, y, z }] })
 // F is the world: F.column / F.look give a cell's air from low to high, F.blockedBy a column or the like in it.
 //
+// The one who stands there is not among them: field-figure.js.
+//
 // update() adds to view: dead spheres (lamps, row) and a lower flicker (brownout). The rest are meshes, one draw call each.
 import * as THREE from 'three';
 
-export const KINDS = ['lamps', 'brownout', 'figure', 'ripples', 'pale', 'footprints', 'row'];
-const WEIGHT = { lamps: 3, brownout: 2, figure: 2, ripples: 2, pale: 2, footprints: 2, row: 1 };
+export const KINDS = ['lamps', 'brownout', 'ripples', 'pale', 'footprints', 'row'];
+const WEIGHT = { lamps: 3, brownout: 2, ripples: 2, pale: 2, footprints: 2, row: 1 };
 export const NONE_UNDER = 0.2;
 export const interval = (D) => (D < 0.4 ? 75 - ((D - NONE_UNDER) / 0.2) * 20 : Math.max(20, 55 - ((D - 0.4) / 0.5) * 35));   // mean s between events
 const CLEAR = 3.2;          // nothing this close to what marks the way (m)
@@ -42,13 +44,6 @@ function picture(w, h, alpha) {
 }
 // signed distances in pixels
 const capsule = (x, y, ax, ay, bx, by, r) => { const dx = bx - ax, dy = by - ay, k = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)); return Math.hypot(x - ax - dx * k, y - ay - dy * k) - r; };
-// head, trunk, two arms, two legs, on a 64 x 128 sheet with y from the top (the shape of js/textures.js's silhouette)
-const figureShape = (u, v) => {
-  const x = u * 64, y = (1 - v) * 128;
-  const d = Math.min(capsule(x, y, 32, 15, 32, 19, 8.5), capsule(x, y, 32, 38, 32, 66, 11), capsule(x, y, 24, 36, 40, 36, 7),
-    capsule(x, y, 20, 38, 18, 72, 3.2), capsule(x, y, 44, 38, 46, 72, 3.2), capsule(x, y, 27, 68, 26, 118, 4.4), capsule(x, y, 37, 68, 38, 118, 4.4));
-  return 0.5 - d / 4;
-};
 // a bare wet sole: heel, ball and five toes
 const soleShape = (u, v) => {
   const x = u * 32, y = v * 64;
@@ -67,7 +62,7 @@ export class Anomalies {
     this.time = 0; this.acc = 0.5; this.need = 1; this.retry = 0; this.last = null;
     this.seen = []; this.seenIn = 0;
     this.queued = []; this.ctx = null;
-    this.textures = { figure: picture(64, 128, figureShape), sole: picture(32, 64, soleShape) };
+    this.textures = { sole: picture(32, 64, soleShape) };
     this._v = new THREE.Vector3();
   }
 
@@ -252,28 +247,6 @@ export class Anomalies {
       const t = this.time - born;
       view.flicker *= 1 - depth * envelope(t, 1.2, hold, 3);
       return t < 1.2 + hold + 3;
-    } };
-  }
-
-  // a dark figure standing far off: on this floor, or on the rim across a well
-  figure(ctx) {
-    const { player, F, camera, scene, view } = ctx;
-    const reach = this.reach * (view.far ?? 1), far = clamp(0.95 * reach, 22, 32), half = this.halfWide(camera);
-    const ok = (s, x, z, d) => d >= 18 && this.awayFromWay(ctx, x, s.lo, z) && this.sees(F, player.x, player.y, player.z, x, s.lo + 1.5, z) && this.sees(F, player.x, player.y, player.z, x, s.lo + 0.9, z);
-    const p = this.spot(ctx, 18.5, far, 0.3 * half, 0.95 * half, ok, 60) ?? this.spot(ctx, 18.5, far, 0, 1.3, ok, 60);
-    if (!p) return null;
-    const { mesh, drop } = this.add(scene, new THREE.PlaneGeometry(0.92, 1.85), { map: this.textures.figure, color: 0x05080a });
-    mesh.position.set(p.x, p.y + 0.92, p.z);
-    let fade = 0, going = 0, stare = 0, life = 0;
-    return { at: p, drop, step: (dt, now) => {
-      const d = Math.hypot(p.x - now.player.x, p.z - now.player.z);
-      life += dt;
-      if (this.off(now.camera, p.x, p.y + 1.2, p.z) < 0.17 && this.sees(now.F, now.player.x, now.player.y, now.player.z, p.x, p.y + 1.2, p.z)) stare += dt;
-      if (!going) going = d < 8 ? 2.5 : stare >= 3 ? 1 : life > 25 ? 0.6 : 0;   // the rate it fades at
-      fade = clamp(fade + dt * (going ? -going : 0.6));
-      mesh.material.opacity = 0.92 * smooth(fade) * (0.3 + 0.7 * this.clearness(now.view, d));
-      mesh.rotation.y = Math.atan2(now.player.x - p.x, now.player.z - p.z);
-      return !(going && fade <= 0);
     } };
   }
 

@@ -7,9 +7,11 @@ import { openUp, restart, stale } from './field-ground.js';
 import { hash2, mulberry32 } from './rng.js';
 import { outward } from './field-ways.js';
 import { character } from './field-plan.js';
-import { layDistricts, levelReaches, reachOf } from './field-districts.js';
+import { layDistricts, levelReaches, reachOf, sidesOf } from './field-districts.js';
+import { lookOf } from './field-looks.js';
 import { layPoolSteps, keepWays, trimPools } from './field-plates.js';
 import { SIZE, HALF, STEP, SLAB, TERRACE, levelBy } from './field-size.js';
+import { biggest } from './styles/kit.js';
 
 const N = SIZE * SIZE, B = 4;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -31,26 +33,52 @@ export function raiseLands(F) {
     if (same < all * 0.75 || holds(F, x - 1, z - 1, w + 2)) continue;
     F.shafts.push({ x, z, w, y, top: y + 16 + 4.8 * Math.floor(r() * 4) }); n++;
   }
-  const shaft = new Uint8Array(N);
+  const shaft = new Uint8Array(N), plot = keepPlots(F);
   for (const s of F.shafts) for (let z = s.z; z < s.z + s.w; z++) for (let x = s.x; x < s.x + s.w; x++) if (F.inside(x, z)) shaft[F.at(x, z)] = 1;
 
-  LANDS.forEach((L, n) => land(F, L, n, shaft));
+  LANDS.forEach((L, n) => land(F, L, n, shaft, plot));
   for (const s of F.shafts) wind(F, s);
   for (const o of F.overs ?? []) for (const [x, z] of strip(o)) F.floor(F.at(x, z), { y: o.y, head: o.head, neck: true, k: 4, wl: NaN });
   link(F, r);
   crossings(F, r);
 }
 
+// Two stretches of open ground to an area over which nothing is laid and no stair comes down: the named places (js/field-forms.js) want
+// a whole room off the main line, and where every room had a storey over half of it an area went without any
+function keepPlots(F) {
+  const plot = F.plot = new Uint8Array(N), T = new Uint8Array(N), by = F.reaches.map(() => []), got = [], hall = new Set(F.vast?.of), level = (i) => r1(F.pool[i] ? F.rim[i] : F.h[i]);
+  for (let i = 0; i < N; i++) if (!F.mass[i] && !F.keep[i] && !F.vista?.[i] && !F.foreign[i] && F.near[i] > 2 && F.cap[i] !== F.cap[i]) by[F.own[i]].push(i);
+  by.forEach((list, k) => {
+    if (list.length < 300 || hall.has(k) || (k === 0 && F.hall)) return;
+    const count = new Map(); for (const i of list) count.set(level(i), (count.get(level(i)) ?? 0) + 1);
+    const y = [...count].sort((a, b) => b[1] - a[1])[0][0], box = [SIZE, SIZE, 0, 0], mine = list.filter((i) => level(i) === y);
+    for (const i of mine) { const x = i % SIZE, z = (i - x) / SIZE; T[i] = 1; box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], z); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], z); }
+    const B = biggest({ T, box }, () => true, 14, 15);
+    for (const i of mine) T[i] = 0;
+    if (!B) return;
+    const x = B.x + B.w / 2 - HALF, z = B.z + B.d / 2 - HALF, far = F.near[Math.floor(B.z + B.d / 2) * SIZE + Math.floor(B.x + B.w / 2)];
+    if (F.marks.some((m) => Math.hypot(m.x - x, m.z - z) < 30)) return;
+    got.push({ ...B, cx: x, cz: z, worth: Math.min(B.w * B.d, 480) - 5 * Math.max(0, far - 18) });   // (large, and not far from where one goes)
+  });
+  const taken = [];
+  for (const B of got.sort((a, b) => b.worth - a.worth)) {
+    if (taken.length === 2 || taken.some((q) => Math.hypot(q.cx - B.cx, q.cz - B.cz) < 50)) continue;
+    taken.push(B);
+    for (let z = B.z; z < B.z + B.d; z++) for (let x = B.x; x < B.x + B.w; x++) plot[z * SIZE + x] = 1;
+  }
+  return plot;
+}
+
 // does the square hold ground that is agreed on with a neighbouring area?
 const holds = (F, x, z, w) => { for (let c = 0; c < w; c++) for (let a = 0; a < w; a++) if (F.inside(x + a, z + c) && (F.keep[F.at(x + a, z + c)] || F.vista?.[F.at(x + a, z + c)])) return true; return false; };
 const surface = (F, i) => { let y = F.mass[i] === 1 ? null : F.mass[i] === 2 ? F.massTop[i] : F.h[i]; for (const f of F.floors.get(i) ?? []) if (y === null || f.y > y) y = f.y; return y; };
 
-function land(F, { y: base, share }, n, shaft) {
+function land(F, { y: base, share }, n, shaft, plot) {
   const salt = 9220 + n * 10;
   const state = new Uint8Array(N), h = new Float32Array(N).fill(NaN), wl = new Float32Array(N).fill(NaN);   // state: 0 missing, 1 floor, 2 solid
   const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.noise(s, x, z, w), { salt: salt + 400, spacing: 54, extra: 0.15 });
   const { level, h: flat } = levelReaches(D, ({ x, z }) => base + TERRACE * Math.round(Math.max(-1.4, Math.min(1.4, (F.noise(salt + 3, x, z, 58) - 0.5) * 3.6))));
-  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...character(F, k, n + 1, F.far(x, z)) }));
+  const own = new Uint8Array(N).map((_, i) => reachOf(D, i)), reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...character(F, k, n + 1, F.far(x, z), lookOf(F.base, x + F.ox, z + F.oz)) }));
   // whole reaches are there or missing, the ones nearest the shafts first, so that a land hangs together through its own necks
   const near = (s) => Math.min(...F.shafts.map((q) => Math.hypot(q.x + q.w / 2 - s.x, q.z + q.w / 2 - s.z)));
   const order = reaches.map((s, k) => [near(s) / 60 + 1.1 * F.noise(salt, s.x, s.z, 70), k]).sort((a, b) => a[0] - b[0]), there = new Set(order.slice(0, Math.round(order.length * share)).map((e) => e[1]));
@@ -58,7 +86,7 @@ function land(F, { y: base, share }, n, shaft) {
   for (const L of D.links) if (there.has(L.a) !== there.has(L.b)) for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = L.s0 - 30; s < L.s0 + L.w + 30; s++) if (s >= 0 && s < SIZE && D.way[L.axis ? p * SIZE + s : s * SIZE + p]) stub[L.axis ? p * SIZE + s : s * SIZE + p] = 1;
   for (let z = -HALF + 6; z < HALF - 6; z++) for (let x = -HALF + 6; x < HALF - 6; x++) {
     const i = F.at(x, z);
-    if (shaft[i] || F.keep[i] || F.vista?.[i]) continue;
+    if (shaft[i] || plot[i] || F.keep[i] || F.vista?.[i]) continue;
     state[i] = D.solid[i] ? 2 : there.has(own[i]) && !stub[i] ? 1 : 0;
     if (state[i] === 1) h[i] = flat[i];
   }
@@ -126,7 +154,7 @@ function land(F, { y: base, share }, n, shaft) {
   // how far each missing tile is from the land's edge
   const far = new Uint8Array(N).fill(255), ring = [];
   for (let i = 0; i < N; i++) if (state[i] === 1 || state[i] === 3) { far[i] = 0; ring.push(i); }
-  for (const i of ring) if (far[i] < VOID) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (far[o] === 255 && state[o] === 0) { far[o] = far[i] + 1; ring.push(o); } }
+  for (const i of ring) if (far[i] < VOID) for (const [dx, dz] of D4) { const o = i + dx + dz * SIZE; if (far[o] === 255 && state[o] === 0 && !plot[o]) { far[o] = far[i] + 1; ring.push(o); } }
   // only round the shafts does a land look out over open air; elsewhere it ends at a wall
   const about = (i) => { const x = (i % SIZE) - HALF, z = Math.floor(i / SIZE) - HALF; return F.shafts.some((s) => x >= s.x - VOID && z >= s.z - VOID && x < s.x + s.w + VOID && z < s.z + s.w + VOID); };
   let area = 0;
@@ -136,7 +164,7 @@ function land(F, { y: base, share }, n, shaft) {
       if (s !== null && s < base && F.cap[i] !== F.cap[i]) { openUp(F, i, s, topAt(i)); (F.atrium ??= new Uint8Array(N))[i] = 1; }   // meant to be high: a land looks out here
     }
   }
-  F.lands.push({ n, y: base, area, reaches, own });
+  F.lands.push({ n, y: base, area, reaches, own, sides: sidesOf(D) });
   restart(F);
 }
 
@@ -145,6 +173,7 @@ function fit(F, x, z, y, head, rock) {
   if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 6) return null;
   if (F.marks.some((m) => Math.hypot(x + 0.5 - m.x, z + 0.5 - m.z) < 6)) return null;   // the middle of a landmark's shaft stays open to the sky
   const i = F.at(x, z);
+  if (F.plot[i]) return null;
   // (a way over a border may lie over the ground both areas have agreed on, where that is this one's own)
   if (F.keep[i] && !(rock === 2 && !F.foreign[i] && [2, -2, 2 * SIZE, -2 * SIZE].every((d) => !F.foreign[i + d]))) return null;
   const spans = F.column(x, z), out = { i, y, hi: y + head };

@@ -2,8 +2,9 @@
 // What the styles (js/styles/) have in common. P is the place one is given, as js/field-forms.js offers it: one open space with its
 // one level y and its one ceiling hi (tall between them), its tiles as a mask T and a list, its box [x0, z0, x1, z1]. Tiles are
 // numbers into the area's square; at() turns one into metres
-import { ground } from '../field-ground.js';
+import { ground, lower } from '../field-ground.js';
 import { SIZE, HALF, levelBy } from '../field-size.js';
+import { duct } from '../spaces/kit.js';
 
 export { SIZE, HALF, levelBy, ground };
 export const r1 = (v) => Math.round(v * 10) / 10;
@@ -64,4 +65,38 @@ export function fins(put, list, KIND) {
     }
     if (!roof) { const l = Math.hypot(2 * L, y2 - y1); put([p(-L, y1, -t), p(L, y2, -t), p(L, y2, t), p(-L, y1, t)], n(-(y2 - y1) / l, (2 * L) / l, 0), [[a, 0], [b, 0], [b, 2 * t], [a, 2 * t]], KIND.round); }
   }
+}
+
+// ---------- for the places with a name (js/field-looks.js MARKED) ----------
+// the ceiling over these tiles goes up to hi. false, and nothing done, where something lies over one of them
+export function raise(F, tiles, hi) {
+  if (tiles.some((i) => F.spans[i].length > 1 || F.foreign[i] || F.keep[i] || F.air.get(i)?.length)) return false;
+  for (const i of tiles) lower(F, i, hi);
+  return true;
+}
+// the largest rectangle of the place with nothing over it and off the main line, cut down to at most w x d (the long way first) about its middle.
+// -> { x, z, w, d (tiles), cx, cz (metres, its middle), long: 0 along x, 1 along z, tiles }
+export function room(F, P, narrow, long, most = [narrow, long]) {
+  const B = biggest(P, (i) => F.near[i] > 1 && F.spans[i].length === 1, narrow, long);
+  if (!B) return null;
+  const along = B.w >= B.d ? 0 : 1, w = Math.min(B.w, along ? most[0] : most[1]), d = Math.min(B.d, along ? most[1] : most[0]), x = B.x + ((B.w - w) >> 1), z = B.z + ((B.d - d) >> 1), tiles = [];
+  for (let c = z; c < z + d; c++) for (let a = x; a < x + w; a++) tiles.push(c * SIZE + a);
+  return { x, z, w, d, cx: x - HALF + w / 2, cz: z - HALF + d / 2, long: along, tiles };
+}
+// a box: put as dress() is given it, its two corners, what it is made of; white: of plain white tiles
+export function cuboid(put, [x0, y0, z0], [x1, y1, z1], kind, { ex, white = false, skip = '' } = {}) {
+  const ao = [-10000, 10000, -10000, -10000], f = (name, p, n, uv) => { if (!skip.includes(name)) put(p, n, uv, kind, ao, ex, white); };
+  f('x', [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], [[z0, y0], [z1, y0], [z1, y1], [z0, y1]]);
+  f('X', [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]], [1, 0, 0], [[z0, y0], [z1, y0], [z1, y1], [z0, y1]]);
+  f('z', [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], [0, 0, -1], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  f('Z', [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  f('y', [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+  f('Y', [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], [0, 1, 0], [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+}
+// a straight rod from a to b, of whatever it is made of
+export const rod = (put, a, b, r, kind, ex, round = 10) => duct(put, [a, b], r, kind, ex, Math.PI, round);
+// a few digits in little squares, as they are stencilled on: at(x, y) is a point x to the right and y up from their lower left corner; n: which way they look
+const ROWS = { 0: ['111', '101', '101', '101', '111'], 1: ['010', '110', '010', '010', '111'], 2: ['111', '001', '111', '100', '111'], 3: ['111', '001', '111', '001', '111'], 4: ['101', '101', '111', '001', '001'], 5: ['111', '100', '111', '001', '111'], 6: ['111', '100', '111', '101', '111'], 7: ['111', '001', '010', '010', '010'], 8: ['111', '101', '111', '101', '111'], 9: ['111', '101', '111', '001', '111'] };
+export function digits(put, text, at, n, size, kind, ex) {
+  [...text].forEach((c, k) => ROWS[c].forEach((row, j) => { for (let i = 0; i < 3; i++) if (row[i] === '1') { let e = i; while (row[e + 1] === '1') e++; const x0 = (k * 4 + i) * size, x1 = (k * 4 + e + 1) * size, y0 = (4 - j) * size, y1 = y0 + size; put([at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], n, [[0, 0.5], [0.1, 0.5], [0.1, 0.6], [0, 0.6]], kind, undefined, ex); i = e; } }));
 }

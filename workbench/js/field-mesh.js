@@ -11,7 +11,7 @@
 //   upright faces: ao = [floor y the face stands on, ceiling y it runs into, corner a, corner b] (NONE where there is none)
 
 import { COLOURS } from '/v1js/field-ride.js';
-import { funnelOf } from '/v1js/field-size.js';
+import { HALF, funnelOf } from '/v1js/field-size.js';
 import { SIGN_W, EXIT_W, SIGN_H } from '/v1js/field-size.js';
 import { SPACES } from '/v1js/spaces/index.js';
 import { STYLES } from '/v1js/styles/index.js';
@@ -23,7 +23,7 @@ import { markOf } from '/v1js/field-areas.js';
 export const CHUNK = 16;
 export const KIND = { floor: 0, ceiling: 1, wall: 2, round: 3, paint: 4, pane: 5, lamp: 6, trim: 7, door: 8, sphere: 9, tube: 10, step: 11, slide: 12 };
 export const NONE = -10000;
-const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7, HALF = 192;
+const HEAD = 1.9, STEP_UP = 0.45, STEP_DOWN = 0.7;
 const LIP = 20000;   // added to the height of a wall's top where that is the lip of a step: dark under it, but without the cove of a ceiling
 const LAP = 0.004;   // LAP: faces reach a little past their edge, or light shows through the seams
 // 0:+x 1:+z 2:-x 3:-z, then the diagonals
@@ -33,7 +33,13 @@ const cm = (v) => Math.round(v * 100) / 100;
 const mod = (a, b) => ((a % b) + b) % b;
 
 // ---------- buffers ----------
-function buffer() { return { pos: [], nor: [], uv: [], kind: [], ao: [], ex: [], idx: [] }; }
+function buffer() { return { pos: [], nor: [], uv: [], kind: [], ao: [], ex: [], skin: [], now: [0, 0, 0], idx: [] }; }
+// What is put in from here on is made so: [number of a look (js/field-looks.js), the height its walls are divided from, part]. part: 1 the edge of an
+// upper floor, 2 a column, 3 plain white
+function made(B, skin, part = skin[2] ?? 0) { fill(B); B.now = [skin[0], skin[1], part]; }
+function fill(B) { for (let n = B.skin.length / 3, all = B.pos.length / 3; n < all; n++) B.skin.push(...B.now); }
+// (the same of a water's surface: only the look counts)
+function flows(W, look) { for (let n = W.look.length, all = W.pos.length / 3; n < all; n++) W.look.push(W.now); W.now = look; }
 const ZERO = [0, 0, 0, 0], FREE = [NONE, -NONE, NONE, NONE];
 
 function vert(B, p, n, uv, kind, ao, ex) {
@@ -644,7 +650,7 @@ const level = (B, tri, y, up, kind, ex = ZERO, ao = ZERO, uv = tri) => face(B, t
 
 // ---------- one chunk ----------
 export function meshChunk(F, cx, cz) {
-  const I = indexOf(F), B = buffer(), G = buffer(), W = { pos: [], depth: [], idx: [] };
+  const I = indexOf(F), B = buffer(), G = buffer(), W = { pos: [], depth: [], look: [], now: 0, idx: [] };
   const x0 = cx * CHUNK, z0 = cz * CHUNK, mine = I.chunks.get(keyOf(cx, cz));
 
   const O = F.shape();
@@ -705,7 +711,7 @@ export function meshChunk(F, cx, cz) {
         return;
       }
     }
-    cellsOf(flats, `${up}|${y}|${ao.join()}|${ex.join()}`, { y, up, kind, ao: [...ao], ex }).set((z - z0) * CHUNK + x - x0, true);
+    cellsOf(flats, `${up}|${y}|${ao.join()}|${ex.join()}|${B.now.join()}`, { y, up, kind, ao: [...ao], ex, skin: B.now }).set((z - z0) * CHUNK + x - x0, true);
   };
 
   // the rails of a tile (all its storeys), asked of its neighbours too
@@ -936,13 +942,16 @@ export function meshChunk(F, cx, cz) {
     return { foot: NONE, top: -NONE };
   };
   // the rounded square corners of tile (x, z), each in full: its arcs, and the floors, ceilings and water of what they cut off
+  // what the air at (x, y, z) is the air of; of rock: that of the place beside it
+  const skinBy = (x, z, y) => { for (const [a, c] of [[0, 0], ...AROUND]) { const s = F.look(x + a, z + c).find((t) => t.lo < y + 0.05 && t.hi > y - 0.05); if (s) return F.skin(x + a, z + c, s); } return [0, y, 0]; };
   const roundSquare = (x, z, k) => {
     const u = O.upright(x, z, k);
     if (!u) return;
     const { r, X: px, Z: pz, runs, mine } = u, sx = CORNERS[k][0] ? -1 : 1, sz = CORNERS[k][1] ? -1 : 1, X = px + sx * r, Z = pz + sz * r, a = quadrant(-sx, -sz), tris = gusset(px, pz, X, Z, r, a), own = F.look(x, z), e = 0.001;
     for (const b of mine) {
       const air = b.spans.filter(Boolean), shade = [sx > 0 ? 0 : 2, sz > 0 ? 1 : 3].map((d) => wallShadeAt(px, pz, d, (b.from + b.to) / 2, r, b.from, b.to));
-      const open = runs.some((t) => t.air && t.from < b.to + 0.05 && t.to > b.to + 0.05) && !b.hollow;
+      const open = runs.some((t) => t.air && t.from < b.to + 0.05 && t.to > b.to + 0.05) && !b.hollow, own = skinBy(x, z, (b.from + b.to) / 2);
+      made(B, own); flows(W, own[0]);
       quarter(B, X, Z, r, a, b.from - LAP, b.to + (open ? 0 : LAP), b.hollow ? -1 : 1, [px, pz], Math.abs(Math.cos(a)) > 0.5 ? shade.reverse() : shade, skinOf(air.find((t) => t.dive || wetTo(t) !== null) ?? air[0]));
       if (b.hollow) continue;
       for (const wl of new Set(air.map(wetTo).filter((h) => h !== null && h > b.from && h < b.to))) {
@@ -969,6 +978,7 @@ export function meshChunk(F, cx, cz) {
     for (let i = 0; i <= runs.length; i++) {
       const below = Boolean(runs[i - 1]?.air), above = Boolean(runs[i]?.air), up = above ? 1 : -1, y = cm(i ? runs[i - 1].to : runs[0].from);
       if (below === above || own.some((t) => Math.abs((up > 0 ? t.lo : t.hi) - y) < 0.02)) continue;
+      made(B, skinBy(x, z, y + 0.1 * up));
       const on = up > 0 ? ways.reduce((n, d, i) => n | (F.look(x + SIDES[d][0], z + SIDES[d][1]).some((t) => Math.abs(t.lo - y) < 0.02) ? 0 : nosesOf(x + SIDES[ways[1 - i]][0], z + SIDES[ways[1 - i]][1], y) & 1 << d), 0) : 0;
       const b = mine.find((q) => !q.hollow && Math.abs((up > 0 ? q.from : q.to) - y) < 0.02);
       // (it is as green as the floor or ceiling beside it, down in the way out)
@@ -984,7 +994,8 @@ export function meshChunk(F, cx, cz) {
       const lo = cm(s.lo), hi = cm(s.hi), wl = wetTo(s);   // (full up to its ceiling it has no surface)
       // wherever water touches a wall there is a course of mosaic: the one the water stands in, up to the first joint above it
       // (2: down in the way out all that is under water is of it, floor, steps and ceiling too)
-      const skin = skinOf(s), bare = s.dive ? skin : ZERO;
+      const skin = skinOf(s), bare = s.dive ? skin : ZERO, own = F.skin(x, z, s);
+      made(B, own); flows(W, own[0]);
       const up = s.k === 2 ? [] : fineSteps(F, B, x, z, s, skin, () => shadeOn(x, z, s.lo, true)), kindOf = (d, riser) => (riser && up.sides?.includes(d) ? KIND.step : KIND.wall);   // (the riser of the first of the fine steps)
       const foot = `${x},${z},${lo}`, head = `${x},${z},${hi}`;
       roundFlat(x, z, lo, 1, KIND.floor, shadeOn(x, z, s.lo, true), under.get(foot) ?? bare);
@@ -1015,6 +1026,8 @@ export function meshChunk(F, cx, cz) {
           for (let i = 0; i + 1 < at.length; i++) piece(ya, yb, at[i], at[i + 1], ...near.map((l) => l.find((b) => b.from < (at[i] + at[i + 1]) / 2 && b.to > (at[i] + at[i + 1]) / 2)));
         };
         const piece = (ya, yb, sa, sb, bl, br) => {
+          // (the edge of a floor one looks at from below and from above is a course of its own, or what is of two kinds would meet in a bare line)
+          made(B, own, own[2] || (ya > lo + 0.5 && yb < hi - 0.5 && yb - ya < 1.3 ? 1 : 0));
           const cl = bl?.r ?? 0, cr = br?.r ?? 0;
           const side = (n) => { const X = dx ? c : a + n, Z = dx ? a + n : c; const r = n ? -cr : cl; return [sa, ...O.bends(X, Z).filter((h) => h > sa + 0.001 && h < sb - 0.001), sb].map((h) => { const v = O.shift(X, Z, h), w = O.round(X, Z, h)?.at[(dx ? 1 : 0) + (n ? 2 : 0)]; return { x: w ? w[0] : X + v.x + (dx ? 0 : r), z: w ? w[1] : Z + v.z + (dx ? r : 0), y: h, v, n, w }; }); };
           const left = side(0), right = side(1), ends = [...left, ...right];
@@ -1054,7 +1067,7 @@ export function meshChunk(F, cx, cz) {
           // it is dark in a corner. One that is there on a part of the height only, above a floor beside it or under a ceiling, is none:
           // its shadow would break off
           const kind = kindOf(d, E[0].riser);
-          cellsOf(walls, `${d}|${c}|${sa}|${sb}|${ya}|${yb}|${bot}|${top}|${kind}|${skin.join()}`, { kind, d, axis, c, y0: sa, y1: sb, ya, yb, look, bot, top, ex: skin }).set(a, [!cl && shutBy(-1), !cr && shutBy(1), cl, cr]);
+          cellsOf(walls, `${d}|${c}|${sa}|${sb}|${ya}|${yb}|${bot}|${top}|${kind}|${skin.join()}|${B.now.join()}`, { kind, skin: B.now, d, axis, c, y0: sa, y1: sb, ya, yb, look, bot, top, ex: skin }).set(a, [!cl && shutBy(-1), !cr && shutBy(1), cl, cr]);
         };
         for (const t of open) {
           const ta = cm(t.lo), tb = cm(t.hi);
@@ -1076,7 +1089,7 @@ export function meshChunk(F, cx, cz) {
         const cuts = bows(x, z, wl), poly = (list) => { const base = W.pos.length / 3; for (const [a, c] of list) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } for (let k = 1; k + 1 < list.length; k++) { const [i, j] = [list[k], list[k + 1]], up = (i[0] - list[0][0]) * (j[1] - list[0][1]) - (i[1] - list[0][1]) * (j[0] - list[0][0]) > 0; W.idx.push(base, base + (up ? k + 1 : k), base + (up ? k : k + 1)); } };
         for (const { tris } of gains(cuts)) tris.forEach(poly);
         if (cuts.some((q) => q?.off)) { const ring = left(x, z, wl, cuts); poly([[x + 0.5, z + 0.5], ...ring, ring[0]]); continue; }
-        if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else if (slope) { waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, slope(x, z), slope(x + 1, z), slope(x + 1, z + 1), slope(x, z + 1)); } else cellsOf(wet, `${wl}|${depth}`, { y: wl, depth }).set((z - z0) * CHUNK + x - x0, true);
+        if (p) { const base = W.pos.length / 3; for (const [a, c] of p) { W.pos.push(a, wl, c); W.depth.push(deep(a, c)); } W.idx.push(base, base + 2, base + 1, base, base + 3, base + 2); } else if (slope) { waterQuad(W, x, z, x + 1, z + 1, wl, 0); W.depth.splice(-4, 4, slope(x, z), slope(x + 1, z), slope(x + 1, z + 1), slope(x, z + 1)); } else cellsOf(wet, `${wl}|${depth}|${own[0]}`, { y: wl, depth, look: own[0] }).set((z - z0) * CHUNK + x - x0, true);
       }
     }
   }
@@ -1098,6 +1111,7 @@ export function meshChunk(F, cx, cz) {
     // wall is but a step high too: the lip above throws the same shadow on both then)
     const plain = (a, e) => { const [x, z] = g.axis === 0 ? [here, a + e] : [a + e, here], h = g.yb - 0.06, q = F.look(x, z).find((t) => t.lo < h && t.hi > h); if (!q || airAt(F, x + SIDES[g.d][0], z + SIDES[g.d][1], h) || (Math.abs(q.lo - g.ya) < 0.05 && stepSides(F, x, z, q)?.includes(g.d))) return 0; return g.yb - q.lo <= 0.45 && airAt(F, x + SIDES[g.d][0], z + SIDES[g.d][1], g.yb + 0.1) ? 1 : 2; };
     const on = g.kind === KIND.step ? [[0, 64, 66][first[2] || bent(a0) ? 1 : plain(a0, -1)], [0, 128, 136][lastBits[3] || bent(a1) ? 1 : plain(a1 - 1, 1)]] : [0, 0], ends = on[0] | on[1] | (first[2] || bent(a0) ? 0 : goes(a0, -1)) | ((lastBits[3] || bent(a1) ? 0 : goes(a1 - 1, 1)) << 2) | (first[0] ? 16 : 0) | (lastBits[1] ? 32 : 0);
+    made(B, g.skin);
     wall(B, g.axis, g.c, a0 + (first[2] || -LAP), a1 - (lastBits[3] || -LAP), g.y0 - LAP, g.y1 + LAP, g.look, g.kind, [g.bot, g.top, a0 + first[2], a1 - lastBits[3]], [g.ex[0], g.ex[1], ends, 0.4 * Math.min(0.95, a1 - a0 - first[2] - lastBits[3])]);
   });
   // greedy rectangles of equal tiles
@@ -1120,28 +1134,32 @@ export function meshChunk(F, cx, cz) {
   for (const g of flats.values()) rects(g.cells, (a, b, c, d) => {
     // the uv stays just inside the tiles: the contact shadow is read from it and must not take a neighbour's side
     const e = 0.001, x0 = a - LAP, z0 = b - LAP, x1 = c + LAP, z1 = d + LAP;
+    made(B, g.skin);
     face(B, [[x0, g.y, z0], [x1, g.y, z0], [x1, g.y, z1], [x0, g.y, z1]], [0, g.up, 0], [[a + e, b + e], [c - e, b + e], [c - e, d - e], [a + e, d - e]], g.kind, g.ao, g.ex);
   });
-  for (const g of wet.values()) rects(g.cells, (a, b, c, d) => waterQuad(W, a, b, c, d, g.y, g.depth));
+  for (const g of wet.values()) rects(g.cells, (a, b, c, d) => { flows(W, g.look); waterQuad(W, a, b, c, d, g.y, g.depth); });
+  flows(W, 0);
 
   for (const q of F.slides ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) slide(B, q);
   for (const q of F.ladders ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) ladder(B, q);
-  for (const q of F.arches ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) arch(B, q);
+  for (const q of F.arches ?? []) if (Math.floor(q.x / CHUNK) * CHUNK === x0 && Math.floor(q.z / CHUNK) * CHUNK === z0) { made(B, skinBy(Math.floor(q.x), Math.floor(q.z), q.y + 0.5)); arch(B, q); }
   // what a patch, or a style of open space, draws itself: turned and put where the patch is. A normal for the whole face, or one for each point
   for (const q of F.patches ?? []) if ((SPACES[q.name] ?? STYLES[q.name])?.dress && Math.floor(q.x / CHUNK) === cx && Math.floor(q.z / CHUNK) === cz) {
+    const own = F.skin(q.x, q.z, { k: 0, lo: 0 });
     const T = turner(q, q.X, q.Z, q.turn), at = ([x, y, z]) => { const [a, c] = T.point(x, z); return [a, y + q.Y, c]; }, to = ([x, y, z]) => { const [a, c] = T.way(x, z); return [a, y, c]; };
-    (SPACES[q.name] ?? STYLES[q.name]).dress((p, n, uvs, kind, ao = FREE, ex = ZERO) => {
+    (SPACES[q.name] ?? STYLES[q.name]).dress((p, n, uvs, kind, ao = FREE, ex = ZERO, white = false) => {
       const each = Array.isArray(n[0]), first = B.pos.length / 3;
+      made(B, own, white ? 3 : 0);
       face(B, p.map(at), to(each ? n[0] : n), uvs, kind, kind === KIND.floor || kind === KIND.ceiling ? ZERO : ao, ex);
       if (each) n.forEach((m, k) => B.nor.splice((first + k) * 3, 3, ...to(m)));
     }, q.args, KIND);
   }
   if (mine) {
-    for (const c of mine.columns) if (c.kind === 'pit') pit(B, W, c); else column(F, B, c);
-    for (const w of mine.windows) window_(B, w, G);
-    for (const l of mine.lamps) lamp(F, B, l);
+    for (const c of mine.columns) { const own = skinBy(Math.floor(c.x), Math.floor(c.z), c.kind === 'pit' ? c.top + 0.3 : c.y0 + 0.5); if (c.kind === 'pit') { made(B, own); flows(W, own[0]); pit(B, W, c); } else { made(B, own, 2); column(F, B, c); } }
+    for (const w of mine.windows) { made(B, skinBy(w.x, w.z, w.y0 + 0.5)); window_(B, w, G); }
+    for (const l of mine.lamps) { made(B, skinBy(Math.floor(l.x), Math.floor(l.z), l.y - 0.3)); lamp(F, B, l); }
   }
-  return { solid: pack(B), glow: pack(G), water: { pos: new Float32Array(W.pos), depth: new Float32Array(W.depth), idx: new Uint32Array(W.idx) } };
+  return { solid: pack(B), glow: pack(G), water: { pos: new Float32Array(W.pos), depth: new Float32Array(W.depth), look: new Float32Array(W.look), idx: new Uint32Array(W.idx) } };
 }
 
 // the water's surface, seen from above and from below (its material draws both sides)
@@ -1152,7 +1170,8 @@ function waterQuad(W, x0, z0, x1, z1, y, depth) {
 }
 
 function pack(B) {
-  return { pos: new Float32Array(B.pos), nor: new Float32Array(B.nor), uv: new Float32Array(B.uv), kind: new Float32Array(B.kind), ao: new Float32Array(B.ao), ex: new Float32Array(B.ex), idx: new Uint32Array(B.idx) };
+  fill(B);
+  return { pos: new Float32Array(B.pos), nor: new Float32Array(B.nor), uv: new Float32Array(B.uv), kind: new Float32Array(B.kind), ao: new Float32Array(B.ao), ex: new Float32Array(B.ex), skin: new Float32Array(B.skin), idx: new Uint32Array(B.idx) };
 }
 
 // ---------- the landmarks ----------
@@ -1161,7 +1180,8 @@ export function meshMarks(F, marks = F.marks) {
   return marks.map((m) => {
     const kind = m.kind ?? markOf(m.n)?.kind;
     const B = buffer(), { x, z } = m.out ?? m, col = F.look(x, z);
-    const s = col[0] ?? { lo: m.y, hi: m.y + 19 }, y = m.out ? cm(m.out.y) : cm(s.lo), top = cm(col.at(-1)?.hi ?? s.hi);
+    const s = col[0] ?? { lo: m.y, hi: m.y + 19 }; made(B, F.skin(Math.floor(x), Math.floor(z), { k: 0, lo: m.y }));
+    const y = m.out ? cm(m.out.y) : cm(s.lo), top = cm(col.at(-1)?.hi ?? s.hi);
     if (kind === 'core') {
       // A monumental hollow column with a walkable doorway at ground level and a glowing circular well straight to the skylight
       const H = m.hall ?? { rIn: 1.8, rOut: 2.6, doorH: 3.2, doorVis: 0.54, doorAngle: 0 };
@@ -1538,6 +1558,19 @@ export function meshMarks(F, marks = F.marks) {
         }
       };
       arches.forEach(drawSunkenArch);
+      // the way out: an arch before the hole in the wall, with a line of light all round its inside
+      if (H.gate) {
+        const { x: gx, z: gz, dx: gdx, dz: gdz, y: gy, high } = H.gate, thick = 0.34, half = 1.5, axis = gdx ? 1 : 0, g = { x: gx - gdx * thick, z: gz - gdz * thick, axis, half, thick, y: gy, top: cm(gy + high + 0.1), glow: false };
+        drawSunkenArch(g, 0);
+        const rise = Math.min(1.2, (high + 0.1) * 0.42), foot = g.top - rise - 0.14, n = 18, lit = [0, 2.2, 0, 1], c = [g.x + ox, g.z + oz], at = (u, h, d) => (axis ? [c[0] + d, h, c[1] + u] : [c[0] + u, h, c[1] + d]), into = (a, b) => (axis ? [0, b, a] : [a, b, 0]);
+        const line = [[-half, gy + 0.05], ...Array.from({ length: n + 1 }, (_, k) => { const t = Math.PI * (1 - k / n); return [Math.cos(t) * half, foot + Math.sin(t) * rise]; }), [half, gy + 0.05]], W = 0.11, out = -(gdx || gdz);
+        for (let k = 0; k + 1 < line.length; k++) {
+          const [u, h] = line[k], [v, w] = line[k + 1], l = Math.hypot(v - u, w - h) || 1, inn = [(w - h) / l, -(v - u) / l], p = (q, e, d) => at(q[0] + inn[0] * e, q[1] + inn[1] * e, d);
+          // (the inside of the arch, and a narrow rim of it towards the pool)
+          face(B, [p(line[k], 0.02, -W), p(line[k], 0.02, W), p(line[k + 1], 0.02, W), p(line[k + 1], 0.02, -W)], into(...inn), [[0, 0], [1, 0], [1, 1], [0, 1]], KIND.door, FREE, lit);
+          const d = out * (thick + 0.012); face(B, [p(line[k], -0.12, d), p(line[k], 0, d), p(line[k + 1], 0, d), p(line[k + 1], -0.12, d)], axis ? [out, 0, 0] : [0, 0, out], [[0, 0], [1, 0], [1, 1], [0, 1]], KIND.door, FREE, lit);
+        }
+      }
     } else if (kind === 'exit' && m.out) {
       // the way out under water: one great window in the wall at its end, let deep into it as all of them are
       const { ux, uz } = m.out;

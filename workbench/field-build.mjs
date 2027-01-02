@@ -77,7 +77,7 @@ const boot = `(function () {
   import(blobs(sources)[${entry}]).catch(function (e) {
     console.error(e);
     var note = document.getElementById('note');
-    note.hidden = false; note.textContent = '這個瀏覽器開不起來，請換新版的 Chrome、Edge 或 Firefox';
+    note.hidden = false; note.textContent = document.documentElement.lang === 'en' ? 'This browser cannot open it. Please use a recent Chrome, Edge or Firefox.' : '這個瀏覽器開不起來，請換新版的 Chrome、Edge 或 Firefox';
   });
 })();`;
 try { new Script(boot); } catch (e) { fail('the start-up script does not parse: ' + e.message); }

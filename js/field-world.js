@@ -10,7 +10,7 @@ import { forgetShape } from './field-shape.js';
 export class World extends Field {
   constructor() {
     super(null);
-    this.areas = []; this.grid = new Map(); this.columns = []; this.windows = []; this.lamps = []; this.marks = []; this.line = []; this.chambers = []; this.shafts = []; this.slides = []; this.arches = []; this.patches = []; this.ladders = []; this.taken = []; this.by = new Map();
+    this.areas = []; this.grid = new Map(); this.columns = []; this.windows = []; this.lamps = []; this.marks = []; this.line = []; this.chambers = []; this.shafts = []; this.slides = []; this.arches = []; this.patches = []; this.hung = []; this.ladders = []; this.taken = []; this.by = new Map();
   }
   at(x, z) { return (z + 1048576) * 2097152 + x + 1048576; }
   // the area whose ground (x, z) is, or null where none has been made yet
@@ -44,12 +44,13 @@ export class World extends Field {
   inside(x, z) { return this.areaAt(x, z) !== null; }
   column(x, z) { const A = this.areaAt(x, z); return A ? A.column(x - A.ox, z - A.oz) : []; }
   look(x, z) { const A = this.areaAt(x, z); return A ? A.look(x - A.ox, z - A.oz) : []; }
+  skin(x, z, s) { const A = this.areaAt(x, z); return A ? A.skin(x - A.ox, z - A.oz, s) : [0, 0, 0]; }
   mood(x, z, y, near) { const [A] = this.areas; return A.mood(x - A.ox, z - A.oz, y, near); }   // (the same in all)
   get(i, j) { return this.grid.get(`${i},${j}`); }
   // lets go of an area that nobody is near; made again it comes out the same
   drop(A) {
     this.areas.splice(this.areas.indexOf(A), 1); this.grid.delete(`${A.area.i},${A.area.j}`);
-    for (const list of ['columns', 'windows', 'lamps', 'marks', 'chambers', 'shafts', 'slides', 'arches', 'patches', 'ladders', 'taken']) this[list] = this[list].filter((c) => c.of !== A);
+    for (const list of ['columns', 'windows', 'lamps', 'marks', 'chambers', 'shafts', 'slides', 'arches', 'patches', 'ladders', 'taken', 'hung']) this[list] = this[list].filter((c) => c.of !== A);
     for (const [k, list] of this.by) { const left = list.filter((c) => c.of !== A); if (left.length) this.by.set(k, left); else this.by.delete(k); }
     this.lines(); forgetShape(this);
     return this;
@@ -106,11 +107,12 @@ export class World extends Field {
     for (const c of A.columns.filter(mine)) { const m = moved(c); this.columns.push(m); }
     for (const [k, list] of A.by) { const x = (k % (HALF * 2)) - HALF + ox, z = Math.floor(k / (HALF * 2)) - HALF + oz, i = this.at(x, z); this.by.set(i, [...(this.by.get(i) ?? []), ...list.map(moved)]); }
     this.windows.push(...A.windows.filter(mine).map(moved)); this.lamps.push(...A.lamps.filter(mine).map(moved));
-    this.marks.push(...A.marks.map((m) => ({ ...moved(m), at: [m.at[0] + ox, m.at[1], m.at[2] + oz], ...(m.out ? { out: moved(m.out), foot: [m.foot[0] + ox, m.foot[1], m.foot[2] + oz] } : {}) })));
+    this.marks.push(...A.marks.map((m) => ({ ...moved(m), at: [m.at[0] + ox, m.at[1], m.at[2] + oz], ...(m.out ? { out: moved(m.out), foot: [m.foot[0] + ox, m.foot[1], m.foot[2] + oz] } : {}), ...(m.leap ? { leap: { ...moved(m.leap), to: moved(m.leap.to), arch: moved(m.leap.arch) } } : {}) })));
     this.chambers.push(...A.chambers.map((c) => ({ ...c, x0: c.x0 + ox, x1: c.x1 + ox, z0: c.z0 + oz, z1: c.z1 + oz, door: moved(c.door), of: A })));
     this.shafts.push(...A.shafts.map(moved));
     this.arches.push(...(A.arches ?? []).map(moved));
     this.ladders.push(...(A.ladders ?? []).map(moved)); this.taken.push(...(A.taken ?? []).map(moved));
+    this.hung.push(...(A.hung ?? []).map(moved));
     this.patches.push(...(A.patches ?? []).map((q) => ({ ...moved(q), X: q.X + ox, Z: q.Z + oz })));
     this.slides.push(...(A.slides ?? []).map((q) => ({ ...moved(q), pts: q.pts.map(([x, y, z]) => [x + ox, y, z + oz]), entry: q.entry && moved(q.entry), land: q.land && moved(q.land), posts: q.posts.map(([x, z, a, b]) => [x + ox, z + oz, a, b]) }))); this.lines();
     if (A.area) this.lookouts(A);

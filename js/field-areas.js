@@ -9,7 +9,7 @@
 import { hash2 } from './rng.js';
 import { TERRACE, howFar } from './field-size.js';
 
-export const PITCH = 320, PER = 7;   // metres from area to area; sites to a side
+export const PITCH = 220, PER = 5;   // metres from area to area; sites to a side
 const CELL = PITCH / PER, REACH = 22, APART = 56;   // how far from the border both sides see alike; metres between two gates
 
 export const siteKey = (I, J) => (I + 4096) * 8192 + J + 4096;

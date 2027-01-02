@@ -53,11 +53,11 @@ export class Field {
   // a finished world as plain data, to hand from a worker to the page (and to another worker), and back. The spans go as one
   // block of numbers (as objects they would hold up the page while it reads them) and are unpacked column by column
   pack() {
-    const o = { ...this }; delete o.regions; delete o.keep; delete o.stairMask; delete o.shut; delete o.doorways; o.lands = this.lands.map(({ n, y, area, reaches, own }) => ({ n, y, area, reaches, own }));
+    const o = { ...this }; delete o.regions; delete o.keep; delete o.stairMask; delete o.shut; delete o.doorways; o.lands = this.lands.map(({ n, y, area, reaches, own, sides }) => ({ n, y, area, reaches, own, sides }));
     const first = new Uint32Array(N + 1), all = [];
     for (let i = 0; i < N; i++) { first[i] = all.length / 7; for (const s of this.column((i % SIZE) - HALF, Math.floor(i / SIZE) - HALF)) all.push(s.lo, s.hi, s.wl, s.k, s.far ?? -1, s.home ?? -1, (s.line ? 1 : 0) + (s.dive ? 2 : 0) + (s.well ? 4 : 0) + (s.leg ?? 0) * 8); }
     first[N] = all.length / 7;
-    delete o.fittings; delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids; delete o.agreed; delete o.sill; delete o.vista;
+    delete o.fittings; delete o.plot; delete o.spans; delete o.floors; delete o.air; delete o.filled; delete o.lids; delete o.agreed; delete o.sill; delete o.vista;
     o.flat = { first, all: Float64Array.from(all) };
     return o;
   }
@@ -172,6 +172,10 @@ export class Field {
     if (this.flat) u.look = all;   // (while the world is made the column may still change)
     return all;
   }
+
+  // what the place of span s of tile (x, z) is made of: [number of its look (js/field-looks.js), the height its walls are divided from, 3 where it
+  // is plain white whatever lies about it (F.white: tile -> height of that floor)]
+  skin(x, z, s) { const i = this.at(x, z), L = (s.k >= 4 && this.lands?.[s.k - 4]) || this, r = L.reaches?.[L.sides?.get(i) ?? L.own?.[i]]; return [r?.look ?? 0, r ? r.y : s.lo, Math.abs((this.white?.get(i) ?? 1e9) - s.lo) < 0.05 ? 3 : 0]; }
 
   // how the walls and edges of the finished ground run: straightened and rounded (js/field-shape.js). Picture, light and body all ask here
   shape() { return shapeOf(this); }

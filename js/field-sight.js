@@ -31,6 +31,7 @@ export function wallFor(F, x, z, y, nx, nz) {
   const { lamps, windows } = thingsAt(F, x, z);
   if (taken(F, X, Z, y - 0.35, y + 0.35, 0.6)) return false;
   if (F.taken?.some((q) => Math.hypot(q.x - X, q.z - Z) < 1.4)) return false;   // (a pipe on it: js/styles/)
+  if (F.giants?.some((g) => Math.abs(g.y - y) < g.h / 2 + 0.5 && Math.hypot(g.x - X, g.z - Z) < g.w / 2 + 1)) return false;   // (what is written large there: js/field-giants.js)
   if (lamps.some((l) => l.nx === nx && l.nz === nz && Math.hypot(l.x - X, l.z - Z) < 1.6 && Math.abs(l.y - y) < 0.7)) return false;
   for (let k = -1; k <= 1; k++) {
     const a = x + (nz ? k : 0), c = z + (nx ? k : 0);
@@ -66,3 +67,7 @@ export function viewOf(F, f) {
   if (best) delete best.worth;
   return best;
 }
+
+// Round the hall with the board nothing is written, neither large nor small: one is to see the white window there and who stands before it
+const HUSH = 40;
+export function hushed(F) { const m = F.marks.find((q) => q.hall?.board); return (x, z) => Boolean(m) && Math.hypot(m.x - x, m.z - z) < HUSH; }

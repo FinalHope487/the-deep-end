@@ -56,9 +56,9 @@ export function sinkHallPools(F) {
       }
     } else if (kind === 'abyss') {
       // Deep dark-green basin occupying most of the 26 x 26 hall (up to 16 x 16 central pool), leaving 4-5 m dry perimeter walkways along all walls.
-      // Depth is anchored below the lowest dry rim around the basin so pourWater() always fills the entire pool to >= 4.6 m water depth,
+      // Eight metres deep: one sinks for a while who steps off the board (js/field-exit.js). Depth is anchored below the lowest dry rim around the basin so pourWater() always fills the entire pool to >= 4.6 m water depth,
       // even when settle() stepped one approaching corridor lower than m.y.
-      const half = 8, deep = 4.8, cand = new Set();
+      const half = 8, deep = 8, cand = new Set();
       for (let dz = -half; dz < half; dz++) for (let dx = -half; dx < half; dx++) {
         const x = m.x + dx, z = m.z + dz;
         if (!F.inside(x, z)) continue;
@@ -108,7 +108,7 @@ export function sinkHallPools(F) {
 // Only records the deep pool & walkway bounds; the white diving board is laid in finishHalls() AFTER laySlides() so slides are never altered.
 function prepareAbyssHall(F, m, top) {
   const center = F.column(m.x, m.z)[0];
-  if (!center) return { kind: 'abyss', top, y0: cm(m.y), wl: cm(m.y - 0.12), bed: cm(m.y - 4.8), poolHalf: 8, bounds: [m.x - 13, m.z - 13, m.x + 13, m.z + 13], board: null, arches: [] };
+  if (!center) return { kind: 'abyss', top, y0: cm(m.y), wl: cm(m.y - 0.12), bed: cm(m.y - 8), poolHalf: 8, bounds: [m.x - 13, m.z - 13, m.x + 13, m.z + 13], board: null, arches: [] };
   const bed = cm(center.lo), wl = center.wl === center.wl ? cm(center.wl) : cm(m.y - 0.12);
   let y0 = center.wl === center.wl ? r1(center.wl + 0.12) : cm(m.y);
   for (const [dx, dz] of D4) {
@@ -179,7 +179,7 @@ function buildAbyssBoard(F, m, H) {
       for (let v = -1; v <= 1; v++) {
         const X = m.x - dx * (poolStart - k) + px * v, Z = m.z - dz * (poolStart - k) + pz * v;
         const i = F.at(X, Z);
-        F.floor(i, { y, head: r1(Math.max(3.2, top - y)), k: 4, wl: NaN });
+        F.floor(i, { y, head: r1(Math.max(3.2, top - y)), k: 4, wl: NaN }); (F.white ??= new Map()).set(i, y);
         minX = Math.min(minX, X); maxX = Math.max(maxX, X + 1);
         minZ = Math.min(minZ, Z); maxZ = Math.max(maxZ, Z + 1);
       }
@@ -189,25 +189,19 @@ function buildAbyssBoard(F, m, H) {
     board = { dir: d, dx, dz, x0: minX, x1: maxX, z0: minZ, z1: maxZ, deckY, entryX, entryZ, tipX, tipZ, len };
   }
   // Submerged arcade colonnade resting on the deep pool bed, clearly arrayed directly ahead of & flanking the diving board tip
-  // so peering straight down from the railed tip reveals sunken stone arches and a slow underwater exit-precursor glow
+  // so peering straight down from the open tip reveals sunken stone arches; the way out glows in the wall ahead (js/field-exit.js)
   const arches = [];
   const axis = board ? (board.dx ? 0 : 1) : 0;   // 0: board runs along x, 1: along z
   const fwd = board ? (board.dx || board.dz) : 1;
-  const archTop = cm(wl - 0.42);
+  const archTop = cm(Math.min(wl - 0.42, bed + 5));
   if (archTop - bed >= 2.8) {
     // Two flanking rows of sunken arches visible along both sides of the tip's downward field of view
     for (const side of [-3.4, 3.4]) {
       for (const along of [-1.2, 2.2, 5.4]) {
         const ax = axis === 0 ? m.x + fwd * along : m.x + side;
         const az = axis === 0 ? m.z + side : m.z + fwd * along;
-        arches.push({ x: cm(ax), z: cm(az), axis, half: 1.25, thick: 0.36, y: bed, top: archTop, glow: Math.abs(along - 2.2) < 1.5 });
+        arches.push({ x: cm(ax), z: cm(az), axis, half: 1.25, thick: 0.36, y: bed, top: archTop, glow: false });
       }
-    }
-    // Two consecutive submerged portal arches directly ahead of the diving board tip, framing the underwater exit precursor glow
-    for (const [ahead, isMain] of [[2.8, true], [5.8, false]]) {
-      const px = axis === 0 ? m.x + fwd * ahead : m.x;
-      const pz = axis === 0 ? m.z : m.z + fwd * ahead;
-      arches.push({ x: cm(px), z: cm(pz), axis: 1 - axis, half: 1.75, thick: 0.42, y: bed, top: cm(wl - 0.38), portal: isMain, glow: true });
     }
   }
   H.y0 = y0;

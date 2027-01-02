@@ -19,6 +19,9 @@ const LOOPS = {
 };
 const SLOTS = ['hum', 'hum', 'drain', 'drain', 'vent', 'pump'];
 const PLANT = 90;   // m from one plant room to the next
+// what runs without end at a place with a name (js/styles/ sound): noise, filter Hz and its width, gain close by, m at which it is half as loud, m beyond which it is not heard
+const RUNS = { pour: { kind: 'brown', type: 'lowpass', hz: 900, q: 0.5, gain: 0.85, half: 7, far: 44 }, shower: { kind: 'white', type: 'bandpass', hz: 3400, q: 0.45, gain: 0.12, half: 6, far: 30 } };
+const THUD = { ring: [150, 70], ball: [260, 120], board: [330, 150], noodle: [200, 110], pearl: [95, 48], hoop: [130, 62] };   // what floats, when it is bumped into: Hz from, to
 
 export class Sounds {
   constructor(audio, seed) {
@@ -43,6 +46,63 @@ export class Sounds {
       if (!F.look(Math.floor(a.x + ((b.x - a.x) * i) / n), Math.floor(a.z + ((b.z - a.z) * i) / n)).some((s) => s.lo <= y + 0.05 && y <= s.hi + 0.05)) return false;
     }
     return true;
+  }
+
+  // ---------- things that happen ----------
+  bump(kind, speed) {
+    if (this.time - (this.bumped ?? -1) < 0.16) return;
+    this.bumped = this.time; const k = clamp(speed / 3, 0.25, 1), [a, b] = THUD[kind] ?? [210, 100];
+    this.audio.tone({ from: a, to: b, gain: 0.22 * k, a: 0.003, l: 0.09 }); this.audio.burst({ kind: 'pink', type: 'lowpass', from: 700, gain: 0.16 * k, a: 0.004, l: 0.08 }); this.audio.burst({ from: 1500, to: 900, gain: 0.05 * k, a: 0.03, l: 0.16, wait: 0.03 });
+  }
+  // the one who stands there (field-figure.js): the lamps go, it is gone, it goes under. Nobody cries out
+  figure(what) {
+    const { audio } = this;
+    if (what === 'blink') {
+      audio.burst({ from: 2200, q: 2, gain: 0.16, l: 0.018 }); audio.tone({ from: 120, to: 62, gain: 0.2, l: 0.09 });
+      for (const [hz, g] of [[38, 0.16], [40.5, 0.16], [76, 0.045], [78.5, 0.045]]) audio.tone({ from: hz, gain: g, a: 1.2, h: 0.8, l: 1.6 });
+      this.music?.rest(12);
+    } else if (what === 'gone') { if (Math.random() < 0.4) this.backwards(); this.music?.rest(8); } else if (what === 'sink') { audio.tone({ from: 300, to: 95, gain: 0.08, a: 0.02, l: 0.3 }); for (let k = 0; k < 4; k++) audio.tone({ from: 380 + 60 * k, to: 900 + 90 * k, gain: 0.022, a: 0.01, l: 0.05, wait: 0.5 + k * 0.23 + Math.random() * 0.1 }); }
+  }
+  // a drop heard from its end to its beginning
+  backwards() {
+    const { audio } = this, { ctx } = audio, t = ctx.currentTime + 0.35, o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(820, t); o.frequency.exponentialRampToValueAtTime(1500, t + 0.25); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.07, t + 0.245); g.gain.linearRampToValueAtTime(0, t + 0.252);
+    o.connect(g); g.connect(audio.dry); o.start(t); o.stop(t + 0.3);
+  }
+  // the last board: a row of lamps behind one goes out, and then all there is
+  finale(what, n = 0) {
+    const { audio } = this, dest = audio.hall;
+    this.music?.rest(20);
+    if (what === 'clack') { const k = 0.7 + 0.15 * n; audio.burst({ from: 950, q: 1.6, gain: 0.3 * k, l: 0.035, dest }); audio.tone({ from: 92, to: 44, gain: 0.5 * k, a: 0.003, l: 0.32, dest }); for (const hz of [412, 703, 1180]) audio.tone({ from: hz * (1 - 0.04 * n), gain: 0.03 * k, l: 0.5, dest }); } else { audio.tone({ from: 62, to: 30, gain: 0.5, a: 0.02, l: 2.4, dest }); this.void = 1; }
+  }
+  // the body itself (js/field-walker.js)
+  body(what, wet) {
+    const { audio } = this;
+    if (what === 'jump') audio.burst({ kind: 'pink', from: 900, to: 1600, q: 0.7, gain: 0.09, a: 0.02, l: 0.09 });
+    else if (what === 'land') { if (wet) audio.wade(0.5); else { audio.play('step' + Math.floor(Math.random() * 5), 0.6, 0.85); audio.tone({ from: 120, to: 58, gain: 0.2, l: 0.08 }); } } else if (what === 'fall') audio.burst({ kind: 'pink', type: 'lowpass', from: 260, to: 1500, q: 0.4, gain: 0.3, a: 0.7, l: 0.25 });
+    else if (what === 'plunge') { audio.play('splash1', 0.9, 0.6); audio.play('splash3', 0.6, 0.45); audio.tone({ from: 78, to: 33, gain: 0.7, a: 0.008, l: 1.3 }); audio.burst({ kind: 'brown', type: 'lowpass', from: 900, to: 160, gain: 0.8, a: 0.03, h: 0.2, l: 2.2 }); for (let k = 0; k < 16; k++) audio.tone({ from: 240 + Math.random() * 360, to: 700 + Math.random() * 900, gain: 0.035, a: 0.01, l: 0.07, wait: 0.5 + k * 0.13 + Math.random() * 0.2 }); } else if (what === 'bed') { audio.tone({ from: 70, to: 40, gain: 0.3, a: 0.01, l: 0.4 }); this.void = 0; this.later(1.6, () => this.music?.release()); }
+  }
+  // the water that runs at some named places, and the little laps at an edge
+  run(ear, world) {
+    const { audio } = this, { ctx } = audio;
+    if (this.runs?.ctx !== ctx) {
+      this.runs = { ctx };
+      for (const [kind, R] of Object.entries({ ...RUNS, lap: { kind: 'pink', type: 'lowpass', hz: 380, q: 0.6 } })) { const c = this.chain('equalpower'), s = ctx.createBufferSource(); s.buffer = audio.noise(R.kind); s.loop = true; c.low.type = R.type; c.low.frequency.value = R.hz; c.low.Q.value = R.q; c.gain.gain.value = 0; s.connect(c.low); s.start(0, Math.random()); this.runs[kind] = c; }
+    }
+    for (const [kind, R] of Object.entries(RUNS)) {
+      let best = null;
+      for (const A of world.F.areas ?? []) for (const f of A.forms ?? []) if (f.sound === kind) { const p = { x: (f.see?.[0] ?? f.x) + A.ox, y: f.y + 1, z: (f.see?.[1] ?? f.z) + A.oz }, d = Math.hypot(p.x - ear.x, p.y - ear.y, p.z - ear.z); if (d < R.far && (!best || d < best.d)) best = { ...p, d }; }
+      const c = this.runs[kind]; if (best) this.put(c.pan, best, world.player, true);
+      audio.ease(c.gain.gain, best ? (R.gain / (1 + (best.d / R.half) ** 2)) * smooth((R.far - best.d) / (R.far * 0.35)) * (this.open(world.F, ear, best) ? 1 : 0.45) * this.hush : 0, 0.4, 0.001);
+    }
+    const c = this.runs.lap, w = this.edge; if (w) this.put(c.pan, w, world.player, true);
+    audio.ease(c.gain.gain, w ? (0.06 + 0.05 * Math.sin(this.time * 0.88)) * smooth((4.5 - w.d) / 3) * this.hush : 0, 0.5, 0.001);
+  }
+  // the nearest water within four metres
+  nearWater(F, ear, floor) {
+    let best = null; const X = Math.floor(ear.x), Z = Math.floor(ear.z);
+    for (let x = X - 4; x <= X + 4; x++) for (let z = Z - 4; z <= Z + 4; z++) { const s = F.column(x, z).find((t) => t.wl > t.lo && Math.abs(t.wl - floor) < 2.5), d = s && Math.hypot(x + 0.5 - ear.x, z + 0.5 - ear.z); if (s && d < 4.5 && (!best || d < best.d)) best = { x: x + 0.5, y: s.wl, z: z + 0.5, d }; }
+    return best;
   }
 
   // the spots about the player, nearest first: { hum, drain, vent, pump }
@@ -116,13 +176,13 @@ export class Sounds {
 
   update(dt, world) {
     if (!this.audio.ready || this.audio.ctx.state !== 'running') return;
-    const { player, F, view = {}, D = 0, anomalies } = world;
+    const { player, F, view = {}, D = 0, watched = 0 } = world;
     this.time += dt;
     this.begin();
     const ear = { x: player.x, y: player.floorH + EAR, z: player.z };
     if ((this.lookIn -= dt) <= 0) {
       this.lookIn = 0.4;
-      const spots = this.about(F, ear, player.floorH), taken = {};
+      const spots = this.about(F, ear, player.floorH), taken = {}; this.edge = this.nearWater(F, ear, player.floorH);
       for (const s of this.slots) {
         const n = (taken[s.kind] = (taken[s.kind] ?? -1) + 1), list = spots[s.kind].slice(0, SLOTS.filter((k) => k === s.kind).length);
         const same = (a, b) => a && b && a.x === b.x && a.y === b.y && a.z === b.z;
@@ -132,9 +192,10 @@ export class Sounds {
         if (s.at && same(s.want, s.at)) s.clear = s.kind !== 'pump' && this.open(F, ear, s.at);
       }
     }
-    // it goes quiet when someone stands there, and with the current
-    const figure = anomalies?.live.some((e) => e.entry.kind === 'figure') ? 0.25 : 1, power = clamp((view.flicker ?? 1) * 1.6 - 0.6);
-    this.hush += (figure * this.still - this.hush) * Math.min(1, dt * (this.still < 1 ? 2.5 : 0.7));
+    // it goes quiet while one looks at the one who stands there, and with the current
+    const figure = (1 - 0.5 * watched) * (1 - 0.92 * (this.void ?? 0)), power = clamp((view.flicker ?? 1) * 1.6 - 0.6);
+    this.hush += (figure * this.still - this.hush) * Math.min(1, dt * (figure * this.still < this.hush ? 6 : 0.7));   // (it goes in a quarter of a second, and takes its time to come back)
+    this.run(ear, world);
     for (const s of this.slots) {
       if (!s.src) continue;
       const L = LOOPS[s.kind], moved = !s.want || !s.at || s.want.x !== s.at.x || s.want.z !== s.at.z || s.want.y !== s.at.y;

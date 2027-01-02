@@ -34,6 +34,7 @@
   #place small { display: block; margin-top: 6px; font-size: 14px; letter-spacing: 0.14em; }
 
   /* all that is there while one plays */
+  #hop { position: fixed; z-index: 3; right: max(18px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); background: rgba(20, 50, 60, 0.35); color: #fff; font-size: 20px; }
   #gear { position: fixed; z-index: 4; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 44px; height: 44px; padding: 0;
     display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 50%; background: rgba(20, 40, 48, 0.35); color: #fff; cursor: pointer;
     backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
@@ -63,6 +64,18 @@
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   :is(#gear, .btn, input, select, summary):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
+  /* the record of the rounds: a sheet out of an office, what has not been seen blacked out */
+  #rounds { width: min(620px, 94vw); max-height: 88vh; max-height: 88dvh; overflow: auto; padding: 22px clamp(14px, 4vw, 30px); border: 1px solid #33424c; background: #0e151a; color: #b8cad4; font: 14px/1.5 ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK TC", "Microsoft JhengHei", monospace; }
+  #rounds::backdrop { background: rgba(3, 7, 9, 0.72); }
+  #rounds h2 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: 0.08em; }
+  #rounds p { margin: 6px 0; color: #8fa3ae; }
+  #rounds table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+  #rounds td { padding: 5px 8px 5px 0; border-top: 1px solid #22303a; vertical-align: top; }
+  #rounds td:first-child { white-space: nowrap; color: #8fa3ae; }
+  #rounds i { display: inline-block; width: 6em; height: 1.05em; vertical-align: -0.15em; background: #000; outline: 1px solid #1a242b; }
+  #rounds p i { width: 3em; }
+  #rounds .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #rounds .btn { margin-top: 8px; }
   /* the title and the end: over the scene, which shows through */
   body.titled :is(#gear, #note, #hud, #place, .joy) { display: none !important; }
   .screen { position: fixed; inset: 0; z-index: 6; display: grid; overflow: auto; color: #eef7f9; font: 15px/1.6 var(--font); user-select: none; -webkit-user-select: none;
@@ -75,6 +88,12 @@
   #title.loading::before { opacity: 1; }
   #title h1 { margin: 0; font-weight: 200; font-size: clamp(36px, min(9vw, 16vh), 104px); letter-spacing: 0.3em; text-indent: 0.3em; white-space: nowrap; text-align: center;
     text-shadow: 0 2px 30px rgba(0, 0, 0, 0.55); }
+  #title h1:has(svg) { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 0.3em 0.8em; font-size: clamp(22px, min(3.9vw, 12vh), 62px); letter-spacing: 0; text-indent: 0; }
+  #title h1 span { display: flex; gap: 0.8em; } #title h1:has(svg) + .en { margin-top: 20px; }
+  #title h1 svg { height: 0.76em; width: calc(0.76em * var(--w)); fill: currentColor; overflow: visible; filter: drop-shadow(0 2px 14px rgba(0, 0, 0, 0.55)); }
+  :root:lang(en) :is(#place b, #end h2, .panel h2) { letter-spacing: 0.14em; text-indent: 0.14em; } :root:lang(en) .screen .btn { letter-spacing: 0.1em; text-indent: 0.1em; }
+  #title .other { align-self: center; min-height: 44px; padding: 0 16px; font: inherit; font-size: 14px; letter-spacing: 0.1em; color: #b9d3da; background: none; border: 0; text-decoration: underline; text-underline-offset: 0.3em; text-decoration-thickness: 1px; cursor: pointer; }
+  #title .other:hover { color: #fff; } #title .other:focus-visible { outline: 3px solid #8fe0fa; outline-offset: -4px; border-radius: 8px; }
   #title .en { margin-top: 6px; font-weight: 300; letter-spacing: 0.6em; text-indent: 0.6em; font-size: 13px; text-align: center; color: #b9d3da; }
   .stack { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: min(260px, 100%); text-align: center; }
   .screen .btn { flex: none; min-height: 44px; padding: 10px 20px; font-size: 16px; letter-spacing: 0.2em; text-indent: 0.2em; color: #eef7f9;
@@ -85,6 +104,7 @@
   .screen .btn:focus-visible { outline: 3px solid #8fe0fa; outline-offset: 3px; }
   .screen small, .screen p { margin: 0; font-size: 13px; color: #b9d3da; }
   @media (orientation: portrait) {
+    #title h1:has(svg) { flex-direction: column; align-items: center; font-size: clamp(26px, 10.4vw, 80px); gap: 0.34em; } #title h1 > svg { height: 0.34em; width: calc(0.34em * var(--w)); }
     #title { grid-template-columns: minmax(0, 1fr); align-content: center; row-gap: 48px;
       background: linear-gradient(180deg, rgba(3, 14, 18, 0.72), rgba(3, 14, 18, 0.34) 50%, rgba(3, 14, 18, 0.75)); }
   }
@@ -138,10 +158,11 @@
         <li>把瀏覽器整個關掉再開</li>
       </ol>
     </details>
+    <label class="opt"><span>語言</span><select data-speak><option value="zh" lang="zh">中文</option><option value="en" lang="en">English</option></select></label>
     <label class="opt"><span>亮度</span><span class="slide"><input id="bright" data-setting="bright" type="range" min="0.4" max="3" step="0.1"><output data-read="bright"></output></span></label>
     <label class="opt"><span>音量</span><span class="slide"><input id="volume" data-setting="volume" type="range" min="0" max="1" step="0.05"><output data-read="volume"></output></span></label>
     <label class="opt"><span>音效</span><input id="sound" data-setting="sound" type="checkbox"></label>
-    <label class="opt"><span>背景音樂</span><input id="music" data-setting="music" type="checkbox"></label>
+    <label class="opt"><span>空間音樂</span><span class="slide"><input id="music" data-setting="music" type="range" min="0" max="1" step="0.05"><output data-read="music"></output></span></label>
     <label class="opt"><span>畫質</span><select id="quality" data-setting="quality"><option value="auto">自動</option><option value="high">高</option><option value="mid">中</option><option value="low">低</option></select></label>
     <label class="opt"><span>鏡頭效果（魚眼與柔邊）</span><input id="lens" data-setting="lens" type="checkbox"></label>
     <label class="opt"><span>各區色調</span><input id="gel" data-setting="gel" type="checkbox"></label>
@@ -182,6 +203,12 @@
     <div class="row"><button id="defaults" class="btn" type="button">恢復預設</button><button id="resume" class="btn primary" type="button">繼續</button></div>
   </div>
 </div>
+<dialog id="rounds" aria-labelledby="rounds-title">
+  <h2 id="rounds-title">泳池設施結構巡檢表</h2><p id="rounds-no"></p>
+  <table><thead class="sr"><tr><th>編號</th><th>設施</th><th>狀態</th></tr></thead><tbody id="rounds-rows"></tbody></table>
+  <p id="rounds-sum"></p><p>館內人數核對：<i aria-label="已塗黑"></i>（無法核實）</p>
+  <button id="rounds-close" class="btn" type="button">關閉</button>
+</dialog>
 <section id="title" class="screen" aria-label="主畫面" hidden>
   <div>
     <h1>深水區</h1>
@@ -194,6 +221,8 @@
       <small id="title-save" hidden></small>
       <button id="title-fresh" class="btn" type="button" hidden>重新開始</button>
       <button id="title-settings" class="btn" type="button">設定</button>
+      <button id="title-rounds" class="btn" type="button" hidden>巡檢紀錄</button>
+      <button class="other" type="button" data-speak></button>
     </div>
     <div id="title-confirm" class="stack" role="alertdialog" aria-labelledby="title-ask" hidden>
       <p id="title-ask">重新開始會蓋掉目前的進度。</p>

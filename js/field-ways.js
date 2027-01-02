@@ -21,6 +21,11 @@ export function network(F) {
       for (let b = first[o]; b < first[o + 1]; b++) { const t = spans[b], up = t.lo - s.lo; if (F.sunk?.get(o) !== t.lo && up <= UP && -up <= DOWN && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) >= HEAD) { next[a * 4 + d] = b; break; } }
     }
   }
+  // off the end of the board over the abyss one way only, down to the bed (js/field-exit.js)
+  for (const { leap: l } of F.marks ?? []) if (l) {
+    const d = D4.findIndex(([x, z]) => x === l.dx && z === l.dz), at = (x, z, y) => { const i = F.at(x, z); for (let a = first[i]; a < first[i + 1]; a++) if (Math.abs(spans[a].lo - y) < 0.05) return a; return -1; };
+    for (const s of [-1, 0, 1]) { const a = at(l.x + l.dz * s, l.z + l.dx * s, l.y), b = at(l.to.x + l.dz * s, l.to.z + l.dx * s, l.to.y); if (a >= 0 && b >= 0) next[a * 4 + d] = b; }
+  }
   return { spans, tile, first, next, lo: Float64Array.from(spans, (s) => s.lo) };
 }
 
@@ -47,13 +52,13 @@ export function trodden({ spans, first }, came, from) {
 // D4), -1 at the goal and where no way leads there, and how many steps are left. The leg of the main
 // line that leads to this goal is by far the cheapest, so from anywhere else it is the short way back to that. Ground of
 // the next area is no short cut, or two areas would send one to and fro over their border
-// goal: the number of a landmark of F, or a side [di, dj] with an area beyond
+// goal: the number of a landmark of F, 'v' and the number of a sight on the way to the first of them (F.vias), or a side [di, dj] with an area beyond
 export function wayTo(F, net, goal) {
-  const { spans, tile, first, next } = net, M = spans.length, m = F.marks[goal], last = m?.n === EXIT_MARK, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
+  const { spans, tile, first, next } = net, M = spans.length, via = typeof goal === 'string' ? F.vias[Number(goal.slice(1))] : null, m = via ?? F.marks[goal], last = m?.n === EXIT_MARK, to = new Int8Array(M).fill(-1), left = new Uint16Array(M).fill(65535), best = new Int32Array(M).fill(0x7fffffff), buckets = [];
   const X = (a) => (tile[a] % SIZE) - HALF, Z = (a) => Math.floor(tile[a] / SIZE) - HALF, stuck = new Uint8Array(M);
   for (let a = 0; a < M; a++) stuck[a] = (!m && F.agreed && F.foreign[tile[a]] && !F.agreed[tile[a]]) || F.blockedBy(X(a) + 0.5, Z(a) + 0.5, spans[a].lo) ? 1 : 0;   // (of the next area's ground only what both have agreed on is sure to be there)
   // n: the leg that leads there, if there is one
-  const n = m ? goal : F.marks.length && String(F.area?.to) === String(goal) ? F.marks.length : -1, own = n < 0 ? 0 : 1 << n;
+  const n = via ? F.marks.length + 1 + F.vias.indexOf(via) : m ? goal : F.marks.length && String(F.area?.to) === String(goal) ? F.marks.length : -1, own = n < 0 ? 0 : 1 << n;
   // Off the leg that leads there the shortest walk back to it counts, and hardly how pleasant that is: one who strays wants to be on
   // the right way again. Joining it further on is worth it only where that costs few steps more
   const cost = (a) => {
@@ -67,7 +72,7 @@ export function wayTo(F, net, goal) {
   // the ways out to another area: its gates on the ground, never a way storeys up over them, which may end at the border
   const doors = m ? [] : F.gates.filter((g) => g.dir[0] === goal[0] && g.dir[1] === goal[1]).map((g) => ({ ...g, y: Math.min(...F.column(g.x, g.z).map((q) => q.lo)) }));
   const put = (a, c) => { best[a] = c; (buckets[c] ??= []).push(a); };
-  for (let a = 0; a < M; a++) if (!stuck[a] && (!m ? F.foreign[tile[a]] && doors.some((g) => Math.abs(g.axis ? X(a) + 0.5 - g.x : Z(a) + 0.5 - g.z) <= g.w / 2 && Math.abs(g.axis ? Z(a) - g.z : X(a) - g.x) < 24 && Math.abs(spans[a].lo - g.y) < 3) : last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
+  for (let a = 0; a < M; a++) if (!stuck[a] && (!m ? F.foreign[tile[a]] && doors.some((g) => Math.abs(g.axis ? X(a) + 0.5 - g.x : Z(a) + 0.5 - g.z) <= g.w / 2 && Math.abs(g.axis ? Z(a) - g.z : X(a) - g.x) < 24 && Math.abs(spans[a].lo - g.y) < 3) : via ? spans[a].line && Math.hypot(X(a) - m.x, Z(a) - m.z) < 2.5 && Math.abs(spans[a].lo - m.y) < 0.6 : last ? Math.hypot(X(a) - m.at[0], Z(a) - m.at[2]) < 2 && Math.abs(spans[a].lo - m.at[1]) < 1 : spans[a].line && reached(m, X(a), Z(a), 12.6))) { put(a, 0); left[a] = 0; }
   for (let c = 0; c < buckets.length; c++) for (const a of buckets[c] ?? []) {
     if (best[a] !== c) continue;
     for (let d = 0; d < 4; d++) {

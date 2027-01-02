@@ -1,31 +1,24 @@
 // What happens on getting somewhere (workbench/js/field-arrive.js), without a browser: node workbench/field-arrive-check.mjs
 import { registerHooks } from 'node:module';
 registerHooks({ resolve: (spec, at, next) => next(spec.startsWith('/v1js/') ? new URL(`../js/${spec.slice(6)}`, import.meta.url).href : spec, at) });
-const { Arrivals, MARKS, LAST, nameOf } = await import('./js/field-arrive.js');
+const { Arrivals, MARKS, LAST } = await import('./js/field-arrive.js');
 import { Dread } from '../js/field-dread.js';
 
 let fails = 0;
 const ok = (name, cond, extra = '') => { if (!cond) fails++; console.log(cond ? 'PASS' : 'FAIL', name, extra); };
 
-let same = 0;
-for (const seed of [28, 42, 7, 101, 67, 5, 1, 2, 6, 13]) for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) {
-  if (!nameOf(seed, i, j) || nameOf(seed, i, j) !== nameOf(seed, i, j)) same++;
-  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if ((a || b) && nameOf(seed, i, j) === nameOf(seed, i + a, j + b)) same++;
-}
-ok('every area has a name that none about it has', same === 0, same);
-
 const said = [], rung = [], dt = 1 / 60;
 const HINT = '四處探索，順著路牌方向走到終點';
 const make = (calm = false) => new Arrivals(28, { say: (...a) => said.push(a), ring: (...a) => rung.push(a), calm });
 const run = (a, s, area, each = () => {}) => { for (let t = 0; t < s; t += dt) { a.update(dt, area); each(t); } };
-const home = { i: 0, j: 0 }, next = { i: 1, j: 0 };
+const home = { id: 'a', name: '甲', sub: '一' }, next = { id: 'b', name: '乙', sub: '二' };   // as the page tells it, by the look of the place
 
 let a = make();
-run(a, 10, home); ok('one is told where one is, once', said.length === 1 && said[0][0] === nameOf(28, 0, 0), JSON.stringify(said));
+run(a, 10, home); ok('one is told where one is, once', said.length === 1 && said[0][0] === home.name, JSON.stringify(said));
 ok('setting out, one is told what to do', said[0][1] === HINT, said[0][1]);
 run(a, 0.5, next); run(a, 5, home); ok('a step over the border and back says nothing', said.length === 1);
-run(a, 5, next); ok('the next area says its name', said.length === 2 && said[1][0] === nameOf(28, 1, 0) && !said[1][1]);
-run(a, 320, next); run(a, 5, home); ok('back at the start much later, only its name', said.length === 3 && !said[2][1], JSON.stringify(said[2]));
+run(a, 5, next); ok('the next area says its name', said.length === 2 && said[1][0] === next.name && said[1][1] === next.sub);
+run(a, 320, next); run(a, 5, home); ok('back at the start much later, its name and what is said of it', said.length === 3 && said[2][1] === home.sub, JSON.stringify(said[2]));
 
 for (const calm of [false, true]) for (let n = 0; n < LAST; n++) {
   a = make(calm); run(a, 10, home); said.length = rung.length = 0;

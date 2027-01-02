@@ -4,8 +4,13 @@
 // is water, with a lamp shining in it, and the stairs go on into that. It closes over the eyes, past the lamp all is dark, and round the last corner a high hall opens with a great
 // window shining in the wall at its far end.
 //
+// In the hall of the board over the abyss (js/field-halls.js) there are no stairs: one steps off the end of the board, sinks to the bed,
+// and the doorway stands down there, an arch in the wall of the pool. What lies behind is the same.
+//
 // It is dug when all else is finished, into solid rock: no floor is touched, only the wall where the doorway is. Where there is
 // no room for it anywhere a door stands above, as it was.
+//   the landmark besides, where one steps off: leap { x, z, y, dx, dz, to: { x, z, y }, wl, arch: { x, z } } the tile at the end of the board, the way one
+//   steps off it and where one comes down; its three tiles across have no railing there. hall.gate: the arch { x, z, dx, dz, y, high }
 //   a span of it: well, k 3; dive where the water stands over it: one walks on its bed, the eyes at their own height
 //   the landmark: out { x, z, y, axis, ux, uz } the last tile, before the window, and the side one comes from; foot [x, y, z]
 //   the floor before the doorway; wl the height of the water; at and step are those of the window
@@ -111,9 +116,22 @@ function plan(r, { into, down, hall, wing, swims }) {
     const t1 = Math.min(...round.map((q) => q[0])) + 2, s1 = Math.min(...round.map((q) => q[1])) + 2;
     for (let t = t1; t < t1 + run; t++) for (let s = s1; s < s1 + run; s++) W.put(t, s, bed, from.lo + TALL, true);
   }
-  // --- under water: out of the stairs round a corner, along a dark passage, and into the hall ---
+  // --- under water: out of the stairs round a corner ---
+  d = turn(d, down === 'coil' || down === 'shaft' ? -side : side);
+  return drowned(W, r, { d, hall, swims, wl, bed, dry: begun, names: [into, down] });
+}
+// the plan of a way that begins under water, behind an arch three metres wide
+function sunken(r, { hall, swims, wl }) {
+  const W = new Way();
+  W.fill(1, -1, 3, 1, 0, GATE); for (const t of [1, 2, 3]) W.step(t, 0);
+  W.block(4, 0, 0); W.step(4, 0);
+  return drowned(W, r, { d: 0, hall, swims, wl, bed: 0, dry: 0, names: ['arch'] });
+}
+// along a dark passage, and into the hall
+function drowned(W, r, { d, hall, swims, wl, bed, dry, names }) {
+  const turn = (e, side) => (e + (side > 0 ? 1 : 3)) % 4, pick = (list) => list[Math.floor(r() * list.length)];
   const long = { long: pick([9, 10, 11]), pillars: 11, sinking: 11, rising: 11, round: 9, corner: 8 }[hall], half = hall === 'round' ? 4 : 3;   // (its corners are rounded by a metre: the window has to fit between them)
-  d = turn(d, down === 'coil' || down === 'shaft' ? -side : side); W.go(d, 1 + Math.floor(r() * 2), 0);
+  W.go(d, 1 + Math.floor(r() * 2), 0);
   for (const swim of swims) {
     if (swim === 'passage') W.go(d, pick([4, 5, 6]), 0);
     else if (swim === 'turns') { d = turn(d, pick([1, -1])); W.go(d, pick([2, 3]), 0); }
@@ -138,7 +156,7 @@ function plan(r, { into, down, hall, wing, swims }) {
   } else for (let n = 1; n <= long; n++) W.step(...at(n, 0));
   const end = W.way.at(-1), axis = W.way.at(-2).t === end.t ? 't' : 's', straight = W.way.length - 1 - W.way.findLastIndex((q) => q[axis] !== end[axis]);
   if (straight > SEEN || !holds(W.tiles)) return null;
-  return { tiles: W.tiles, way: W.way, lamps: W.lamps, wl, dry: begun, names: [into, down, ...new Set(swims), hall] };
+  return { tiles: W.tiles, way: W.way, lamps: W.lamps, wl, dry, names: [...names, ...new Set(swims), hall] };
 }
 // does it keep clear of itself? What follows on each other may touch; all else has rock between
 function holds(tiles) {
@@ -168,6 +186,18 @@ export function plansOf(seed) {
   for (const wing of [1, -1]) { const p = plan(() => 0.3, { into: 'plain', down: 'fold', hall: 'long', wing, swims: ['turns'] }); if (p) out.push(p); }
   return out;
 }
+// the same for the way that begins under water, `wl` over its bed: short enough that nobody tires of wading
+const GATE = 3.8, SHORT = [20, 34];
+export function sunkenPlansOf(seed, wl) {
+  const r = mulberry32(hash2(seed, 5, 3, 7742)), out = [];
+  for (let n = 0; n < 200 && out.length < TRIES * 3; n++) {
+    const p = sunken(r, { hall: HALLS[Math.floor(r() * HALLS.length)], swims: [SWIMS[Math.floor(r() * SWIMS.length)]], wl });
+    if (p && p.way.length >= SHORT[0] && p.way.length <= SHORT[1]) out.push(p);
+  }
+  return out;
+}
+// the part of the main line one can walk both ways: up to where one steps off the board
+export const upToLeap = (F, line) => { const l = F.marks.find((m) => m.leap)?.leap, k = l ? line.findIndex((p) => p.x === l.x && p.z === l.z && Math.abs(p.y - l.y) < 0.05) : -1; return k < 0 ? line : line.slice(0, k + 1); };
 const LIGHT = [1.5, 1.2, 1];   // of the lamps on the landings, going down (the rest as the last one); under water one shines with all the water round it: 3
 
 export function digExit(F) {
@@ -176,6 +206,7 @@ export function digExit(F) {
   const inside = (x, z) => Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) < HALF - 6 && !F.foreign[F.at(x, z)];
   // nothing of what is there comes near (lo, hi) at (x, z)
   const rock = (x, z, lo, hi) => inside(x, z) && !F.column(x, z).some((s) => s.lo < hi && s.hi > lo) && !(F.by.get(F.at(x, z)) ?? []).some((c) => c.y0 < hi && c.y1 > lo);
+  if (stepOff(F, m, inside, rock)) return true;
   const busy = [...(F.slides ?? []), ...(F.ladders ?? [])], places = [];
   for (let c = -FAR; c <= FAR; c++) for (let a = -FAR; a <= FAR; a++) {
     const x = m.x + a, z = m.z + c;
@@ -198,7 +229,7 @@ export function digExit(F) {
   // (the plan it likes best that has room anywhere, as near to the landmark as it can be)
   let tried = 0;
   for (const p of plansOf(F.seed)) for (const P of places) {
-    if (P.cut || (p.names[0] === 'porch' && !P.broad) || !p.tiles.every((q) => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if ((q.lo < 0 || q.t + a > 0) && !rock(...P.on(q.t + a, q.s + c), P.y + q.lo - ROOF, P.y + q.hi + ROOF - 0.01)) return false; return true; })) continue;
+    if (P.cut || (p.names[0] === 'porch' && !P.broad) || !fits(P, p, rock)) continue;
     if (dig(F, m, P, p)) return true;
     P.cut = true;   // (nobody gets from the line to it)
     if (++tried > 5) return false;
@@ -206,22 +237,81 @@ export function digExit(F) {
   return false;
 }
 
-function dig(F, m, P, { tiles, way, lamps, wl: deep, names }) {
+// is there room for the whole plan at P?
+const fits = (P, p, rock) => p.tiles.every((q) => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if ((q.lo < 0 || q.t + a > 0) && !rock(...P.on(q.t + a, q.s + c), P.y + q.lo - ROOF, P.y + q.hi + ROOF - 0.01)) return false; return true; });
+
+// off the end of the board, down through the black water and out by the arch in the wall of the pool, the one straight on if it can be
+function stepOff(F, m, inside, rock) {
+  const last = F.marks.find((q) => q.n === EXIT_MARK - 1), H = last?.hall, b = H?.board;
+  if (!b) return false;
+  const bedAt = (x, z) => inside(x, z) && F.column(x, z).find((s) => Math.abs(s.lo - H.bed) < 0.05 && s.wl > s.lo + 2), from = { x: b.tipX + b.dx, z: b.tipZ + b.dz };
+  if (!bedAt(from.x, from.z)) return false;
+  const to = lead(F, { on: () => [b.entryX, b.entryZ], y: H.y0 });   // from the line to the foot of the board
+  if (!to) return false;
+  const wl = bedAt(from.x, from.z).wl, places = [], ahead = D4.findIndex(([x, z]) => x === b.dx && z === b.dz);
+  for (const [n, d] of [ahead, (ahead + 1) % 4, (ahead + 3) % 4].entries()) for (let o = 0; o <= 12; o++) {
+    const off = o & 1 ? (o + 1) / 2 : -o / 2, [fx, fz] = D4[d];
+    let x = from.x + (n ? b.dx * off : -fz * off), z = from.z + (n ? b.dz * off : fx * off);
+    if (!bedAt(x, z)) continue;
+    while (bedAt(x + fx, z + fz)) { x += fx; z += fz; }
+    for (const side of [1, -1]) {
+      const on = (t, s) => [x + fx * t - fz * s * side, z + fz * t + fx * s * side];
+      if ([-2, -1, 0, 1, 2].every((s) => (Math.abs(s) > 1 || bedAt(...on(0, s))) && rock(...on(1, s), H.bed - ROOF, H.bed + GATE + ROOF))) places.push({ x, z, y: H.bed, d, on, far: n * 20 + Math.abs(off) });
+    }
+  }
+  places.sort((p, q) => p.far - q.far);
+  for (const p of sunkenPlansOf(F.seed, r1(wl - H.bed))) for (const P of places) {
+    if (!fits(P, p, rock)) continue;
+    // over the bed to the arch: along the board first, then to the side
+    const path = [], put = (x, z, y) => { const q = path.at(-1); if (!q || q.x !== x || q.z !== z) path.push({ x, z, y }); }, go = (x, z, X, Z, y) => { for (;;) { put(x, z, y); if (x === X && z === Z) return; if (x !== X) x += Math.sign(X - x); else z += Math.sign(Z - z); } };
+    const up = (x, z) => F.column(x, z).filter((s) => s.lo >= H.y0 - 0.01 && s.lo <= b.deckY + 0.05).at(-1)?.lo;
+    go(b.entryX, b.entryZ, b.tipX, b.tipZ, 0);
+    for (const q of path) q.y = up(q.x, q.z);
+    const bed = path.length;
+    if (b.dx) go(from.x, from.z, P.x, P.z, H.bed); else { go(from.x, from.z, from.x, P.z, H.bed); go(from.x, P.z, P.x, P.z, H.bed); }
+    if (path.slice(bed).some((q) => !bedAt(q.x, q.z))) continue;
+    // the whole bed is ground one walks on, the eyes under water
+    for (let z = H.bounds[1]; z < H.bounds[3]; z++) for (let x = H.bounds[0]; x < H.bounds[2]; x++) { const s = bedAt(x, z); if (s) { s.dive = true; s.far = 1; } }
+    relay(F, m, to, path.slice(1));
+    const [fx, fz] = D4[P.d];
+    H.gate = { x: P.x + 0.5 + fx * 0.5, z: P.z + 0.5 + fz * 0.5, dx: fx, dz: fz, y: H.bed, high: GATE };
+    m.leap = { x: b.tipX, z: b.tipZ, y: b.deckY, dx: b.dx, dz: b.dz, to: { ...from, y: H.bed }, wl, arch: { x: H.gate.x, z: H.gate.z } };
+    hollow(F, m, P, { ...p, wl: r1(wl - P.y) });
+    m.x = b.tipX; m.z = b.tipZ; m.foot = [b.tipX, b.deckY, b.tipZ];
+    // light on either side of the arch, so that one sees from the board where to go
+    for (const s of [-2, 2]) { const [x, z] = P.on(0, s); if (bedAt(x, z)) F.fittings.push({ kind: 'wall', nx: -fx, nz: -fz, y: r1(H.bed + 2.6), r: 0.17, power: 3, x: fx ? x + (fx > 0 ? 0.92 : 0.08) : x + 0.5, z: fz ? z + (fz > 0 ? 0.92 : 0.08) : z + 0.5 }); }
+    return true;
+  }
+  return false;
+}
+
+// the line leaves its course for `to` (its first place lies on it) where that is shortest, and goes on by `path` alone
+function relay(F, m, to, path) {
+  const cut = F.line.findLastIndex((q) => q.x === to[0].x && q.z === to[0].z && Math.abs(q.y - to[0].y) < 0.05);
+  const leg = 1 << F.marks.indexOf(m), at = (p) => F.column(p.x, p.z).find((q) => Math.abs(q.lo - p.y) < 0.05);
+  // the door that stood above goes
+  F.columns = F.columns.filter((c) => !c.gate);
+  for (const [i, list] of F.by) if (list.some((c) => c.gate)) F.by.set(i, list.filter((c) => !c.gate));
+  for (const p of F.line.splice(cut + 1)) { const s = at(p); s.line = false; s.leg &= ~leg; }
+  for (const p of [...to.slice(1), ...path]) { F.line.push(p); at(p).leg |= leg; }
+  for (const p of F.line) { const s = at(p); s.line = true; s.far = 0; }
+}
+
+function dig(F, m, P, p) {
   const path = lead(F, P);
   if (!path) return false;
-  const { y, on } = P, k = F.marks.indexOf(m), leg = 1 << k, wl = r1(y + deep), under = (q) => y + q.lo < wl - 0.01;
+  relay(F, m, path, []);
+  hollow(F, m, P, p);
+  const q = path.at(-1); m.foot = [q.x, q.y, q.z];
+  return true;
+}
+// the plan itself: its hollows, the line through them, its lamps, and where it ends
+function hollow(F, m, P, { tiles, way, lamps, wl: deep, names }) {
+  const { y, on } = P, leg = 1 << F.marks.indexOf(m), wl = r1(y + deep), under = (q) => y + q.lo < wl - 0.01;
   for (const q of tiles) {
     const i = F.at(...on(q.t, q.s)), wet = under(q);
     carve(F, i, { lo: r1(y + q.lo), hi: r1(y + q.hi), wl: wet ? wl : NaN, k: 3, far: q.way ? 0 : 1, home: -1, line: q.way === true, ...(q.way ? { leg } : {}), well: true, ...(wet ? { dive: true } : {}) });
   }
-  // the door that stood above goes
-  F.columns = F.columns.filter((c) => !c.gate);
-  for (const [i, list] of F.by) if (list.some((c) => c.gate)) F.by.set(i, list.filter((c) => !c.gate));
-  // the line leaves for it where that is shortest, and goes down it along the middle, from step to step
-  const cut = F.line.findLastIndex((p) => p.x === path[0].x && p.z === path[0].z && Math.abs(p.y - path[0].y) < 0.05), at = (p) => F.column(p.x, p.z).find((q) => Math.abs(q.lo - p.y) < 0.05);
-  for (const p of F.line.splice(cut + 1)) { const s = at(p); s.line = false; s.leg &= ~leg; }
-  for (const p of path.slice(1)) { F.line.push(p); at(p).leg |= leg; }
-  for (const p of F.line) { const s = at(p); s.line = true; s.far = 0; }
   const down = way.map((q) => { const [x, z] = on(q.t, q.s); return { x, z, y: r1(y + q.lo) }; }), end = down.at(-1), ago = down.at(-2);
   F.line.push(...down);
   // a lamp on the wall one comes towards on each dry landing and on the first under water; where the stairs go straight on, on the wall beside one
@@ -234,9 +324,7 @@ function dig(F, m, P, { tiles, way, lamps, wl: deep, names }) {
   });
   const ux = ago.x - end.x, uz = ago.z - end.z;
   m.out = { x: end.x, z: end.z, y: end.y, axis: ux ? 0 : 1, ux, uz, wl, names };
-  const p = path.at(-1); m.foot = [p.x, p.y, p.z];
   m.step = F.line.length - 1; m.at = [end.x, end.y, end.z];
-  return true;
 }
 
 // the shortest way from the line's last leg to the doorway, over what is level or a step off

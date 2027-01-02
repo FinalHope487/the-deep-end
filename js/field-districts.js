@@ -82,7 +82,17 @@ export function layDistricts(u, noise, { salt, spacing = 46, fixed = [], squeeze
   }
   const hall = view !== null ? pickHall({ nth: view, sites, own, pair, thick, ways, gates, fixed: fixed.length, u, salt }) : null;
   if (hall) for (const { k, list, out } of hall.views) links.push({ ...best(list), a: Math.floor(k / 1000), b: k % 1000, narrow: false, v: 0.3 + 0.7 * u(k % 65536, 10, salt + 5), low: 3, view: out });
-  for (const [k, list] of [...ways].map((e) => [e[0], e[1], u(e[0] % 65536, 7, salt + 5)]).sort((p, q) => p[2] - q[2] || p[0] - q[0])) {
+  // (the main line, in an area it runs through: from where one comes in to its landmarks and on to the next area. The ways that lie
+  // along it are joined first, or the one way there is from place to place wanders all over the area before it gets there)
+  const spot = (w) => (w.axis ? [w.l * B - HALF + 2, ((w.p0 + w.p1 + 1) * B) / 2 - HALF] : [((w.p0 + w.p1 + 1) * B) / 2 - HALF, w.l * B - HALF + 2]), gateOn = (dir) => { const g = dir && gates.find((q) => q.dir[0] === dir[0] && q.dir[1] === dir[1]); return g ? [spot(g.w)] : []; };
+  const course = grid?.along ? [...gateOn(grid.along[0]), ...fixed, ...gateOn(grid.along[1])] : [];
+  const astray = (list) => {
+    if (course.length < 2) return 0;
+    const [x, z] = spot(best(list)); let d = Infinity;
+    for (let n = 1; n < course.length; n++) { const [ax, az] = course[n - 1], [bx, bz] = course[n], l = (bx - ax) ** 2 + (bz - az) ** 2 || 1, t = Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l)); d = Math.min(d, Math.hypot(ax + t * (bx - ax) - x, az + t * (bz - az) - z)); }
+    return 1.6 * Math.min(1, d / 48);
+  };
+  for (const [k, list] of [...ways].map((e) => [e[0], e[1], u(e[0] % 65536, 7, salt + 5) + astray(e[1])]).sort((p, q) => p[2] - q[2] || p[0] - q[0])) {
     const a = Math.floor(k / 1000), b = k % 1000, joined = root(a) === root(b);
     if (!sites[a].mine || !sites[b].mine || hall?.of.includes(a) || hall?.of.includes(b)) continue;
     if (joined && (u(k % 65536, 8, salt + 5) > extra || degree[a] > 2 || degree[b] > 2)) continue;
@@ -151,6 +161,16 @@ function pickHall({ nth, sites, own, pair, thick, ways, gates, fixed, u, salt })
   return { of, views: views.sort((p, q) => p.k - q.k) };
 }
 
+// Which open space a tile in a neck belongs to for the eye (what it is made of, js/field-looks.js): that of its own side of the waist, so that one
+// passes from one to the next over a straight line. What lies out of a neck goes by own. -> Map tile -> number of the site
+export function sidesOf(D) {
+  const out = new Map();
+  for (const L of D.links) {
+    const other = L.from === L.a ? L.b : L.a;
+    for (let p = L.ends[0]; p < L.ends[1]; p++) for (let s = Math.max(0, L.s0 - 30); s < Math.min(SIZE, L.s0 + L.w + 30); s++) { const i = L.axis ? p * SIZE + s : s * SIZE + p, k = p < L.waist ? L.from : other; if (D.way[i] && (reachOf(D, i) === L.a || reachOf(D, i) === L.b)) out.set(i, k); }
+  }
+  return out;
+}
 export const reachOf = (D, i) => D.own[Math.floor(Math.floor(i / SIZE) / B) * NB + Math.floor((i % SIZE) / B)];
 
 // One height for the whole of a reach. Where two joined reaches differ, by one terrace at most, the flight of steps lies in the

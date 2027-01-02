@@ -3,6 +3,7 @@
 // and watches it; nothing here knows about the world. A stored value that makes no sense is the default, and a browser that
 // will not store anything still has its settings for as long as the page is open
 
+import { t } from './field-lang.js';
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
@@ -15,7 +16,7 @@ const KINDS = {
   bright: ['field-bright', number(0.4, 3, touch ? 1.3 : 1)],   // a phone starts brighter
   volume: ['field-volume', number(0, 1, 0.6)],
   sound: ['field-sound', flag(true)],
-  music: ['field-music', flag(false)],   // off unless asked for: it does not suit the place yet
+  music: ['field-pads', number(0, 1, 0.6)],   // (a key of its own: who had put the old music box out gets to hear this)
   quality: ['field-quality', oneOf(['auto', 'high', 'mid', 'low'], 'auto')],
   lens: ['field-lens', flag(true)],   // bent and soft towards the edges (field-lens.js)
   gel: ['field-gel', flag(true)],   // every place in a colour of its own (js/field-themes.js)
@@ -61,7 +62,7 @@ export const settings = {
   // where the panel is opened from: on the title it only goes back; in a game begun there it can also return to it
   where({ title, menu }) {
     toMenu = menu;
-    document.getElementById('resume').textContent = title ? '返回' : '繼續';
+    document.getElementById('resume').textContent = t(title ? '返回' : '繼續');
     document.getElementById('back-row').hidden = !menu;
   },
   // fn(open, clicked): clicked is true when a click or tap did it, so the pointer may be taken again
@@ -91,7 +92,7 @@ function fill(name) {
     else el.value = values[name];
   }
   const read = panel.querySelector(`[data-read="${name}"]`);
-  if (read) read.textContent = name === 'volume' ? `${Math.round(values[name] * 100)}%` : values[name].toFixed(1);
+  if (read) read.textContent = name === 'volume' || name === 'music' ? `${Math.round(values[name] * 100)}%` : values[name].toFixed(1);
 }
 for (const el of controls) {
   const name = el.dataset.setting;
@@ -103,7 +104,7 @@ document.getElementById('resume').addEventListener('click', () => settings.show(
 document.getElementById('defaults').addEventListener('click', () => settings.reset());
 document.getElementById('to-menu').addEventListener('click', () => { const go = toMenu; settings.show(false); go?.(); });
 // the places to jump to are for whoever asked for a world by its number
-document.getElementById('dev').hidden = !(query.has('seed') || query.has('dev'));
+document.getElementById('dev').hidden = !(query.has('seed') || query.has('dev') || query.has('test') || query.get('panel') === '1');
 panel.addEventListener('click', (e) => { if (e.target === panel) settings.show(false, true); });   // beside the box
 // Tab stays in the panel while it is open
 panel.addEventListener('keydown', (e) => {

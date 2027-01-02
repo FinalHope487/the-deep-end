@@ -9,7 +9,7 @@ import { Signs } from '../js/field-signs.js';
 import { wayTo, ahead } from '../js/field-ways.js';
 
 const seed = Number(process.argv[2] ?? 28), W = new World(), parts = [];
-for (const at of [process.argv[3] ?? '0,0', process.argv[4] ?? '0,1']) {
+for (const at of [process.argv[3] ?? '1,0', process.argv[4] ?? '2,0']) {
   // as js/worker does it: worked out first, then packed for the page
   const A = new Field(seed, areaPlan(...at.split(',').map(Number))), net = network(A), goals = [...A.marks.keys(), ...A.gates.map((g) => g.dir)], ways = goals.map((g) => wayTo(A, net, g));
   const floors = net.spans.map((s) => s.lo), F = Field.from(A.pack());

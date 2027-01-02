@@ -1,14 +1,14 @@
 // STAGE 3, placing (docs/project-rules.md〈模組邊界〉). Reads the finished ground (F.column, F.look), writes its own list and nothing else. A hollow, niche or recess it
 // wants is cut by a ground file that leaves a list of the places. No import from another placing file: what two need goes to a file of its own.
-// The few things that stand about: plain data, the same from the same seed. Every open space has a theme (js/field-themes.js) and
-// is given one or two arrangements of it, or none. Things stand along walls and at the water's edge, in rows, evenly apart, and
+// The few things that stand about: plain data, the same from the same seed. Every open space is of one of five worlds
+// (js/field-looks.js) and is given one or two arrangements of that, or none. Things stand along walls and at the water's edge, in rows, evenly apart, and
 // now and then one of a row is not as the others are. The map does not change by them and they never stand in anybody's way:
 // not on the main line, never where the ground would fall into two parts without them.
 //   layProps(F, { moved, murals }) -> [{ kind, x, y, z, yaw, size, old, pick }]    the area's own positions; y: the floor (of a clock: its middle)
 //   bodiesOf(list, ox, oz) -> what of them one runs into, as js/field.js blockedBy() asks for it
 // yaw 0 looks to +z, with its back to -z.
 import { HALF } from './field-size.js';
-import { themeOf } from './field-themes.js';
+import { LOOKS, ZONES, zoneAt } from './field-looks.js';
 
 // metres across, deep and high; solid: is it in the way of a body?
 export const THINGS = {
@@ -55,7 +55,7 @@ export function layProps(F, { moved = () => false, murals = [] } = {}) {
 
   // straight stretches of wall and of pool's edge, each by the open space it lies in: { x, z, d, y, long }, from its first tile on
   const spaces = new Map(), siteOf = (i, s) => (s.k === 0 ? F.reaches[F.own[i]] : s.k >= 4 ? F.lands[s.k - 4]?.reaches[F.lands[s.k - 4].own[i]] : null);
-  const spaceOf = (x, z, s) => { const R = siteOf(F.at(x, z), s); if (!R) return null; const k = `${Math.round(R.x)},${Math.round(R.z)},${s.k}`; return spaces.get(k) ?? spaces.set(k, { x: R.x, z: R.z, wall: [], edge: [], free: [] }).get(k); };
+  const spaceOf = (x, z, s) => { const R = siteOf(F.at(x, z), s); if (!R) return null; const k = `${Math.round(R.x)},${Math.round(R.z)},${s.k}`; return spaces.get(k) ?? spaces.set(k, { x: R.x, z: R.z, look: R.look, wall: [], edge: [], free: [] }).get(k); };
   const clear = (x, z, d, y, deep) => { const [dx, dz] = D4[d]; for (let k = 0; k < deep; k++) if (!floor(x - dx * k, z - dz * k, y)) return false; return !onLine(x, z, y); };
   const wallAt = (x, z, d, y) => { const [dx, dz] = D4[d], px = x + (dx > 0 ? 1 : 0), pz = z + (dz > 0 ? 1 : 0); return !air(x + dx, z + dz, y - 0.05, y + 2.9) && ![0, 1].some((k) => [y + 0.1, y + 1.2, y + 2.4].some((h) => moved(px + (dz ? k : 0), pz + (dx ? k : 0), h))) && !taken(x + 0.5 + dx * 0.5, z + 0.5 + dz * 0.5, y, y + 2.4); };
   const edgeAt = (x, z, d, y) => { const [dx, dz] = D4[d]; return inner(x + dx, z + dz) && F.column(x + dx, z + dz).some((s) => s.wl > s.lo + 0.5 && s.wl <= y + 0.02 && s.wl > y - 0.9 && s.hi > y + 2) && !taken(x + 0.5, z + 0.5, y, y + 2.4); };
@@ -130,8 +130,8 @@ export function layProps(F, { moved = () => false, murals = [] } = {}) {
   };
   for (const S of spaces.values()) {
     if (r() > SHARE && !S.free.some((q) => seenFrom(...q))) continue;
-    const T = themeOf(F.base ?? F.seed, S.x + (F.ox ?? 0), S.z + (F.oz ?? 0));
-    for (const [name, share] of T.put) if (r() < share) put(S, name);
+    const L = LOOKS[S.look ?? 0];
+    for (const [name, share] of L.put ?? (L.marked ? [] : ZONES[L.zone < 0 ? zoneAt(S.x + (F.ox ?? 0)) : L.zone].put)) if (r() < share) put(S, name);
   }
   return out;
 }

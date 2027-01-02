@@ -3,8 +3,10 @@
 // the body; it asks `game.playing` each frame. With ?seed= the game is played in that world; with ?at= or ?shot=1 (for checks)
 // there is no title and one is set down at once. A save of another world is never written over by such a visit.
 import { settings } from './field-settings.js';
+import { speak, t } from './field-lang.js';
 import { fullscreen } from './field-phone.js';
-import { loadSave, keepSave, dropSave, newSeed, parseSave } from '/v1js/field-save.js';
+import { bind as bindRounds, freshSeed, offer as offerRounds } from './field-rounds.js';
+import { loadSave, keepSave, dropSave, parseSave } from '/v1js/field-save.js';
 import { PITCH, EXIT_MARK, awayFrom } from '/v1js/field-areas.js';
 
 const EXIT = EXIT_MARK, EVERY = 5;   // seconds between two saves
@@ -21,12 +23,13 @@ export async function openGame(asked = null) {
   const load = () => (mine ? loadSave() : held), drop = () => { if (mine) dropSave(); else held = null; };
   const store = (s) => { if (mine) keepSave(s); else held = parseSave(JSON.stringify({ v: 1, ...s })); };
   const save = mine ? stored : null;
-  let seed = asked ?? save?.seed ?? newSeed();
+  let seed = asked ?? save?.seed ?? freshSeed();
   const game = { title, seed, playing: false, dark: false, seconds: save?.seconds ?? 0, distance: save?.distance ?? 0, slides: save?.slides ?? 0,
     far: save?.at ? squares(save.at)[0].slice(0, 2) : null };   // far: the area one goes on in
   const card = (s) => s && { minutes: Math.floor(s.seconds / 60), marks: s.goal };
   title.show({ save: card(save) });
   title.wait();
+  bindRounds(game);
 
   // world: { player, input, way, F, make(i, j), behind(i, j): another area has to be done before that one, load(plan or null, for which area): what is being waited for (field-progress.js), renew(seed): another world
   // in the place of this one, soon(place or null): where one will be set down next, go(place), settled(): one could walk here by now, start(), view(), riding(), hint(), touch, unease(seconds, landmarks),
@@ -39,6 +42,8 @@ export async function openGame(asked = null) {
 
     const tally = () => ({ seed, at: { x: player.x, y: player.floorH, z: player.z, yaw: player.yaw }, goal: way.goal, seconds: Math.round(game.seconds), distance: Math.round(game.distance), slides: game.slides });
     game.keep = () => { if (game.playing && !world.riding() && !player.climbing) store(tally()); };   // (on a slide or a ladder there is no floor to come back to)
+    // (the page begins again in the other language: what is kept goes on, what is not is lost)
+    speak.first = () => { game.keep(); return !(mine ? game.playing && !loadSave() : held) || window.confirm(t('這一局沒有存檔，換語言會重新開始。要換嗎？')); };
     const wait = (test) => new Promise((done) => { const t = setInterval(() => { if (test()) { clearInterval(t); done(); } }, 60); });
 
     // (inside the click itself)
@@ -75,7 +80,7 @@ export async function openGame(asked = null) {
     const leave = () => { game.keep(); game.playing = false; input.setEnabled(false); input.exitLock(); };
     // another world, on this very page (with ?seed= it is the same one: that is still there)
     async function another() {
-      seed = game.seed = asked ?? newSeed();
+      seed = game.seed = asked ?? freshSeed();
       Object.assign(game, { seconds: 0, distance: 0, slides: 0 });
       since = walked = 0; ended = false;
       if (asked === null) await world.renew(seed); else world.load('place');
@@ -94,7 +99,7 @@ export async function openGame(asked = null) {
     // the title again after the end: a new world behind it
     async function backToTitle() {
       busy = true;
-      title.show({ save: null }); title.wait();
+      title.show({ save: null }); title.wait(); offerRounds();
       await another();
       world.go(home());
       await wait(world.settled);
@@ -107,7 +112,7 @@ export async function openGame(asked = null) {
       start: () => enter(null, 0),
       resume: () => { const s = load(); enter(s?.at ?? null, s?.goal); },
       fresh: anew, again: anew,
-      menu: () => { if (busy) return; if (ended) { backToTitle(); return; } leave(); settings.show(false); title.show({ save: card(load()) }); title.ready(); },
+      menu: () => { if (busy) return; if (ended) { backToTitle(); return; } leave(); settings.show(false); title.show({ save: card(load()) }); title.ready(); offerRounds(); },
     });
 
     async function finish() {

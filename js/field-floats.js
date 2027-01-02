@@ -5,12 +5,13 @@
 // room: how far it may drift from (x, z) and stay on open water. kind 'bead' is one float of a lane rope (they do not drift)
 import { HALF } from './field-size.js';
 
-export const KINDS = ['ring', 'board', 'ball', 'buoy', 'noodle', 'duck', 'bead'];
+// 'pearl' and 'hoop' go round by themselves: orbit { x, z, r, a, w } the middle, how far off, where at the start, how fast (rad/s)
+export const KINDS = ['ring', 'board', 'ball', 'buoy', 'noodle', 'duck', 'bead', 'pearl', 'hoop'];
 // how far each reaches from its middle, metres
-export const REACH = { ring: 0.45, board: 0.32, ball: 0.2, buoy: 0.48, noodle: 0.68, duck: 0.16, bead: 0.12 };
+export const REACH = { ring: 0.45, board: 0.32, ball: 0.2, buoy: 0.48, noodle: 0.68, duck: 0.16, bead: 0.12, pearl: 1.1, hoop: 0.45 };
 const MIX = [['ring', 0.3], ['board', 0.14], ['ball', 0.14], ['buoy', 0.08], ['noodle', 0.14], ['duck', 0.2]];
 
-export function layFloats(F, { most = 12, ropes = 2 } = {}) {
+export function layFloats(F, { most = 20, ropes = 2 } = {}) {
   let seed = (F.seed ^ 0x666c6f74) >>> 0;
   const r = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const waterAt = (x, z, wl) => x >= -HALF + 4 && z >= -HALF + 4 && x < HALF - 4 && z < HALF - 4 && !F.foreign[F.at(x, z)]
@@ -31,6 +32,14 @@ export function layFloats(F, { most = 12, ropes = 2 } = {}) {
   spots.sort((a, b) => a[3] - b[3]);
 
   const out = [], taken = [];
+  // the slow round of js/styles/slow-orbit.js: a ball nearer in, twelve rings further out, all a quarter of a turn a minute
+  for (const o of F.orbits ?? []) {
+    const w = o.still ? 0 : (-2 * Math.PI * 0.25) / 60, turn = r() * 6.28, put = (kind, r, a) => out.push({ kind, x: o.x + Math.cos(a) * r, y: o.y, z: o.z + Math.sin(a) * r, yaw: 0, colour: 0, old: 0.1, phase: a, room: 0, orbit: { x: o.x, z: o.z, r, a, w } });
+    // (or nothing goes round any more: the ball is gone, and the rings lie in a row)
+    if (!o.still) put('pearl', o.r * 0.5, turn);
+    for (let k = 0; k < 12; k++) if (o.still) put('hoop', ((k - 5.5) / 5.5) * o.out, turn); else put('hoop', o.out, turn + (k / 12) * 2 * Math.PI);
+    taken.push([o.x, o.z]);
+  }
   const far = (x, z, how) => taken.every(([a, c]) => Math.hypot(a - x, c - z) > how);
   // lane ropes: only across a long, wide, straight stretch of water
   let strung = 0;
@@ -50,7 +59,7 @@ export function layFloats(F, { most = 12, ropes = 2 } = {}) {
       break;
     }
   }
-  const count = 6 + Math.floor(r() * 9);
+  const count = 10 + Math.floor(r() * 11);
   let loose = 0;
   const pickKind = () => { let t = r(); for (const [k, p] of MIX) { if ((t -= p) <= 0) return k; } return 'ring'; };
   for (const [x, z, wl] of spots) {

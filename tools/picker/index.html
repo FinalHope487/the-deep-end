@@ -7,17 +7,24 @@
 <meta name="description" content="池核（poolcore）空間的第一人稱探索網頁。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23bfe6f2'/%3E%3C/svg%3E">
 <script>
-  // ?play=new and ?play=old start a game. Any other question in the address is an older link: those all belong to the old one
+  // ?play=new and ?play=old start a game. Any other question in the address but the language is an older link: those all belong to the old one
   (function () {
-    var q = new URLSearchParams(location.search), play = q.get('play');
-    window.__play = play === 'new' || play === 'old' ? play : location.search.length > 1 ? 'old' : '';
-    if (window.__play) document.documentElement.className = 'starting';
+    var q = new URLSearchParams(location.search), play = q.get('play'), asked = q.get('lang'), kept = null, root = document.documentElement;
+    q.delete('lang');
+    window.__play = play === 'new' || play === 'old' ? play : q.toString() ? 'old' : '';
+    if (window.__play) root.className = 'starting';
+    // the language as workbench/js/field-lang.js settles it; both are in the page, and only one of them is shown
+    try { if (asked === 'en' || asked === 'zh') localStorage.setItem('field-lang', asked); kept = localStorage.getItem('field-lang'); } catch (e) { kept = asked; }
+    if (kept !== 'en' && kept !== 'zh') kept = (navigator.languages || [navigator.language]).some(function (l) { return /^zh/i.test(l); }) ? 'zh' : 'en';
+    root.lang = kept === 'en' ? 'en' : 'zh-Hant';
+    if (kept === 'en') document.title = 'The Deep End';
   })();
 </script>
 <style>
   :root { --ink: #1d2a30; --soft: #50636b; --page: #eef5f7; --focus: #1f7796; color-scheme: light dark; }
   @media (prefers-color-scheme: dark) { :root { --ink: #e8f1f4; --soft: #a9bcc3; --page: #10191d; --focus: #6fcbe8; } }
   * { box-sizing: border-box; }
+  :root:lang(en) .zh, :root:lang(zh) .en { display: none; }
   html, body { margin: 0; height: 100%; }
   body { display: flex; flex-direction: column; min-height: 100%; background: var(--page); color: var(--ink);
     font: 16px/1.6 "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, sans-serif;
@@ -31,6 +38,10 @@
   p { margin: 0; color: var(--soft); font-size: clamp(14px, 1.3vw, 17px); max-width: 32em; }
   a:hover h2, a:active h2 { text-decoration: underline; text-underline-offset: 0.25em; text-decoration-thickness: 1px; }
   a:focus-visible { outline: 4px solid var(--focus); outline-offset: -4px; }
+  h2 small { font-size: 0.65em; font-weight: 400; color: var(--soft); }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 28px; padding: 10px 16px 14px; }
+  nav a { display: block; padding: 10px 0; color: var(--soft); font-size: 15px; text-decoration: underline; text-underline-offset: 0.25em; text-decoration-thickness: 1px; }
+  nav a:hover, nav a:active { color: var(--ink); }
   #wait { display: none; }
   .starting body > :not(#wait) { display: none; }
   .starting #wait { display: grid; place-items: center; height: 100%; margin: 0; letter-spacing: 0.12em; }
@@ -38,13 +49,19 @@
 </style>
 </head>
 <body>
-<p id="wait" role="status">載入中…</p>
-<h1>深水區</h1>
+<p id="wait" role="status"><span class="zh">載入中…</span><span class="en">Loading…</span></p>
+<h1><span class="zh">深水區</span><span class="en">The Deep End</span></h1>
 <main>
-  <a href="?play=new"><img alt="" src="<!--NEW_PICTURE-->"><div><h2>無盡版</h2><p>上下好幾層、往四面一直延伸的泳池。可以溜滑梯，跟著路牌找到出口。</p></div></a>
-  <a href="?play=old"><img alt="" src="<!--OLD_PICTURE-->"><div><h2>原版</h2><p>一座有四個區域的泳池建築。循著遠處的光和聲音走過每一區，找到發光的出口。</p></div></a>
+  <a href="?play=new"><img alt="" src="<!--NEW_PICTURE-->"><div><h2><span class="zh">無盡版（正式版）</span><span class="en">Endless Edition</span></h2><p><span class="zh">上下好幾層、往四面一直延伸的泳池。可以溜滑梯，跟著路牌找到出口。</span><span class="en">Pools on many levels, going on in every direction. Ride the slides and follow the signs to the exit.</span></p></div></a>
+  <a href="?play=old"><img alt="" src="<!--OLD_PICTURE-->"><div><h2><span class="zh">原版</span><span class="en">Original Edition <small>(in Chinese)</small></span></h2><p><span class="zh">一座有四個區域的泳池建築。循著遠處的光和聲音走過每一區，找到發光的出口。</span><span class="en">A pool building of four zones. Follow distant light and sound through each of them to the glowing exit.</span></p></div></a>
 </main>
-<noscript>這個作品需要開啟 JavaScript。</noscript>
+<!-- the same game with what is for trying out: ?test=1 a jump (Space) and a list of places to go to, ?panel=1 besides that the strengths of light and filters -->
+<nav>
+  <a href="?play=new&amp;test=1"><span class="zh">最新測試版：可跳躍、可直達各地標</span><span class="en">Latest test version: jump, and go straight to any landmark</span></a>
+  <a href="?play=new&amp;panel=1"><span class="zh">光影工作檯：邊玩邊調濾鏡與光線</span><span class="en">Light workbench: tune filters and light as you walk</span></a>
+  <a class="zh" href="?lang=en" lang="en">English</a><a class="en" href="?lang=zh" lang="zh-Hant">中文</a>
+</nav>
+<noscript>這個作品需要開啟 JavaScript。 This needs JavaScript.</noscript>
 <!--GAMES-->
 <script>
   // (only when the page has been read to its end: before that the browser would add the game to this page and not put it in its place)

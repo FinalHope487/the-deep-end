@@ -9,7 +9,7 @@ import { areaKey } from './js/field-kept.js';
 
 const SEEDS = [28, 42, 7], PARALLEL = 2;
 const D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const UP = 0.451, DOWN = 0.701, HEAD = 1.9 - 1e-4, MIN_DIST = 300;
+const UP = 0.451, DOWN = 0.701, HEAD = 1.9 - 1e-4, MIN_DIST = 120;
 const AREAS = [...new Set(ROUTE.map((r) => r.area.join()))].map((s) => s.split(',').map(Number));
 
 // BFS walkability check inside a small box around (cx, cz) on world W
@@ -238,7 +238,7 @@ function runJob(seed, hallsArg = null) {
   }
   say(!hallBad.length, 'hall interiors & galleries', hallBad.length ? hallBad.slice(0, 4).join(' / ') : 'core walk-in/out ok, ring black pool & abyss deep pool unenterable, abyss board walkable, broken ledges/voids unreachable, all winding galleries navigable');
 
-  // 3. Adjacent hall straight-line distances >= 300 m, z-staggering, and 4->5 in opposite corners
+  // 3. Adjacent hall straight-line distances >= 120 m (too near and one sees the next from the last; the ways are kept short on purpose), z-staggering, and the way out in the last hall: one leaps off its board
   const distBad = [], dists = [];
   for (let n = 0; n + 1 < HALL_COUNT; n++) {
     const a = W.marks.find((q) => q.n === n), b = W.marks.find((q) => q.n === n + 1);
@@ -251,10 +251,10 @@ function runJob(seed, hallsArg = null) {
     const a = W.marks.find((q) => q.n === HALL_COUNT - 1), b = W.marks.find((q) => q.n === EXIT_MARK);
     const d = Math.hypot(b.x - a.x, b.z - a.z);
     dists.push(`${HALL_COUNT - 1}->${EXIT_MARK}: ${d.toFixed(1)}m`);
-    if (Math.sign(a.x - a.of.ox) === Math.sign(b.x - b.of.ox) || Math.sign(a.z) === Math.sign(b.z)) distBad.push(`${HALL_COUNT - 1}->${EXIT_MARK} not in opposite corners`);
+    if (!b.leap || d > 20) distBad.push(`${EXIT_MARK} is no leap off the board of ${HALL_COUNT - 1}`);
   }
   say(null, 'distances', dists.join(' | '));
-  say(!distBad.length, 'hall distances >= 300m', distBad.length ? distBad.join(' / ') : `all adjacent halls >= ${MIN_DIST} m and z-staggered`);
+  say(!distBad.length, `hall distances >= ${MIN_DIST} m`, distBad.length ? distBad.join(' / ') : `all adjacent halls >= ${MIN_DIST} m and z-staggered`);
 
   // 4. Main line continuity from start to exit across all 4 area seams
   const lineBad = [], L = W.line, seams = new Set();
@@ -279,7 +279,7 @@ function runJob(seed, hallsArg = null) {
         const aq = W.areaAt(q.x, q.z), ap = W.areaAt(p.x, p.z);
         if (aq && ap && aq !== ap) seams.add(`${aq.area.i}->${ap.area.i}`);
         if (md !== 1) { lineBad.push(`step ${k} gap ${md} from (${q.x},${q.z}) to (${p.x},${p.z})`); break; }
-        if (dy > UP || -dy > DOWN) { lineBad.push(`step ${k} drop ${dy.toFixed(2)} m at (${p.x},${p.z})`); break; }
+        if (dy > UP || (-dy > DOWN && !(exit.leap && q.x === exit.leap.x && q.z === exit.leap.z))) { lineBad.push(`step ${k} drop ${dy.toFixed(2)} m at (${p.x},${p.z})`); break; }
         if (sq && Math.min(sp.hi, sq.hi) - Math.max(sp.lo, sq.lo) < HEAD) { lineBad.push(`step ${k} low headroom at (${p.x},${p.z})`); break; }
       }
     }

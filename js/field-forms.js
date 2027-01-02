@@ -8,10 +8,12 @@ import { keep, putBack } from './field-ground.js';
 import { SIZE, HALF } from './field-size.js';
 import { STYLES, ROUNDS } from './styles/index.js';
 import { slab } from './styles/kit.js';
+import { dealtTo } from './field-deal.js';
+import { LOOKS } from './field-looks.js';
 
 const N = SIZE * SIZE, r1 = (v) => Math.round(v * 10) / 10;
 const LEAST = 420, HEAD = 1.9;   // tiles a reach must have
-const SHARE = [0.24, 0.3], APART = [52, 40];   // round by round: of the reaches that could take one; metres from any other
+const MOST = [1, 0, 0], SHARE = [0, 0.42, 0.45], APART = [44, 30, 26];   // round by round: so many to an area, or this share of the reaches that could take one; metres from any other
 
 // what reach k offers: its open tiles under its one ceiling. null: too small, or too broken up
 function placeOf(F, k, tiles) {
@@ -49,18 +51,23 @@ export function growForms(F) {
   // those on the main line first, so that whoever goes along it comes through some
   for (const P of places) { P.line = P.list.some((i) => F.near[i] <= 1); P.strays = (F.strays ?? []).some((s) => F.own[F.at(s.x, s.z)] === P.k); P.rank = u(P.k, 1) + (P.line ? 0 : 0.35); }
   places.sort((a, b) => a.rank - b.rank);
+  // those with a name the other way round: a way off, where one comes upon them; and the largest of them, for they are made for the size
+  const aside = [...places].sort((a, b) => (a.line ? 1 : 0) - (b.line ? 1 : 0) || b.list.length * (0.7 + 0.6 * u(b.k, 2)) - a.list.length * (0.7 + 0.6 * u(a.k, 2)));
+  const { named: dealt, mood } = dealtTo(F.base, F.area?.i ?? 0, F.area?.j ?? 0);   // (the second only where the ground will not take the first)
   const all = ROUNDS.flat(), taken = [], used = Object.fromEntries(all.map((f) => [f, 0]));
   let got = places.length ? F.reach(false) : null;
   ROUNDS.forEach((round, turn) => {
-    let left = Math.round(places.length * SHARE[turn]);
-    for (const P of places) {
+    let left = MOST[turn] || Math.round(places.length * SHARE[turn]);
+    for (const [P, lot1] of turn ? places.map((P) => [P, round]) : dealt.flatMap((id) => aside.map((P) => [P, [id]]))) {
       if (!left) break;
       const R = F.reaches[P.k];
+      if (LOOKS[R.look]?.rare) continue;   // (that one is what it is)
       // not beside another of them: what is special is so because of what lies between
       if (taken.some((q) => q === R || Math.hypot(q.x - R.x, q.z - R.z) < APART[turn])) continue;
-      const lot = (f) => u(P.k, round.indexOf(f) + 20 + turn * 100), order = [...round].sort((a, b) => used[a] - used[b] || lot(a) - lot(b));
+      const lot = (f) => u(P.k, round.indexOf(f) + 20 + turn * 100), order = [...lot1].sort((a, b) => used[a] - used[b] || lot(a) - lot(b));
       for (const form of order) {
         const was = new Map(), style = STYLES[form];
+        P.mood = mood;
         P.touch = (i) => { if (!was.has(i)) was.set(i, keep(F, i)); };   // (a style may cut into the rock beside its place: it has to say so)
         P.list.forEach(P.touch);
         const old = P.list.filter((i) => F.spans[i][0].lo > P.y - 0.05 && !(got[i] & 1)).length;
@@ -99,10 +106,13 @@ export function standForms(F) {
     for (const { legs: _legs, ...a } of (f.arches ?? []).filter((q) => !touch(q))) F.arches.push(a);
     for (const q of f.pits ?? []) F.addPit(q);
     for (const w of f.windows ?? []) F.windows.push(w);
+    for (const l of f.lamps ?? []) F.fittings.push(l);
+    if (f.hung) (F.hung ??= []).push(f.hung);   // a pool under a ceiling
+    if (f.orbit) (F.orbits ??= []).push(f.orbit);   // what goes round on the water (js/field-floats.js)
     if (f.taken) (F.taken ??= []).push(...f.taken);   // pieces of wall where nothing else may hang
     const slabs = f.slabs?.filter(free);
     for (const q of slabs ?? []) F.add(slab(q));
     if (STYLES[f.form].dress) (F.patches ??= []).push({ name: f.form, x: f.x, z: f.z, X: 0, Z: 0, turn: 0, Y: 0, w: 0, d: 0, args: { draw: f.draw, slabs } });
-    for (const k of ['cols', 'arches', 'windows', 'slabs', 'draw', 'taken']) delete f[k];
+    for (const k of ['cols', 'arches', 'windows', 'slabs', 'draw', 'taken', 'lamps', 'hung', 'orbit']) delete f[k];
   }
 }

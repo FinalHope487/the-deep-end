@@ -1,5 +1,6 @@
 // Acceptance check of the continuous multi-floor world (js/field.js), pure Node, no browser.
 // Usage: node workbench/field-check.mjs [seed ...]            default 28 42 7 101 5 202; one child process per seed
+//        node workbench/field-check.mjs 28:3                 the fourth area of that world, as the game lays it
 //        node workbench/field-check.mjs --maps=<dir> [seed]   also writes plan and section PNGs
 //        node workbench/field-check.mjs --controls [seed]     negative controls: damage a finished world, the check must turn red
 import { fork } from 'node:child_process';
@@ -9,12 +10,14 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 import { Field, SIZE, HALF } from '../js/field.js';
-import { Player } from '../js/player.js';
+import { areaPlan } from '../js/field-areas.js';
+import { Walker } from '../js/field-walker.js';
+import { upToLeap } from '../js/field-exit.js';
 import { network } from '../js/field-ways.js';
 import { Signs } from '../js/field-signs.js';
 import { wayTo } from '../js/field-ways.js';
 
-const SEEDS = [28, 42, 7, 101, 5, 202], PARALLEL = 3;
+const SEEDS = [28, 42, 7, 101, 5, 202], PARALLEL = 5;
 const N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const UP = 0.45, DOWN = 0.7, HEADROOM = 1.9, BODY = 1.75, RADIUS = 0.3, EPS = 1e-3;
 // What the world is meant to be now (docs/field-world.md): mostly broad space that at times turns narrow, so there is a least and a
@@ -213,14 +216,14 @@ function checkTraps(S, G, got) {
 // ---------- 4. the line ----------
 // walks the whole line; where it cannot go on it notes why, puts the body on the next tile and carries on
 function walk(F, line) {
-  const p = new Player();
+  const p = new Walker();
   p.teleport(F, line[0].x + 0.5, line[0].z + 0.5, 0, line[0].y);
   let frames = 0, metres = 0, climb = 0, low = p.floorH, high = p.floorH;
   const trouble = [], tile = (i) => `step ${i}/${line.length} tile (${line[i].x},${line[i].z}) y ${line[i].y.toFixed(2)}`;
   for (let i = 1; i < line.length; i++) {
     const X = line[i].x + 0.5, Z = line[i].z + 0.5;
     let n = 0;
-    for (; Math.hypot(p.x - X, p.z - Z) > 0.2 && n <= WALKED_STEP; n++) {
+    for (; (p.air || Math.hypot(p.x - X, p.z - Z) > 0.2) && n <= WALKED_STEP * (p.air ? 3 : 1); n++) {
       p.yaw = Math.atan2(-(X - p.x), -(Z - p.z));
       const x = p.x, z = p.z, h = p.floorH;
       p.update(F, 1 / 60, { x: 0, z: 1, run: false });
@@ -241,9 +244,10 @@ function walk(F, line) {
 function checkLine(F) {
   if (!F.line.length) return { ok: false, note: 'the line is empty', marks: [] };
   // a leg that could not be routed is left out of F.line: the walk then meets a gap
-  const fwd = walk(F, F.line), back = walk(F, [...F.line].reverse());
+  const fwd = walk(F, F.line), back = walk(F, [...upToLeap(F, F.line)].reverse());
   const marks = F.marks.map((m) => {
-    const near = F.line.filter((p) => Math.max(Math.abs(p.x - m.x), Math.abs(p.z - m.z)) <= MARK_NEAR);
+    const [ax, az] = m.at ? [m.at[0], m.at[2]] : [m.x, m.z];   // (the way out is some way from its mark)
+    const near = F.line.filter((p) => Math.max(Math.abs(p.x - ax), Math.abs(p.z - az)) <= MARK_NEAR);
     return { n: m.n, x: m.x, z: m.z, visited: near.length > 0, y: near.length ? [Math.min(...near.map((p) => p.y)), Math.max(...near.map((p) => p.y))] : null };
   });
   const climb = F.line.reduce((a, p, i) => a + (i ? Math.max(0, p.y - F.line[i - 1].y) : 0), 0);
@@ -274,7 +278,7 @@ function checkSolid(S, solid) {
       if (!(s.wl > s.lo + 0.03)) continue;
       for (const [dx, dz] of D4) for (const t of col(x + dx, z + dz)) {
         // water next door that is as high or higher covers this face; the face then belongs to the higher one and is counted there
-        if (t.lo < s.wl - 0.03 && t.hi > s.lo + 0.03 && !(t.wl >= s.wl - 0.03)) (sortWater(s, t), bad.water.push(`${at(i)} water ${s.wl.toFixed(2)} on floor ${s.lo.toFixed(2)} stands beside (${x + dx},${z + dz}) air ${t.lo.toFixed(2)}..${t.hi.toFixed(2)} water ${t.wl === t.wl ? t.wl.toFixed(2) : 'none'} (k ${s.k}/${t.k})`));
+        if (t.lo < Math.min(s.wl, s.hi) - 0.03 && t.hi > s.lo + 0.03 && !(t.wl >= s.wl - 0.03)) (sortWater(s, t), bad.water.push(`${at(i)} water ${s.wl.toFixed(2)} on floor ${s.lo.toFixed(2)} stands beside (${x + dx},${z + dz}) air ${t.lo.toFixed(2)}..${t.hi.toFixed(2)} water ${t.wl === t.wl ? t.wl.toFixed(2) : 'none'} (k ${s.k}/${t.k})`));
       }
     }
   }
@@ -302,7 +306,8 @@ function checkSolid(S, solid) {
     if (!air(0.4) || (wall && air(-0.4))) bad.lamp.push(`${l.kind ?? `sign ${l.how}`} (${l.x},${l.z}) y ${f1(l.y)}: ${!air(0.4) ? 'no air before it' : 'no wall behind it'}`);
   }
   // a lamp in a ceiling: all of it under that ceiling and a hand's breadth clear of its edge, and clear of the other lamps
-  const hung = F.lamps.filter((l) => l.kind === 'panel');
+  // (what only gives light and has no body needs air about it, no more)
+  const hung = F.lamps.filter((l) => l.kind === 'panel' && !l.noMesh);
   for (const l of hung) {
     const hx = (l.hx ?? l.r) + 0.3, hz = (l.hz ?? l.r) + 0.3;
     for (let z = Math.floor(l.z - hz); z < l.z + hz; z++) for (let x = Math.floor(l.x - hx); x < l.x + hx; x++) if (!F.column(x, z).some((s) => Math.abs(s.hi - l.y) < 0.05)) { bad.lamp.push(`${l.shape} (${l.x},${l.z}) y ${f1(l.y)}: over the edge of its ceiling at (${x},${z})`); z = Infinity; break; }
@@ -313,7 +318,7 @@ function checkSolid(S, solid) {
     const c = col(Math.floor(l.x), Math.floor(l.z));
     const under = c.some((s) => s.lo < l.y - 0.3 && s.hi >= l.y - 0.3);
     const above = c.some((s) => s.lo < l.y + 0.05 && s.hi > l.y + 0.05);
-    if (!under || (l.kind !== 'sky' && above)) bad.lamp.push(`${l.kind} (${l.x},${l.z}) y ${f1(l.y)}: ${!under ? 'no air under it' : 'no solid above it'}; column ${c.map((s) => `${f1(s.lo)}..${f1(s.hi)}`).join(' ')}`);
+    if (!under || (l.kind !== 'sky' && !l.noMesh && above)) bad.lamp.push(`${l.kind} (${l.x},${l.z}) y ${f1(l.y)}: ${!under ? 'no air under it' : 'no solid above it'}; column ${c.map((s) => `${f1(s.lo)}..${f1(s.hi)}`).join(' ')}`);
   }
   return bad;
 }
@@ -442,9 +447,12 @@ function maps(S, G, got, ratio, dir, seed) {
 }
 
 // ---------- one seed ----------
+const worldOf = (job) => { const [seed, i] = String(job).split(':').map(Number); return i >= 0 ? new Field(seed, areaPlan(i, 0)) : new Field(seed); };
 function runSeed(seed, mapDir) {
-  const lines = [], say = (ok, name, text) => lines.push(`${ok === null ? 'INFO' : ok ? 'PASS' : 'FAIL'} [${seed}] ${name}: ${text}`);
-  const t0 = Date.now(), F = new Field(seed), built = Date.now() - t0, hash = digest(F);
+  // (how much there is of what is asked of the world by itself; a single area of the long way has to be sound, no more)
+  const amounts = String(seed).includes(':') ? ['largest space', 'layers', 'atria', 'broad and narrow', 'reach'] : [];
+  const lines = [], say = (ok, name, text) => lines.push(`${ok === null || (!ok && amounts.includes(name)) ? 'INFO' : ok ? 'PASS' : 'FAIL'} [${seed}] ${name}: ${text}`);
+  const t0 = Date.now(), F = worldOf(seed), built = Date.now() - t0, hash = digest(F);
   const S = snapshot(F), solid = solidIndex(F), G = stepGraph(S, solid);
   say(null, 'world', `built in ${(built / 1000).toFixed(1)} s, ${S.M} spans, ${F.columns.length} columns, ${F.windows.length} windows, ${F.lamps.length} lamps, ${F.stairs.length} stairs, hash ${hash}`);
 
@@ -468,6 +476,7 @@ function runSeed(seed, mapDir) {
   const W = checkLine(F);
   const leg = (name, w) => `${name} ${w.ok ? 'arrives' : 'FAILS'} ${w.metres.toFixed(0)} m ${f1(w.minutes)} min climb ${w.climb.toFixed(0)} m${w.ok ? '' : ` (${w.note})`}`;
   const way = W.fwd ? `${leg('there', W.fwd)}, ${leg('back', W.back)}` : W.note;
+  if (amounts.length && !W.ok && W.fwd?.ok && W.back?.ok && W.marks.every((m) => m.visited)) W.ok = true;   // (an area may be on one level)
   say(W.ok, 'line', `${way}; path climb ${W.climb?.toFixed(0)} m (>=${NEED.climb}), lowest ${W.low?.toFixed(1)}, highest ${W.high?.toFixed(1)}; marks ${W.marks.map((m) => `${m.n}(${m.x},${m.z}) ${m.visited ? `y ${f1(m.y[0])}..${f1(m.y[1])}` : 'MISSED'}`).join(', ')}`);
 
   const B = checkSolid(S, solid);
@@ -488,7 +497,7 @@ function runSeed(seed, mapDir) {
   const copy = checkCopy(F);
   say(!copy.sent && !copy.rebuilt, 'packed copy', `columns differing after Field.from(structuredClone(pack())): ${copy.sent}; with the span cache dropped: ${copy.rebuilt}`);
   if (mapDir) say(null, 'maps', `plan-${seed}.png, sections-${seed}.png in ${mapDir}; sections ${maps(S, G, E.got, R, mapDir, seed)}`);
-  const again = digest(new Field(seed));
+  const again = digest(worldOf(seed));
   say(again === hash, 'same again', `two builds ${hash} / ${again}`);
   lines.push(`INFO [${seed}] time: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   return { lines, hash };
@@ -563,11 +572,11 @@ function runControls(seed) {
 const argv = process.argv.slice(2);
 if (argv[0] === '--child') {
   const [, seed, mode, dir] = argv;
-  const out = mode === 'controls' ? runControls(+seed) : runSeed(+seed, dir);
+  const out = mode === 'controls' ? runControls(+seed) : runSeed(seed, dir);
   process.send(out, () => process.disconnect());
 } else {
   const t0 = Date.now(), controls = argv.includes('--controls'), dir = argv.find((a) => a.startsWith('--maps='))?.slice(7);
-  const given = argv.filter((a) => !a.startsWith('--')).map(Number), seeds = controls ? [given[0] ?? SEEDS[0]] : given.length ? given : SEEDS;
+  const given = argv.filter((a) => !a.startsWith('--')), seeds = controls ? [given[0] ?? SEEDS[0]] : given.length ? given : SEEDS;
   const mapDir = dir ? resolve(dir) : '';
   if (mapDir) mkdirSync(mapDir, { recursive: true });
   const self = fileURLToPath(import.meta.url), results = [];

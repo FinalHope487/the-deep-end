@@ -3,8 +3,11 @@
 // behind it are, and gives no light of its own.
 //   const M = muralMesh(list, uniforms, LIGHT, ox, oz);  scene.add(M.mesh);  M.hideNear(x, z, r);  M.dispose();
 import * as THREE from 'three';
-import { ART } from './field-art.js';
+import { ART as EVERY } from './field-art.js';
+import { ART_EN } from './field-art-en.js';
+import { EN } from './field-lang.js';
 
+const ART = EVERY.filter((a) => a.group !== 'giant');   // (those are drawn by field-giants-mesh.js)
 const HOW = { enamel: 0, mosaic: 1, paint: 2, chalk: 3, stain: 4, mould: 5 };
 const SIDE = 2048, GAP = 6;
 
@@ -33,7 +36,7 @@ function sheetOf() {
     const img = new Image(), [x, y, w, h] = at.get(a.name);
     img.onload = () => { g.drawImage(img, x, y, w, h); done(); };
     img.onerror = () => fail(new Error('mark not drawn: ' + a.name));
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(a.svg);
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent((EN && ART_EN[a.name]) || a.svg);
   }))).then(() => { texture.needsUpdate = true; });
   return (sheet = { at, texture, ready, canvas });
 }

@@ -2,6 +2,8 @@
 // How far on the loading is, as one share from 0 to 1 that never goes back, with a word for what is being done and, where it takes
 // long, about how many seconds are left. Pure: whoever loads says what happens, and the time (in seconds) comes from outside.
 //   making a world (or fetching one made before), laying the tiles close by, lighting them
+import { fill } from './field-english.js';
+
 const PLANS = {   // the share of each: of a world made here, of one made before, of another place in a world that is there
   make: { world: 0.88, tiles: 0.08, light: 0.04 }, fetch: { world: 0.4, tiles: 0.4, light: 0.2 }, place: { world: 0, tiles: 0.65, light: 0.35 },
 };
@@ -37,4 +39,5 @@ export class Loading {
     return { text: WORDS[stage === 'world' && !making ? 'fetch' : stage], share: this.best, left: made?.left ?? null };
   }
 }
-export const told = ({ text, share, left }) => `${text} ${Math.floor(share * 100)}%${left && left >= 3 ? `・約剩 ${left > 20 ? Math.ceil(left / 5) * 5 : Math.ceil(left)} 秒` : ''}`;
+// (t: who puts it into the language of the page)
+export const told = ({ text, share, left }, t = fill) => `${t(text)} ${Math.floor(share * 100)}%${left && left >= 3 ? t('・約剩 {n} 秒', { n: left > 20 ? Math.ceil(left / 5) * 5 : Math.ceil(left) }) : ''}`;

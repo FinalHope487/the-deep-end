@@ -4,9 +4,11 @@
 import { SIZE, HALF, STEP, TERRACE, levelBy, between, BLOCK } from './field-size.js';
 import { combWalls, jogs, SIDES } from './field-comb.js';
 import { hash2, mulberry32 } from './rng.js';
-import { bordersOf, sameBorders, layDistricts, levelReaches, reachOf } from './field-districts.js';
+import { bordersOf, sameBorders, layDistricts, levelReaches, reachOf, sidesOf } from './field-districts.js';
+import { dealtTo } from './field-deal.js';
+import { LOOKS, lookOf, mainLook, numberOf } from './field-looks.js';
 import { layStairs, layPoolSteps, keepWays, trimPools } from './field-plates.js';
-import { sitesOf, markOf, EXIT_MARK } from './field-areas.js';
+import { sitesOf, markOf, EXIT_MARK, PITCH } from './field-areas.js';
 
 const CELL = 8, B = 4, NB = SIZE / B, N = SIZE * SIZE, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]], r1 = (v) => Math.round(v * 10) / 10;
 
@@ -18,13 +20,13 @@ export function layMarks(F) {
   const lift = r() < 0.5 ? 1 : -1, high = [2.4, -4.8, 4.8, 7.2, -2.4, 0];
   if (F.area) {
     // well away from the borders; flip comes from F.base so neighbouring areas always alternate north and south
-    const flip = hash2(F.base, 1, 2, 9105) & 1 ? 1 : -1, near = (v) => 4 + 8 * Math.round((v * 72 + (r() - 0.5) * 20) / 8);
+    const flip = hash2(F.base, 1, 2, 9105) & 1 ? 1 : -1, near = (v) => 4 + 8 * Math.round((v * PITCH + (r() - 0.5) * 14) / 8);
     F.start = !F.area.begins ? null : [4 + 8 * Math.round((r() - 0.5) * 2), 4 + 8 * Math.round((r() - 0.5) * 2)];
     // (where the areas round this one would then see another border than it does, they stand somewhere else)
     const grid = { seed: F.base, sites: sitesOf(F.base, F.area.i, F.area.j), here: [F.area.i, F.area.j], open: F.area.open };
     const seen = (fixed) => bordersOf((a, b, s) => F.u(a, b, s), (s, x, z, w) => F.wide(s, x, z, w), { salt: 9310, fixed, grid }), theirs = F.area.marks.length && seen([]);
     for (let t = 0; t < 40; t++) {
-      F.marks = F.area.marks.map((n, k) => ({ n, kind: markOf(n, F.halls).kind, x: near(k ? 1 : -1), z: near((n % 2 === 0 ? 1 : -1) * flip), y: high[n] * lift }));
+      F.marks = F.area.marks.map((n, k) => ({ n, kind: markOf(n, F.halls).kind, x: near(k || F.area.begins ? 0.2 : -0.2), z: near((n % 2 === 0 ? 0.13 : -0.13) * flip), y: high[n] * lift }));
       if (!F.marks.length || sameBorders(theirs, seen([...(F.start ? [F.start] : []), ...F.marks.map((m) => [m.x, m.z])]))) break;
       F.moves = t + 1;
     }
@@ -37,14 +39,30 @@ export function layMarks(F) {
   F.marks = at.map(([x, z], k) => ({ n: closed[k], kind: markOf(closed[k], F.halls).kind, x, z, y: level[k] }));
 }
 
+// The one reach of an area that is a room unlike the rest: of a fair size, well inside the area (the next one knows nothing of it), and
+// no part of a hall. -1: there is none
+function rareReach(F, D, fixed) {
+  if (!F.area) return -1;
+  const size = D.sites.map(() => 0);
+  for (let i = 0; i < N; i++) if (!D.solid[i]) size[reachOf(D, i)]++;
+  let best = -1, worth = -Infinity;
+  D.sites.forEach(({ x, z, mine }, k) => {
+    if (k < fixed.length || !mine || D.hall?.includes(k) || Math.max(Math.abs(x), Math.abs(z)) > 74 || size[k] < 240 || fixed.some(([a, b]) => Math.hypot(a - x, b - z) < 26)) return;
+    const v = F.u(k, 1, 9742) - Math.abs(size[k] - 480) / 480;
+    if (v > worth) { best = k; worth = v; }
+  });
+  return best;
+}
+
 // thick solid between the reaches of open space (js/field-districts.js); inside a reach a few of v1's smaller regions are
 // solid too, and some stop short of the ceiling
 export function layMass(F, view) {
   const { area } = F, fixed = [...(F.start ? [F.start] : []), ...F.marks.map((m) => [m.x, m.z])], f0 = F.start ? 1 : 0;
-  const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => (area ? F.wide(s, x, z, w) : F.noise(s, x, z, w)), { salt: 9310, fixed, view, grid: area && { seed: F.base, sites: sitesOf(F.base, area.i, area.j), here: [area.i, area.j], open: area.open } });
+  const D = layDistricts((a, b, s) => F.u(a, b, s), (s, x, z, w) => (area ? F.wide(s, x, z, w) : F.noise(s, x, z, w)), { salt: 9310, fixed, view, grid: area && { seed: F.base, sites: sitesOf(F.base, area.i, area.j), here: [area.i, area.j], open: area.open, along: F.marks.length ? [area.from, area.to] : null } });
   F.necks = D.links.map(({ at, axis, w, narrow }) => ({ x: at[0], z: at[1], axis, w, narrow }));
   const { level, h } = levelReaches(D, ({ x, z }, k) => (k < f0 ? 0 : k < fixed.length ? F.marks[k - f0].y : TERRACE * Math.round((F.noise(9201, x, z, 88) - 0.5) * between(22, 33, F.far(x, z)) / TERRACE - 2 * F.far(x, z))));
-  F.h = h; F.reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...character(F, k, 0, F.far(x, z)) })); F.own = new Uint8Array(N);
+  const rare = rareReach(F, D, fixed);
+  F.h = h; F.reaches = D.sites.map(({ x, z }, k) => ({ x, z, y: r1(level[k]), ...character(F, k, 0, F.far(x, z), k === rare ? numberOf(dealtTo(F.base, area.i, area.j).rare) : k < fixed.length ? mainLook(x + F.ox) : lookOf(F.base, x + F.ox, z + F.oz)) })); F.sides = sidesOf(D); F.own = new Uint8Array(N);
   if (area) {
     F.gates = D.links.filter((L) => L.gate).map((L) => ({ x: L.at[0], z: L.at[1], axis: L.axis, w: L.w, dir: L.gate.dir }));
     const gateOf = (dir) => F.gates.find((g) => g.dir[0] === dir[0] && g.dir[1] === dir[1]);
@@ -111,16 +129,18 @@ export function layMass(F, view) {
   if (area) { F.shut ??= new Set(); for (let i = 0; i < N; i++) if (F.foreign[i] && F.mass[i]) F.shut.add(i); }
 }
 
+// look: what it is made of (js/field-looks.js). Some of those say what else the place is to be like
 // What a reach is like: one kind of water, one thing that repeats, one height of ceiling. Nothing changes within it
 //   water  sheet wall to wall, crossed on causeways; basin with a deck all round; wade everywhere, the way too; or none
 //   sun    the windows in its walls, small and far apart: capsules, sashes in storeys, portholes, a single one; or none
 //   motif  round, square or funnel columns, or bare
-export function character(F, k, land, far) {
+export function character(F, k, land, far, look) {
   const u = (n) => F.u(k, n, 9320 + land * 7), pick = (v, list) => { for (const [name, share] of list) if ((v -= share) < 0) return name; return list.at(-1)[0]; };
   return {
     water: pick(u(1), [['sheet', between(0.48, 0.36, far)], ['basin', between(0.18, 0.04, far)], ['wade', between(0.24, 0.56, far)], ['none', between(0.1, 0.04, far)]]), deep: [0.8, 1.2, 1.6, 2.8][Math.min(3, Math.floor(u(2) * 4 + 1.6 * far))],
     motif: pick(u(3), [['round', between(0.16, 0.22, far)], ['square', between(0.18, 0.26, far)], ['funnel', between(0.1, 0.14, far)], ['bare', 1]]), thick: 0.35 + 0.3 * u(4), gap: u(5) < 0.5 ? 6 : 8,
-    tall: r1(between([3.4, 3.8, 4.4, 5.2, 6.8][Math.floor(u(6) * 5)], [2.8, 2.8, 3.2, 7.2, 9.2][Math.floor(u(6) * 5)], far)), lamps: pick(u(8), [['all', 0.46], ['one', 0.4], ['none', 0.14]]), sun: u(9) < 0.75 ? pick(u(10), [['capsule', 0.4], ['sash', 0.32], ['round', 0.12], ['lone', 0.16]]) : null, narrow: u(7) < between(0.5, 0.95, far),   // narrow: its causeways are two metres wide, not four
+    tall: r1(between([3.4, 3.8, 4.4, 5.2, 6.8][Math.floor(u(6) * 5)], [2.8, 2.8, 3.2, 7.2, 9.2][Math.floor(u(6) * 5)], far)), lamps: pick(u(8), LOOKS[look].lit), sun: u(9) < 0.75 ? pick(u(10), [['capsule', 0.4], ['sash', 0.32], ['round', 0.12], ['lone', 0.16]]) : null, narrow: u(7) < between(0.5, 0.95, far),   // narrow: its causeways are two metres wide, not four
+    ...LOOKS[look].room, look,
   };
 }
 
@@ -153,11 +173,17 @@ function layHall(F, D, level) {
   }
 }
 
+const HALL_CLEAR = 15, DOOR_CLEAR = 34;   // m between the walls of the room one begins in, its door, and the middle of the first hall
+
 // where one begins there is a single picture: one way along a wall, a wide sheet of dark
 // water beside it, one bright opening at its end
 function layStart(F) {
-  const [sx, sz] = F.start, m = F.marks.find((q) => q.n === 0) ?? F.marks[0], axis = Math.abs(m.x - sx) > Math.abs(m.z - sz) ? 0 : 1, dir = Math.sign(axis ? m.z - sz : m.x - sx) || 1;
-  const c = [sx + 2, sz + 2], len = 30, side = F.u(1, 2, 9331) < 0.5 ? 1 : -1, a = side > 0 ? -4 : -20, b = a + 24, H = (F.hall = { axis, dir, x: c[0], z: c[1], len, side });   // the lane runs in the middle of a 4 m block
+  const [sx, sz] = F.start, m = F.marks.find((q) => q.n === 0) ?? F.marks[0], c = [sx + 2, sz + 2], len = 30, first = Math.abs(m.x - sx) > Math.abs(m.z - sz) ? 0 : 1, hand = F.u(1, 2, 9331) < 0.5 ? 1 : -1;
+  // towards the landmark if it can be; but its walls keep off the great hall, or they would stand in the middle of it, and its door does
+  // not give onto it, or one is there before one has seen anything
+  const from = (axis, dir, side) => { const p = (axis ? m.z - c[1] : m.x - c[0]) * dir, s = (axis ? m.x - c[0] : m.z - c[1]) * side, off = (v, lo, hi) => Math.max(0, lo - v, v - hi); return Math.min(Math.hypot(off(p, -8, len + 3), off(s, -8, 24)), Math.hypot(off(p, 8, 14), off(s, 20, 47)), Math.hypot(p - 27, s + 12) - DOOR_CLEAR + HALL_CLEAR); };
+  const ways = [first, 1 - first].flatMap((axis) => [hand, -hand].map((side) => [axis, Math.sign(axis ? m.z - sz : m.x - sx) || 1, side])), ALL = [...ways, ...ways.map(([axis, dir, side]) => [axis, -dir, side])];
+  const [axis, dir, side] = ALL.find((w) => from(...w) >= HALL_CLEAR) ?? ALL.reduce((p, q) => (from(...q) > from(...p) ? q : p)), a = side > 0 ? -4 : -20, b = a + 24, H = (F.hall = { axis, dir, x: c[0], z: c[1], len, side });   // the lane runs in the middle of a 4 m block
   const tile = (p, s) => { const q = dir > 0 ? p : -1 - p; return axis ? [c[0] + s, c[1] + q] : [c[0] + q, c[1] + s]; };
   H.tiles = []; F.shut = new Set();   // no way is cut through the walls of it
   for (let p = -8; p < len + 3; p++) for (let s = a - 4; s < b + 4; s++) {
@@ -441,6 +467,10 @@ export function pourWater(F) {
     const y = levelBy(rim);
     for (const v of list) if (y > F.h[v] + 0.08) F.wl[v] = y;
   }
+  // dry ground that was left lower than the water beside it belongs to that water, bed and all
+  const low = (v) => !F.mass[v] && !F.pool[v] && !F.keep[v] && !F.foreign[v], held = [];
+  for (let s = 0; s < N; s++) if (F.pool[s] && F.wl[s] === F.wl[s]) held.push(s);
+  for (const s of held) for (const [dx, dz] of D4) { const v = s + dx + dz * SIZE; if (v < 0 || v >= N || !low(v) || F.h[v] > F.wl[s] - 0.05) continue; for (const k of ['pool', 'rim', 'h', 'wl', 'vista']) if (F[k]) F[k][v] = F[k][s]; held.push(v); }
 }
 
 function highOf(F, i) { const l = F.floors.get(i); return l ? Math.max(F.h[i], ...l.map((f) => f.y)) : undefined; }

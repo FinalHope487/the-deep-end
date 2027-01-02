@@ -4,6 +4,7 @@
 import { SIZE, HALF } from './field-size.js';
 import { spanAt, floorAt, clear, wallFor } from './field-sight.js';
 import { markOf } from './field-areas.js';
+import { LOOKS } from './field-looks.js';
 
 const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const markKind = (F, m) => m.kind ?? markOf(m.n, F.halls)?.kind;
@@ -134,12 +135,12 @@ export function lightUp(F) {
           }
         }
       }
-    } else {
+    } else if (!F.marks.some((q) => q !== m && q.hall && Math.hypot(q.x - m.x, q.z - m.z) < 20)) {   // (not for the way out of the last hall: that hall is dark)
       F.lamps.push({ kind: 'sky', x: m.x, z: m.z, r: 5, y: top, power: 1 });
     }
   }
   if (F.hall) { const { lx, lz } = F.hall, c = F.column(lx, lz)[0]; if (c) F.lamps.push({ kind: 'sky', x: lx, z: lz, r: 2.5, y: c.hi, power: 1 }); }   // what shines round the corner one sees first
-  for (const p of F.hall ? [0, 11, 22] : []) { const H = F.hall, x = F.start[0] + (H.axis ? 0 : H.dir * p), z = F.start[1] + (H.axis ? H.dir * p : 0), c = F.column(x, z)[0]; if (c) F.lamps.push({ kind: 'panel', shape: 'round', x, z, r: 0.5, y: c.hi, power: 0.8 }); }   // and a row of lamps over the path
+  for (const p of F.hall ? [0, 11, 22] : []) { const H = F.hall, x = F.start[0] + (H.axis ? 0 : H.dir * p), z = F.start[1] + (H.axis ? H.dir * p : 0), c = F.column(x, z)[0]; if (c && [[-1, -1], [0, -1], [-1, 0]].every(([a, b]) => F.column(x + a, z + b).some((q) => Math.abs(q.hi - c.hi) < 0.05))) F.lamps.push({ kind: 'panel', shape: 'round', x, z, r: 0.5, y: c.hi, power: 0.8 }); }   // and a row of lamps over the path
   hangLamps(F); wallLamps(F); lightDark(F);
 }
 
@@ -219,7 +220,7 @@ function hangLamps(F) {
       const i = F.at(Math.floor(mid[0]), Math.floor(mid[1])), s = under(i, y), P = s && placeOf(i, s);
       if (!P) continue;
       const many = manyOf(P);
-      const long = W >= D ? 0 : 1, thin = Math.min(W, D), high = s.hi - s.lo, kind = P.motif === 'bare' && thin >= 7 ? 'sky' : (P.lampKind ?? kindOf(P));
+      const long = W >= D ? 0 : 1, thin = Math.min(W, D), high = s.hi - s.lo, { lamp } = LOOKS[P.look], kind = P.lampKind ?? (P.motif === 'bare' && thin >= 7 ? 'sky' : kindOf(P));
       const step = (many === 'all' ? 9.5 : many === 'one' ? 12 : 15) * (thin <= 7 ? 0.8 : 1), as = KINDS[kind][thin >= 6 && high > 2.7 ? 1 : 0];
       const inside = postsIn(X0, Z0, X0 + W, Z0 + D, y), xs = lines(X0, X0 + W, inside.map((p) => p.x), step), zs = lines(Z0, Z0 + D, inside.map((p) => p.z), step);
       // (what lies beside a larger piece is lit by the lamps of that)
@@ -228,6 +229,7 @@ function hangLamps(F) {
       const mood = F.mood(Math.floor(mid[0]), Math.floor(mid[1])), power = (0.78 + 0.4 * mood.level) * (many === 'none' ? 0.75 : 1) * Math.max(1, high / 4.2) * (thin <= 4 ? 0.75 : 1);
       for (const [x, z] of all) {
         if (mine.some((m) => Math.hypot(m.x - x, m.z - z) < far * 0.75)) continue;
+        if (lamp.many < 1 && mine.length && F.u(Math.round(x * 2), Math.round(z * 2), 9984) > lamp.many) continue;   // (some of them are out for good)
         const { half, ...form } = as, l = { kind: 'panel', x, z, y, power, ...form, ...(half ? { hx: long ? 0.16 : half, hz: long ? half : 0.16 } : {}) };
         if (fits(l)) mine.push(l);
         else if (l.kind === 'sky' || l.r > 0.5) { const small = { kind: 'panel', x, z, y, power, shape: 'round', r: 0.5 }; if (kind !== 'long' && kind !== 'square' && fits(small)) mine.push(small); }

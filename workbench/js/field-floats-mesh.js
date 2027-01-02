@@ -1,13 +1,19 @@
 // STAGE 4, showing
-// Draws what js/field-floats.js lays, and moves it: plastic and foam, lit and hazed as the tiles are, bobbing, pushed aside by
-// whoever comes (to the eye only: nothing here collides). One draw call for each shape.
-//   const G = floatsMesh(list, uniforms, LIGHT, ox, oz);  scene.add(G.group);  each frame: G.update(dt, t, x, y, z);  G.dispose();
+// Draws what js/field-floats.js lays, and moves it: plastic and foam, lit and hazed as the tiles are, bobbing. Whoever walks into one
+// pushes it before him, as light as it is, and it drifts on a while; where it can go no further (a wall, another one) it is he who stops.
+// A rope of floats gives way and swings back. What goes round on its own (orbit) finds back to its course.
+//   const G = floatsMesh(list, uniforms, LIGHT, ox, oz, { wet, bump });  scene.add(G.group);  G.dispose();
+//   wet(x, z, y): is there open water of height y at this place of the world;  bump(kind, speed): somebody ran into one
+//   each frame: G.update(dt, t, p) -> null, or [dx, dz], how far what he ran into holds the walker back.   p: { x, y, z } his feet, { vx, vz } how fast he goes
 import * as THREE from 'three';
 
-const SHAPE = { ring: 'torus', buoy: 'torus', board: 'board', ball: 'ball', noodle: 'noodle', duck: 'duck', bead: 'bead' };
-const TYPE = { ring: 0, board: 1, ball: 2, buoy: 3, noodle: 4, duck: 5, bead: 6 };
-const RIDE = { ring: 0.045, buoy: 0.035, board: 0.012, ball: 0.12, noodle: 0.018, duck: 0.035, bead: 0.02 };
-const BODY = { ring: 0.4, buoy: 0.42, board: 0.3, ball: 0.19, noodle: 0.3, duck: 0.14, bead: 0 };
+const SHAPE = { ring: 'torus', buoy: 'torus', board: 'board', ball: 'ball', noodle: 'noodle', duck: 'duck', bead: 'bead', pearl: 'pearl', hoop: 'torus' };
+const TYPE = { ring: 0, board: 1, ball: 2, buoy: 3, noodle: 4, duck: 5, bead: 6, pearl: 7, hoop: 8 };
+const RIDE = { ring: 0.045, buoy: 0.035, board: 0.012, ball: 0.12, noodle: 0.018, duck: 0.035, bead: 0.02, pearl: 0.72, hoop: 0.045 };
+// how far each reaches at the water, how heavy it is (the walker is 1), how many rows of it there are to run into
+const BODY = { ring: 0.42, buoy: 0.44, board: 0.24, ball: 0.19, noodle: 0.34, duck: 0.15, bead: 0.1, pearl: 1.02, hoop: 0.42 };
+const HEAVY = { ring: 0.05, buoy: 0.09, board: 0.03, ball: 0.03, noodle: 0.03, duck: 0.02, bead: 0.05, pearl: 1.6, hoop: 0.3 };
+const WALKER = 0.3, CARRY = 1.12, DRAG = 0.85;   // m, his half width; how much faster than he a thing goes that he pushes; how fast the water stops it, a second
 const COLOURS = [0xc23a32, 0xe0a81c, 0x2a69b8, 0x2f9668, 0xd8d4c6];
 
 // several shapes into one, each vertex knowing which part it is of
@@ -26,6 +32,7 @@ function merge(parts) {
 function shapeOf(name) {
   if (name === 'torus') return merge([[new THREE.TorusGeometry(0.31, 0.11, 12, 32).rotateX(Math.PI / 2), 0]]);
   if (name === 'ball') return merge([[new THREE.SphereGeometry(0.18, 24, 16), 0]]);
+  if (name === 'pearl') return merge([[new THREE.SphereGeometry(1.1, 48, 32), 0]]);
   if (name === 'bead') return merge([[new THREE.CylinderGeometry(0.075, 0.075, 0.2, 14).rotateZ(Math.PI / 2), 0], [new THREE.CylinderGeometry(0.018, 0.018, 0.27, 6).rotateZ(Math.PI / 2), 1]]);
   if (name === 'board') {
     // a kickboard: square at the back, round at the front, its edges softened
@@ -93,6 +100,12 @@ const FRAG = (light) => `${light}
     } else if (type == 5) {   // a rubber duck
       c = part == 1 ? vec3(0.9, 0.36, 0.05) : part == 2 ? vec3(0.02) : vec3(0.92, 0.7, 0.06);
       gloss = 0.7;
+    } else if (type == 7) {   // a great white ball, dull as frosted glass
+      c = vec3(0.93, 0.94, 0.95); gloss = 0.16;
+      seam = 0.35 * (1.0 - smoothstep(0.002, 0.006, abs(vOwn.y)));
+    } else if (type == 8) {   // a swim ring, all black
+      c = vec3(0.018, 0.02, 0.024); gloss = 0.35;
+      seam = 1.0 - smoothstep(0.004, 0.009, abs(vOwn.y));
     } else {                  // the floats of a lane rope
       if (part == 1) c = vec3(0.2, 0.2, 0.19);
       seam = 1.0 - smoothstep(0.004, 0.01, abs(abs(vOwn.x) - 0.075));
@@ -127,10 +140,14 @@ function bodyOf(name) {
   return g;
 }
 
-export function floatsMesh(list, shared, light, ox = 0, oz = 0) {
+export function floatsMesh(list, shared, light, ox = 0, oz = 0, { wet = () => true, bump = () => {} } = {}) {
   const group = new THREE.Group();
   const material = new THREE.ShaderMaterial({ uniforms: { ...shared }, vertexShader: VERT, fragmentShader: FRAG(light), side: THREE.DoubleSide });
-  const items = list.map((f) => ({ ...f, hx: f.x + ox, hz: f.z + oz, x: f.x + ox, z: f.z + oz, vx: 0, vz: 0, spin: 0, angle: f.yaw }));
+  const items = list.map((f) => ({ ...f, hx: f.x + ox, hz: f.z + oz, x: f.x + ox, z: f.z + oz, vx: 0, vz: 0, spin: 0, angle: f.yaw, off: 0, ...(f.orbit ? { orbit: { ...f.orbit, x: f.orbit.x + ox, z: f.orbit.z + oz }, px: 0, pz: 0 } : {}) }));
+  const SIDES = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)]);
+  // may f be there? The water has to go on under the whole of it
+  const fits = (f, x, z) => { const r = BODY[f.kind] * 0.9; return wet(x, z, f.y) && SIDES.every(([a, c]) => wet(x + a * r, z + c * r, f.y)); };
+  const go = (f, dx, dz) => { let x = 0, z = 0; if (fits(f, f.x + dx, f.z + dz)) { x = dx; z = dz; } else if (fits(f, f.x + dx, f.z)) x = dx; else if (fits(f, f.x, f.z + dz)) z = dz; f.x += x; f.z += z; return [x, z]; };
   const meshes = [], dummy = new THREE.Object3D(), tint = new THREE.Color();
   for (const name of new Set(items.map((f) => SHAPE[f.kind]))) {
     const own = items.filter((f) => SHAPE[f.kind] === name), g = bodyOf(name), look = [], more = [];
@@ -146,9 +163,11 @@ export function floatsMesh(list, shared, light, ox = 0, oz = 0) {
     meshes.push({ mesh, own }); group.add(mesh);
   }
   const place = (mesh, f, i, t) => {
-    const wave = Math.sin(t * 1.25 + f.phase), tilt = f.kind === 'bead' ? 0 : f.kind === 'ball' || f.kind === 'duck' ? 0.07 : 0.028;
+    const wave = Math.sin(t * 1.25 + f.phase), tilt = f.kind === 'bead' || f.kind === 'pearl' ? 0 : f.kind === 'ball' || f.kind === 'duck' ? 0.07 : 0.028;
     dummy.position.set(f.x, f.y + RIDE[f.kind] + wave * 0.011, f.z);
-    dummy.rotation.set(Math.sin(t * 0.9 + f.phase * 1.7) * tilt, f.angle, Math.cos(t * 1.1 + f.phase) * tilt);
+    // (pushed, it lifts its near edge)
+    const lean = f.kind === 'pearl' ? 0 : 0.11;
+    dummy.rotation.set(Math.sin(t * 0.9 + f.phase * 1.7) * tilt + Math.max(-0.2, Math.min(0.2, f.vz * lean)), f.angle, Math.cos(t * 1.1 + f.phase) * tilt - Math.max(-0.2, Math.min(0.2, f.vx * lean)), 'YXZ');
     if (f.kind === 'ball') dummy.rotation.x += 0.35;
     dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
   };
@@ -158,31 +177,54 @@ export function floatsMesh(list, shared, light, ox = 0, oz = 0) {
   }
   return {
     group, items, calls: meshes.length,
-    // (px, py, pz): where the walker's feet are
-    update(dt, t, px, py, pz) {
+    update(dt, t, p) {
       dt = Math.min(dt, 0.05);
+      let back = null;
       for (const { mesh, own } of meshes) {
         const s = mesh.boundingSphere;
-        if (Math.hypot(s.center.x - px, s.center.z - pz) > s.radius + 60) continue;
+        if (Math.hypot(s.center.x - p.x, s.center.z - p.z) > s.radius + 60) continue;
         own.forEach((f, i) => {
-          if (f.room > 0) {
-            const dx = f.x - px, dz = f.z - pz, d = Math.hypot(dx, dz), touch = BODY[f.kind] + 0.4;
-            if (d < touch && d > 0.001 && Math.abs(py - f.y) < 1.8) {
-              const push = (touch - d) * 9 * dt;
-              f.vx += (dx / d) * push; f.vz += (dz / d) * push; f.spin += (Math.sin(f.phase * 3) || 0.5) * push;
-            }
-            const drag = Math.exp(-1.6 * dt);
-            f.vx *= drag; f.vz *= drag; f.spin *= drag;
-            // a slow wander, and never out of the room it was given
-            f.x += (f.vx + Math.sin(t * 0.13 + f.phase) * 0.015) * dt; f.z += (f.vz + Math.cos(t * 0.11 + f.phase * 2) * 0.015) * dt;
+          // where it would be by itself
+          if (f.orbit) {
+            const o = f.orbit, a = o.a + o.w * t, x = o.x + Math.cos(a) * o.r, z = o.z + Math.sin(a) * o.r;
+            f.px += f.vx * dt; f.pz += f.vz * dt; const k = Math.exp(-dt * 0.25); f.px *= k; f.pz *= k; f.x = x + f.px; f.z = z + f.pz; f.angle = f.yaw - a;
+          } else if (f.kind === 'bead') { f.vx += (f.hx - f.x) * 14 * dt; f.vz += (f.hz - f.z) * 14 * dt; f.x += f.vx * dt; f.z += f.vz * dt; }
+          else if (f.room > 0) {
+            go(f, (f.vx + Math.sin(t * 0.13 + f.phase) * 0.015) * dt, (f.vz + Math.cos(t * 0.11 + f.phase * 2) * 0.015) * dt);
             f.angle += (f.spin + Math.sin(t * 0.07 + f.phase) * 0.03) * dt;
-            const ax = f.x - f.hx, az = f.z - f.hz, a = Math.hypot(ax, az);
-            if (a > f.room) { f.x = f.hx + (ax / a) * f.room; f.z = f.hz + (az / a) * f.room; f.vx *= -0.3; f.vz *= -0.3; }
           }
-          place(mesh, f, i, t);
+          const drag = Math.exp(-(f.kind === 'bead' ? 3.2 : DRAG) * dt); f.vx *= drag; f.vz *= drag; f.spin *= drag;
+          // the walker: it cannot be where he is
+          const dx = f.x - p.x, dz = f.z - p.z, d = Math.hypot(dx, dz), least = BODY[f.kind] + WALKER;
+          const touches = d < least && d > 1e-4 && Math.abs(p.y - f.y) < 1.7 && p.y < f.y + 0.05;
+          if (touches) {
+            const nx = dx / d, nz = dz / d, give = least - d, heavy = HEAVY[f.kind], share = f.kind === 'bead' ? 0.5 : 1 / (1 + heavy), to = Math.max(0, p.vx * nx + p.vz * nz), had = f.vx * nx + f.vz * nz;
+            let went = give * share;
+            if (f.orbit) { f.px += nx * went; f.pz += nz * went; f.x += nx * went; f.z += nz * went; }
+            else if (f.kind === 'bead') { f.x += nx * went; f.z += nz * went; }
+            else { const [a, c] = go(f, nx * went, nz * went); went = Math.max(0, a * nx + c * nz); }
+            // it takes his pace, and a little more, so that it goes before him
+            const pace = to * CARRY * share;
+            if (had < pace) { f.vx += nx * (pace - had); f.vz += nz * (pace - had); }
+            // (struck beside its middle it turns)
+            f.spin += (p.vx * nz - p.vz * nx) * 0.5 * dt * 8 * share;
+            if (!f.on && to > 0.3) bump(f.kind, to);
+            const left = give - went;
+            if (left > 0.002 && f.kind !== 'bead') { back ??= [0, 0]; back[0] -= nx * left; back[1] -= nz * left; }
+          }
+          f.on = touches;
         });
+        // and not where another is
+        if (own[0].kind !== 'bead') for (let a = 0; a < own.length; a++) for (let b = a + 1; b < own.length; b++) {
+          const f = own[a], g = own[b], dx = g.x - f.x, dz = g.z - f.z, d = Math.hypot(dx, dz), least = (BODY[f.kind] + BODY[g.kind]) * 0.96;
+          if (d >= least || d < 1e-4 || f.orbit || g.orbit || Math.abs(f.y - g.y) > 0.3) continue;
+          const nx = dx / d, nz = dz / d, give = (least - d) / 2; go(f, -nx * give, -nz * give); go(g, nx * give, nz * give);
+          const v = (f.vx - g.vx) * nx + (f.vz - g.vz) * nz; if (v > 0) { f.vx -= v * 0.6 * nx; f.vz -= v * 0.6 * nz; g.vx += v * 0.6 * nx; g.vz += v * 0.6 * nz; }
+        }
+        own.forEach((f, i) => place(mesh, f, i, t));
         mesh.instanceMatrix.needsUpdate = true;
       }
+      return back;
     },
     dispose() { group.removeFromParent(); for (const { mesh } of meshes) { mesh.geometry.dispose(); mesh.dispose(); } material.dispose(); },
   };

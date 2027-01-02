@@ -7,22 +7,27 @@ import { Field } from '/v1js/field.js';
 import { World } from '/v1js/field-world.js';
 import { areaPlan, awayFrom, sideTo, PITCH, EXIT_MARK, markArea, HALLS, DEFAULT_HALLS, parseHalls, isDefaultHalls, hallKind } from '/v1js/field-areas.js';
 import { Ride, mouthAt } from '/v1js/field-ride.js';
-import { Player } from '/v1js/player.js';
+import { Walker } from '/v1js/field-walker.js';
 import { Input } from '/v1js/input.js';
 import { Signs } from '/v1js/field-signs.js';
+import { beenIn } from './field-rounds.js';
+import { Course } from '/v1js/field-course.js';
 import { follow as followWay, spanId, ahead, reached } from '/v1js/field-ways.js';
 import { clear } from '/v1js/field-sight.js';
-import { EXIT_W, SIGN_H } from '/v1js/field-size.js';
-import { AudioSys } from '/v1js/audio.js';
+import { HALF, EXIT_W, SIGN_H } from '/v1js/field-size.js';
+import { FieldAudio } from './field-audio.js';
+import { Music } from './field-music.js';
 import { Sounds } from './field-sound.js';
 import { boxAt, TOP, CELL_Y } from '/v1js/field-light.js';
+import { giantMesh } from './field-giants-mesh.js';
 import { muralMesh } from './field-murals-mesh.js';
 import { floatsMesh } from './field-floats-mesh.js';
 import { propsMesh } from './field-props-mesh.js';
 import { bodiesOf, roomsOf } from '/v1js/field-props.js';
-import { themeOf, PLAIN } from '/v1js/field-themes.js';
 import { Dread, curve } from '/v1js/field-dread.js';
 import { Anomalies } from './field-anomaly.js';
+import { Finale } from './field-finale.js';
+import { Figure, RULES as FIGURE } from './field-figure.js';
 import { Post } from './field-post.js';
 import { Lens } from './field-lens.js';
 import { Arrivals } from './field-arrive.js';
@@ -35,11 +40,16 @@ import { startArea, worldVersion } from './field-start.js';
 import { areaKey, keptArea, keepArea, shrink } from './field-kept.js';
 import { Stock } from './field-stock.js';
 import { Loading, Making, told } from './field-progress.js';
+import { EN, t } from './field-lang.js';
 import { groundOf } from './field-walk.js';
 import { ALL } from '/v1js/styles/index.js';
 import { meshMarks, meshBeams, meshHallWater, meshSigns, CHUNK, KIND } from './field-mesh.js';
 import { JUTS } from '/v1js/field-shape.js';
-import { WALL_SHADE, WALL_TILES, COVE } from './field-wall-shade.js';
+import { WALL_SHADE, COVE } from './field-wall-shade.js';
+import { MADE, WIDE } from './field-made.js';
+import { LOOKS, ZONES, MARKED, zoneAt, sheetOf } from '/v1js/field-looks.js';
+import { themeOf, PLAIN } from '/v1js/field-themes.js';
+import { Tune } from './field-tune.js';
 
 const query = new URLSearchParams(location.search);
 const shot = query.get('shot') === '1';
@@ -52,7 +62,7 @@ const space = query.get('space');   // one of js/spaces/ alone
 const game = query.has('at') || shot || space ? null : await openGame(query.has('seed') ? Number(query.get('seed')) >>> 0 : null);   // null: no title, one is there at once
 let seed = game ? game.seed : Number(query.get('seed') ?? 28) >>> 0;
 const touch = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
-const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, HALF = 192, LAMPS = 5, PANES = 4;
+const RADIUS = Number(query.get('radius')) || (touch ? 72 : 110), KEEP = 24, BUDGET = 5, LAMPS = 5, PANES = 4;
 
 const note = document.getElementById('note'), hud = document.getElementById('hud'), jump = document.getElementById('jump'), joyEl = document.getElementById('joy');
 
@@ -85,21 +95,27 @@ const uniforms = {
   // how badly one sees by now (js/field-dread.js)
   farK: { value: 1 }, nearK: { value: 1 }, dim: { value: 0 }, cold: { value: 0 }, flicker: { value: 1 }, crawl: { value: 0 }, dead: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, deadK: { value: [0, 0, 0, 0] },
   gelLow: { value: new THREE.Vector3(1, 1, 1) }, gelHigh: { value: new THREE.Vector3(1, 1, 1) }, lampOwn: { value: 0.72 },   // the colour a place is seen in (js/field-themes.js)
+  tuneContrast: { value: 1 }, tuneLeast: { value: 1 }, tuneGloss: { value: 1 }, tuneShine: { value: 1 }, tuneNet: { value: 1 }, tuneMurk: { value: 1 },   // how strong it is set to be (field-tune.js)
+  gateAt: { value: new THREE.Vector4(0, 0, 0, 0) },   // the shining arch on the bed of the abyss, and how much of it comes up through the water (field-finale.js)
   invPool: { value: new THREE.Vector4(0, 0, 0, 0) },   // nearest inverted ceiling pool [cx, waterY, cz, radius] for floor caustics
-  abyssHall: { value: new THREE.Vector4(0, 0, 0, 0) }, // nearest abyss hall [cx, cz, half, waterY] for deep-teal walls
-  abyssBoard: { value: new THREE.Vector4(0, 0, 0, 0) }, // white diving board bounds [x0, z0, x1, z1] kept pure white inside abyssHall
+  looks: { value: null },   // what the places are made of, as numbers (js/field-looks.js sheetOf)
   sunk: { value: 0 }, seaY: { value: 0 },   // is the eye under water, and how high that stands
   camLight: { value: new THREE.Vector3(...NEUTRAL) }, camHaze: { value: NEUTRAL[3] },
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) }, lampCount: { value: 0 },
   paneAt: { value: Array.from({ length: PANES }, () => new THREE.Vector4()) }, paneSize: { value: Array.from({ length: PANES }, () => new THREE.Vector2()) }, paneCount: { value: 0 },
 };
 
+{
+  const t = new THREE.DataTexture(sheetOf(), WIDE, LOOKS.length, THREE.RGBAFormat, THREE.FloatType);
+  t.needsUpdate = true; uniforms.looks.value = t;
+}
+
 // one light and one haze for walls, water and the background
 const LIGHT = `
   precision highp sampler3D;
   uniform sampler3D volA, volB, wetA, wetB;
   uniform vec3 atA, atB, volSize, camLight, gelLow, gelHigh;
-  uniform float lampOwn;
+  uniform float lampOwn, tuneContrast, tuneLeast, tuneGloss, tuneShine, tuneNet, tuneMurk;
   uniform float sunk, seaY, mistK, volMix, volHave, camHaze, expo, fogFar, farK, nearK, dim, cold, flicker, time;
   uniform vec4 dead[4];
   uniform float deadK[4];
@@ -114,7 +130,7 @@ const LIGHT = `
   // what is lit is lit and what is not falls away; the tint of the light is held back, so that white tiles stay white in it
   vec3 grade(vec3 c) {
     float l = dot(c, vec3(0.3, 0.55, 0.15));
-    return mix(vec3(l), c, lampOwn) * pow(clamp(l * 5.0, 0.004, 3.0), 0.38);
+    return mix(vec3(l), c, lampOwn) * pow(clamp(l * 5.0, 0.004, 3.0), 0.38 * tuneContrast);
   }
   // the share of the light that is left at p: all of it falls off with the eyes, and round a dead spot it is gone
   float left(vec3 p) {
@@ -259,17 +275,20 @@ const LIGHT = `
 
 const radiusOf = (code) => `((${code}) == 1 ? ${JUTS[1].toFixed(4)} : (${code}) == 2 ? ${JUTS[2].toFixed(4)} : ${JUTS[3].toFixed(4)})`;   // of a corner that juts out (JUTS)
 const VERTEX = `
-  attribute float aKind; attribute vec4 aAO, aEx;
+  attribute float aKind; attribute vec4 aAO, aEx; attribute vec3 aSkin;
+  flat varying int vLook; flat varying vec2 vPart;   // the look; the height its walls are divided from, and which part of it this is
   varying vec3 vWorld, vNormal; varying vec2 vUv; varying float vKind; varying vec4 vAO, vEx;
   flat varying highp float vBits;   // vAO.z as it is: so many bits do not stand being worked out between three corners
   centroid varying vec2 vIn;   // the uv, never from outside the face: at its very edge that would be the next tile's
   void main() {
-    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vBits = aAO.z; vEx = aEx;
+    vWorld = position; vNormal = normal; vUv = vIn = uv; vKind = aKind; vAO = aAO; vBits = aAO.z; vEx = aEx; vLook = int(aSkin.x + 0.5); vPart = aSkin.yz;
     gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0);
   }`;
 // a skylight is a round hole in the ceiling: the same test in both passes
-const SHAPE = `float shaped(vec2 p, vec3 e) { vec2 q = abs(p) - e.xy + e.z; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - e.z; }`;
-const HOLE = `if (int(vKind + 0.5) == ${KIND.pane} && shaped(vUv, vEx.xyz) > 0.0) discard; ` + 'if (vEx.w > 2.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard;';
+const SHAPE = `float shaped(vec2 p, vec3 e) { vec2 q = abs(p) - e.xy + e.z; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - e.z; }
+  // falling water, x down along it: streaks that run, 0..1
+  float falls(vec2 p, float t) { return 0.5 + 0.28 * sin(p.y * 7.0 + 1.6 * sin(p.x * 1.5 - t * 6.5)) + 0.22 * sin(p.y * 17.0 + 2.2 * sin(p.x * 3.3 - t * 11.0 + p.y * 2.0)); }`;
+const HOLE = `if (int(vKind + 0.5) == ${KIND.pane} && shaped(vUv, vEx.xyz) > 0.0) discard; ` + `if (vEx.w > 2.5 && distance(vWorld.xz, vEx.xy) < vEx.z) discard; if (int(vKind + 0.5) == ${KIND.slide} && vEx.w > 0.25 && vEx.w < 0.4 && falls(vUv, time) < 0.45 + (vEx.w - 0.3) * 8.0) discard;`;
 
 const solidMaterial = new THREE.ShaderMaterial({
   uniforms, vertexShader: VERTEX,
@@ -279,6 +298,8 @@ const solidMaterial = new THREE.ShaderMaterial({
     centroid varying vec2 vIn;
     flat varying highp float vBits;
     uniform float crawl;
+    flat varying vec2 vPart;
+    ${MADE}
     ${SHAPE}
     float near(float d, float r) { float k = 1.0 - clamp(d / r, 0.0, 1.0); return k * k; }
     bool has(int bits, int n) { return (bits >> n & 1) == 1; }
@@ -391,7 +412,7 @@ const solidMaterial = new THREE.ShaderMaterial({
       return vec3(to.x, 0.0, to.y);
     }
     ${WALL_SHADE}
-    uniform vec4 invPool, abyssHall, abyssBoard;
+    uniform vec4 invPool;
     void main() {
       ${HOLE}
       int kind = int(vKind + 0.5);
@@ -407,32 +428,30 @@ const solidMaterial = new THREE.ShaderMaterial({
       vec3 ray = vWorld - cameraPosition;
       float dist = length(ray);
       vec3 L = lightAt(vWorld + n * vec3(0.55, 0.45, 0.55));
-      // three tiles to a metre, and on walls one to a step's rise; fade out before they shimmer
-      vec2 q = level && kind != ${KIND.round} ? vWorld.xz * 3.0 : vUv * ${WALL_TILES};
-      // (by where it is in the world: the uv begins anew with every piece of wall, and the courses would jump there)
-      if (crawl > 0.0 && !level) q += crawl * 0.55 * vec2(sin(time * 0.13 + vWorld.y * 0.9), sin(time * 0.09 + vWorld.x * 0.6 + vWorld.z * 0.4));
-      vec2 fw = fwidth(q), edge = abs(fract(q - 0.5) - 0.5);
-      vec2 line = smoothstep(vec2(0.016), vec2(0.016) + fw * 1.3, edge);
-      // (each way by itself: on a wall seen aslant the upright joints close up long before the level ones, which must stay)
-      vec2 fades = clamp(1.35 - fw * 2.6, 0.0, 1.0);
-      float fade = min(fades.x, fades.y);
-      // a joint thinner than a pixel is only as dark as its share of that pixel: far walls close into calm planes
-      vec2 share = min(vec2(1.0), 0.045 / fw), joints = fades * share * (1.0 - line);
-      float grout = max(joints.x, joints.y);
-      vec2 cell = floor(q);
-      float speck = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      float speck2 = fract(sin(dot(cell, vec2(39.346, 11.135))) * 24634.6345) - 0.5;
-      float surface = 1.0 - 0.17 * grout + fade * 0.045 * speck;
-
-      // the ceiling is plaster, not tile
-      if (plaster) {
-        vec2 c = vWorld.xz * 1.7;
-        surface = 0.95 + 0.012 * (sin(c.x + 1.7 * sin(c.y * 0.7)) + sin(c.y * 1.3 + 2.1 * sin(c.x * 0.6)));
-        grout = 0.0;
-      }
+      // What it is made of. On level ground by where it is in the world, on walls by the metres along them
+      vec2 q = level && kind != ${KIND.round} ? vWorld.xz : vUv;
+      if (crawl > 0.0 && !level) q += crawl * 0.2 * vec2(sin(time * 0.13 + vWorld.y * 0.9), sin(time * 0.09 + vWorld.x * 0.6 + vWorld.z * 0.4));
+      float above = vWorld.y - vPart.x; int part = int(vPart.y + 0.5);
+      vec4 cut = row(20);   // where the upper wall begins, the band and its height, how high the foot is
+      int face_ = kind == ${KIND.ceiling} ? 4 : kind == ${KIND.round} || darkTeal ? 3 : part == 2 && !level ? 3 : level || kind == ${KIND.step} || kind == ${KIND.paint} ? 2 : above > cut.x ? 1 : 0;
+      Made m = madeOf(face_, q, dist);
+      vec2 fw = fwidth(q);
+      // plain white tiles, whatever lies about them
+      if (part == 3) { vec2 e = abs(fract(q * 3.0 - 0.5) - 0.5), g = (1.0 - smoothstep(vec2(0.016), vec2(0.016) + fw * 4.0, e)) * clamp(1.35 - fw * 8.0, 0.0, 1.0); m.mean = vec3(0.93, 0.95, 0.94); m.near = vec3(1.0 - 0.2 * max(g.x, g.y)); m.gloss = 0.7; }
+      // the edge of a floor one sees from the side: one course of stone
+      if (part == 1) { m.mean = row(3).rgb; m.near = vec3(0.94 + 0.1 * cloud(q * 1.3)); m.gloss = 0.2; m.lean = vec2(0.0); }
+      if (!level && part != 1 && part != 3 && !sea) {
+        vec4 stripe = row(21), foot = row(22);
+        // a band all round the place at one height
+        if (above > cut.y && above < cut.y + cut.z && (stripe.a > 0.5) == (face_ == 3)) { vec2 e = abs(fract(q * 18.0 - 0.5) - 0.5), g = (1.0 - smoothstep(vec2(0.05), 0.05 + fw * 24.0, e)) * clamp(1.3 - fw * 40.0, 0.0, 1.0); m.mean = stripe.rgb; m.near = vec3((0.9 + 0.3 * rnd(floor(q * 18.0))) * (1.0 - 0.3 * max(g.x, g.y))); m.gloss = 0.75; }
+        // the pools are lined with something darker; or damp has crept up from the water
+        if (foot.a > 0.5) { if (above < -0.02 && face_ == 0) { vec2 g = floor(q * 18.0); m.mean = foot.rgb; m.near = vec3(0.8 + 0.4 * mix(0.5, rnd(g), clamp(1.3 - max(fw.x, fw.y) * 40.0, 0.0, 1.0))); } }
+        else if (cut.w > 0.0 && vEx.y > 0.5 && face_ == 0) { float h = vWorld.y - vEx.x + 0.3, creep = (1.0 - smoothstep(0.1, cut.w, h + 0.35 * (cloud(vec2(q.x * 1.6, 3.0)) - 0.5))) * smoothstep(0.25, 0.75, cloud(q * vec2(2.1, 1.1)) + 0.2); m.near = mix(m.near, m.near * foot.rgb / max(m.mean, 0.05), 0.72 * creep); }
+      } else if (level && row(22).a > 0.5 && above < -0.3 && face_ == 2) { vec2 g = floor(q * 18.0); m.mean = row(22).rgb; m.near = vec3(0.8 + 0.4 * mix(0.5, rnd(g), clamp(1.3 - max(fw.x, fw.y) * 40.0, 0.0, 1.0))); }
+      float grout = m.joint; m.gloss = min(1.0, m.gloss * tuneGloss);
       // glaze: no two tiles are set quite alike, and each is rounded off at its edge
       vec3 along = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x)), up = level ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-      vec2 e2 = fract(q) - 0.5, bent = vec2(speck, speck2) * 0.085 * fade + sign(e2) * smoothstep(0.38, 0.5, abs(e2)) * 0.16 * fades * share;
+      vec2 bent = m.lean;
       // (far away the tiles run together: a soft light on the wall, not single squares lit or dark)
       float even = 1.0 - 0.85 * smoothstep(5.0, 16.0, dist);
       // the light water throws on the walls and the ceiling about it. It is a share of the light there: none where it is dark
@@ -472,7 +491,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         }
       }
       vec3 look = ray / dist, bump = normalize(n + (along * bent.x + up * bent.y) * even), thrown = reflect(look, bump);
-      bool glazed = !plaster && (kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint} || sea);
+      bool glazed = (!plaster || m.gloss > 0.3) && (kind == ${KIND.ceiling} || kind == ${KIND.step} || kind == ${KIND.floor} || kind == ${KIND.wall} || kind == ${KIND.round} || kind == ${KIND.paint} || sea);
       float band = 0.0;
       if (sea) band = 1.0; else if (!darkTeal && (kind == ${KIND.wall} || (kind == ${KIND.step} && !level)) && vEx.y > 0.5) band = step(vEx.x - 0.4, vWorld.y) * step(vWorld.y, vEx.x);
 
@@ -485,26 +504,19 @@ const solidMaterial = new THREE.ShaderMaterial({
 
       // the eye finds the floor at arm's length even where no light is
       vec3 sight = vec3(0.022, 0.027, 0.030) * (1.0 - smoothstep(1.0, 9.0, dist));
-      vec3 tile = darkTeal ? vec3(0.045, 0.13, 0.155) : vec3(0.90, 0.92, 0.90);
-      if (abyssHall.z > 0.5 && !plaster && !darkTeal && !sea) {
-        float hd = max(abs(vWorld.x - abyssHall.x), abs(vWorld.z - abyssHall.y));
-        if (hd < abyssHall.z) {
-          bool onBoard = abyssBoard.z > abyssBoard.x && vWorld.x >= abyssBoard.x - 0.08 && vWorld.x <= abyssBoard.z + 0.08 && vWorld.z >= abyssBoard.y - 0.08 && vWorld.z <= abyssBoard.w + 0.08 && vWorld.y >= abyssHall.w - 0.15;
-          if (!onBoard) {
-            float at = smoothstep(abyssHall.z, abyssHall.z - 4.5, hd);
-            tile = mix(tile, level || kind == ${KIND.step} ? vec3(0.115, 0.255, 0.28) : vec3(0.095, 0.215, 0.24), at);
-          }
-        }
+      vec3 tile = m.mean, surface3 = m.near;
+      if (band > 0.0) {
+        // mosaic: small stones, each of its own depth. Down in the way out it is green, in a pool the colour of its water
+        vec2 g = floor(q * vec2(6.0, 5.0)); float own = rnd(g) - 0.5, seen = clamp(1.3 - max(fw.x, fw.y) * 12.0, 0.0, 1.0);
+        vec2 e = abs(fract(q * vec2(6.0, 5.0) - 0.5) - 0.5), j = (1.0 - smoothstep(vec2(0.03), 0.03 + fw * 8.0, e)) * seen;
+        tile = sea ? vec3(0.07, 0.36, 0.33) : mix(row(24).rgb, row(23).rgb, 0.3);
+        surface3 = vec3((1.0 + 0.36 * own * seen) * (1.0 - 0.3 * max(j.x, j.y))); m.gloss = 0.75;
       }
-      if (band > 0.0 || kind == ${KIND.paint}) {
-        // mosaic: four small stones to a tile, each of its own depth
-        vec2 m = floor(q * 2.0);
-        float own = fract(sin(dot(m, vec2(27.17, 61.71))) * 15731.743) - 0.5;
-        surface *= 1.0 + 0.26 * own * clamp(1.3 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
-        if (band > 0.0) tile = vec3(0.07, 0.36, 0.33);
-      }
+      float surface = dot(surface3, vec3(0.3, 0.55, 0.15));
       // (joints and shadows after the exposure: they must not drown where it is bright)
-      vec3 colour = tone(tile * mix(1.0, shade, 0.5) * (L + sight + 0.003)) * surface * (shade / mix(1.0, shade, 0.5));
+      vec3 colour = tone(tile * mix(1.0, shade, 0.5) * (L + sight + 0.003)) * surface3 * (shade / mix(1.0, shade, 0.5));
+      // Nobody is to walk where nothing can be made out: near the feet a floor is never darker than so much (js/field-looks.js least)
+      if (level && n.y > 0.7 && (kind == ${KIND.floor} || kind == ${KIND.step})) { float l = dot(colour, vec3(0.3, 0.55, 0.15)), want = tuneLeast * row(25).a * (1.0 - 0.45 * smoothstep(7.0, 13.0, dist)) * (1.0 - smoothstep(14.0, 24.0, dist)) * (0.8 + 0.2 * shade) * (1.0 - dim) * flicker * min(1.0, 0.35 + surface * 0.65); if (l < want) colour = mix(colour * min(want / max(l, 0.001), 3.0), want * mix(vec3(0.95, 1.02, 1.05), tile / max(dot(tile, vec3(0.3, 0.55, 0.15)), 0.01), 0.5), 0.6); }
       float haze = hazeAmount(dist);
       if (kind == ${KIND.floor}) {
       } else if (kind == ${KIND.paint}) {
@@ -536,7 +548,7 @@ const solidMaterial = new THREE.ShaderMaterial({
           haze *= 0.2;
         } else {
           float deep = 0.34;
-          vec3 white = mix(vec3(1.0, 1.0, 0.97), vec3(1.0, 0.96, 0.84), sunk);
+          vec3 white = mix(row(26).rgb, vec3(1.0, 0.96, 0.84), sunk);
           shines = sunk;   // (through water a window is seen farther than what it lights)
           colour = white;
           if (shaped(vUv + slide * deep, vEx.xyz) > 0.0) {
@@ -547,7 +559,7 @@ const solidMaterial = new THREE.ShaderMaterial({
           haze *= 0.25;
         }
       } else if (kind == ${KIND.lamp}) {
-        colour = min(vec3(1.0), vec3(0.93, 0.96, 0.93) + tone(L) * 0.12);
+        colour = min(vec3(1.0), mix(vec3(0.96), row(27).rgb, 0.6) * (0.72 + 0.28 * min(1.0, row(27).a)) + tone(L) * 0.12);
         haze *= 0.4;
       } else if (kind == ${KIND.trim}) {
         colour = tone(vec3(0.46, 0.52, 0.52) * facing * (L + sight + 0.002));
@@ -568,15 +580,9 @@ const solidMaterial = new THREE.ShaderMaterial({
         }
       } else if (kind == ${KIND.door}) {
         if (vEx.w > 0.5) {
-          // slow-breathing submerged glow in the abyss pool, hidden at grazing angles and emerging softly when looking down
-          float pulse = 0.78 + 0.22 * sin(time * 0.55 + vEx.x);
-          float steep = smoothstep(0.42, 0.78, abs(ray.y / max(dist, 0.001)));
-          vec2 u = vUv * 2.0 - 1.0;
-          float soft = clamp(1.0 - dot(u * vec2(0.95, 0.95), u * vec2(0.95, 0.95)), 0.0, 1.0);
-          soft = soft * soft;
-          vec3 subGlow = mix(vec3(0.24, 0.76, 0.70), vec3(0.96, 0.95, 0.74), soft * 0.68);
-          colour = subGlow * (1.15 * vEx.y * pulse * steep * (0.28 + 0.72 * soft));
-          haze *= 0.2; shines = 0.75 * steep;
+          // the line of light round the arch at the bottom of the abyss: it breathes slowly, and is seen from the board through all that water
+          colour = vec3(0.30, 0.90, 0.95) * vEx.y * (0.82 + 0.18 * sin(time * 0.8 + vEx.x)) * flicker;
+          haze *= 0.12; shines = 1.0;
         } else {
           colour = vec3(1.0, 0.93, 0.74) * (0.9 + 0.1 * sin(vWorld.y * 1.7 - time * 1.4));
           haze *= 0.3; shines = 1.0;
@@ -606,6 +612,7 @@ const solidMaterial = new THREE.ShaderMaterial({
         } else {
           vec3 thrown = reflect(look, bump);
           float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.045 + 0.7 * pow(edge, 5.0), round = 0.62 + 0.38 * n.y;
+          if (vEx.w > 0.1) { gel *= 0.62 + 0.55 * falls(vUv * vec2(1.0, 2.0), time); seam = 1.0; round = 0.9; }   // water, not plastic
           colour = tone(gel * (air * mix(round, 1.0, 0.35) * 1.15 + sight)) * seam;
           colour = mix(colour, tone(lightAlong(vWorld + n * 0.3, thrown, 2.6)), f);
           colour += (vec3(1.0, 0.99, 0.95) - colour) * min(0.95, glints(vWorld + n * 0.03, thrown, 0.02) * 1.0 + 0.35 * glints(vWorld + n * 0.03, thrown, 0.16)) * min(1.0, 0.25 + dot(air, vec3(1.3, 2.4, 0.6)));
@@ -613,14 +620,14 @@ const solidMaterial = new THREE.ShaderMaterial({
       }
       if (glazed && dist < 30.0) {
         // what the glaze throws back: the room's light, and lamps and windows broken up tile by tile
-        float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = 0.05 + 0.6 * edge * edge * edge * edge * edge;
+        float edge = 1.0 - clamp(-dot(bump, look), 0.0, 1.0), f = (0.05 + 0.6 * edge * edge * edge * edge * edge) * (0.2 + 1.1 * m.gloss);
         // (a dark place mirrored in a lit wall is no more than a breath on it, or a rounded corner beside a stairwell gets a black smear)
-        if (f > 0.1 && dist < 30.0) colour = mix(colour, max(tone(lightAlong(vWorld + n * 0.6, thrown, 2.2)), colour * 0.82), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
+        if (f > 0.05 && dist < 30.0) colour = mix(colour, max(tone(lightAlong(vWorld + n * 0.6, thrown, 2.2)), colour * 0.82), f * (1.0 - 0.7 * grout) * 0.8 * (1.0 - smoothstep(18.0, 30.0, dist)));
         // floors are the duller glaze; out of reach of the eye the sparkle goes
         float reach = 1.0 - smoothstep(20.0, 30.0, dist);
         if (reach > 0.0) {
-          float here = min(1.0, 0.25 + dot(L, vec3(1.3, 2.4, 0.6))), dull = (kind == ${KIND.floor} ? 0.11 : 0.055) + 0.10 * (1.0 - even);
-          colour += (vec3(0.97, 0.98, 0.94) - colour) * min(0.9, glints(vWorld + n * 0.02, thrown, dull) * (kind == ${KIND.floor} ? 0.5 : 0.95)) * (1.0 - 0.8 * grout) * here * reach;
+          float here = min(1.0, 0.25 + dot(L, vec3(1.3, 2.4, 0.6))), dull = mix(0.2, 0.045, m.gloss) + 0.10 * (1.0 - even);
+          colour += (vec3(0.97, 0.98, 0.94) - colour) * min(0.9, glints(vWorld + n * 0.02, thrown, dull) * (kind == ${KIND.floor} ? 0.15 + 0.6 * m.gloss : 0.1 + 1.05 * m.gloss)) * (1.0 - 0.8 * grout) * here * reach;
         }
       } else if (kind == ${KIND.trim}) {
         vec3 r = reflect(look, n);
@@ -634,20 +641,23 @@ const solidMaterial = new THREE.ShaderMaterial({
 
 // the solids' depth alone, drawn first: the light is then worked out once a pixel, however much stands behind it
 const depthMaterial = new THREE.ShaderMaterial({
-  colorWrite: false, vertexShader: VERTEX,
-  fragmentShader: `varying vec3 vWorld; varying vec4 vEx; varying vec2 vUv; varying float vKind; ${SHAPE} void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
+  colorWrite: false, uniforms: { time: uniforms.time }, vertexShader: VERTEX,
+  fragmentShader: `uniform float time; varying vec3 vWorld; varying vec4 vEx; varying vec2 vUv; varying float vKind; ${SHAPE} void main() { ${HOLE} gl_FragColor = vec4(0.0); }`,
 });
 
 const MURK = '0.85';   // of the water: what a metre of it takes of the look
 const waterMaterial = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   vertexShader: `
-    attribute float aDepth; varying vec3 vWorld; varying float vDepth;
-    void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }`,
+    attribute float aDepth, aLook; varying vec3 vWorld; varying float vDepth; flat varying int vLook;
+    void main() { vWorld = position; vDepth = aDepth; vLook = int(aLook + 0.5); gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }`,
   fragmentShader: `
     ${LIGHT}
+    ${MADE}
     varying vec3 vWorld; varying float vDepth;
+    uniform vec4 gateAt;
     void main() {
+      vec4 nearBy = row(23) * vec4(1.0, 1.0, 1.0, tuneMurk), deepDown = row(24) * vec4(1.0, 1.0, 1.0, tuneShine), more = row(25) * vec4(tuneNet, 1.0, 1.0, 1.0);   // its colour where it is shallow, murk | where it is deep, shine | the net, a glow of its own
       // bent a little, so that the ripples never line up into a lattice of spots
       vec2 p = vWorld.xz + 0.7 * vec2(sin(vWorld.z * 0.73 + time * 0.31) + sin(vWorld.x * 0.29 + vWorld.z * 0.41), sin(vWorld.x * 0.61 - time * 0.27) + sin(vWorld.z * 0.23 - vWorld.x * 0.37));
       float gx = 0.046 * cos(p.x * 3.3 + p.y * 1.1 + time * 1.3) + 0.024 * cos(p.x * 1.7 - p.y * 5.3 - time * 1.9);
@@ -659,21 +669,20 @@ const waterMaterial = new THREE.ShaderMaterial({
       vec3 n = normalize(vec3(gx * calm, 1.0, gz * calm));
       float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
       vec3 L = lightAt(vWorld + vec3(0.0, 0.6, 0.0));
-      // All water is of one colour. How much of it one sees goes by the way a look has through it down to the bed (bent where it goes
-      // in), and by nothing else: so a shallow pool beside a deep one is the same water, only clearer
-      float way = vDepth / sqrt(1.0 - (1.0 - v.y * v.y) / 1.77);
-      // Deep 4-6 m abyss pools clear slightly when peering straight down so sunken arches & glow emerge; >8.5 m black wells stay opaque black
-      float lookDown = smoothstep(0.42, 0.82, abs(dot(n, v)));
-      float subWindow = smoothstep(3.0, 4.2, vDepth) * (1.0 - smoothstep(6.5, 8.5, vDepth));
-      float maxAlpha = mix(0.95, 0.48, lookDown * subWindow);
-      float alpha = min(maxAlpha, 1.0 - exp(-way * ${MURK}));
-      float abyssDark = mix(1.0, 0.12, smoothstep(3.2, 8.5, vDepth));
-      vec3 colour = tone(vec3(0.05, 0.24, 0.23) * abyssDark * (L * 0.95 + 0.002));
+      // How much of the water one sees goes by the way a look has through it down to the bed (bent where it goes in): a shallow
+      // pool beside a deep one is the same water, only clearer, and the deep takes the colour out of it
+      float way = vDepth / sqrt(1.0 - (1.0 - v.y * v.y) / 1.77), thick = 0.28 + 3.4 * nearBy.a;
+      // (straight down into the last pool one is to see the arches on its bed)
+      float subWindow = smoothstep(0.42, 0.82, abs(dot(n, v))) * smoothstep(3.0, 4.2, vDepth) * (1.0 - smoothstep(6.5, 8.5, vDepth));
+      float alpha = min(mix(0.97, 0.48, subWindow), 1.0 - exp(-way * thick));
+      vec3 body = mix(nearBy.rgb, deepDown.rgb, 1.0 - exp(-way * (0.3 + 1.6 * nearBy.a)));
+      vec3 colour = tone(body * (L * 0.95 + 0.002)) + deepDown.rgb * more.y * (0.75 + 0.15 * sin(time * 0.5 + p.x * 0.3));
+      alpha = max(alpha, more.y * 0.6);
       // on the bed of shallow water the same net, where the look through the surface meets it
       float bed = (1.0 - smoothstep(12.0, 26.0, dist)) * smoothstep(0.04, 0.25, vDepth) * exp(-vDepth * 0.9);
       if (bed > 0.01) {
         float lines = net((vWorld.xz - v.xz / max(v.y, 0.3) * vDepth * 0.7) * 1.5, 3.5, 0.02) * bed;
-        colour += tone(L * vec3(0.85, 1.0, 0.96)) * lines * 0.24; alpha = min(0.95, alpha + lines * 0.12);
+        lines *= more.x; colour += tone(L * mix(vec3(0.85, 1.0, 0.96), nearBy.rgb + 0.25, 0.35)) * lines * 0.24; alpha = min(0.95, alpha + lines * 0.12);
       }
       vec3 r = reflect(-v, n);
       // the mirror takes its light from a way along the reflected look
@@ -685,14 +694,21 @@ const waterMaterial = new THREE.ShaderMaterial({
         if (textureLod(volA, (at - atA) / volSize, 0.0).a < 0.6) break;
         above = max(lightAt(at), base);
       }
-      vec3 mirror = tone(above * vec3(0.95, 1.06, 1.08) + 0.002);
+      // (the room it mirrors has the colour of its walls)
+      vec3 mirror = tone(above * mix(vec3(0.95, 1.06, 1.08), row(1).rgb, 0.8) + 0.002);
       // lamps and windows are drawn out into long bent streaks, less so far away
       float glow = glints(vWorld, reflect(-v, normalize(vec3(n.x * 0.75, n.y, n.z * 0.75))), 0.015);
       mirror = mix(mirror, vec3(0.96, 0.98, 0.95), glow * 0.95);
-      float k = clamp(fresnel * 1.15 + 0.03 + glow * 0.5, 0.0, 1.0);
+      float shine = deepDown.a, k = clamp(fresnel * (0.5 + 0.75 * shine) + 0.10 * shine * shine + glow * 0.5, 0.0, 1.0);
       colour = mix(colour, mirror, k);
       alpha = clamp(max(alpha, k) + smoothstep(0.075, 0.11, gx + gz) * 0.1 * calm, 0.0, 0.95);
       float f = hazeAmount(dist);
+      // what shines on the bed of the abyss comes up through the black water, where the look through the surface meets it
+      if (gateAt.w > 0.0 && v.y > 0.0) {
+        vec3 d = refract(-v, n, 0.75), q = vWorld + d * ((gateAt.y - vWorld.y) / min(d.y, -0.1)) - gateAt.xyz;
+        float g = exp(-dot(q.xz, q.xz) / 7.0) * gateAt.w * (0.85 + 0.15 * sin(time * 0.8)) * (1.0 - 0.6 * k);
+        colour += vec3(0.13, 0.50, 0.55) * g; alpha = max(alpha, 0.9 * min(1.0, g));
+      }
       gl_FragColor = vec4(dither(misted(mix(colour, hazeColour(L, -v, dist), f), ray, dist, L)), mix(alpha, 1.0, f));
     }`,
 });
@@ -729,13 +745,13 @@ const beamMaterial = new THREE.ShaderMaterial({
 
 // downward-facing translucent turquoise water surface of an inverted ceiling pool
 const invertedWaterMaterial = new THREE.ShaderMaterial({
-  uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  uniforms: { ...uniforms, black: { value: 0 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   vertexShader: `
     attribute float aDepth; varying vec3 vWorld; varying float vDepth;
     void main() { vWorld = position; vDepth = aDepth; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }`,
   fragmentShader: `
     ${LIGHT}
-    varying vec3 vWorld; varying float vDepth;
+    uniform float black; varying vec3 vWorld; varying float vDepth;
     void main() {
       vec2 p = vWorld.xz + 0.65 * vec2(sin(vWorld.z * 0.71 + time * 0.34) + sin(vWorld.x * 0.31 + vWorld.z * 0.43), sin(vWorld.x * 0.59 - time * 0.29) + sin(vWorld.z * 0.25 - vWorld.x * 0.39));
       float gx = 0.055 * cos(p.x * 3.1 + p.y * 1.1 + time * 1.35) + 0.028 * cos(p.x * 1.6 - p.y * 5.1 - time * 1.85);
@@ -753,6 +769,7 @@ const invertedWaterMaterial = new THREE.ShaderMaterial({
       vec3 sheen = tone(vec3(0.66, 0.93, 1.02) * (L * 1.0 + 0.16));
       vec3 colour = mix(body, sheen, fresnel * 0.62) + vec3(0.24, 0.38, 0.44) * smoothstep(0.068, 0.11, gx + gz) * calm;
       float alpha = clamp(0.38 + 0.34 * fresnel + 0.06 * caust, 0.34, 0.80);
+      colour = mix(colour, tone(vec3(0.012, 0.03, 0.042)) + sheen * 0.1 * fresnel, black); alpha = mix(alpha, 0.93, black);
       float f = hazeAmount(dist) * 0.45;
       gl_FragColor = vec4(dither(mix(colour, hazeColour(L, -v, dist), f)), mix(alpha, 0.92, f));
     }`,
@@ -781,14 +798,14 @@ const loading = new Loading();
 function showLoading() {
   const at = loading.read(secs());
   if (!at) return;
-  if (game) game.title.loading(told(at), at.share); else note.textContent = `${told(at)}…`;
+  if (game) game.title.loading(told(at, t), at.share); else note.textContent = `${told(at, t)}…`;
 }
 setInterval(showLoading, 100);
 function fail(why) {
   loading.end();
   note.hidden = false;
-  note.textContent = '載入失敗，詳見主控台';
-  game?.title.failed('載入失敗，請重新整理');
+  note.textContent = t('載入失敗，詳見主控台');
+  game?.title.failed(t('載入失敗，請重新整理'));
   console.error('field:', why);
 }
 // ?areas=...: the world without end, one area after another, each made when one comes near it; else one closed square
@@ -915,6 +932,11 @@ function read(b, x, y, z) {
   return [out[0] * out[0] * f, out[1] * out[1] * f, out[2] * out[2] * f, out[3] / Math.max(w0, 0.004)];
 }
 
+// How strong the filters and the light are (field-tune.js). ?panel=1: the panel in which they are set; shown: as far on as it is to look there, null as far as one is
+const tune = new Tune(), TUNES = [['tuneContrast', 'contrast'], ['tuneLeast', 'least'], ['tuneGloss', 'gloss'], ['tuneShine', 'shine'], ['tuneNet', 'net'], ['tuneMurk', 'murk']];
+let shown = null, letGo_ = false;
+if (query.get('panel') === '1' && !shot) import('./field-tune-panel.js').then(({ openPanel }) => openPanel({ tune, names: ZONES.map((z) => t(z.name)), at: () => here.zone, progress: { get: () => dread?.D ?? 0, set: (v) => { shown = v; } }, free() { if (document.pointerLockElement) { letGo_ = true; input.exitLock(); } } }));
+
 // how bright the picture is, as the player likes it: a phone starts brighter
 let bright;
 settings.watch('bright', (v) => { bright = v; });
@@ -944,7 +966,7 @@ function relight(dt) {
   uniforms.camHaze.value = Math.min(1, light.seen[3]);
   // (in a bright place the eye closes, more readily than it opens in a dark one: else all of it is white, and no lamp is seen to light anything)
   const wide = 0.72 / Math.max(0.02, light.adapted);
-  uniforms.expo.value = bright * Math.min(3, Math.max(0.3, wide ** (wide < 1 ? 0.95 : 0.75)));
+  uniforms.expo.value = bright * tune.of('expo') * Math.min(3, Math.max(0.3, wide ** (wide < 1 ? 0.95 : 0.75)));
 }
 const lit = () => Boolean(light.old && !light.next && !light.coming && light.have >= 1 && covers(light.old, camera.position));
 
@@ -962,8 +984,8 @@ function geometry(B, names) {
   g.computeBoundingSphere();
   return g;
 }
-const SOLID = [['position', 'pos', 3], ['normal', 'nor', 3], ['uv', 'uv', 2], ['aKind', 'kind', 1], ['aAO', 'ao', 4], ['aEx', 'ex', 4]];
-const WATER = [['position', 'pos', 3], ['aDepth', 'depth', 1]];
+const SOLID = [['position', 'pos', 3], ['normal', 'nor', 3], ['uv', 'uv', 2], ['aKind', 'kind', 1], ['aAO', 'ao', 4], ['aEx', 'ex', 4], ['aSkin', 'skin', 3]];
+const WATER = [['position', 'pos', 3], ['aDepth', 'depth', 1]], POOL = [...WATER, ['aLook', 'look', 1]];
 
 function addMesh(g, material, order = 0) {
   const mesh = new THREE.Mesh(g, material);
@@ -979,15 +1001,17 @@ const hard = [], beams = [];   // the landmarks (for the eye to keep off) and th
 const BEAM = [['position', 'pos', 3], ['normal', 'nor', 3], ['uv', 'uv', 2]];
 const addMark = (B, A) => { if (B.idx.length) hard.push({ of: A, meshes: addSolid(B), grid: gridOf(B.pos, B.idx), pos: B.pos, idx: B.idx }); };
 const addBeams = (B, A) => { if (B.idx.length) beams.push({ of: A, meshes: [addMesh(geometry(B, BEAM), beamMaterial, 3)] }); };
-const addHallWater = (B, A) => { if (B.idx.length) beams.push({ of: A, meshes: [addMesh(geometry(B, WATER), invertedWaterMaterial, 2)] }); };
+const addHallWater = (B, A) => { if (B.idx.length) beams.push({ of: A, meshes: [addMesh(geometry(B, WATER), (A.hung ?? []).some((q) => q.hall?.black) ? blackHung : invertedWaterMaterial, 2)] }); };
+// (now and then what hangs up there is black: js/styles/hung-pool.js)
+const blackHung = invertedWaterMaterial.clone(); Object.assign(blackHung.uniforms, uniforms, { black: { value: 1 } });
 
 // ---------- the signs ----------
 // painted plates, lit as the tiles are: an arrow, with a stair by it where it goes up or down. Those to the way out are green and say so.
 // They grow ahead of the player (js/field-signs.js)
 // parts: for each area { A, net, ways, signs }
-const EXIT = EXIT_MARK, way = { parts: [], goal: 0, shown: new Map() }, SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
+const EXIT = EXIT_MARK, way = { parts: [], goal: 0, shown: new Map() }, course = new Course(), SHEET = [6, 8], PIC = 384, PIC_H = Math.round((PIC * SIGN_H) / EXIT_W);
 const partOf = ({ net, ways }, A) => way.parts.push({ A, net, ways, signs: Object.assign(new Signs(A, net), { pace: 2 }) });
-const wayOf = ({ A, ways }) => ways[way.goal] ?? (A.area ? ways[sideTo(A.area.i, A.area.j, way.goal)] : undefined);
+const wayOf = ({ A, ways }) => ways[course.key(A, way.goal)] ?? ways[way.goal] ?? (A.area ? ways[sideTo(A.area.i, A.area.j, way.goal)] : undefined);
 const pictureOf = (s) => { const c = (s.goal === EXIT ? 3 : 0) + s.climb + 1, [w, h] = SHEET; return [c / w, 1 - (s.turn + 1) / h, (c + 1) / w, 1 - s.turn / h]; };
 function signSheet() {
   const c = document.createElement('canvas'), g = c.getContext('2d'), W = PIC, H = PIC_H;
@@ -1008,8 +1032,10 @@ function signSheet() {
     if (out) {
       const tx = W / 2 - side * (W / 2 - 24);
       g.textAlign = right ? 'left' : 'right'; g.textBaseline = 'middle';
-      g.font = '600 62px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'; g.fillText('出口', tx, H / 2 - 12);
-      g.font = '600 20px Arial, sans-serif'; g.fillText('EXIT', tx, H / 2 + 38);
+      if (EN) { g.font = '700 62px Barlow, "DIN Alternate", Bahnschrift, Arial, sans-serif'; g.letterSpacing = '8px'; g.fillText('EXIT', tx, H / 2 + 3, W / 2 - 30); g.letterSpacing = '0px'; } else {
+        g.font = '600 62px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'; g.fillText('出口', tx, H / 2 - 12);
+        g.font = '600 20px Arial, sans-serif'; g.fillText('EXIT', tx, H / 2 + 38);
+      }
     }
     g.restore();
   }
@@ -1018,19 +1044,24 @@ function signSheet() {
   return t;
 }
 const signMaterial = new THREE.ShaderMaterial({
-  uniforms: { ...uniforms, sheet: { value: signSheet() } },
+  uniforms: { ...uniforms, sheet: { value: signSheet() }, out_: { value: 0 } },
   vertexShader: 'varying vec3 vWorld; varying vec2 vUv; void main() { vWorld = position; vUv = uv; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (position - cameraPosition), 1.0); }',
-  fragmentShader: `${LIGHT} uniform sampler2D sheet; varying vec3 vWorld; varying vec2 vUv;
+  fragmentShader: `${LIGHT} uniform sampler2D sheet; uniform float out_; varying vec3 vWorld; varying vec2 vUv;
     void main() {
       vec3 ray = vWorld - cameraPosition; float dist = length(ray);
       // painted plates in the same light as the tiles; in full darkness just a trace of them is left
-      vec3 L = lightAt(vWorld - ray / dist * 0.35), c = texture2D(sheet, vUv).rgb;
+      vec3 L = lightAt(vWorld - ray / dist * 0.35), c = mix(texture2D(sheet, vUv).rgb, vec3(0.045, 0.05, 0.052), out_);
       gl_FragColor = vec4(dither(mix(tone(c * 0.8 * (L + 0.04)), hazeColour(L, ray / dist, dist), hazeAmount(dist))), 1.0);
     }`,
 });
+// Where one is led has changed: a sign that still says the old way goes out there and then, if it is before one's eyes, and is taken away
+// when it is not (js/field-signs.js). So at no time two of them that can be read say two things
+const signOut = signMaterial.clone(); Object.assign(signOut.uniforms, uniforms, { sheet: signMaterial.uniforms.sheet, out_: { value: 1 } });
+const putOut = (s) => { const q = way.shown.get(s); if (!q || q.out) return; q.out = true; for (const m of q.meshes) if (m.material === signMaterial) m.material = signOut; };
 const eye = new THREE.Vector3();
 const inView = (s) => { eye.set(s.x, s.y, s.z).project(camera); return eye.z < 1 && Math.abs(eye.x) < 1.15 && Math.abs(eye.y) < 1.15 && clear(F, player.x, player.floorH + 1.6, player.z, s.x + s.nx * 0.12, s.y, s.z + s.nz * 0.12); };
-const dressed = new Map();   // area -> { murals, floats }
+const dressed = new Map();   // area -> { murals, giants, floats }
+const facingTo = new THREE.Vector3(), eyeTo = (x, y, z) => clear(F, player.x, player.floorH + 1.6, player.z, x, y, z);
 const chores = [];   // what may wait: one a frame
 function plant(s, A) {
   const w = { ...s, x: s.x + A.ox, z: s.z + A.oz }, [casing, faces] = meshSigns([w], pictureOf, EXIT), g = new THREE.BufferGeometry();
@@ -1039,7 +1070,10 @@ function plant(s, A) {
   way.shown.set(s, { w, meshes: [...addSolid(casing), addMesh(g, signMaterial)] });
   if (s.how === 'post') F.stand(w.bodies = [{ x: w.x, z: w.z, r: 0.04, y0: w.foot, y1: w.y }], s);   // (one cannot walk through a post)
 }
+// under water there is one way and it shines: no office has put up a sign there
+const deepSign = (s, A) => A.column(Math.floor(s.x), Math.floor(s.z)).some((q) => q.dive && q.lo < s.y && q.hi > s.y);
 function pull(s) {
+  if (!way.shown.has(s)) return;
   const { w, meshes } = way.shown.get(s);
   for (const m of meshes) { scene.remove(m); m.geometry.dispose(); }
   if (w.bodies) F.leave(w.bodies, s);
@@ -1047,28 +1081,29 @@ function pull(s) {
 }
 function signpost() {
   const under = way.parts.find((p) => p.A === F.areaAt(Math.floor(player.x), Math.floor(player.z)));
+  if (under) course.update(under, way.goal, player.x - under.A.ox, player.z - under.A.oz, player.floorH);
   way.on = followWay(way.parts.includes(way.on) ? way.on : null, under, player.x, player.z, player.floorH, wayOf);
   for (const p of way.parts) {
     if (p === under && p !== way.on) continue;
     if (p.A.area && awayFrom(p.A.area.i, p.A.area.j, player.x, player.z) > 70) continue;
-    const { A, signs } = p, local = (s) => ({ ...s, x: s.x + A.ox, z: s.z + A.oz }), to = wayOf(p);
+    const { A, signs } = p, local = (s) => ({ ...s, x: s.x + A.ox, z: s.z + A.oz }), to = wayOf(p), goal = course.number(A, way.goal);
     if (!to) continue;
-    const { made, gone } = signs.update({ x: player.x - A.ox, z: player.z - A.oz, y: player.floorH }, way.goal, to, ready && !way.fresh ? (s) => inView(local(s)) : undefined);
+    const { made, gone } = signs.update({ x: player.x - A.ox, z: player.z - A.oz, y: player.floorH }, goal, to, ready && !way.fresh ? (s) => inView(local(s)) : undefined);
     signs.pace = way.fresh ? Infinity : 2;
     gone.forEach(pull);
-    if (made) { way.fresh = false; plant(made, A); }
+    for (const s of signs.all) if (s.goal !== goal) putOut(s);
+    if (made) { way.fresh = false; if (!deepSign(made, A)) plant(made, A); }
     // beyond the border too the first one is there before one gets to it
     if (signs.all.length || F.areaAt(Math.floor(player.x), Math.floor(player.z)) === A) continue;
-    const G = A.gates.find((g) => Math.hypot(player.x - A.ox - g.x, player.z - A.oz - g.z) < 45), q = G && A.column(G.x, G.z)[0], s = q && signs.seed(G.x, G.z, q.lo, way.goal, to);
-    if (s) plant(s, A);
+    const G = A.gates.find((g) => Math.hypot(player.x - A.ox - g.x, player.z - A.oz - g.z) < 45), q = G && A.column(G.x, G.z)[0], s = q && signs.seed(G.x, G.z, q.lo, goal, to);
+    if (s && !deepSign(s, A)) plant(s, A);
   }
 }
 
 // ---------- sound ----------
-// the original's: drips, steps, and a music box heard from the way that leads on. A browser wants a touch first
-const audio = new AudioSys();
-audio.wades = audio.places = true; audio.water = 0.5;
-const sounds = new Sounds(audio, seed);
+// what the place sounds of, and the long tones that swell up in it now and then. A browser wants a touch first
+const audio = new FieldAudio(), sounds = new Sounds(audio, seed), music = sounds.music = new Music(audio);
+settings.watch('music', () => { music.level = settings.get('music'); }); music.level = settings.get('music');
 const hear = () => { const v = settings.get('sound') ? settings.get('volume') : 0; if (audio.master) audio.setVolume(v); else audio.volume = v; };
 settings.watch('sound', hear);
 settings.watch('volume', hear);
@@ -1082,18 +1117,15 @@ function wake() {
 }
 if (!shot) for (const e of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, wake, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else audio.resume(); });
+const ROOM_TONE = [0.05, 0.06, 0.12, 0.2, 0.24];   // how much there is of the low tone of the building, world by world
 function listen(dt) {
   if (!audio.ready) return;
   if (glass.room) audio.setRoom(glass.room, dt);
-  const { goal } = way, part = way.parts.includes(way.on) ? way.on : null, A = part?.A, net = part?.net, to = part && wayOf(part)?.to;
-  const a = to ? spanId(A, net, Math.floor(player.x) - A.ox, Math.floor(player.z) - A.oz, player.floorH) : -1, b = a < 0 ? null : ahead(net, to, a, 24);
-  if (b !== null) { const i = net.tile[b]; way.sound = { x: (i % (HALF * 2)) - HALF + 0.5 + A.ox, z: Math.floor(i / (HALF * 2)) - HALF + 0.5 + A.oz }; }
-  const l = way.sound;
-  audio.setGuide(l && settings.get('music') ? (goal === EXIT - 1 ? 'sad' : 'music') : '', goal === EXIT ? 0.75 : goal === EXIT - 1 ? 0.85 : 1);
-  // four times as far off as it is, so that it is not at one's ear
-  audio.update(dt, player, 0.15, l ? { x: player.x + (l.x - player.x) * 4, z: player.z + (l.z - player.z) * 4, y: player.y, zone: goal === EXIT ? -1 : goal } : null);
+  const zone = zoneAt(player.x);
+  audio.ground = here.look.step; audio.update(dt, player, ROOM_TONE[zone], null);
   sounds.still = arrivals.still;
-  sounds.update(dt, { player, F, view, D: (dread?.D ?? 0) * (1 - arrivals.relief), anomalies });
+  sounds.update(dt, { player, F, view, D: (dread?.D ?? 0) * (1 - arrivals.relief), anomalies, watched: sounds.watched });
+  music.update(dt, { zone, calm: (1 - 0.5 * (sounds.watched ?? 0)) * (deepDown ? 1 : arrivals.still) });
 }
 // who has got to a landmark is led to the next
 function lead() { const m = F.marks.find((q) => q.n === way.goal); if (m && way.goal < EXIT && reached(m, player.x, player.z)) { arrivals.mark(way.goal); way.goal = ENDLESS ? way.goal + 1 : F.marks.find((q) => q.n > way.goal)?.n ?? EXIT; } }
@@ -1108,15 +1140,15 @@ function say(name, sub) {
   unsaid = setTimeout(() => placeEl.classList.remove('on'), sub ? 5200 : 3600);
   return true;
 }
-// a bell: deep and long for a landmark, one soft note for an area
+// what one hears on coming in: long and deep for a landmark, barely there for an area
 function ring(rate, full) {
   if (!audio.ready) return;
-  audio.play('pickup', full ? 0.34 : 0.13, rate);
-  if (full) audio.play('pickup', 0.3, rate / 2);
+  // (a great hall answers by itself; over a border there is one low breath of it)
+  audio.resonate(65.4 * (full ? rate / 0.55 : 1.5), full ? 0.2 : 0.05); music.rest(full ? 11 : 6);
 }
-const arrivals = new Arrivals(seed, { say, ring, shake, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, halls });
+const arrivals = new Arrivals(seed, { say, ring, shake, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, halls, t });
 settings.watch('names', (v) => { if (!v) placeEl.classList.remove('on'); });
-function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, (F.marks.at(-1)?.n ?? -1) + 1); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
+function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.line.length - 1) + 3)?.n ?? Math.min(EXIT, (F.marks.at(-1)?.n ?? -1) + 1); course.clear(); for (const p of way.parts) p.signs.goal = -1; way.fresh = true; }   // set down somewhere: its signs are there already
 
 // ---------- areas come and go ----------
 // They are made beside the page long before one gets there (field-stock.js), and put into the world once one is near. What was built
@@ -1125,7 +1157,7 @@ function leadFrom(share) { way.goal = F.marks.find((m) => m.step > share * (F.li
 const SEEN = RADIUS + 15, LINGER = 70;
 // how near is near: what one runs while two areas are read has to be left when it comes in sight
 const reach = () => Math.min(170, SEEN + next.read * 6 * 2);
-function facts() { return F.areas.map((A) => [A.area.i, A.area.j]); }
+function facts() { return F.areas.filter((A) => A.area).map((A) => [A.area.i, A.area.j]); }
 // (asked for before the lines above are run: the first one is made while the page is still being put together)
 function stockUp() {
   const to = { seed, styles, halls, here: facts, link: (port) => worker.postMessage({ port }, [port]), fail,
@@ -1151,23 +1183,24 @@ function saySo() {
   if (!shut) return;
   clearTimeout(hintOff);
   const to = [A.area.i + g.dir[0], A.area.j + g.dir[1]], on = String(stock.making) === String(to) && stock.on?.read(secs());
-  note.textContent = on ? told({ text: '前方還在生成', ...on }) : '前方還在生成';
+  note.textContent = on ? told({ text: '前方還在生成', ...on }, t) : t('前方還在生成');
 }
 const gap = (b, { area }) => Math.hypot(Math.max(0, Math.abs((b.cx + 0.5) * CHUNK - area.i * PITCH) - (PITCH + CHUNK) / 2), Math.max(0, Math.abs((b.cz + 0.5) * CHUNK - area.j * PITCH) - (PITCH + CHUNK) / 2));
 // what hangs on the walls and floats on the water of an area (field-worker.js works out what and where)
 function dress(A, what) {
   if (!what) return;
-  A.props = roomsOf(what.props);   // (the signs keep clear of them)
+  A.props = roomsOf(what.props); A.giants = what.giants;   // (the signs keep clear of them)
   F.stand(bodiesOf(what.props, A.ox, A.oz), A);   // (at once: before anybody can walk there)
   // (an area is far off when it comes: each of the two in a frame of its own, that no frame is a long one)
   chores.push(() => {
     if (!F.areas.includes(A)) return;
     const murals = muralMesh(what.murals, uniforms, LIGHT, A.ox, A.oz);
-    scene.add(murals.mesh); dressed.set(A, { what, murals, floats: null });
+    const giants = giantMesh(what.giants ?? [], uniforms, LIGHT, A.ox, A.oz);
+    scene.add(murals.mesh, giants.group); dressed.set(A, { what, murals, giants, floats: null });
     for (const { w } of way.shown.values()) murals.hideNear(w.x, w.z, 6);
   }, () => {
     const d = dressed.get(A);
-    if (d) scene.add((d.floats = floatsMesh(what.floats, uniforms, LIGHT, A.ox, A.oz)).group);
+    if (d) scene.add((d.floats = floatsMesh(what.floats, uniforms, LIGHT, A.ox, A.oz, { wet: openWater, bump: (kind, v) => { if (audio.ready) sounds.bump?.(kind, v); } })).group);
   }, () => {
     const d = dressed.get(A);
     if (d) scene.add((d.props = propsMesh(what.props, uniforms, LIGHT, A.ox, A.oz)).group);
@@ -1176,7 +1209,7 @@ function dress(A, what) {
 function undress(A) {
   const d = dressed.get(A);
   if (!d) return;
-  scene.remove(d.murals.mesh); d.murals.dispose(); dressed.delete(A);
+  scene.remove(d.murals.mesh); d.murals.dispose(); d.giants.dispose(); dressed.delete(A);
   if (d.floats) { scene.remove(d.floats.group); d.floats.dispose(); }
   if (d.props) { scene.remove(d.props.group); d.props.dispose(); }
 }
@@ -1184,10 +1217,10 @@ function undress(A) {
 function found(m) {
   const A = Field.from(m.data);
   F.add(A); ground.forget();
-  const mine = F.marks.filter((q) => q.of === A);
-  for (const B of meshMarks(F, mine)) addMark(B, A);
+  const mine = F.marks.filter((q) => q.of === A), pools = [...mine, ...F.hung.filter((q) => q.of === A)];
+  for (const B of meshMarks(F, pools)) addMark(B, A);
   addBeams(meshBeams(F, mine), A);
-  addHallWater(meshHallWater(F, mine), A);
+  addHallWater(meshHallWater(F, pools), A);
   partOf(m, A); dress(A, m.dress);
   while (chores.length) chores.shift()();
   // (most go that way, and until one can go it is half done)
@@ -1213,7 +1246,7 @@ async function renew(to) {
   for (const b of [light.old, light.next, light.coming]) retire(b);
   show('old', null); show('next', null);
   Object.assign(light, { coming: null, mix: 0, have: 0, pending: false, stale: false, seen: null, adapted: null });
-  anomalies?.clear(); anomalies = dread = null;
+  figure?.clear(scene); anomalies?.clear(); anomalies = figure = dread = null;
   for (const [name, u] of Object.entries({ farK: 1, nearK: 1, dim: 0, cold: 0, flicker: 1, crawl: 0 })) uniforms[name].value = u;
   uniforms.deadK.value.fill(0);
   for (const k of Object.keys(view)) delete view[k];
@@ -1229,8 +1262,9 @@ async function renew(to) {
 function takeIn(m) {
   const t = performance.now(), A = Field.from(m.data);
   F.add(A); ground.forget(); partOf(m, A); dress(A, m.dress);
-  const mine = F.marks.filter((q) => q.of === A);
-  if (mine.length) { for (const B of meshMarks(F, mine)) addMark(B, A); addBeams(meshBeams(F, mine), A); addHallWater(meshHallWater(F, mine), A); fillMenu(); }
+  const mine = F.marks.filter((q) => q.of === A), pools = [...mine, ...F.hung.filter((q) => q.of === A)];
+  if (pools.length) { for (const B of meshMarks(F, pools)) addMark(B, A); addBeams(meshBeams(F, mine), A); addHallWater(meshHallWater(F, pools), A); }
+  if (mine.length || A.forms?.some((q) => MARKED[q.form])) fillMenu();
   // the old ones stand until the new ones are there
   for (const b of built.values()) if (gap(b, A) < 40) b.stale = true;
   next.made++; if (!m.anew) next.read = m.seconds;
@@ -1255,7 +1289,7 @@ function build({ mesh: [cx, cz], areas, made }) {
   if (tooFar(cx, cz)) return;
   if (made.solid.idx.length) meshes.push(...addSolid(made.solid));
   if (made.glow.idx.length) meshes.push(addMesh(geometry(made.glow, SOLID), glowMaterial, 3));
-  if (made.water.idx.length) meshes.push(addMesh(geometry(made.water, WATER), waterMaterial, 2));
+  if (made.water.idx.length) meshes.push(addMesh(geometry(made.water, POOL), waterMaterial, 2));
   const was = built.get(key);
   if (was) remove(was);
   // asked for before an area came that reaches here: it will be made once more
@@ -1311,7 +1345,9 @@ function work(budget) {
 }
 
 // ---------- the player ----------
-const player = new Player();
+const player = new Walker();
+player.on = (what) => { if (audio.ready) sounds.body(what, player.inWater); };
+const TEST = query.has('test') || query.get('panel') === '1';   // (the test version: with a jump, and what is set by hand)
 
 // ---------- the slides ----------
 let ride = null;
@@ -1556,7 +1592,7 @@ const go = (p) => place(p.x, p.y, p.z, p.yaw, p.pitch);
 
 // ---------- interface ----------
 const MARK_NUMS = ['一', '二', '三', '四', '五'];
-const markLabel = (n) => (n === EXIT ? '出口' : `地標${MARK_NUMS[n] ?? n + 1}：${HALLS[hallKind(n, halls)]?.name ?? ''}`);
+const markLabel = (n) => (n === EXIT ? t('出口') : t('地標{n}：{name}', { n: EN ? n + 1 : (MARK_NUMS[n] ?? n + 1), name: t(HALLS[hallKind(n, halls)]?.name ?? '') }));
 const facing = (dx, dz) => Math.atan2(-dx, -dz);
 function slidePlace(n) { const e = F.slides[n].entry; return { x: e.x - e.dx * 2, z: e.z - e.dz * 2, y: e.y, yaw: facing(e.dx, e.dz), pitch: -0.1 }; }
 // before the widest opening of the hall
@@ -1564,10 +1600,25 @@ function hallPlace() {
   const S = F.areas[0].vast.sills.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)), m = S.from + ((S.to - S.from) % 4 >> 1) + 2.5 + 4 * Math.floor((S.to - S.from) / 8), d = S.axis ? [0, S.dir] : [S.dir, 0], { ox, oz } = F.areas[0];
   return { x: (S.axis ? m : S.p + 0.5) - d[0] * 1.6 + ox, z: (S.axis ? S.p + 0.5 : m) - d[1] * 1.6 + oz, y: S.y, yaw: facing(...d), pitch: -0.05 };
 }
+// the places with a name (js/field-looks.js MARKED), and where to stand to see one whole: on its floor, some way off, with nothing between
+const namedPlaces = () => F.areas.flatMap((A) => (A.forms ?? []).filter((q) => MARKED[q.form]).map((q) => ({ form: q.form, y: q.y, x: q.see[0] + A.ox, z: q.see[1] + A.oz, off: q.off ?? 9, tilt: q.tilt ?? 0, along: q.along, eye: q.eye && [q.eye[0] + A.ox, q.eye[1] + A.oz] })));
+function viewNamed(q) {
+  const on = (x, z) => F.column(Math.floor(x), Math.floor(z)).some((s) => Math.abs(s.lo - q.y) < 0.05 && !(s.wl > s.lo)) && !F.blockedBy(x, z, q.y, 0.4);
+  if (q.eye) return { x: q.eye[0], y: q.y, z: q.eye[1], yaw: yawTo(q.x - q.eye[0], q.z - q.eye[1]), pitch: q.tilt };
+  let best = null;
+  for (let k = 0; k < 32; k++) for (let r = q.off - 3; r <= q.off + 7; r++) {
+    const a = (k / 32) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), x = q.x + dx * r, z = q.z + dz * r;
+    if (!on(x, z)) continue;
+    let open = true; for (let t = 1; t < r && open; t++) open = F.column(Math.floor(q.x + dx * t), Math.floor(q.z + dz * t)).some((s) => s.lo < q.y + 1.6 && s.hi > q.y + 1.8);
+    const far = -Math.abs(r - q.off) - (open ? 0 : 20) + (q.along === undefined ? 0 : 6 * Math.abs(q.along ? dz : dx));
+    if (!best || far > best.far) best = { far, x, z };
+  }
+  return best ? { x: best.x, y: q.y, z: best.z, yaw: yawTo(q.x - best.x, q.z - best.z), pitch: q.tilt } : { x: q.x, y: q.y, z: q.z, yaw: 0, pitch: 0 };
+}
 function fillMenu() {
   if (document.getElementById('dev').hidden) return;   // (looking for the places takes a while)
   jump.replaceChildren();
-  for (const [value, label] of [['', '跳到…'], ['start', '起點'], ...F.marks.map((m) => [`mark:${m.n}`, markLabel(m.n)]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, `往${name}的交界`]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, `滑梯 ${n + 1}`]), ...(F.areas[0].vast?.sills.length ? [['hall', '只能看的大廳']] : []), ...places().map((p) => [`place:${p.id}`, p.name])]) jump.add(new Option(label, value));
+  for (const [value, label] of [['', t('跳到…')], ['start', t('起點')], ...F.marks.map((m) => [`mark:${m.n}`, markLabel(m.n)]), ...namedPlaces().map((q, k) => [`named:${k}`, t('第 {n} 區：{name}', { n: zoneAt(q.x) + 1, name: t(MARKED[q.form].name) })]), ...[['1,0', '東'], ['0,1', '南'], ['-1,0', '西'], ['0,-1', '北']].flatMap(([d, name]) => { const n = F.areas[0].gates.findIndex((g) => String(g.dir) === d); return n < 0 ? [] : [[`gate:${n}`, t('往{name}的交界', { name: t(name) })]]; }), ...F.slides.flatMap((q, n) => (q.entry ? [`slide:${n}`] : [])).map((v, n) => [v, t('滑梯 {n}', { n: n + 1 })]), ...(F.areas[0].vast?.sills.length ? [['hall', t('只能看的大廳')]] : []), ...places().map((p) => [`place:${p.id}`, t(p.name)])]) jump.add(new Option(label, value));
 }
 jump.addEventListener('change', () => {
   const [kind, arg] = jump.value.split(':');
@@ -1576,6 +1627,7 @@ jump.addEventListener('change', () => {
   else if (kind === 'hall') go(hallPlace());
   else if (kind === 'gate') go(gatePlace(Number(arg)));
   else if (kind === 'mark') go(markPlace(Number(arg)));
+  else if (kind === 'named') go(viewNamed(namedPlaces()[Number(arg)]));
   else if (kind === 'place') go(places().find((p) => p.id === arg));
   jump.value = '';
   settings.show(false);
@@ -1593,7 +1645,7 @@ const input = new Input(canvas, {
   onTap() {}, onInteract() {},
   // Esc opens and shuts the settings; while the pointer is held, the browser's Esc only lets it go: that opens them too
   onPauseKey() { if (game && !game.playing && !settings.open) return; if (performance.now() - letGoAt > 300) settings.show(!settings.open); },
-  onLockLost() { if (game && !game.playing) return; letGoAt = performance.now(); settings.show(true); },
+  onLockLost() { if (letGo_) { letGo_ = false; return; } if (game && !game.playing) return; letGoAt = performance.now(); settings.show(true); },
   onClickCanvas: () => input.requestLock(),
 });
 if (navigator.webdriver) input.requestLock = () => {};   // a test never takes the mouse of whoever sits at the machine
@@ -1607,6 +1659,12 @@ settings.onOpen((open, clicked) => {
   if (held && clicked) input.requestLock();
   held = false;
 });
+// a jump, in the test version only: Space, or a button under the thumb (js/field-walker.js: where it may bring one)
+if (TEST && !shot) {
+  const hop = () => { if (input.enabled && !ride) player.jump(ground); };
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) hop(); });
+  if (touch) { const b = Object.assign(document.createElement('button'), { id: 'hop', type: 'button', textContent: t('跳') }); b.addEventListener('pointerdown', (e) => { e.preventDefault(); hop(); }); document.body.append(b); }
+}
 // (outside the frame loop: it asks the input how far one looked)
 const looked = input.consumeLook.bind(input);
 input.consumeLook = () => looked().map((v) => v * settings.get('sense'));
@@ -1619,7 +1677,7 @@ function sharpen() {
 }
 
 // the hint comes by itself the first time only; ticked, it comes every time
-const HINT = touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步 · Esc 設定';
+const HINT = t(touch ? '左半邊拖曳移動，右半邊拖曳環顧' : '點一下畫面用滑鼠環顧 · WASD 移動 · Shift 跑步 · Esc 設定');
 let hintOff = 0, hinted = false;
 // said once, from when one can move: not while the title is there
 function hintOnce() {
@@ -1642,7 +1700,7 @@ function progress() {
 }
 const stats = { fps: 0, frameMs: 0, triangles: 0, chunks: 0, radius: RADIUS, buildTimes, buildSeconds: 0 };
 function report() {
-  hud.textContent = `高度 ${player.floorH.toFixed(1)} m · 路線 ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k 三角形　(H 隱藏)${ENDLESS ? `\n${F.areas.length} 區在記憶體 · 釋放過 ${next.gone}${stock.making ? ` · 背景生成中 ${(secs() - stock.began).toFixed(0)} 秒` : ''}` : ''}`;
+  hud.textContent = `${t('高度')} ${player.floorH.toFixed(1)} m · ${t('路線')} ${Math.round(progress() * 100)}%\n${stats.fps} fps · ${(stats.triangles / 1000).toFixed(1)}k ${t('三角形')}　${t('(H 隱藏)')}${ENDLESS ? `\n${t('{n} 區在記憶體 · 釋放過 {gone}', { n: F.areas.length, gone: next.gone })}${stock.making ? t(' · 背景生成中 {n} 秒', { n: (secs() - stock.began).toFixed(0) }) : ''}` : ''}`;
 }
 
 // the hint has had its one time: the next visit is without it (this one keeps it until it fades)
@@ -1658,13 +1716,18 @@ const view = {}, post = new Post(renderer), calm = matchMedia('(prefers-reduced-
 const glass = new Lens(calm);
 addEventListener('visibilitychange', () => { watched = false; });
 if (!shot) settings.watch('quality', sharpen);
-let dread = null, anomalies = null, went = 0, waking = 0;
+let dread = null, anomalies = null, figure = null, finale = null, went = 0, waking = 0;
+// what the one who stands there does to the sounds
+const onFigure = (what, k) => { if (what === 'hush') sounds.watched = k; else if (audio.ready) sounds.figure?.(what); };
 function unease(at, wells, forcedD = null) {
-  anomalies?.clear();
+  figure?.clear(scene); anomalies?.clear();
   waking = 0;
   dread = new Dread(seed, { at, wells, D: forcedD, calm });
   const lit = (x, y, z) => Math.min(1, (light.old ? luma(read(light.old, x, y, z)) : 0.5) * uniforms.expo.value) * (1 - 0.92 * (view.dim ?? 0));
   anomalies = new Anomalies(seed, dread, { light: lit, reach: RADIUS * 0.85 });
+  figure = new Figure(seed, anomalies, { uniforms, LIGHT, calm, on: onFigure });
+  uniforms.gateAt.value.set(0, 0, 0, 0);
+  finale = new Finale({ figure, calm, gate: uniforms.gateAt.value, on: (what, k) => { if (audio.ready) sounds.finale?.(what, k); } });
   went = player.distance;
 }
 if (query.has('dread')) {
@@ -1683,7 +1746,7 @@ function stepsLeft() {
   if (!w) return { left: null, toMark, area };
   const X = Math.floor(player.x) - A.ox, Z = Math.floor(player.z) - A.oz;
   const a = A.inside(X, Z) ? spanId(A, net, X, Z, player.floorH) : -1;
-  const raw = a >= 0 ? w.left[a] : 65535;
+  const raw = a < 0 ? 65535 : toMark ? course.left(part, way.goal, a) : w.left[a];
   return { left: raw < 65535 ? raw : null, toMark, area };
 }
 function wakeTarget() {
@@ -1696,20 +1759,37 @@ function wakeTarget() {
   const t = Math.min(1, Math.max(0, (16 - dist) / (16 - 2.5)));
   return t * t * (3 - 2 * t);
 }
+// the window behind him who waits at the end of the board (field-finale.js): nothing but light, and a little of it round the frame
+let lastPane = null;
+function whiteWindow(w) {
+  if (!w?.k) { if (lastPane) lastPane.visible = false; return; }
+  if (!lastPane) {
+    lastPane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { size: { value: new THREE.Vector2() }, k: { value: 0 } },
+      vertexShader: 'varying vec2 vAt; uniform vec2 size; void main() { vAt = position.xy * size; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.xy * size, 0.0, 1.0); }',
+      fragmentShader: 'varying vec2 vAt; uniform vec2 size; uniform float k; void main() { vec2 d = abs(vAt) - (size - 1.4); float out_ = length(max(d, 0.0)), in_ = step(max(d.x, d.y), 0.0), bar = in_ * step(min(abs(vAt.x), abs(vAt.y - 0.5)), 0.045); gl_FragColor = vec4(vec3(0.62, 0.68, 0.74) * k * (in_ * (1.0 - 0.92 * bar) + (1.0 - in_) * 0.3 * exp(-out_ * 2.6) * smoothstep(1.4, 0.9, out_)), 1.0); }' }));
+    lastPane.frustumCulled = false; lastPane.renderOrder = -1; scene.add(lastPane);
+  }
+  lastPane.visible = true; lastPane.material.uniforms.k.value = w.k; lastPane.material.uniforms.size.value.set(w.w / 2 + 1.4, w.h / 2 + 1.4);
+  lastPane.position.set(w.x, w.y + w.h / 2, w.z); lastPane.rotation.y = Math.atan2(w.nx, w.nz);
+}
 function worsen(dt) {
+  tune.update(dt, here.zone);
+  for (const [u, id] of TUNES) uniforms[u].value = tune.of(id);
   if (!dread) return;
   const moved = Math.max(0, player.distance - went);
   went = player.distance;
   if ((keepIn -= dt) <= 0) { keepIn = 0.5; kept = keepOff(); }
   dread.update(dt, { moved, wells: way.goal, ...stepsLeft() });
-  dread.apply(view);
-  anomalies.update(dt, { player, camera, scene, F, view, keep: kept, rest: arrivals.rest || player.dive });
+  dread.apply(view, shown ?? dread.D);
+  const now = { player, camera, scene, F, view, zone: here.zone, keep: kept, rest: arrivals.rest || player.dive || finale.active };
+  anomalies.update(dt, now); finale.update(dt, now); whiteWindow(finale.pane); figure.update(dt, now);
   arrivals.apply(view);
   waking += (wakeTarget() - waking) * (1 - Math.exp(-dt / 0.6));
   if (waking > 0.001) {
     for (const k of ['far', 'near']) view[k] += (1 - view[k]) * waking;
     for (const k of ['dim', 'drain', 'cold', 'vignette', 'grain', 'sway', 'blur', 'crawl', 'warp', 'double']) view[k] *= 1 - waking;
   }
+  tune.apply(view, 'dread');
   uniforms.farK.value = view.far; uniforms.nearK.value = view.near; uniforms.dim.value = view.dim; uniforms.cold.value = view.cold; uniforms.flicker.value = view.flicker; uniforms.crawl.value = view.crawl;
   for (let i = 0; i < 4; i++) { const d = view.dead[i]; uniforms.deadK.value[i] = d?.k ?? 0; if (d) uniforms.dead.value[i].set(d.x, d.y, d.z, d.r); }
 }
@@ -1722,8 +1802,20 @@ function under() {
   else if (is && audio.ready && !audio.thick) audio.setUnder(1);   // (the sound was begun, or begun again, down there)
   return is;
 }
-// The colour of the place one is in comes over the picture as one gets there, in a few seconds, and at once when one is set down
-// somewhere. Deep in the water there is only the water's own
+// Where one is: the look of the place (js/field-looks.js), for the eye, the ear and whoever asks what may happen here. In a neck it is
+// that of the side one stands on. zone: which of the five worlds; of a place unlike its surroundings, that of these
+const here = { look: LOOKS[0], n: 0, zone: 0 };
+function whereabouts() {
+  const { x, z } = player, A = F.areaAt(Math.floor(x), Math.floor(z));
+  if (!A) return;
+  const s = F.column(Math.floor(x), Math.floor(z)).find((q) => Math.abs(q.lo - player.floorH) < 0.5);
+  if (s) { [here.n] = F.skin(Math.floor(x), Math.floor(z), s); here.look = LOOKS[here.n]; }
+  here.zone = here.look.zone < 0 ? zoneAt(x) : here.look.zone;
+}
+// what it is called where one is: by what one sees about one
+let noted = null;   // the last place put down in the record of the rounds
+const calledHere = () => (here.look.name ? { id: `${here.look.id}@${Math.round(player.x / 60)},${Math.round(player.z / 60)}`, name: here.look.name, sub: '' } : { id: `zone${here.zone}`, name: ZONES[here.zone].name, sub: ZONES[here.zone].about });
+// The colour of the place one is in comes over the picture (js/field-themes.js), as much of it as is set (field-tune.js)
 const gel = { low: [1, 1, 1], high: [1, 1, 1], x: NaN, z: NaN, theme: null };
 function themeHere() {
   const { x, z } = player, A = F.areaAt(x, z);
@@ -1750,40 +1842,40 @@ function hallGel(base) {
   return out;
 }
 function colourIn(dt) {
-  const on = settings.get('gel') && !gel.off;
+  const on = settings.get('gel') && !gel.off, much = on ? tune.of('gel') : 0;
   const { x, z } = player, set = !(Math.hypot(x - gel.x, z - gel.z) < 40);
-  gel.x = x; gel.z = z; gel.theme = themeHere();
-  let inv = null, invD = 32, aby = null, abyD = 46;
-  for (const m of F.marks) {
-    const d = Math.hypot(x - m.x, z - m.z);
-    if (m.kind === 'inverted' && m.hall && d < invD) { invD = d; inv = m; }
-    if (m.kind === 'abyss' && m.hall && d < abyD) { abyD = d; aby = m; }
-  }
-  if (inv) uniforms.invPool.value.set(inv.x, inv.hall.waterY, inv.z, Math.max(inv.hall.poolHx, inv.hall.poolHz));
-  else uniforms.invPool.value.set(0, 0, 0, 0);
-  if (aby) {
-    const ox = aby.of?.ox ?? 0, oz = aby.of?.oz ?? 0, b = aby.hall.board;
-    uniforms.abyssHall.value.set(aby.x, aby.z, 17.5, aby.hall.wl ?? aby.hall.y0);
-    if (b) uniforms.abyssBoard.value.set(b.x0 + ox - (b.dx > 0 ? 1 : 0), b.z0 + oz - (b.dz > 0 ? 1 : 0), b.x1 + ox + (b.dx < 0 ? 1 : 0), b.z1 + oz + (b.dz < 0 ? 1 : 0));
-    else uniforms.abyssBoard.value.set(0, 0, 0, 0);
-  } else {
-    uniforms.abyssHall.value.set(0, 0, 0, 0);
-    uniforms.abyssBoard.value.set(0, 0, 0, 0);
-  }
-  uniforms.lampOwn.value = on ? 0.28 : 0.72;   // (the lamps' own tints step back, or a cool place under a yellow lamp turns green)
-  const to = deepDown || !on ? PLAIN : hallGel(gel.theme ?? PLAIN), k = set || gel.off ? 1 : 1 - Math.exp(-dt / 2.2);
-  for (const [name, u] of [['low', uniforms.gelLow], ['high', uniforms.gelHigh]]) { gel[name] = gel[name].map((v, q) => v + (to[name][q] - v) * k); u.value.set(...gel[name]); }
+  gel.x = x; gel.z = z; gel.theme = themeHere(); whereabouts();
+  const inv = [...F.marks, ...F.hung].find((m) => m.kind === 'inverted' && m.hall && Math.hypot(x - m.x, z - m.z) < 32);
+  if (inv) uniforms.invPool.value.set(inv.x, inv.hall.waterY, inv.z, Math.max(inv.hall.poolHx, inv.hall.poolHz)); else uniforms.invPool.value.set(0, 0, 0, 0);
+  // (the lamps' own tints step back, or a cool place under a yellow lamp turns green)
+  uniforms.lampOwn.value = Math.min(1, (0.72 - 0.44 * Math.min(1, much)) * tune.of('lamp'));
+  // (a place unlike all about it, or one with a name, is known by its own colours, as the great halls are)
+  const own = here.look.rare || here.look.marked ? 0.7 : 0, to = deepDown || !on ? PLAIN : mixGel(hallGel(gel.theme ?? PLAIN), PLAIN, own), k = set || gel.off ? 1 : 1 - Math.exp(-dt / 2.2);
+  for (const [name, u] of [['low', uniforms.gelLow], ['high', uniforms.gelHigh]]) { gel[name] = gel[name].map((v, q) => v + (to[name][q] - v) * k); u.value.set(...gel[name].map((v) => Math.max(0.2, 1 + (v - 1) * much))); }
 }
 // (?lens=0: none, for checks that read the picture)
 function look(dt) {
-  glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0 });
+  glass.update(dt, { F, player, light: light.adapted ?? 0.3, speed: ride ? ride.v : 0, zone: here.zone });
   glass.apply(view, settings.get('lens') && query.get('lens') !== '0');
+  tune.apply(view, 'lens');
   // under water: soft and swimming, and dark towards the edges; approaching the exit window clears it like waking up
   const k = under(), uw = k * (1 - waking);
   if (k > 0) { view.swim = Math.max(view.swim ?? 0, uw); view.soft = (view.soft ?? 0) + 0.5 * uw; view.bloom = (view.bloom ?? 0) + 0.8 * k; view.vignette = Math.min(0.55, (view.vignette ?? 0) + 0.3 * uw); view.wet = 0; }
   // (it is dark enough down there: failing eyes do not take what little is left)
   if (k > 0) { uniforms.dim.value = (view.dim ?? 0) * (1 - 0.75 * k); uniforms.farK.value = Math.max(uniforms.farK.value, 0.7 + 0.3 * waking); }
   uniforms.mistK.value = glass.spare || settings.get('quality') === 'low' ? 0 : 1;
+}
+// what floats: pushed by whoever walks into it, and where it cannot give way it holds him
+const gait = { x: NaN, z: NaN, vx: 0, vz: 0 };
+function openWater(x, z, y) { return ground.spansAt(x, z).some((s) => Math.abs(s.wl - y) < 0.04 && s.hi > y + 0.5) && !F.blockedBy(x, z, y - 0.2, 0.02); }
+function drift(dt, t) {
+  const dx = player.x - gait.x, dz = player.z - gait.z, far = !(Math.hypot(dx, dz) < 1);   // (set down somewhere else)
+  gait.vx = far || !dt ? 0 : dx / dt; gait.vz = far || !dt ? 0 : dz / dt;
+  const p = { x: player.x, y: ride || player.air ? 1e6 : player.floorH, z: player.z, vx: gait.vx, vz: gait.vz };
+  camera.getWorldDirection(facingTo);
+  for (const d of dressed.values()) if (d.giants.update(dt, { x: player.x, y: player.floorH + 1.6, z: player.z, ahead: facingTo.toArray() }, eyeTo)) music.rest(10);
+  for (const d of dressed.values()) { const back = d.floats?.update(dt, t, p); if (back) player.tryMove(ground, player.x + back[0], player.z + back[1], true); }
+  gait.x = player.x; gait.z = player.z;
 }
 function draw() {
   aim();
@@ -1814,10 +1906,11 @@ function frame(now) {
   player.moving = player.running = false;   // only an update says one walks: else the footsteps never stop
   if (game && !game.playing) { game.idle(dt); player.settle(ground, dt); } else if (ride) glide(dt, lx, ly); else {
     player.look(lx, ly);
-    if (move.x || move.z) player.update(ground, dt, move); else player.settle(ground, dt);
-    board(move);
+    if (move.x || move.z || player.air) player.update(ground, dt, move); else player.settle(ground, dt);
+    if (!player.air) board(move);
   }
-  if (!game || game.playing) { lead(); arrivals.update(dt, F.areaAt(Math.floor(player.x), Math.floor(player.z))?.area); game?.step(dt); }
+  if (game?.playing && here.look !== noted) { noted = here.look; beenIn(noted.id); }
+  if (!game || game.playing) { lead(); arrivals.update(dt, calledHere()); game?.step(dt); }
   if (ENDLESS && !game?.dark && (!game || game.playing || soon)) areasAbout();
   signpost();
   climbSmoothly(dt);
@@ -1841,7 +1934,8 @@ function frame(now) {
   awake(Boolean(game?.playing) && !settings.open);
   look(dt);
   chores.shift()?.();
-  for (const d of dressed.values()) { d.floats?.update(dt, now / 1000, player.x, player.floorH, player.z); d.props?.update(player.x, player.z); }
+  drift(dt, now / 1000);
+  for (const d of dressed.values()) d.props?.update(player.x, player.z);
   colourIn(dt);
   // (behind the dark nobody sees it, and a picture that is not shown is not held to the pace of the screen: it would only pile up)
   if (painted && (!game?.dark || now - drew > 100)) { drew = now; draw(); }
@@ -1891,7 +1985,7 @@ fillMenu();
 const load = (plan, at) => { if (!plan) loading.end(); else { loading.begin(plan === 'area' ? 'make' : plan, secs(), plan === 'area' ? stock.progress(...at) : null); showLoading(); } };
 game?.attach({ player, input, way, F, make: (i, j) => stock.want(i, j), behind: (i, j) => stock.behind(i, j), load, renew, soon: (p) => { soon = p; stream(true); }, go, settled: () => ready && painted && lit(), start: startPlace, view: () => (F.areas[0].vast?.sills.length ? hallPlace() : startPlace()), riding: () => ride, touch, hint: hintOnce, unease, drawn, begin: () => arrivals.begin(), out: () => arrivals.mark(EXIT) });
 
-window.__field = { LIGHT, pace, gel, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, game, audio, sounds, next, get stock() { return stock; }, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return whole && painted; }, get near() { return ready; }, get lightReady() { return lit(); } };
+window.__field = { named: { list: namedPlaces, view: viewNamed }, LIGHT, pace, gel, here, tune, arrivals, dressed, unease, view, glass, get dread() { return dread; }, get anomalies() { return anomalies; }, get figure() { return figure; }, get finale() { return finale; }, figureRules: FIGURE, game, audio, sounds, next, get stock() { return stock; }, gatePlace, reach, way, F, player, camera, renderer, scene, uniforms, light, stats, built, bench, draw, place, places, startPlace, markPlace, slidePlace, hallPlace, go, get ride() { return ride; }, get ready() { return whole && painted; }, get near() { return ready; }, get lightReady() { return lit(); } };
 paint([post.quad, post.camera]);
 begin();
 requestAnimationFrame(frame);

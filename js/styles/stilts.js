@@ -16,7 +16,8 @@ export function make(F, P, u) {
     if ((x - a0 + G * 60) % G || (z - c0 + G * 60) % G || !block(P, x - 3, z - 3, 7, 7) || F.near[i] <= 3) continue;
     const X = x - HALF + 0.5, Z = z - HALF + 0.5, foot = (px, pz) => F.spans[(Math.floor(pz) + HALF) * SIZE + Math.floor(px) + HALF][0].lo;
     if ((col + row) % 2 === 0) for (const [p, q, h] of [[-0.9, 0, 0.42], [1.1, 0.8, 0.2], [1.4, -1, 0.2]]) { const [px, pz] = turn ? [X + p, Z + q] : [X + q, Z + p]; cols.push({ x: px, z: pz, hx: h, hz: h, y0: foot(px, pz), y1: P.hi, kind: 'square' }); }
-    else {
+    // (a wall only where the floor is even about it: on a causeway between two pools it would shut the way)
+    else if ([-3, 0, 3].every((c) => [-3, 0, 3].every((a) => Math.abs(foot(X + a, Z + c) - foot(X, Z)) < 0.45))) {
       const flip = u(4) < 0.5, top = [r1(P.y + 0.9), r1(P.y + Math.min(2.8, P.tall - 0.7))], y0 = Math.min(...[-2, 0, 2].map((k) => (turn ? foot(X + k, Z) : foot(X, Z + k))));
       slabs.push({ x: X, z: Z, hx: turn ? 2.4 : 0.14, hz: turn ? 0.14 : 2.4, y0, y1: top[flip ? 0 : 1], y2: top[flip ? 1 : 0] });
     }

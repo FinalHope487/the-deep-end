@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PARAMS, checkPreset } from './js/params.js';
+import { clean, fileText } from './js/field-tune.js';
 import { ALIVE, closeWhenIdle } from '../tools/idle.mjs';
 import { worldFile, worldsVersion } from './field-worlds.mjs';
 
@@ -66,6 +67,7 @@ const server = http.createServer((req, res) => {
 //   GET  /looks-api/index                       -> { kind: [{ id, sheets: [sheet ids], fixed: bool }] }
 //   POST /looks-api/save?kind=&id=   body JSON  -> writes looks/<kind>/<id>.json (new or in place); checked like a loaded preset
 //   POST /looks-api/rename?kind=&id=&to=        -> renames the file and rewrites every sheet that names it
+//   POST /looks-api/tuned            body JSON  -> writes js/field-tuned.js: how strong the filters and the light of /field.html are (js/field-tune.js)
 //   POST /looks-api/delete?kind=&id=            -> deletes the file; refused while a sheet or code names it
 // save with &create=1 never overwrites. Every call must come from the viewer's own address: another web page may not write (it could
 // otherwise post to 127.0.0.1 without asking), nor a foreign host name that resolves to it.
@@ -103,6 +105,20 @@ function looksApi(op, req, res) {
     return reply(200, out);
   }
   if (req.method !== 'POST') return reply(405, 'POST only');
+  if (op === 'tuned') {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { body += chunk; if (body.length > 20000) { reply(413, 'too large'); req.destroy(); } });
+    req.on('end', () => {
+      if (res.headersSent) return;
+      let values;
+      try { values = JSON.parse(body); } catch { return reply(400, 'body is not JSON'); }
+      if (!values?.all || !Array.isArray(values.zones)) return reply(400, 'body must be { all, zones }');
+      try { fs.writeFileSync(path.join(here, 'js', 'field-tuned.js'), fileText(clean(values))); } catch (err) { return reply(500, String(err.message || err)); }
+      reply(200, 'workbench/js/field-tuned.js');
+    });
+    return;
+  }
   if (!Object.hasOwn(PARAMS, kind)) return reply(400, `unknown preset kind "${kind}"`);
   if (!ID.test(id)) return reply(400, 'name: lower-case letters, digits and "-" only (at most 64), not starting with "-"');
   if (op === 'save') {

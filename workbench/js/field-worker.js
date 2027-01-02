@@ -52,6 +52,7 @@ onmessage = ({ data }) => {
       // the way to each landmark by its number, and to the borders one leaves by for the others
       const ways = {}, thin = { tile: Int32Array.from(net.tile), first: net.first, next: net.next, lo: net.lo };
       F.marks.forEach((m, k) => { ways[m.n] = wayTo(F, net, k); });
+      (F.vias ?? []).forEach((_, k) => { ways[`v${k}`] = wayTo(F, net, `v${k}`); });
       if (data.area) for (const side of SIDES) if (ROUTE.some(({ n }) => String(sideTo(data.area.i, data.area.j, n)) === String(side))) ways[side] = wayTo(F, net, side);
       const dress = data.space ? null : kept?.dress ?? dressing(F);
       if (!data.keep) port?.postMessage({ add: packed });   // (last, when nothing can go wrong any more: never twice)

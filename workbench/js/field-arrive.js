@@ -1,40 +1,34 @@
 // STAGE 4, showing
-// Getting somewhere. A new area says its name, as the original did. A landmark is a moment: the light sinks and the place goes
+// Getting somewhere. Each of the five worlds says its name, and so does every place that has one of its own (js/field-looks.js): the name is
+// that of what one sees, never one dealt out. A landmark is a moment: the light sinks and the place goes
 // quiet, then a bell, the name, and the light comes back; for a while one sees as well as at the beginning and nothing strange
 // happens. No DOM and no THREE here: who makes it hands over what to say, ring and shake with.
 //
-//   const a = new Arrivals(seed, { say, ring, shake, calm });   say: false if names are not wanted
-//   a.mark(n) on reaching landmark n · a.begin() when one is set down · every frame: a.update(dt, area), then a.apply(view)
+//   const a = new Arrivals(seed, { say, ring, shake, calm, t });   say: false if names are not wanted; t: who puts it into the language of the page
+//   a.mark(n) on reaching landmark n · a.begin() when one is set down · every frame: a.update(dt, { id, name, sub }) of the place one is in, then a.apply(view)
+import { fill } from './field-english.js';
 import { EXIT_MARK, HALL_COUNT, HALLS, ROUTE, DEFAULT_HALLS, hallKind } from '/v1js/field-areas.js';
 
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export const LAST = EXIT_MARK;   // the way out: the end of the game tells of it
 // low: what is left of the light; bell: s until it rings; high: the light after it; rate: how deep it rings; quiet: s without a sound of the place
-export function marksFor(halls = DEFAULT_HALLS) {
+export function marksFor(halls = DEFAULT_HALLS, t = fill) {
   return ROUTE.map((r) => {
-    if (r.exit) return { name: '出口', sub: '', low: 1, bell: 0, high: 1, rate: 0.75, quiet: 3 };
+    if (r.exit) return { name: t('出口'), sub: '', low: 1, bell: 0, high: 1, rate: 0.75, quiet: 3 };
     const h = HALLS[hallKind(r.n, halls)];
-    const extra = r.n === HALL_COUNT - 1 ? ' · 跟著綠色的出口牌' : '';
-    return { name: h.name, sub: `地標 ${r.n + 1} / ${HALL_COUNT}${extra}`, ...h.arrive };
+    const extra = r.n === HALL_COUNT - 1 ? t(' · 跟著綠色的出口牌') : '';
+    return { name: t(h.name), sub: t('地標 {n} / {all}', { n: r.n + 1, all: HALL_COUNT }) + extra, ...h.arrive };
   });
 }
 export const MARKS = marksFor();
 const CLEAR = 10, FADING = 10;   // s one sees well, and s until that has worn off
 
-const FIRST = { '0,0': '淺水大廳', '1,0': '天光水廊', '2,0': '斷階天井', '3,0': '迴柱深池', '4,0': '深水黑池' };   // the five main-line areas
-const NAMES = ['靜水區', '回聲區', '無人泳道', '白磚迴廊', '午後池', '緩坡池', '長廊池', '無聲池', '柱影區', '溫水灣', '遠光池', '空池區', '低語區', '倒影池', '夜間池', '交界水域', '薄霧池', '無風帶', '深處淺池', '沉睡池', '無名水域', '晚場池', '盡頭之前'];
 const HINT = '四處探索，順著路牌方向走到終點';   // under the name of the first place, as one sets out (user 2026-12-28)
-// always the same for a place; none of the eight about it has the same (5, 9, 14 and 4 are no multiples of 23)
-export function nameOf(seed, i, j) {
-  const n = NAMES.length;
-  return FIRST[`${i},${j}`] ?? NAMES[(((i * 5 + j * 9 + (seed % n)) % n) + n) % n];
-}
-
 const SETTLED = 1.2, AGAIN = 300;   // s one has to be there (borders wind); s until a place says its name once more
 export class Arrivals {
-  constructor(seed, { say = () => {}, ring = () => {}, shake = () => {}, calm = false, halls = DEFAULT_HALLS } = {}) {
-    Object.assign(this, { seed, say, ring, shake, calm, marks: marksFor(halls) });
+  constructor(seed, { say = () => {}, ring = () => {}, shake = () => {}, calm = false, halls = DEFAULT_HALLS, t = fill } = {}) {
+    Object.assign(this, { seed, say, ring, shake, calm, marks: marksFor(halls, t), t });
     this.time = 0; this.told = new Map(); this.busy = 0;
     this.now = null; this.at = null; this.since = 0;
   }
@@ -52,7 +46,7 @@ export class Arrivals {
     this.ring(e.m.rate, true); this.shake([30, 70, 60]);
     if (e.n !== LAST) { this.say(e.m.name, e.m.sub); this.busy = this.time + 7; }
   }
-  update(dt, area) {
+  update(dt, place) {
     this.time += dt;
     const e = this.now;
     if (e) {
@@ -60,13 +54,13 @@ export class Arrivals {
       if (!e.rung && e.t >= e.m.bell) this.toll();
       if (e.t > e.m.bell + CLEAR + FADING) this.now = null;
     }
-    if (!area) return;
-    const key = `${area.i},${area.j}`;
+    if (!place) return;
+    const key = place.id;
     if (key !== this.at) { this.at = key; this.since = 0; }
     this.since += dt;
     // (the name waits until a landmark has had its moment)
     if (this.since < SETTLED || this.time < this.busy || (e && !e.rung)) return;
-    if (this.time - (this.told.get(key) ?? -Infinity) > AGAIN) { if (this.say(nameOf(this.seed, area.i, area.j), key === '0,0' && !this.told.has(key) ? HINT : '') !== false) this.ring(0.375, false); this.busy = this.time + 5; }
+    if (this.time - (this.told.get(key) ?? -Infinity) > AGAIN) { if (this.say(this.t(place.name), this.t(this.told.size ? place.sub : HINT)) !== false) this.ring(0.375, false); this.busy = this.time + 5; }
     this.told.set(key, this.time);
   }
 

@@ -35,7 +35,8 @@ for (const { f, n, cut } of kinds.values()) ok('one gets about in it', cut <= n 
 // what stands there stands on something, and reaches no further than the ceiling
 for (const c of F.columns) if (['pier', 'slab', 'square'].includes(c.kind) && kinds.has(F.own[F.at(Math.floor(c.x), Math.floor(c.z))])) {
   const s = F.column(Math.floor(c.x), Math.floor(c.z)).find((q) => q.lo < c.y1 && q.hi > c.y0 + 0.1);
-  ok('it stands on the floor', s && c.y0 <= s.lo + 0.01 && c.y1 <= s.hi + 0.05, `${c.kind} ${c.x},${c.z} ${c.y0}-${c.y1} ${JSON.stringify(s)}`);
+  const under = F.columns.some((q) => q !== c && ['pier', 'slab', 'square'].includes(q.kind) && Math.abs(q.y1 - c.y0) < 0.01 && Math.hypot(q.x - c.x, q.z - c.z) < 1);   // or on another
+  ok('it stands on the floor', s && (under || c.y0 <= s.lo + 0.01) && c.y1 <= s.hi + 0.05, `${c.kind} ${c.x},${c.z} ${c.y0}-${c.y1} ${JSON.stringify(s)}`);
 }
 for (const l of F.lamps) if (l.kind !== 'wall' && F.covered?.has(F.at(Math.floor(l.x), Math.floor(l.z)))) ok('no lamp behind a ceiling of its own', !kinds.has(F.own[F.at(Math.floor(l.x), Math.floor(l.z))]) || Math.abs(l.y - kinds.get(F.own[F.at(Math.floor(l.x), Math.floor(l.z))]).f.hi) > 0.1, `${l.x},${l.z}`);
 for (const f of F.forms) ok('there is a place to see it from', viewOf(F, f), `${f.form} ${f.x},${f.z}`);

@@ -120,13 +120,14 @@ export class Dread {
   }
 
   // 0..1, the swell that makes some symptoms come and go
-  swell() {
+  swell(D = this._D) {
     const u = (this.time - this.wave.from) / this.wave.len;
-    return u > 0 && u < 1 ? Math.sin(Math.PI * u) ** 2 * ramp(this._D, 0.15) ** 0.5 : 0;
+    return u > 0 && u < 1 ? Math.sin(Math.PI * u) ** 2 * ramp(D, 0.15) ** 0.5 : 0;
   }
 
-  apply(view) {
-    const D = this._D, t = this.time, w = this.swell(), move = this.calm ? 0 : 1;
+  // D: as it is, or as it would be so far on (field-tune-panel.js)
+  apply(view, D = this._D) {
+    const t = this.time, w = this.swell(D), move = this.calm ? 0 : 1;
     // Stage 1 (0..0.2): mostly clear, slight drain
     // Stage 2 (0.2..0.4): distant haze closes in, cool tint
     // Stage 3 (0.4..0.58): blur & fine grain
