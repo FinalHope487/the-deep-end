@@ -10,6 +10,17 @@
 
 重試只補尚未通過的必要案例，加上自上次驗證後受新改動或環境影響的案例。例：`test:fast` 只有 Node 的 N03 失敗，僅修其專用資料，就只跑 `node --test --test-name-pattern="N03:" tests/unit/world.test.mjs`。commit / push 沿用有效結果，不重跑原套件。
 
+## 無盡版：只跑該跑的
+
+user 2027-01：推送前不跑全套，跑過又沒被改到的不重跑。
+
+- `tools/tested.json` 記每個測試上次何時跑、結果、依賴哪些檔；`node tools/tested.mjs` 自動從 import 找出依賴，只有依賴的檔真的變了（註解不算）才算該跑。
+- 改無盡版的碼後跑 `node tools/tested.mjs run`，它只跑該跑的、自己平行。通過就停，推送前不再跑一次。把更新後的 `tools/tested.json` 一起提交。
+- 邊改邊驗時加名字縮小範圍：`node tools/tested.mjs run words lang`。收尾前補一次不帶名字的。
+- 看各範圍的碼何時改過、還欠哪些測試：`node tools/tested.mjs scopes`。
+- 地形碼改了但地圖和定版相同時，`node workbench/field-guard.mjs` 會把只看那幾張已比對地圖的測試標成沿用（`kept`）；看其他種子的照跑，因為比對沒看過它們。所以先跑它，再跑 `run`。
+- 新測試加進該檔的 `TESTS`，不要另記清單。能拆成互不相干的小檔就拆：依賴越少，越少被連帶重跑。
+
 ## 平行跑測試
 
 - 選測去重、補齊依賴（見 [套件授權](project-rules.md#授權)）、單獨跑完聚焦 lint 並讀結果後，把獨立入口同批啟動，再收結果。用現有 runner 或背景程序，不必派子代理。長測試期間繼續做不改變測試輸入的工作。

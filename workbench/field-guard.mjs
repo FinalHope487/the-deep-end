@@ -11,6 +11,7 @@ import { execFileSync, fork, spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TESTS, runDue, stillGood } from '../tools/tested.mjs';
 
 const self = fileURLToPath(import.meta.url), ROOT = join(dirname(self), '..'), LOCK = 'workbench/field-guard.json';
 // what decides the map and its shape in the picture; whatever these import is found from there. Light, colours and sound are not in it
@@ -22,7 +23,7 @@ const JOBS = [
   { areas: [[28, 0, 0], [28, 1, 0], [67, 1, 0, 'styles']], joined: true },
   { areas: [[67, 1, 0], [42, 0, -1], [28, 4, 0], [28]] },
 ];
-const CHECKS = [['field-marks-check', '28'], ['field-seam-check', '28', '0,0'], ['field-slit-check', '28'], ['field-even-check', '28,0,0', '67,0,0'], ['field-wall-check', '28'], ['field-wall-check', '67'], ['field-check', '28'], ['field-check', '67'], ['field-slide-check', '28'], ['field-pinch-check', '28'], ['field-sign-check', '28'], ['field-again-check', '28', '67'], ['field-corner-check', '2', '13'], ['field-face-check', '28,0,0'], ['field-face-check', '7,0,0'], ['field-same-check', '28,0,0'], ['field-same-check', '7,0,0'], ['field-ceiling-check', '28,0,0'], ['field-ceiling-check', '7,0,0'], ['field-gap-check', '28,0,0'], ['field-gap-check', '7,0,0'], ['field-water-check', '28,0,0'], ['field-water-check', '1,0,0'], ['field-walk-check', '28,0,0'], ['field-walk-check', '28,1,0'], ['field-walk-check', '28,2,0'], ['field-form-check', '28', '--each'], ['field-frag-check', '28', '67']];
+// is it a good map? Those of tools/tested.mjs marked 'map', and of them only what is due: what has passed and hangs on nothing that has changed is not run again
 // asked every time, even when the map is the same: does every wall look like one face, joints and shade? Does all that comes after leave the finished ground alone?
 const ALWAYS = [['field-face-check', '28,0,0', '4'], ['field-seal-check', '28,0,0']];
 const BLOCK = 32, git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -134,19 +135,7 @@ const run = (job) => new Promise((done, fail) => {
   p.on('message', (m) => { got = m; }); p.on('exit', (code) => (got ? done(got) : fail(new Error(`could not make ${JSON.stringify(job.areas)} (exit ${code})`))));
 });
 const check = ([c, ...a]) => new Promise((r) => { let t = ''; const p = spawn(process.execPath, ['--no-warnings', `workbench/${c}.mjs`, ...a], { cwd: ROOT, windowsHide: true }); p.stdout.on('data', (d) => { t += d; }); p.stderr.on('data', (d) => { t += d; }); p.on('exit', (v) => r([v, t])); });
-async function goodMap() {
-  let n = 0, bad = 0;
-  const next = async () => {
-    while (n < CHECKS.length) {
-      const [c, ...a] = CHECKS[n++];
-      const [code, text] = await check([c, ...a]);
-      console.log(`${code === 0 ? 'PASS' : 'FAIL'} ${c} ${a.join(' ')}`);
-      if (code !== 0) { bad++; console.log(text.split('\n').filter((l) => /FAIL|Error/.test(l)).slice(0, 5).join('\n')); }
-    }
-  };
-  await Promise.all([next(), next()]);
-  return !bad;
-}
+const goodMap = async () => (await runDue({ tests: TESTS.filter((q) => q.group === 'map') })) === 0;
 
 // ---------- git ----------
 const HOW = `compare first:  node workbench/field-guard.mjs   (one to two minutes; passes when the map is the same)
@@ -191,7 +180,7 @@ else {
   const save = () => writeFileSync(join(ROOT, LOCK), `${JSON.stringify({ ...lock, sources: ids }, null, 1)}\n`);
   console.log(`${same ? 'PASS the map is the same' : 'the map has CHANGED'}: ${Object.keys(now).length} places, ${files.length} sources, ${((Date.now() - t) / 1000).toFixed(0)} s`);
   if (!same) console.log(lines.join('\n'));
-  if (same) { if (JSON.stringify(lock.sources) !== JSON.stringify(ids)) { save(); console.log(`noted as compared: stage ${LOCK} with the change`); } } else if (!accept) {
+  if (same) { const n = stillGood(files, JOBS.flatMap((q) => q.areas).filter((a) => a.length === 3).map((a) => a.join())); if (n) console.log(`${n} checks of these areas hold as they are (tools/tested.json)`); if (JSON.stringify(lock.sources) !== JSON.stringify(ids)) { save(); console.log(`noted as compared: stage ${LOCK} with the change`); } } else if (!accept) {
     if (lock.node !== process.version) console.log(`(recorded with node ${lock.node}, this is ${process.version}: that alone can move a last digit)`);
     console.log(`FAIL. Not meant? Undo it. Meant, and the user knows of it, and you have looked at the places above:\n  node workbench/field-guard.mjs --accept="why"`); process.exitCode = 1;
   } else if (await goodMap()) {
