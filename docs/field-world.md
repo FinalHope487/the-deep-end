@@ -5,7 +5,7 @@
 ## 不可退讓
 
 - 沒有「房間」這個單位。不先生成房間再用走道連接。連續空間要占可走面積 85% 以上，窄通道 8% 以下，樓梯與環廊另計。
-- 全世界同一種磁磚，牆上不換色。明暗由位置和光決定；各區的色調是罩住整個畫面的濾鏡，見〈各區的色調與擺設〉。
+- 一片開闊處只有一種材質，只在窄口換；五區各有自己的材質，見 [field-remake.md](field-remake.md)。
 - 畫面、碰撞、光都讀同一個 `column(x, z)`。
 
 ## user 對空間的要求（2026-12-22）
@@ -176,9 +176,10 @@
 | 高架通道盡頭被拿掉地板後，指路仍正確 | `node workbench/field-lookout-check.mjs [種子] [i,j] [i,j]` |
 | 到達的名字、鐘聲、燈光與視野 | `node workbench/field-arrive-check.mjs` |
 | 擺設：站在地上、不擋主線、不切斷路、不互相重疊、不被路牌蓋住 | `node workbench/field-props-check.mjs [種子,i,j …]` |
-| 水下出口：先走很長的乾樓梯、走得到、走得回、沒頂、最後才看到窗 | `node workbench/field-exit-check.mjs [種子…]` |
+| 水下出口：跳台踏下去走得到窗、樓梯的走法也都走得通 | `node workbench/field-exit-check.mjs [種子…]` |
 | 空間樣品 | `node workbench/field-space-check.mjs` |
 | 載入、進度條、重新開始、從遠處繼續 | `node workbench/field-start-check.mjs [pack bar kept ahead again far make border]`，不指定就全部同時跑 |
+| 十個種子都開得了局、離第一廳夠遠 | `node workbench/field-begin-check.mjs` |
 | 事先算好起始區 | `node workbench/field-worlds.mjs`；建置單檔時會自動跑 |
 | 單一 HTML | `npm run build:field`，產出 `dist/field.html` |
 | 截圖與每幀時間 | `NODE_MODULES=<有 playwright 的 node_modules> node workbench/field-shots.mjs` |

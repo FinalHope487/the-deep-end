@@ -1,11 +1,11 @@
 # 現況
 
-最後更新：2026-12-29。上限 6 KiB。
+最後更新：2027-01-02。上限 6 KiB。
 
 ## 目標
 
 - **最終目標**：以新版工作臺渲染美學（磁磚材質、水面反射、光影與後製）直接搭配根 `js/world.js` 最新連續區域 v1 生成器（去除碎地形與 `scatter` 亂柱），做出「完整可探索、含 4 個 32 m 主線地標、特殊房、設施滑梯與發光出口」的第一人稱泳池探索遊戲。多數玩家用手機，唯一硬約束是打包成單一 HTML（`dist/index.html`），不設失敗條件。
-- **現階段重點**：以交件版 `f2e791a` 作為 `main` 開發基準。Pages 首頁是選版本畫面：無盡版（連續世界，見 `docs/field-world.md`）或原版（交件版，預設種子 28）。建置見 [`docs/project-rules.md`](docs/project-rules.md)〈目錄〉，舊版入口見 [README](README.md)。
+- **現階段重點**：以交件版 `f2e791a` 作為 `main` 開發基準。Pages 首頁是選版本畫面：無盡版（中英兩版，見 `docs/field-world.md`、`docs/field-remake.md`）、其測試版與光影工作檯，或原版（交件版，預設種子 28，只有中文）。建置見 [`docs/project-rules.md`](docs/project-rules.md)〈目錄〉，舊版入口見 [README](README.md)。
 - **美術基礎**：`pictures/` 21 張圖還原與元件庫轉作各區參照。
 - **驗收**：只有 user 能驗收；agent 不得自稱「已接受」。
 
@@ -22,12 +22,12 @@
 | 調外觀 | user 用側邊欄（`?panel=1`）調並 save all 存回預設檔（saved looks 管理）。agent 不多輪猜色。 |
 | 光照 | 保留方法 1（即時燈）與方法 2（光照貼圖）側邊欄切換；方法 3 留碼不列切換。水色＝染色×環境光。 |
 | 效能 | 先求上限並留各效果下限形態；整合階段同步解決換房烘焙與手機流暢度，最終交付單檔 HTML。 |
-| 地圖生成已定案 | 不可不經意改變。改到決定地圖的檔（含舊 `js/regions.js`、`js/rng.js`）先跑 `node workbench/field-guard.mjs`，否則提交會被擋。見 [規則](docs/project-rules.md#地圖生成已定案)。 |
+| 地圖生成已定案 | 不可不經意改變。改到決定地圖的檔（含舊 `js/regions.js`、`js/rng.js`）先跑 `node workbench/field-guard.mjs`，否則提交會被擋。[規則](docs/project-rules.md#地圖生成已定案)。 |
 | 暫停 | P0、P1、`/?journey=` 仿造 v1 補修（入口與測試保留）、其他移動手感、入水回饋、水下外觀（水下出口除外）暫不動（P1 不可改）。 |
 
 ## 下一步
 
-- **待驗收**：無盡版（已上線）。無盡延伸、多樓層、滑梯、主畫面與存檔都在 `/field.html`；見 [`docs/field-world.md`](docs/field-world.md)。13 種風格見 [風格清單](docs/field-world.md#整片換一種樣子的空間jsstyles)。
+- **待驗收**：無盡版 2027-01 重製與英文版（[要守住的](docs/field-remake.md#要守住的)）。都在 `/field.html`，見 [`docs/field-world.md`](docs/field-world.md)。
 - **待驗收**：無盡版 [載入](docs/field-loading.md)。
 - **待驗收**：[v1 連續世界 × 新版渲染](workbench/README.md#v1-連續世界--新版渲染)（`/?v1render=28`）。
 - **待驗收**：在手機實機檢查首頁、觸控移動、聲音與繼續遊戲。B 方案暫停，程式只在本機備份 `work/old-branches-2026-12-23/`。
@@ -58,7 +58,8 @@
 | `DESIGN.md` | 人、agent | 涉及 UI／UX／視覺時 |
 | `docs/handoff/` | agent | 被委派該里程碑時 |
 | `workbench/README.md` | 人、agent | 操作工作臺、[三主題試走](workbench/README.md#三主題試走) |
-| `docs/testing.md` | agent | 選測、寫測或提報退場 |
+| `docs/field-remake.md` | 人、agent | 改無盡版外觀、標示、譯文 |
+| `docs/testing.md` | agent | 選測、寫測、退場；`node tools/tested.mjs` 看該跑哪些 |
 | `docs/test-retirement.md` | agent | 專責退場或階段移交時 |
 | `docs/project-rules.md` | agent | 開工讀分工，其餘按需查 |
 | `docs/process-slimming.md` | 人、agent | 搬結構到範本時 |
